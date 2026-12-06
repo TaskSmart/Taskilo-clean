@@ -6,6 +6,7 @@ import {
   GenerateSecretInput,
   LOGIN_FIELD_LIMIT,
   MEMORY_INDEX_PATH,
+  ProductsInputSchema,
   SecretAskPurpose,
   SecretHttpRequest,
 } from "@rakazo/contracts";
@@ -235,6 +236,12 @@ export const conversationTools: ConnectorTool[] = [
         },
       },
     },
+  },
+  {
+    name: "show_products",
+    description:
+      "Show product cards when the answer is a set of products to compare or buy. Use real product photos (images, best first) and links (href) from what you found. Each product needs at least one photo. Never invent prices. The cards show only these details, so say why you picked each one in your reply.",
+    inputSchema: z.toJSONSchema(ProductsInputSchema, { io: "input" }),
   },
   {
     name: "save_page",

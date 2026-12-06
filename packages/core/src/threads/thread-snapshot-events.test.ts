@@ -372,6 +372,37 @@ describe("thread event reduction", () => {
     ]);
   });
 
+  it("keeps the streamed answer when a product card arrives", () => {
+    const before = reduceThreadSnapshot(
+      snapshot([]),
+      event({
+        type: "thread.progress",
+        seq: 4,
+        runId: "run-1",
+        payload: { text: "I found", streaming: true },
+      }),
+    );
+    const after = reduceThreadSnapshot(
+      before,
+      event({
+        type: "thread.message.created",
+        seq: 5,
+        runId: "run-1",
+        payload: {
+          messageId: "products-1",
+          role: "bot",
+          blocks: [
+            {
+              kind: "products",
+              items: [{ title: "Kettle", images: ["https://example.test/kettle.png"] }],
+            },
+          ],
+        },
+      }),
+    );
+    expect(after?.messages.map((message) => message.id)).toEqual(["products-1", "progress:run-1"]);
+  });
+
   it("resumes from retained tokens after streaming is turned back on mid-reply", () => {
     const afterPrefix = reduceThreadSnapshot(
       snapshot([]),
