@@ -71,15 +71,24 @@ export async function loadRunHistoryMessages(
    * words, so it reads only what its owner wrote and this bot replied in turns they started, plus
    * the latest replies of the routine's earlier runs, however far back they are.
    */
-  routine?: { routineId: string; earlierResults: number },
+  routine?: { routineId: string; earlierResults: number; ownerMessages?: number },
 ) {
+  const ownerLimit = limit > 0 ? (routine?.ownerMessages ?? 0) : 0;
   const readableIds = routine
     ? (
         await prisma.$queryRaw<Array<{ id: string }>>`
-          SELECT m.id FROM messages m
-          WHERE m."threadId" = ${run.threadId} AND ${routineReadableSql(run.userId, run.botId)}
-          ORDER BY m.seq DESC
-          LIMIT ${limit}`
+          (SELECT m.id FROM messages m
+           WHERE m."threadId" = ${run.threadId} AND ${routineReadableSql(run.userId, run.botId)}
+           ORDER BY m.seq DESC LIMIT ${limit})
+          ${
+            ownerLimit
+              ? Prisma.sql`UNION
+              (SELECT m.id FROM messages m
+               WHERE m."threadId" = ${run.threadId} AND m.role = 'user'
+                 AND ${routineReadableSql(run.userId, run.botId)}
+               ORDER BY m.seq DESC LIMIT ${ownerLimit})`
+              : Prisma.empty
+          }`
       ).map(({ id }) => id)
     : undefined;
   const recent = await prisma.message.findMany({
@@ -103,7 +112,7 @@ export async function loadRunHistoryMessages(
         : {}),
     },
     orderBy: { seq: "desc" },
-    take: limit,
+    take: limit + ownerLimit,
     select: HISTORY_MESSAGE_SELECT(run.botId),
   });
   const earlier = routine?.earlierResults
