@@ -41,6 +41,11 @@ tool from a connected app. A tool's arguments can hold a date that moves with th
 bot to watch, say, what is due before `{{today+2d}}`. Turn on **Post "No changes" in chat** if you want a note every time. A
 watch can't be combined with a schedule.
 
+A watch can also check a connected MCP server for an event that supports polling. The first check
+sets a baseline, and later events can start a routine. Describe the watch in chat on web, desktop, or
+mobile. The bot can discover available events and their arguments, and create or edit the watch
+after any required approval. The web and desktop routine editor also offers an MCP source picker.
+
 ### Webhook
 
 Gives you a URL and key. Any service that can send a POST request can start the routine.

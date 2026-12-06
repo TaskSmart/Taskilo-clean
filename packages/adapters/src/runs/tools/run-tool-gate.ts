@@ -226,9 +226,11 @@ export async function gateToolCall(
         .loadTrustedConnectors()
         .then((trusted) => readTrusts.every((trust) => trusted.has(trust))),
     });
-  // Unattended shell execution or repeated HTTP requests need a person's approval once;
+  // Unattended shell execution or repeated network requests need a person's approval once;
   // neither an allow rule nor an automatic reviewer may create them.
-  const unattendedWatch = watch?.kind === "command" || httpWatch;
+  const changesMcpEvent = name === "schedule_update" && args.mcpEvent !== undefined;
+  const unattendedWatch =
+    watch?.kind === "command" || httpWatch || watch?.kind === "mcp" || changesMcpEvent;
   // A routine's prompt counts as the owner's words when it runs, so the sites it names are
   // ones its runs may fetch. Once outside content entered this run, a routine naming a site this
   // run was not given trusts the site for every later run, so its card offers no Always allow.
