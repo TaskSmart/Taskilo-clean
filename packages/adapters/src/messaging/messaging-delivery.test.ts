@@ -782,6 +782,39 @@ const sendJobs = (t: Setup) =>
   [...t.jobs.scheduled.values()].filter((job) => job.name === "messaging.send");
 
 describe("deliverRun to a 1:1 chat", () => {
+  it("sends products as a plain list with prices and links", async () => {
+    const t = setup();
+    addRun(t.world, {
+      replies: [
+        {
+          id: "m-1",
+          blocks: [
+            {
+              kind: "products",
+              items: [
+                {
+                  title: "Kettle",
+                  price: "$32",
+                  href: "https://shop.example.test/kettle",
+                  images: ["https://images.example.test/photo.png"],
+                },
+                { title: "Mug", images: ["https://images.example.test/photo.png"] },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    await t.delivery.deliverRun("run-1");
+    expect(requests(t)).toEqual([
+      {
+        threadId: "sendblue:dm-1",
+        body: "Kettle: $32 (https://shop.example.test/kettle)\nMug",
+        idempotencyKey: "msg:m-1",
+      },
+    ]);
+  });
+
   it("sends a chat run's reply to its owner's conversation and settles its jobs", async () => {
     const t = setup();
     addRun(t.world, { replies: [text("m-1", "Hello from your bot")] });
