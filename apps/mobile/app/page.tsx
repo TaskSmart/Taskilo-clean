@@ -1,6 +1,7 @@
 import { useLingui } from "@lingui/react/macro";
 import { useNativeLinkConfirm } from "@rakazo/chat-ui/native";
 import type { PageDetail } from "@rakazo/contracts";
+import { pageWebAppUrl } from "@rakazo/contracts";
 import {
   pageCopyRequest,
   pageCopyResult,
@@ -16,7 +17,7 @@ import { ActivityIndicator, Platform, StyleSheet, Text, View } from "react-nativ
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SandboxedHtmlPreview } from "../components/media/sandboxed-html-preview";
 import { NativeActionButton } from "../components/native/native-action-button";
-import { currentApiBase } from "../lib/api/api";
+import { currentApiBase, selectedSpaceId } from "../lib/api/api";
 import { useMobileTokens, useResolvedAppearance } from "../lib/native/native";
 import { HEADER_CONTROL_SIZE } from "../lib/native/native-controls";
 import { PageLoadFailure } from "../lib/pages/page-load-failure";
@@ -30,11 +31,12 @@ import {
   pageMessage,
   pageTapStart,
 } from "../lib/pages/pages";
+import { openExternalUrl } from "../lib/platform/open-url";
 
 type Loaded =
   | { status: "loading" }
   | { status: "error"; error: unknown }
-  | { status: "ready"; page: PageDetail; document: string };
+  | { status: "ready"; page: PageDetail; document: string; webAppUrl: string };
 
 /** A page full screen: the page itself under a close button and a share button. */
 export default function PageScreen() {
@@ -63,20 +65,27 @@ export default function PageScreen() {
 
   useEffect(() => {
     let active = true;
+    const server = currentApiBase();
+    const space = selectedSpaceId();
     // A tap on the page before it reloads is not one on the new page.
     tappedAt.current = null;
     setLoaded({ status: "loading" });
     void getLatestPage(pageId, { refresh: true })
       .then(async (page) => {
         const document = await pageDocument(
-          currentApiBase(),
+          server,
           { ...page, pageId: page.id },
           theme,
           t`This page couldn't be shown.`,
           { reply: pageChat(page) !== null, state: page.readerState },
         );
         if (!active) return;
-        setLoaded({ status: "ready", page, document });
+        setLoaded({
+          status: "ready",
+          page,
+          document,
+          webAppUrl: new URL(pageWebAppUrl(page.id, space), server).href,
+        });
       })
       .catch((error: unknown) => {
         if (active) setLoaded({ status: "error", error });
@@ -206,6 +215,13 @@ export default function PageScreen() {
               prominence="secondary"
               style={round}
               onPress={() => router.push({ pathname: "/page-review", params: { pageId } })}
+            />
+            <NativeActionButton
+              accessibilityLabel={t`Open in browser to install`}
+              icon={{ ios: "safari", android: "globe-outline", size: 20 }}
+              prominence="secondary"
+              style={round}
+              onPress={() => void openExternalUrl(loaded.webAppUrl)}
             />
             <NativeActionButton
               accessibilityLabel={t`Share`}
