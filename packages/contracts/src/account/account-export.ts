@@ -3,7 +3,7 @@ import { PageSourceSchema, PageTitleSchema } from "../artifacts/pages.js";
 import { BotSchema } from "../bots/bot.js";
 import { BotAvatarSetSchema } from "../bots/bot-avatar.js";
 import { Id, IsoDate, ReplyModeSchema } from "../ids.js";
-import { RoutineSchema } from "../routines/routine.js";
+import { RoutineEventFiltersSchema, RoutineSchema } from "../routines/routine.js";
 import { ThreadMessageSchema } from "../threads/thread-message.js";
 
 /**
@@ -194,6 +194,8 @@ export const AccountExportRecordSchema = z.discriminatedUnion("type", [
     /** Absent in exports from older servers. */
     inChat: z.boolean().default(false),
     messageProvider: z.string().nullable(),
+    /** Absent in exports from older servers. */
+    eventFilters: RoutineEventFiltersSchema.default({}),
     modelProvider: z.string().nullable(),
     modelId: z.string().nullable(),
     thinkingLevel: z.string().nullable(),
