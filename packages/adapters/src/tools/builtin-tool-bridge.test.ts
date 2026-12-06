@@ -76,7 +76,7 @@ describe("built-in tool bridge", () => {
     // without abbreviating; shell says to open the bot's screen when a graphical program
     // finds no display; schedule_create takes an end date for a repeat or watch, so a limited
     // stretch is one routine; find_tool also finds apps and paid services.
-    expect(definitionBytes(listed)).toBeLessThanOrEqual(38_380);
+    expect(definitionBytes(listed)).toBeLessThanOrEqual(38_343);
     expect(deferred.map((tool) => tool.name)).toEqual(
       expect.arrayContaining(["render_plot", "create_space", "generate_secret", "scratchpad_add"]),
     );
@@ -192,7 +192,7 @@ describe("bridge tool definitions", () => {
       {
         name: "find_tool",
         description:
-          "Find tools, apps and paid services by name or query. Each result's next is the tool to call.\nmedia:\n  render_plot\nsecrets:\n  list_secrets",
+          "Find tools, apps and paid services. Call the tool in the result's next.\nmedia:\n  render_plot\nsecrets:\n  list_secrets",
         inputSchema: {
           type: "object",
           properties: {
