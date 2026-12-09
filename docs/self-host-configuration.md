@@ -234,6 +234,12 @@ against that cap) and `POSTGRES_EFFECTIVE_CACHE_SIZE` tells the planner how much
 (default `2GB`). On a smaller host, lower them along with the API and worker caps above. Changing
 them restarts Postgres.
 
+## Caddy memory
+
+The Caddy container in the production Compose file has a `512m` memory limit. Set
+`CADDY_MEMORY_LIMIT` in the Compose `.env` file to override it, then apply the stack configuration
+to recreate the Caddy container.
+
 ## Listening addresses
 
 The API listens on `API_HOST` (default `127.0.0.1`) and `API_PORT` (default `3100`). Keep loopback
