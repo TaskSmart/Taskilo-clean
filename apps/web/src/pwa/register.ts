@@ -1,3 +1,5 @@
+import { bestEffort } from "@rakazo/logging/best-effort";
+
 type ServiceWorkerHost = Pick<Window, "addEventListener" | "navigator" | "rakazoDesktop">;
 
 /**
@@ -8,11 +10,19 @@ export function registerServiceWorker(
   target: ServiceWorkerHost = window,
   production: boolean = import.meta.env.PROD,
 ): void {
-  if (!production || target.rakazoDesktop || !("serviceWorker" in target.navigator)) return;
+  if (
+    !production ||
+    target.rakazoDesktop ||
+    typeof target.navigator.serviceWorker?.register !== "function"
+  ) {
+    return;
+  }
   target.addEventListener(
     "load",
     () => {
-      target.navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+      const serviceWorker = target.navigator.serviceWorker;
+      if (typeof serviceWorker?.register !== "function") return;
+      void bestEffort("register service worker", serviceWorker.register("/sw.js"));
     },
     { once: true },
   );
