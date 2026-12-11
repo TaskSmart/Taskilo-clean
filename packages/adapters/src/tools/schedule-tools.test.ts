@@ -1,5 +1,6 @@
 import { routineWakeupJob } from "@rakazo/adapter-kit";
 import { ONCE_ROUTINE_CRON } from "@rakazo/core";
+import { Prisma } from "@rakazo/db";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ROUTINE_CHAT_TRIGGER_NOTE,
@@ -1135,6 +1136,15 @@ describe("scheduleCreateError", () => {
   const named = { name: "Inbox check", prompt: "Summarize what changed" };
   const watch = { kind: "command", command: "ls inbox", everyMinutes: 15 };
 
+  it("accepts an MCP event watch for approval", async () => {
+    await expect(
+      check({
+        ...named,
+        watch: { kind: "mcp", mcpEvent: { serverId: "server-1", name: "build.completed" } },
+      }),
+    ).resolves.toBeUndefined();
+  });
+
   it("names the timing a watch was sent with and where its interval goes", async () => {
     await expect(check({ ...named, every: 15, watch })).resolves.toBe(
       "A watch takes no schedule: it checks every watch.everyMinutes minutes (5 to 1440). Call again without every.",
@@ -1202,7 +1212,9 @@ describe("updateScheduleFromTool", () => {
     const enqueue = vi.fn(async () => undefined);
     const cancel = vi.fn(async () => undefined);
     const append = vi.fn(async () => undefined);
+    const validate = vi.fn(async () => undefined);
     const deps = {
+      mcpEvents: { validate },
       prisma: {
         routine: { findFirst, updateMany, count: vi.fn(async () => 0) },
         run: { updateManyAndReturn: vi.fn(async () => []) },
@@ -1210,17 +1222,24 @@ describe("updateScheduleFromTool", () => {
       events: { append },
       jobs: { enqueue, cancel },
     } as unknown as Parameters<typeof updateScheduleFromTool>[0];
-    const update = (patch: Partial<Parameters<typeof updateScheduleFromTool>[1]>) =>
-      updateScheduleFromTool(deps, {
-        spaceId: "ws-1",
-        botId: "bot-1",
-        userId: "user-1",
-        threadId: "thread-1",
-        routineId: "routine-1",
-        schedule: {},
-        ...patch,
-      });
-    return { findFirst, updateMany, enqueue, cancel, append, update };
+    const update = (
+      patch: Partial<Parameters<typeof updateScheduleFromTool>[1]>,
+      options?: Parameters<typeof updateScheduleFromTool>[2],
+    ) =>
+      updateScheduleFromTool(
+        deps,
+        {
+          spaceId: "ws-1",
+          botId: "bot-1",
+          userId: "user-1",
+          threadId: "thread-1",
+          routineId: "routine-1",
+          schedule: {},
+          ...patch,
+        },
+        options,
+      );
+    return { findFirst, updateMany, enqueue, cancel, append, update, validate };
   }
 
   it.each(impossibleOffsetDates)(
@@ -1675,6 +1694,34 @@ describe("updateScheduleFromTool", () => {
       }),
     });
     expect(enqueue).toHaveBeenCalledWith(routineWakeupJob("routine-1", firstCheck));
+  });
+
+  it("validates an edited event only on save and replaces its polling baseline", async () => {
+    const mcpEvent = { serverId: "server-1", name: "build.completed", arguments: {} };
+    const watch = { kind: "mcp", mcpEvent, everyMinutes: 15, loud: false };
+    const { update, updateMany, validate } = setup({ ...watching, watch });
+    const replacement = { ...mcpEvent, name: "build.failed" };
+    const preview = await update({ mcpEvent: replacement }, { preview: true });
+    expect(preview).toMatchObject({ ok: true, watchFingerprint: expect.any(String) });
+    expect(validate).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
+    const expected = { watchFingerprint: "an older watch configuration" };
+    await expect(update({ mcpEvent: replacement, expected })).resolves.toMatchObject({
+      error: expect.stringContaining("The schedule changed"),
+    });
+    expect(validate).not.toHaveBeenCalled();
+    await expect(update({ mcpEvent: replacement })).resolves.toMatchObject({ ok: true });
+    expect(validate).toHaveBeenCalledWith(
+      expect.objectContaining({ spaceId: "ws-1", botId: "bot-1", userId: "user-1" }),
+      replacement,
+    );
+    expect(updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ watch: { equals: watch } }),
+      data: expect.objectContaining({
+        watch: { ...watch, mcpEvent: replacement },
+        watchState: Prisma.DbNull,
+      }),
+    });
   });
 
   it("keeps a paused watch paused when its interval changes", async () => {
