@@ -1,3 +1,4 @@
+import { PAGE_WEB_APP_WINDOW } from "@rakazo/contracts";
 import { describe, expect, it } from "vitest";
 import {
   mcpOAuthPartition,
@@ -11,6 +12,12 @@ const appOrigin = "https://rakazo.example.com";
 describe("desktop child windows", () => {
   it("keeps same-origin app routes in Electron", () => {
     expect(shouldOpenInAppPopup(appOrigin, `${appOrigin}/mcp/oauth/callback`, "_blank")).toBe(true);
+  });
+
+  it("hands a named Page installation to the browser", () => {
+    const page = `${appOrigin}/page/page-id?space=space-id`;
+    expect(shouldOpenInAppPopup(appOrigin, page, PAGE_WEB_APP_WINDOW)).toBe(false);
+    expect(shouldOpenInAppPopup(appOrigin, page, "_blank")).toBe(true);
   });
 
   it("opens ordinary external links outside Electron", () => {

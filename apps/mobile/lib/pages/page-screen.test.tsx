@@ -11,6 +11,7 @@ const host = vi.hoisted(() => ({
   message: undefined as ((data: string, answer: (message: object) => void) => void) | undefined,
   copied: [] as string[],
   opened: [] as string[],
+  openedInBrowser: [] as string[],
   t: (text: string) => text,
   routes: [] as { name: string; params?: object }[],
   went: [] as unknown[],
@@ -90,6 +91,9 @@ vi.mock("../../components/media/sandboxed-html-preview", () => ({
     host.message = onMessage;
     return null;
   },
+}));
+vi.mock("../platform/open-url", () => ({
+  openExternalUrl: async (url: string) => host.openedInBrowser.push(url),
 }));
 vi.mock("../api/api", () => ({
   currentApiBase: () => "https://app.example",
@@ -378,16 +382,31 @@ it("closes and shares the page with the native icon buttons", async () => {
   ).toEqual([
     ["Close", "xmark close", ""],
     ["Review page", "bubble chatbubble-outline", ""],
+    ["Open in browser to install", "safari globe-outline", ""],
     ["Share", "square.and.arrow.up share-outline", ""],
   ]);
   await act(async () => buttons[0]!.click());
   await act(async () => buttons[1]!.click());
-  await act(async () => buttons[2]!.click());
+  await act(async () => buttons[3]!.click());
   expect(host.went).toEqual([
     "back",
     { pathname: "/page-review", params: { pageId: "page-1" } },
     { pathname: "/page-share", params: { pageId: "page-1" } },
   ]);
+  await act(async () => root.unmount());
+});
+
+it("opens the standalone Page on its own server and Space", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host.openedInBrowser = [];
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () => root.render(createElement(PageScreen)));
+  const install = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Open in browser to install"]',
+  );
+  await act(async () => install!.click());
+  expect(host.openedInBrowser).toEqual(["https://app.example/page/page-1?space=space-1"]);
   await act(async () => root.unmount());
 });
 
