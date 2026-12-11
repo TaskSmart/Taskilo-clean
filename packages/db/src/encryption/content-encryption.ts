@@ -293,6 +293,14 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
             select[column] = true;
             result.strip.push(column);
           }
+      // Remember parent context for a child write before the transaction commits.
+      const parentSource = PARENT_SOURCES[model];
+      if (parentSource)
+        for (const column of ["id", "spaceId", ROW_OWNER[parentSource]]) {
+          if (select[column]) continue;
+          select[column] = true;
+          result.strip.push(column);
+        }
       next.select = select;
     } else {
       if (spec) {

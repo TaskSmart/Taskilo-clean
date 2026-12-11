@@ -510,6 +510,25 @@ describePostgres("content encryption (PostgreSQL)", () => {
       expect(await rawBlocks(message.id)).not.toContain("first words");
     }));
 
+  it("remembers a thread selected by ID before encrypting its first message", () =>
+    runAsSystem("test fixture", async () => {
+      const message = await prisma.$transaction(async (tx) => {
+        const thread = await tx.thread.create({
+          data: { spaceId, userId, helperBotId: botId },
+          select: { id: true },
+        });
+        expect(Object.keys(thread)).toEqual(["id"]);
+        return createThreadMessageInTransaction(tx, {
+          threadId: thread.id,
+          role: "user",
+          blocks: [{ kind: "text", text: "first message in a projected thread" }],
+        });
+      });
+      const stored = await rawBlocks(message.id);
+      expect(stored).toContain("rkz1:");
+      expect(stored).not.toContain("first message in a projected thread");
+    }));
+
   it("rejects nested writes that would store plaintext", () =>
     runAsSystem("test fixture", async () => {
       await expect(
