@@ -600,6 +600,28 @@ describePostgres("content encryption (PostgreSQL)", () => {
       await migrateContent(prisma, { mode: "encrypt" });
     }));
 
+  it("skips a sealed meeting whose transcript is empty when the migration reruns", () =>
+    runAsSystem("test fixture", async () => {
+      await prisma.meetingSession.create({
+        data: {
+          spaceId,
+          userId,
+          botId,
+          provider: "test",
+          platform: "test",
+          status: "queued",
+          meetingUrl: "https://example.test/meeting",
+          transcript: null,
+          expiresAt: new Date(),
+        },
+      });
+      await migrateContent(prisma, { mode: "encrypt" });
+      const again = await migrateContent(prisma, { mode: "encrypt" });
+      expect(again.find((progress) => progress.table === "meeting_sessions")).toMatchObject({
+        updated: 0,
+      });
+    }));
+
   it("re-wraps space keys under a new master key and re-encrypts content", () =>
     runAsSystem("test fixture", async () => {
       const message = await createThreadMessage(prisma, {
