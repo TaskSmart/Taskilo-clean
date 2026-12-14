@@ -2,7 +2,7 @@ import { skillReadFromTool } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
 import { buildSkillMd, parseSkillMd } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { Prisma } from "@rakazo/db";
+import { accountCapabilitiesChangesScope, Prisma } from "@rakazo/db";
 import { describe, expect, it, vi } from "vitest";
 import type { RouterDeps } from "../router.js";
 import { appHandler, handle } from "../router-test-support.js";
@@ -206,7 +206,10 @@ describe("renaming a skill", () => {
       "Run @Weekly review.",
       "Run @Saved review.",
     ]);
-    expect(publishSpaceChange.mock.calls).toEqual([[actor.spaceId, "routines"]]);
+    expect(publishSpaceChange.mock.calls).toEqual([
+      [accountCapabilitiesChangesScope(actor.userId), "capabilities"],
+      [actor.spaceId, "routines"],
+    ]);
   });
 
   it("reaches routines in every space a skill available everywhere is renamed from", async () => {
@@ -219,6 +222,7 @@ describe("renaming a skill", () => {
       "Run @Weekly review.",
     ]);
     expect(publishSpaceChange.mock.calls).toEqual([
+      [accountCapabilitiesChangesScope(actor.userId), "capabilities"],
       [actor.spaceId, "routines"],
       ["space-9", "routines"],
     ]);
@@ -245,7 +249,9 @@ describe("renaming a skill", () => {
     const { service, routines, publishSpaceChange } = setup([savedSkill("Saved review")]);
     await service.update(actor, { skillId: "saved-1", description: "Changed" });
     expect(routines.map((row) => row.prompt)).toEqual(["Run @Saved review.", "Run @Saved review."]);
-    expect(publishSpaceChange).not.toHaveBeenCalled();
+    expect(publishSpaceChange.mock.calls).toEqual([
+      [accountCapabilitiesChangesScope(actor.userId), "capabilities"],
+    ]);
   });
 });
 

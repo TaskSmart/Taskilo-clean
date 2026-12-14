@@ -28,6 +28,7 @@ import {
 } from "@rakazo/core";
 import { urlSite } from "@rakazo/core/egress";
 import {
+  accountCapabilitiesChangesScope,
   accountPreferencesChangesScope,
   auditLogAccess,
   auditLogScope,
@@ -455,7 +456,8 @@ export function accountRoutes(ctx: RouterContext) {
             | "nativeCalendar"
             | "pages"
             | "deploymentModel"
-            | "preferences",
+            | "preferences"
+            | "capabilities",
         ): AsyncGenerator<{ spaceChange: SpaceChangeKind }> {
           if (!followSpaceChanges) return;
           let scope = spaceId;
@@ -471,6 +473,8 @@ export function accountRoutes(ctx: RouterContext) {
             scope = deploymentModelChangesScope;
           } else if (special === "preferences") {
             scope = accountPreferencesChangesScope(userId);
+          } else if (special === "capabilities") {
+            scope = accountCapabilitiesChangesScope(userId);
           }
           // The app re-reads what these cover only on signals, so a failure ends the stream and
           // the app reconnects and re-reads. Alerts keep flowing for a while first, so a lasting
@@ -515,6 +519,7 @@ export function accountRoutes(ctx: RouterContext) {
             spaceChanges(signal, "pages"),
             spaceChanges(signal, "deploymentModel"),
             spaceChanges(signal, "preferences"),
+            spaceChanges(signal, "capabilities"),
             organizationChanges(signal),
           ),
         );
