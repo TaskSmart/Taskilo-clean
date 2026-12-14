@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { asSystem, createDb, runAsTenant } from "@rakazo/db";
+import type { ThreadEvents } from "@rakazo/db";
+import { accountCapabilitiesChangesScope, asSystem, createDb, runAsTenant } from "@rakazo/db";
 import { describe, expect, it, vi } from "vitest";
 import { createAgentSkillsService } from "./agent-skills.js";
 
@@ -60,7 +61,9 @@ describePostgres("renaming a skill under PostgreSQL row-level security", () => {
       const remote = await routine(second.id, userId);
       const other = await routine(second.id, otherUserId);
       const actor = { spaceId: first.id, userId, email, isDeploymentOwner: false };
-      const publishSpaceChange = vi.fn(async () => undefined);
+      const publishSpaceChange = vi.fn<NonNullable<ThreadEvents["publishSpaceChange"]>>(
+        async () => undefined,
+      );
       const service = createAgentSkillsService(db.prisma, { publishSpaceChange });
       const routineIds = [local.id, remote.id, other.id];
 
@@ -89,7 +92,15 @@ describePostgres("renaming a skill under PostgreSQL row-level security", () => {
         [remote.id]: "Run @Weekly review.",
         [other.id]: "Run @Saved review.",
       });
-      expect(publishSpaceChange).toHaveBeenCalledTimes(2);
+      expect(publishSpaceChange).toHaveBeenCalledTimes(4);
+      expect(
+        publishSpaceChange.mock.calls.filter(
+          ([scope]) => scope === accountCapabilitiesChangesScope(userId),
+        ),
+      ).toEqual([
+        [accountCapabilitiesChangesScope(userId), "capabilities"],
+        [accountCapabilitiesChangesScope(userId), "capabilities"],
+      ]);
       expect(publishSpaceChange).toHaveBeenCalledWith(first.id, "routines");
       expect(publishSpaceChange).toHaveBeenCalledWith(second.id, "routines");
     } finally {
