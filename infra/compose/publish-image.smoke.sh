@@ -5,6 +5,12 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+
+GITHUB_REPOSITORY=Example-Owner/Example-Repo IMAGE_NAME=app GITHUB_OUTPUT="$scratch/reference" \
+  bash "$root/.github/actions/registry-image/name.sh"
+grep -Fxq 'image=ghcr.io/example-owner/example-repo/app' "$scratch/reference" \
+  || fail 'mixed-case GitHub repository produced the wrong registry path'
+
 mkdir -p "$scratch/bin" "$scratch/digests"
 cat > "$scratch/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
