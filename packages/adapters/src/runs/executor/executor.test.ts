@@ -1825,6 +1825,7 @@ describe("userTurnInstructions", () => {
         "run_subagent",
         "archive_bot",
         "render_plot",
+        "show_products",
         "add_mcp_server",
         "message_user",
         "schedule_create",
@@ -1838,6 +1839,7 @@ describe("userTurnInstructions", () => {
     expect(text).not.toContain("connect_app");
     expect(text).not.toContain("fill_secret");
     expect(text).not.toContain("browser_act");
+    expect(text).not.toContain("show_products");
     expect(text).not.toContain("Use remember");
     expect(text).not.toContain("scratchpad_");
     expect(text).not.toContain("schedule_");

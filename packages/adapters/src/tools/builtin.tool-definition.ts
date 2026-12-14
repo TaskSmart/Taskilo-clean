@@ -37,7 +37,7 @@ export function bridgeToolDefinitions(nameIndex: string): ConnectorTool[] {
   return [
     {
       name: FIND_TOOL,
-      description: `Find tools, apps and paid services by name or query. Each result's next is the tool to call.\n${nameIndex}`,
+      description: `Find tools, apps and paid services. Call the tool in the result's next.\n${nameIndex}`,
       inputSchema: {
         type: "object",
         properties: {

@@ -58,6 +58,7 @@ import {
   McpApprovalCard,
 } from "./message-cards";
 import { MessageHoverActions } from "./message-hover-actions";
+import { ProductsBlockView } from "./products-block";
 import { RoutineEventRow } from "./routine-event-row";
 
 export const MessageView = memo(function MessageView({
@@ -253,7 +254,8 @@ export const MessageView = memo(function MessageView({
   // Anchored below the speaker and reply line so the rail centers on the bubble itself.
   // A message with text and attachments anchors it on its first text bubble.
   const textAnchorIndex = message.blocks.findIndex((block) => block.kind === "text");
-  const hasText = textAnchorIndex !== -1;
+  const hasText =
+    textAnchorIndex !== -1 || message.blocks.some((block) => block.kind === "products");
   const hoverAnchorIndex =
     textAnchorIndex === -1
       ? message.blocks.findIndex((block) => block.kind === "ask")
@@ -509,6 +511,7 @@ export const MessageView = memo(function MessageView({
               />
             );
           }
+          if (block.kind === "products") return <ProductsBlockView key={i} items={block.items} />;
           if (block.kind === "chart") {
             return (
               <div key={i} className="flex justify-start">

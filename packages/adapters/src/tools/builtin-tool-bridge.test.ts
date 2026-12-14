@@ -96,6 +96,7 @@ describe("built-in tool bridge", () => {
     const description = listed.find((tool) => tool.name === FIND_TOOL)!.description;
     for (const tool of deferred) expect(description).toContain(tool.name);
     expect(description).toContain("secrets:\n");
+    expect(description).toMatch(/media:\n {2}[^\n]*\bshow_products\b/);
     expect(description).not.toContain("inputSchema");
     expect(listed.some((tool) => tool.name === USE_TOOL)).toBe(true);
   });
@@ -111,6 +112,7 @@ describe("built-in tool bridge", () => {
 
     const names = async (query: string) =>
       (await find(deferred, { query })).tools.map((tool) => tool.name);
+    expect(await names("products")).toContain("show_products");
     expect(await names("chart")).toContain("render_plot");
     expect((await names("new space"))[0]).toBe("create_space");
     expect((await names("generate password"))[0]).toBe("generate_secret");
@@ -190,7 +192,7 @@ describe("bridge tool definitions", () => {
       {
         name: "find_tool",
         description:
-          "Find tools, apps and paid services by name or query. Each result's next is the tool to call.\nmedia:\n  render_plot\nsecrets:\n  list_secrets",
+          "Find tools, apps and paid services. Call the tool in the result's next.\nmedia:\n  render_plot\nsecrets:\n  list_secrets",
         inputSchema: {
           type: "object",
           properties: {

@@ -1,4 +1,5 @@
 import type { MessageBlock } from "@rakazo/contracts";
+import { productTextLines } from "../messages/product-text.js";
 import { isToolActivityBlock } from "../runs/tool-activity.js";
 
 /** A fenced block becomes a mention of itself, with its language if known. */
@@ -330,6 +331,7 @@ export function speechFromBlocks(blocks: MessageBlock[]): string {
   return blocks
     .map((block) => {
       if (isToolActivityBlock(block)) return "";
+      if (block.kind === "products") return productTextLines(block, { links: false }).join("\n");
       if (block.kind === "text" || block.kind === "progress" || block.kind === "meta")
         return block.text;
       if (block.kind === "ask") return block.text;

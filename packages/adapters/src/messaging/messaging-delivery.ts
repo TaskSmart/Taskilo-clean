@@ -15,6 +15,7 @@ import {
   RetryJobLaterError,
 } from "@rakazo/adapter-kit";
 import type { MessageBlock } from "@rakazo/contracts";
+import { ProductsBlock } from "@rakazo/contracts";
 import {
   BOT_MESSAGE_MAX_HOPS,
   botMessageHopExhausted,
@@ -22,6 +23,7 @@ import {
   chatAppTakeoverText,
   nextBotMessageHop,
   pageLinksAsTitles,
+  productTextLines,
   teamChatResponseText,
 } from "@rakazo/core";
 import type { DatabaseOutage, Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
@@ -51,6 +53,7 @@ import { wakeRun } from "../runs/wakeups/wake-run.js";
 import { loadBotMessageContext } from "./bot-messages.js";
 import { MessagingSendError } from "./chat-sdk-surface.js";
 import { splitOutboundBody } from "./messaging-platforms.js";
+import { loadTeamChatReply } from "./team-chat/team-chat-delivery.js";
 import { resolveMessagingThreadId } from "./team-chat/team-chat-messaging.js";
 
 const SteeringDeliveryProof = z.object({ externalSafe: z.boolean().optional() });
@@ -1239,17 +1242,11 @@ export class MessagingDelivery {
       ),
     };
     const reply =
-      run.status === "completed"
-        ? await this.deps.prisma.message.findFirst({
-            where: { runId: run.id, role: "bot" },
-            orderBy: { seq: "desc" },
-            select: { id: true, blocks: true },
-          })
-        : null;
+      run.status === "completed" ? await loadTeamChatReply(this.deps.prisma, run.id) : undefined;
     const ambient = message.kind === "ambient";
     const body =
       run.status === "completed"
-        ? teamChatResponseText(reply ? storedMessageBlocks(reply) : [], run.bot.name, ambient)
+        ? teamChatResponseText(reply?.blocks ?? [], run.bot.name, ambient)
         : ambient
           ? ""
           : `${run.bot.name} could not complete that request. Open Rakazo for details.`;
@@ -1295,17 +1292,11 @@ export class MessagingDelivery {
     const origin = externalOrigin ?? (await this.findExternalOrigin(run.sourceMessageId));
     if (!origin) return undefined;
     const reply =
-      run.status === "completed"
-        ? await this.deps.prisma.message.findFirst({
-            where: { runId: run.id, role: "bot" },
-            orderBy: { seq: "desc" },
-            select: { id: true, blocks: true },
-          })
-        : null;
+      run.status === "completed" ? await loadTeamChatReply(this.deps.prisma, run.id) : undefined;
     const body =
       run.status === "failed"
         ? `${run.bot.name} could not complete the delegated request. Open Rakazo for details.`
-        : teamChatResponseText(reply ? storedMessageBlocks(reply) : [], run.bot.name, true);
+        : teamChatResponseText(reply?.blocks ?? [], run.bot.name, true);
     if (!body) return undefined;
     const lane = {
       identityId: null,
@@ -1525,6 +1516,10 @@ function extractText(
       (block: { kind?: unknown; text?: unknown; pageId?: unknown; title?: unknown } | null) => {
         if (block?.kind === "text" && typeof block.text === "string")
           return [pageLinksAsTitles(block.text)];
+        if (block?.kind === "products") {
+          const parsed = ProductsBlock.safeParse(block);
+          return parsed.success ? productTextLines(parsed.data) : [];
+        }
         if (options.asks && block?.kind === "ask") {
           const ask = chatAppAskText(block as MessageBlock, options.appUrl);
           return ask ? [ask] : [];

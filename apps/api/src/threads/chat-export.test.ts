@@ -95,6 +95,25 @@ describe("chat export", () => {
     );
   });
 
+  it("exports product details as text without loading remote content", () => {
+    const markdown = blocksMarkdown([
+      {
+        kind: "products",
+        items: [
+          {
+            title: "Trail [pack]",
+            price: "$40",
+            store: "The Outlet",
+            href: "https://store.example/pack",
+            images: ["https://store.example/pack.jpg"],
+          },
+        ],
+      },
+    ]);
+    expect(markdown).toContain("- Trail \\[pack\\]: $40 (The Outlet)");
+    expect(markdown).not.toContain("store.example");
+  });
+
   it("writes visible key-value card lines", () => {
     const markdown = chatMarkdown(
       "Flight",
