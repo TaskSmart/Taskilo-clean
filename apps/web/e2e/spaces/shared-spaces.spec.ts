@@ -12,7 +12,13 @@ async function send(page: Page, text: string) {
   const composer = page.getByRole("combobox", { name: /Message/ });
   await composer.fill(text);
   await composer.press("Enter");
-  await expect(page.getByTestId("message-user-bubble").filter({ hasText: text })).toBeVisible();
+  // Wait for the saved message before continuing with cross-member assertions.
+  await expect(
+    page
+      .getByTestId("message-user-bubble")
+      .and(page.locator("[data-quote-message-id]"))
+      .filter({ hasText: text }),
+  ).toBeVisible();
 }
 
 test("an owner invites someone by link and both see the space's members", async ({
