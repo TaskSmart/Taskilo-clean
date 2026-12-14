@@ -1,6 +1,8 @@
 import type { ThreadMessage } from "@rakazo/contracts";
-import { describe, expect, it } from "vitest";
-import { chatExportFileName, chatMarkdown } from "./chat-export.js";
+import type { PrismaClient } from "@rakazo/db";
+import { describe, expect, it, vi } from "vitest";
+import { chatExportFileName, chatMarkdown, exportChat } from "./chat-export.js";
+import type { ThreadTarget } from "./thread-target.js";
 
 const message = (fields: Partial<ThreadMessage>): ThreadMessage =>
   ({
@@ -12,6 +14,40 @@ const message = (fields: Partial<ThreadMessage>): ThreadMessage =>
     createdAt: "2026-12-05T14:03:09.000Z",
     ...fields,
   }) as ThreadMessage;
+
+function chatHistory(texts: readonly string[]) {
+  const threadId = "thread";
+  const rows = texts
+    .map((text, seq) => ({
+      id: String(seq),
+      threadId,
+      seq,
+      role: "user",
+      blocks: [{ kind: "text", text }],
+      botId: null,
+      replyToMessageId: null,
+      replyQuote: null,
+      runId: null,
+      createdAt: new Date("2026-12-05T14:03:09.000Z"),
+    }))
+    .reverse();
+  const findMany = vi.fn(
+    async ({ where, take }: { where: { seq?: { lt: number } }; take: number }) =>
+      rows.filter(({ seq }) => seq < (where.seq?.lt ?? rows.length)).slice(0, take),
+  );
+  const prisma = {
+    message: { count: async () => rows.length, findMany },
+  } as unknown as PrismaClient;
+  const target: ThreadTarget = {
+    kind: "group",
+    groupId: "group",
+    threadId,
+    groupName: "Project",
+    members: [],
+    memberBotIds: [],
+  };
+  return { prisma, target, findMany };
+}
 
 describe("chat export", () => {
   it("writes each message's sender, time, text and files, leaving out activity and receipts", () => {
@@ -115,6 +151,25 @@ describe("chat export", () => {
       },
     ]);
     expect(markdown).toBe("🔒 Paste your API key ✓");
+  });
+
+  it("writes chat history across page boundaries in chronological order", async () => {
+    const texts = Array.from({ length: 101 }, (_, seq) => `Message ${seq}`);
+    const { prisma, target, findMany } = chatHistory(texts);
+
+    const { markdown } = await exportChat(prisma, "space", target);
+
+    expect(markdown.match(/Message \d+/g)).toEqual(texts);
+    expect(findMany).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops reading before the next page once escaped Markdown exceeds the RPC limit", async () => {
+    const { prisma, target, findMany } = chatHistory(Array(150).fill("\\".repeat(85_000)));
+
+    await expect(exportChat(prisma, "space", target)).rejects.toMatchObject({
+      code: "chat_too_long",
+    });
+    expect(findMany).toHaveBeenCalledTimes(2);
   });
 
   it("names the file after the chat in any script", () => {

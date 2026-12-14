@@ -15,11 +15,11 @@ import {
 import type { PrismaClient } from "@rakazo/db";
 import { historyMessageText } from "@rakazo/db";
 import { FOCUS_DISMISSED_ANSWER_ID } from "../account/onboarding.js";
-import { loadAllMessages } from "./thread-message-pages.js";
+import { loadMessagePage } from "./thread-message-pages.js";
 import type { ThreadTarget } from "./thread-target.js";
 
-const EXPORT_MESSAGE_PAGE_SIZE = 500;
-/** Bounds the history one export holds in memory; a longer chat is refused before it is read. */
+const EXPORT_MESSAGE_PAGE_SIZE = 50;
+/** Refuse very long histories before reading their message bodies. */
 const EXPORT_MAX_MESSAGES = 20_000;
 
 class ChatTooLongError extends ClientError {
@@ -192,20 +192,23 @@ export function chatMarkdown(
   messages: readonly ThreadMessage[],
   botName: (botId: string | undefined) => string | undefined,
 ): string {
-  const sections = messages.flatMap((message) => {
-    if (isDeliveryMessage(message.blocks) || isPeerReceiptBlocks(message.blocks)) return [];
-    const text = message.blocks.map(blockMarkdown).filter(Boolean).join("\n\n");
-    const files = message.blocks.flatMap((block) =>
-      block.kind === "file" || block.kind === "image" ? [`- ${block.name}`] : [],
-    );
-    if (!text && files.length === 0) return [];
-    const sender = (message.role === "user" ? message.author?.name : botName(message.botId)) ?? "—";
-    const time = `${message.createdAt.slice(0, 16).replace("T", " ")} UTC`;
-    return [
-      [`**${oneLine(sender)}** · ${time}`, text, files.join("\n")].filter(Boolean).join("\n\n"),
-    ];
-  });
+  const sections = messages.map((message) => messageMarkdown(message, botName)).filter(Boolean);
   return `${[`# ${oneLine(title)}`, ...sections].join("\n\n")}\n`;
+}
+
+function messageMarkdown(
+  message: ThreadMessage,
+  botName: (botId: string | undefined) => string | undefined,
+): string {
+  if (isDeliveryMessage(message.blocks) || isPeerReceiptBlocks(message.blocks)) return "";
+  const text = message.blocks.map(blockMarkdown).filter(Boolean).join("\n\n");
+  const files = message.blocks.flatMap((block) =>
+    block.kind === "file" || block.kind === "image" ? [`- ${block.name}`] : [],
+  );
+  if (!text && files.length === 0) return "";
+  const sender = (message.role === "user" ? message.author?.name : botName(message.botId)) ?? "—";
+  const time = `${message.createdAt.slice(0, 16).replace("T", " ")} UTC`;
+  return [`**${oneLine(sender)}** · ${time}`, text, files.join("\n")].filter(Boolean).join("\n\n");
 }
 
 function oneLine(text: string): string {
@@ -220,32 +223,42 @@ export async function exportChat(prisma: PrismaClient, spaceId: string, target: 
   ) {
     throw new ChatTooLongError();
   }
-  const messages = await loadAllMessages(prisma, target.threadId, EXPORT_MESSAGE_PAGE_SIZE, {
-    includePeerRuns: false,
-  });
-  const names = new Map(
-    (
-      await prisma.bot.findMany({
-        where: {
-          spaceId,
-          id: { in: [...new Set(messages.flatMap((m) => (m.botId ? [m.botId] : [])))] },
-        },
-        select: { id: true, name: true },
-      })
-    ).map((bot) => [bot.id, bot.name]),
+  const fileName = chatExportFileName(title);
+  const heading = `# ${oneLine(title)}`;
+  const botNames = new Map<string, string | undefined>();
+  const botName = (botId: string | undefined) =>
+    (botId ? botNames.get(botId) : undefined) ?? (target.kind === "bot" ? title : undefined);
+  // Measure the RPC envelope once and count escaped Markdown as each section is accepted.
+  let responseBytes = Buffer.byteLength(
+    JSON.stringify({ json: { fileName, markdown: `${heading}\n` } }),
   );
-  const file = {
-    fileName: chatExportFileName(title),
-    markdown: chatMarkdown(
-      title,
-      messages,
-      (botId) =>
-        (botId ? names.get(botId) : undefined) ?? (target.kind === "bot" ? title : undefined),
-    ),
-  };
-  // Measured as the RPC body carries it: JSON escapes grow the Markdown past its own byte length.
-  if (Buffer.byteLength(JSON.stringify({ json: file })) > MAX_RPC_RESPONSE_BYTES) {
-    throw new ChatTooLongError();
-  }
-  return file;
+  if (responseBytes > MAX_RPC_RESPONSE_BYTES) throw new ChatTooLongError();
+  const pages: string[] = [];
+  let before: number | undefined;
+  do {
+    const page = await loadMessagePage(prisma, target.threadId, before, EXPORT_MESSAGE_PAGE_SIZE);
+    const botIds = new Set(
+      page.messages.flatMap(({ botId }) => (botId && !botNames.has(botId) ? [botId] : [])),
+    );
+    if (botIds.size > 0) {
+      const bots = await prisma.bot.findMany({
+        where: { spaceId, id: { in: [...botIds] } },
+        select: { id: true, name: true },
+      });
+      for (const id of botIds) botNames.set(id, undefined);
+      for (const bot of bots) botNames.set(bot.id, bot.name);
+    }
+    const sections: string[] = [];
+    for (const message of page.messages) {
+      const section = messageMarkdown(message, botName);
+      if (!section) continue;
+      responseBytes += Buffer.byteLength(JSON.stringify(`\n\n${section}`)) - 2;
+      if (responseBytes > MAX_RPC_RESPONSE_BYTES) throw new ChatTooLongError();
+      sections.push(section);
+    }
+    if (sections.length > 0) pages.push(sections.join("\n\n"));
+    before = page.olderCursor ?? undefined;
+  } while (before !== undefined);
+
+  return { fileName, markdown: `${[heading, ...pages.reverse()].join("\n\n")}\n` };
 }
