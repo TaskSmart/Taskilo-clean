@@ -1,6 +1,10 @@
 import { createRouterClient } from "@orpc/server";
 import type { Actor } from "@rakazo/contracts";
-import { accountPreferencesChangesScope, pageChangesScope } from "@rakazo/db";
+import {
+  accountCapabilitiesChangesScope,
+  accountPreferencesChangesScope,
+  pageChangesScope,
+} from "@rakazo/db";
 import { describe, expect, it, vi } from "vitest";
 import type { RouterDeps } from "../router.js";
 import { createRouter } from "../router.js";
@@ -70,6 +74,27 @@ describe("notifications.subscribe space change signals", () => {
       }
     },
   );
+
+  it("follows personal capabilities in any Space of the signed-in account", async () => {
+    const controller = new AbortController();
+    const accountScope = accountCapabilitiesChangesScope(actor.userId);
+    const followSpaceChanges = vi.fn(async function* (scope: string) {
+      if (scope === accountScope) yield "capabilities" as const;
+    });
+    const client = createRouterClient(
+      createRouter({
+        events: { followChatAlerts, followSpaceChanges },
+      } as unknown as RouterDeps),
+      { context: { actor: { ...actor, spaceId: "other-space" }, signal: controller.signal } },
+    );
+    try {
+      const iterator = (await client.notifications.subscribe())[Symbol.asyncIterator]();
+      expect((await iterator.next()).value).toEqual({ type: "capabilities" });
+      expect(followSpaceChanges).toHaveBeenCalledWith(accountScope, expect.any(AbortSignal));
+    } finally {
+      controller.abort();
+    }
+  });
 
   it("ends the stream half a minute after space change signals fail", async () => {
     vi.useFakeTimers();

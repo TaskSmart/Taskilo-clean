@@ -43,7 +43,10 @@ import {
   listPluginSubmissions,
   reviewPluginSubmission,
 } from "../integrations/plugin-submissions.js";
-import { signalOrganizationCapabilities } from "../spaces/organization-capabilities.js";
+import {
+  signalCapabilitiesChange,
+  signalOrganizationCapabilities,
+} from "../spaces/organization-capabilities.js";
 import type { RouterContext } from "./context.js";
 
 export function capabilitiesRoutes(ctx: RouterContext) {
@@ -90,7 +93,9 @@ export function capabilitiesRoutes(ctx: RouterContext) {
       }
       return existing.organizationId;
     });
-    if (organizationId) await onOrganizationChange(organizationId);
+    if (organizationId !== undefined) {
+      await signalCapabilitiesChange(deps.prisma, deps.events, actor.userId, organizationId);
+    }
     for (const event of notify) await deps.events.notify(event.threadId, event.seq);
   };
   return {
@@ -159,7 +164,7 @@ export function capabilitiesRoutes(ctx: RouterContext) {
       }),
       install: authed.capabilities.install.handler(async ({ context, input }) => {
         if (input.kind === "plugin") {
-          return installPlugin(
+          const install = await installPlugin(
             {
               prisma: deps.prisma,
               secrets: deps.secrets,
@@ -171,6 +176,10 @@ export function capabilitiesRoutes(ctx: RouterContext) {
             input,
             context.signal,
           );
+          if (!install.organization) {
+            await signalCapabilitiesChange(deps.prisma, deps.events, context.actor.userId);
+          }
+          return install;
         }
         if (input.organization)
           throw new ClientError("BAD_REQUEST", "Only plugins can be shared here.");
@@ -275,6 +284,7 @@ export function capabilitiesRoutes(ctx: RouterContext) {
             },
           });
         });
+        await signalCapabilitiesChange(deps.prisma, deps.events, context.actor.userId);
         return {
           id: row.id,
           kind: row.kind as "skill" | "plugin" | "mcp" | "api" | "connection",
@@ -339,8 +349,11 @@ export function capabilitiesRoutes(ctx: RouterContext) {
           input,
           context.signal,
         );
-        for (const event of notify) await deps.events.notify(event.threadId, event.seq);
         if (!install) await removeInstall(context.actor, input.id);
+        else if (!install.organization) {
+          await signalCapabilitiesChange(deps.prisma, deps.events, context.actor.userId);
+        }
+        for (const event of notify) await deps.events.notify(event.threadId, event.seq);
         return { install };
       }),
     },

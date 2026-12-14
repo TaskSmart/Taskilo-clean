@@ -148,7 +148,7 @@ or [deploy to Render](https://render.com/deploy?repo=https://github.com/elie222/
 
 ## Local development (source checkout)
 
-You need Node.js 24.15.0 or newer in the 24.x line, or Node.js 26+; pnpm 12;
+You need Node.js 24.24.0 or newer in the 24.x line, or Node.js 26.15.0 or newer; pnpm 12;
 and Docker. Node.js 25.x is not supported.
 
 ```bash

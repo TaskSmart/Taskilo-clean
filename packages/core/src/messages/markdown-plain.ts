@@ -422,18 +422,25 @@ function findInlineCodeClose(text: string, from: number, n: number): number {
 function takeLinks(text: string): string {
   const closeBracket = closerAt(text, "[", "]");
   const closeParen = closerAt(text, "(", ")");
+  const labels: Array<{ end: number; resumeAt: number }> = [];
   let out = "";
   let i = 0;
   while (i < text.length) {
+    const label = labels.at(-1);
+    if (label?.end === i) {
+      i = label.resumeAt;
+      labels.pop();
+      continue;
+    }
     const image = text.startsWith("![", i);
     if (image || text[i] === "[") {
       const open = image ? i + 1 : i;
       const labelEnd = closeBracket[open];
       if (labelEnd !== undefined && text[labelEnd + 1] === "(") {
         const destEnd = closeParen[labelEnd + 1];
-        if (destEnd !== undefined) {
-          out += text.slice(open + 1, labelEnd);
-          i = destEnd + 1;
+        if (destEnd !== undefined && destEnd < (label?.end ?? text.length)) {
+          labels.push({ end: labelEnd, resumeAt: destEnd + 1 });
+          i = open + 1;
           continue;
         }
       }

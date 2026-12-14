@@ -37,7 +37,7 @@ import {
 } from "@rakazo/db";
 import { z } from "zod";
 import { userAddedAvailability } from "../spaces/name-claims.js";
-import { signalOrganizationCapabilities } from "../spaces/organization-capabilities.js";
+import { signalCapabilitiesChange } from "../spaces/organization-capabilities.js";
 
 type AgentSkillRow = {
   id: string;
@@ -263,7 +263,7 @@ export function createAgentSkillsService(
         };
       }),
     );
-    await signalOrganizationCapabilities(prisma, events, organizationId);
+    await signalCapabilitiesChange(prisma, events, actor.userId, organizationId);
     return skill;
   }
 
@@ -348,7 +348,7 @@ export function createAgentSkillsService(
             },
           });
         });
-        await signalOrganizationCapabilities(prisma, events, row.organizationId);
+        await signalCapabilitiesChange(prisma, events, actor.userId, row.organizationId);
         return mapAgentSkill(row, row.organizationId);
       } catch (error) {
         if (isUniqueViolation(error)) {
@@ -442,8 +442,8 @@ export function createAgentSkillsService(
         }
         throw error;
       }
+      await signalCapabilitiesChange(prisma, events, actor.userId, existing.organizationId);
       await signalRenamedRoutines(events, renamedRoutineSpaces);
-      await signalOrganizationCapabilities(prisma, events, existing.organizationId);
       return view(actor, await visible(actor, existing.id));
     },
 
@@ -465,7 +465,7 @@ export function createAgentSkillsService(
         });
       });
       if (deleted.count !== 1) throw new IsolationError();
-      await signalOrganizationCapabilities(prisma, events, existing.organizationId);
+      await signalCapabilitiesChange(prisma, events, actor.userId, existing.organizationId);
       return { ok: true };
     },
   };
