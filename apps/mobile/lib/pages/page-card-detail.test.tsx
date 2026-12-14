@@ -10,6 +10,7 @@ import { useChatOnScreen, usePageCardDetail } from "./page-card-detail";
 const screen = vi.hoisted(() => ({ refocus: () => {} }));
 vi.mock("../api/api", () => ({ rpc: vi.fn() }));
 vi.mock("../api/session", () => ({ registerSessionDiskCache: () => undefined }));
+vi.mock("expo-secure-store", () => ({}));
 vi.mock("expo-router", () => ({
   useFocusEffect: (effect: () => void) => {
     screen.refocus = effect;
