@@ -6,11 +6,18 @@ import { parse } from "yaml";
 const workflowsDir = path.resolve(import.meta.dirname, "../../../.github/workflows");
 const workflowText = readFileSync(path.join(workflowsDir, "publish-server-image.yml"), "utf8");
 const publisherDir = path.resolve(workflowsDir, "../actions/publish-image");
-const publisherText = readFileSync(path.join(publisherDir, "action.yml"), "utf8");
-const scannerText = readFileSync(
-  path.resolve(workflowsDir, "../actions/setup-trivy/action.yml"),
-  "utf8",
-);
+const publicationAction = "./.github/actions/publish-image";
+const localActions = {
+  [publicationAction]: readFileSync(path.join(publisherDir, "action.yml"), "utf8"),
+  "./.github/actions/registry-image": readFileSync(
+    path.resolve(workflowsDir, "../actions/registry-image/action.yml"),
+    "utf8",
+  ),
+  "./.github/actions/setup-trivy": readFileSync(
+    path.resolve(workflowsDir, "../actions/setup-trivy/action.yml"),
+    "utf8",
+  ),
+};
 interface WorkflowStep {
   id?: string;
   if?: string;
@@ -48,8 +55,7 @@ const ci = parse(readFileSync(path.join(workflowsDir, "ci.yml"), "utf8")) as {
 const suites = parse(readFileSync(path.join(workflowsDir, "test-suites.yml"), "utf8")) as {
   jobs: Record<string, WorkflowJob>;
 };
-const publisher = parse(publisherText) as { runs: { steps: WorkflowStep[] } };
-const publicationAction = "./.github/actions/publish-image";
+const publisher = parse(localActions[publicationAction]) as { runs: { steps: WorkflowStep[] } };
 
 describe("server image publish workflow", () => {
   it("builds every architecture natively instead of emulating arm64", () => {
@@ -211,11 +217,10 @@ describe("server image publish workflow", () => {
     const cacheScope = "scope=pr-${{ github.event.pull_request.number }}-${{ matrix.name }}";
     expect(build?.with?.["cache-from"]).toContain(cacheScope);
     expect(build?.with?.["cache-to"]).toContain(cacheScope);
-    for (const text of [workflowText, publisherText, scannerText]) {
-      for (const match of text.matchAll(/uses:\s+([^\s#]+)/g)) {
-        if (match[1] === publicationAction || match[1] === "./.github/actions/setup-trivy")
-          continue;
-        expect(match[1], match[1]).toMatch(/@[0-9a-f]{40}$/);
+    for (const text of [workflowText, ...Object.values(localActions)]) {
+      for (const [, action = ""] of text.matchAll(/uses:\s+([^\s#]+)/g)) {
+        if (Object.hasOwn(localActions, action)) continue;
+        expect(action, action).toMatch(/@[0-9a-f]{40}$/);
       }
     }
   });
