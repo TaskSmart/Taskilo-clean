@@ -1,5 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { captureScreenshot, completeOnboarding, openUserSettings, signup } from "./helpers/helpers";
+import {
+  captureScreenshot,
+  chooseOption,
+  completeOnboarding,
+  openUserSettings,
+  signup,
+} from "./helpers/helpers";
 
 test("local coding agents show paired hosts, explicit grants, and offline recovery", async ({
   page,
@@ -47,7 +53,7 @@ test("local coding agents show paired hosts, explicit grants, and offline recove
   await completeOnboarding(page);
   const settings = await openUserSettings(page, "models");
   await settings.getByText("Local coding agent", { exact: true }).click();
-  await settings.getByLabel("Connected computer").selectOption("fixture-host");
+  await chooseOption(settings.getByLabel("Connected computer"), "Fixture desktop (Offline)");
   await expect(settings.getByText("Fixture desktop · linux", { exact: false })).toBeVisible();
   await expect(
     settings.getByText(

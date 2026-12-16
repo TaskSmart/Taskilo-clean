@@ -100,7 +100,8 @@ function nt(): NtFns {
   const koffi = createRequire(import.meta.url)("koffi") as typeof import("koffi").default;
   const ntdll = koffi.load("ntdll.dll");
   const kernel32 = koffi.load("kernel32.dll");
-  const msvcrt = koffi.load("msvcrt.dll");
+  // Node and Electron own the descriptor table used by fs.
+  const runtime = koffi.load(null);
   koffi.struct("UNICODE_STRING", {
     Length: "uint16_t",
     MaximumLength: "uint16_t",
@@ -125,8 +126,8 @@ function nt(): NtFns {
     RtlInitUnicodeString: ntdll.func(
       "void __stdcall RtlInitUnicodeString(_Out_ UNICODE_STRING *DestinationString, void *SourceString)",
     ),
-    getOsFhandle: msvcrt.func("intptr_t __cdecl _get_osfhandle(int fd)"),
-    openOsFhandle: msvcrt.func("int __cdecl _open_osfhandle(intptr_t handle, int flags)"),
+    getOsFhandle: runtime.func("intptr_t __cdecl uv_get_osfhandle(int fd)"),
+    openOsFhandle: runtime.func("int __cdecl uv_open_osfhandle(intptr_t handle)"),
     CloseHandle: kernel32.func("int __stdcall CloseHandle(void *hObject)"),
     GetFinalPathNameByHandleW: kernel32.func(
       "uint32_t __stdcall GetFinalPathNameByHandleW(void *hFile, void *lpszFilePath, uint32_t cchFilePath, uint32_t dwFlags)",

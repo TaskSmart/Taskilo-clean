@@ -312,7 +312,7 @@ export function BotSettings({
   // default, so it can be put back. Decided once, so the row stays to undo a change.
   const changedNow = {
     readAloud: bot.autoSpeak || Boolean(bot.voiceId),
-    dailyCheckIns: bot.dailyCheckIns === false,
+    dailyCheckIns: typeof bot.dailyCheckIns === "boolean",
     crossSpaceCommunication: bot.crossSpaceCommunication === false,
     fleetManagement: !bot.fleetManagement,
     tools: (bot.disabledBuiltinTools ?? []).length > 0,

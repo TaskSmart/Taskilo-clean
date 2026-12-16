@@ -16,6 +16,7 @@ import {
 import { continueWithSso } from "../auth/sso";
 import { clearLastBot, loadLastBotId, saveLastBotId } from "./last-bot";
 
+vi.mock("expo-constants", () => ({ default: { expoConfig: { scheme: "taskilo" } } }));
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 
 const { saved, selectedSpace } = vi.hoisted(() => ({

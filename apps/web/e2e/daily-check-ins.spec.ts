@@ -1,5 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { activeBotId, captureScreenshot, completeOnboarding, rpc, signup } from "./helpers/helpers";
+import {
+  activeBotId,
+  captureScreenshot,
+  completeOnboarding,
+  openBotSettings,
+  rpc,
+  signup,
+} from "./helpers/helpers";
 
 for (const variant of ["desktop", "narrow-dark"] as const) {
   test(`daily check-in preference persists (${variant})`, async ({ page }, testInfo) => {
@@ -19,12 +26,11 @@ for (const variant of ["desktop", "narrow-dark"] as const) {
     expect(bot.dailyCheckIns).toBe(false);
     const open = async () => {
       const settings = page.getByTestId("bot-settings");
-      if (!(await settings.isVisible()))
-        await page.locator("main").getByRole("button", { name: bot.name, exact: true }).click();
-      const advanced = settings.getByTestId("bot-settings-advanced");
-      if (!(await advanced.evaluate((element) => (element as HTMLDetailsElement).open)))
-        await advanced.locator("summary").click();
-      const toggle = settings.getByRole("switch", { name: "Daily check-ins", exact: true });
+      await openBotSettings(page);
+      const toggle = settings.getByRole("switch", {
+        name: "Daily check-ins on unfinished work",
+        exact: true,
+      });
       await toggle.scrollIntoViewIfNeeded();
       await expect(toggle).toBeVisible();
       return toggle;

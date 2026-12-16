@@ -1,4 +1,5 @@
 import type { CoachPlanProposal } from "@rakazo/contracts";
+import { trimEndChars } from "@rakazo/contracts";
 import { coachWeekdaysIn } from "./plan-schedule.js";
 
 type Day = CoachPlanProposal["days"][number];
@@ -21,7 +22,7 @@ const SETS_REPS = /(\d{1,2})\s*[x×*]\s*(\d{1,3})(?:\s*(?:-|–|to)\s*\d{1,3})?\
 const SETS_OF_REPS =
   /(\d{1,2})\s*sets?\s*(?:of|x|×)\s*(\d{1,3})(?:\s*(?:-|–|to)\s*\d{1,3})?\s*(?:reps?)?/i;
 const REST = /rest\s*:?\s*(\d{1,3})\s*(s|sec|secs|seconds|m|min|mins|minutes)?\b/i;
-const MINUTES = /\(?\s*(\d{1,3})\s*(?:min|mins|minutes)\s*\)?/i;
+const MINUTES = /(?:\(\s*)?(\d{1,3})\s*(?:minutes|mins?)\s*\)?/i;
 const BULLET = /^\s*(?:[-*•·]|\d{1,2}[.)]|[a-z][.)])\s+/i;
 
 function clamp(value: number, min: number, max: number) {
@@ -36,12 +37,7 @@ function exercise(line: string): Exercise | null {
   const text = line.replace(BULLET, "");
   const match = SETS_OF_REPS.exec(text) ?? SETS_REPS.exec(text);
   if (!match) return null;
-  const name = title(
-    text
-      .slice(0, match.index)
-      .replace(/[:\-–@,]+\s*$/, "")
-      .trim(),
-  );
+  const name = title(trimEndChars(text.slice(0, match.index).trimEnd(), ":-–@,"));
   if (!name) return null;
   const rest = REST.exec(text.slice(match.index));
   const restSeconds = rest
@@ -61,7 +57,7 @@ function header(line: string): Omit<Day, "exercises"> | null {
   if (!DAY_HEADER.test(text) && !WEEKDAY.test(text) && !endsWithColon) return null;
   if (exercise(text)) return null;
   const minutes = MINUTES.exec(text);
-  const name = title(text.replace(MINUTES, "").replace(/[:\-–]+\s*$/, ""));
+  const name = title(trimEndChars(text.replace(MINUTES, "").trimEnd(), ":-–"));
   const weekdays = coachWeekdaysIn(text);
   return {
     name: name || "Workout",

@@ -52,10 +52,12 @@ describe("Taskilo layered pets", () => {
     expect(svg).toContain('d="m34 3 10 10-10 10-10-10Z"');
   });
 
-  it("escapes layer color overrides before embedding them in SVG", () => {
+  it("uses the preset when a layer override is not a hex color", () => {
     const svg = taskiloPetSvg("cloud", { palette: { body: '"><script>alert(1)</script>' } });
     expect(svg).not.toContain("<script>");
-    expect(svg).toContain("&quot;&gt;&lt;script&gt;");
+    expect(svg).toContain(`fill="${TASKILO_PET_PRESETS.cloud.palette.body}"`);
+    const styled = taskiloPetSvg("cloud", { palette: { antennaTip: "red;display:none" } });
+    expect(styled).not.toContain("display:none");
   });
 
   it.each(TASKILO_COMPANION_IDS)("renders design H volume for %s without raster textures", (id) => {

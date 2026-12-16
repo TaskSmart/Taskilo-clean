@@ -182,15 +182,13 @@ test("This computer installs and starts the stack, then opens the app", async ()
   app = await launch("ok");
   const setup = await app.firstWindow();
 
+  const appWindowPromise = app.waitForEvent("window");
   await setup.getByRole("radio", { name: /This computer/ }).check();
-  // The panel is empty until a start begins, so check the attribute rather than the box.
   await expect(setup.locator("#panel-new")).toHaveJSProperty("hidden", false);
-  await expect(setup.locator("#stack")).toBeHidden();
+  await expect(setup.locator("#stack")).toBeVisible();
   await expect(setup.getByRole("button", { name: "Check connection" })).toBeHidden();
 
-  const appWindowPromise = app.waitForEvent("window");
-  await setup.getByRole("button", { name: "Continue" }).click();
-  await expect(setup.locator("#stack-phase")).toHaveText("Downloading Rakazo…");
+  await expect(setup.locator("#stack-phase")).toHaveText("Downloading Taskilo…");
   await expect(setup.getByRole("button", { name: "Continue" })).toBeDisabled();
   await expect(setup.locator("#stack-detail")).toHaveText("412 MB downloaded");
   await expect(setup.locator("#stack-progress")).toBeVisible();
@@ -242,10 +240,9 @@ test("without Docker the app offers the download and continues once Docker is in
   });
   await setup.getByRole("radio", { name: /This computer/ }).check();
 
-  await setup.getByRole("button", { name: "Continue" }).click();
   const docker = process.platform === "linux" ? "Docker" : "Docker Desktop";
   await expect(setup.locator("#stack-phase")).toHaveText(
-    `Rakazo needs ${docker} to run on this computer.`,
+    `Taskilo needs ${docker} to run on this computer.`,
   );
   await expect(setup.locator("#stack-phase")).not.toHaveAttribute("data-tone");
   const download = setup.getByRole("button", {
@@ -276,8 +273,7 @@ test("switching to Existing instance while the stack starts keeps that choice", 
   const setup = await app.firstWindow();
   await setup.getByRole("radio", { name: /This computer/ }).check();
 
-  await setup.getByRole("button", { name: "Continue" }).click();
-  await expect(setup.locator("#stack-phase")).toHaveText("Downloading Rakazo…");
+  await expect(setup.locator("#stack-phase")).toHaveText("Downloading Taskilo…");
 
   // Fake docker sleeps during pull; leave This computer before ready so followStack must not save.
   await setup.getByRole("radio", { name: /Existing instance/ }).check();
@@ -305,9 +301,8 @@ test("switching to Existing instance while the stack starts keeps that choice", 
   expect(await savedSetup()).toBeNull();
   expect(app.windows()).toHaveLength(1);
 
-  await setup.getByRole("radio", { name: /This computer/ }).check();
   const appWindowPromise = app.waitForEvent("window");
-  await setup.getByRole("button", { name: "Continue" }).click();
+  await setup.getByRole("radio", { name: /This computer/ }).check();
   await expect((await appWindowPromise).getByText(APP_MARKER)).toBeVisible();
   await expect.poll(savedSetup).toEqual({ mode: "new", serverUrl });
 });
@@ -317,15 +312,14 @@ test("a stopped Docker daemon is reported and setup keeps asking Docker on its o
   const setup = await app.firstWindow();
   await setup.getByRole("radio", { name: /This computer/ }).check();
 
-  await setup.getByRole("button", { name: "Continue" }).click();
   // The fake docker belongs to no desktop app, so there is nothing for setup to open itself.
   await expect(setup.locator("#stack-phase")).toHaveText(
     process.platform === "linux"
       ? "Docker is installed but not running. Start the Docker service to continue."
       : "Docker is installed but not running. Open it to continue.",
   );
-  // Setup looks again on its own, so there is no button to press.
-  await expect(setup.locator("#continue")).toBeHidden();
+  // An immediate retry is available while automatic checks continue.
+  await expect(setup.getByRole("button", { name: "Retry" })).toBeEnabled();
   await setup.screenshot({
     path: path.join(import.meta.dirname, "screenshots", "07b-setup-docker-not-running.png"),
     animations: "disabled",
@@ -341,7 +335,6 @@ test("a failed Compose check shows diagnostics instead of installation help", as
   app = await launch("compose-check-fails");
   const setup = await app.firstWindow();
   await setup.getByRole("radio", { name: /This computer/ }).check();
-  await setup.getByRole("button", { name: "Continue" }).click();
   await expect(setup.locator("#stack-phase")).toHaveText(
     "Could not check Docker Compose. Check the output below, then retry.",
   );
@@ -358,7 +351,6 @@ test("unpublished images show the docker output and a Retry button", async () =>
   const setup = await app.firstWindow();
   await setup.getByRole("radio", { name: /This computer/ }).check();
 
-  await setup.getByRole("button", { name: "Continue" }).click();
   await expect(setup.locator("#stack-phase")).toHaveText(
     `Images for ${IMAGE_TAG} are not published yet. Try again in a few minutes.`,
   );
@@ -501,9 +493,8 @@ test("an existing stack .env keeps its lines and gains only added secrets", asyn
 
   app = await launch("ok");
   const setup = await app.firstWindow();
-  await setup.getByRole("radio", { name: /This computer/ }).check();
   const appWindowPromise = app.waitForEvent("window");
-  await setup.getByRole("button", { name: "Continue" }).click();
+  await setup.getByRole("radio", { name: /This computer/ }).check();
   const appWindow = await appWindowPromise;
   await expect(appWindow.getByText(APP_MARKER)).toBeVisible();
 
@@ -516,7 +507,6 @@ test("exhausted address pools explain recovery", async () => {
   app = await launch("pool-exhausted");
   const setup = await app.firstWindow();
   await setup.getByRole("radio", { name: /This computer/ }).check();
-  await setup.getByRole("button", { name: "Continue" }).click();
   await expect(setup.locator("#stack-phase")).toHaveText(
     "Docker has no free network address pools. Remove unused Docker networks or expand Docker’s address pools, then retry.",
     AFTER_PULL,
@@ -530,9 +520,8 @@ test("exhausted address pools explain recovery", async () => {
 test("a port conflict opens and saves the replacement managed origin", async () => {
   app = await launch("port-conflict");
   const setup = await app.firstWindow();
-  await setup.getByRole("radio", { name: /This computer/ }).check();
   const appWindowPromise = app.waitForEvent("window");
-  await setup.getByRole("button", { name: "Continue" }).click();
+  await setup.getByRole("radio", { name: /This computer/ }).check();
   const urlFile = path.join(userData, "stack", ".desktop-web-url");
   let replacementUrl = "";
   await expect
@@ -563,7 +552,6 @@ test("repeated port conflicts stop with a retry action", async () => {
   app = await launch("ports-exhausted");
   const setup = await app.firstWindow();
   await setup.getByRole("radio", { name: /This computer/ }).check();
-  await setup.getByRole("button", { name: "Continue" }).click();
   await expect(setup.locator("#stack-phase")).toHaveText(
     "Could not bind a local port after retrying. Retry to choose another port.",
     AFTER_PULL,
@@ -578,9 +566,8 @@ test("repeated port conflicts stop with a retry action", async () => {
 test("the desktop never exposes server administration or account impersonation", async () => {
   app = await launch("ok");
   const setup = await app.firstWindow();
-  await setup.getByRole("radio", { name: /This computer/ }).check();
   const nextWindow = app.waitForEvent("window");
-  await setup.getByRole("button", { name: "Continue", exact: true }).click();
+  await setup.getByRole("radio", { name: /This computer/ }).check();
   const main = await nextWindow;
   await expect(main.getByText(APP_MARKER)).toBeVisible();
   expect(

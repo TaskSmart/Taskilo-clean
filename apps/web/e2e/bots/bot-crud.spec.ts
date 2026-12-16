@@ -197,10 +197,12 @@ test("bot creation, editing, and deletion persist", async ({ page }, testInfo) =
   await expect(openWork).toHaveCount(0);
   await expect(modelRow).toBeVisible();
   await expect(settings.getByRole("switch", { name: "Own computer", exact: true })).toBeVisible();
+  await expect(
+    settings.getByRole("switch", { name: "Daily check-ins on unfinished work", exact: true }),
+  ).not.toBeChecked();
   // Rarely changed settings show only once the bot has them changed from the default.
   for (const name of [
     "Read replies aloud",
-    "Daily check-ins on unfinished work",
     "Allow cross-space bot communication",
     "Manage other bots",
   ])

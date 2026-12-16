@@ -1,3 +1,4 @@
+import { parse } from "parse5";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -15,19 +16,37 @@ function walk(directory) {
     if (!file.endsWith(".html")) continue;
     pages++;
     const html = readFileSync(file, "utf8");
-    const policy = html.match(/<meta\b[^>]*http-equiv="Content-Security-Policy"[^>]*content="([^"]+)"/i);
+    const document = parse(html, { sourceCodeLocationInfo: true });
     const name = path.relative(root, file);
-    if (!policy || /script-src[^;]*'(?:unsafe-inline|unsafe-eval)'/.test(policy[1])) {
+    const elements = [];
+    function collect(node) {
+      if (node.tagName === "script" || node.tagName === "meta") elements.push(node);
+      for (const child of node.childNodes ?? []) collect(child);
+    }
+    collect(document);
+    const attribute = (node, key) => node.attrs.find(({ name }) => name === key)?.value;
+    const meta = elements.find((node) => node.tagName === "meta" &&
+      node.parentNode?.tagName === "head" &&
+      attribute(node, "http-equiv")?.toLowerCase() === "content-security-policy");
+    const policy = meta && attribute(meta, "content");
+    const sources = policy?.split(";").map((directive) => directive.trim().split(/\s+/))
+      .find(([directive]) => directive.toLowerCase() === "script-src");
+    if (!sources || sources.some((source) => /^(?:'unsafe-inline'|'unsafe-eval')$/i.test(source))) {
       errors.push(`${name}: missing or unsafe script policy`);
       continue;
     }
-    for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
-      if (/type="application\//.test(match[1])) continue;
-      if (match.index < policy.index) errors.push(`${name}: script precedes policy`);
-      if (/\bsrc=/.test(match[1]) || !match[2]) continue;
+    for (const node of elements) {
+      if (node.tagName !== "script") continue;
+      const type = attribute(node, "type")?.trim().toLowerCase();
+      if (type === "application/json" || type === "application/ld+json") continue;
+      if (node.sourceCodeLocation.startOffset < meta.sourceCodeLocation.startOffset) {
+        errors.push(`${name}: script precedes policy`);
+      }
+      const body = node.childNodes.map((text) => text.value).join("");
+      if (attribute(node, "src") !== undefined || !body) continue;
       scripts++;
-      const hash = createHash("sha256").update(match[2]).digest("base64");
-      if (!policy[1].includes(`'sha256-${hash}'`)) errors.push(`${name}: unapproved inline script`);
+      const hash = createHash("sha256").update(body).digest("base64");
+      if (!sources.includes(`'sha256-${hash}'`)) errors.push(`${name}: unapproved inline script`);
     }
   }
 }

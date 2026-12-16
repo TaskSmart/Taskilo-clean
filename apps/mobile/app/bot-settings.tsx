@@ -204,7 +204,7 @@ function BotSettings() {
         (current?.botId === next.id ? current : null) ?? {
           botId: next.id,
           readAloud: next.autoSpeak,
-          dailyCheckIns: next.dailyCheckIns === false,
+          dailyCheckIns: typeof next.dailyCheckIns === "boolean",
           crossSpaceCommunication: next.crossSpaceCommunication === false,
           fleetManagement: !next.fleetManagement,
         },

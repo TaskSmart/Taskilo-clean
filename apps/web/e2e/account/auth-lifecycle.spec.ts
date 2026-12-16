@@ -11,7 +11,7 @@ import {
 } from "../helpers/helpers";
 
 for (const mode of ["sign-in", "sign-up", "sso-only"] as const) {
-  test(`SSO is ${mode === "sso-only" ? "primary" : "secondary"} on ${mode}`, async ({
+  test(`SSO is ${mode === "sso-only" ? "the only option" : "offered with email"} on ${mode}`, async ({
     page,
   }, testInfo) => {
     await page.route("**/api/auth/get-session**", (route) => route.fulfill({ json: null }));
@@ -32,11 +32,18 @@ for (const mode of ["sign-in", "sign-up", "sso-only"] as const) {
       await expect(page.getByLabel("Email", { exact: true })).toHaveCount(0);
       await expect(sso).toHaveClass(/w-full/);
     } else {
-      const submit = page.locator('button[type="submit"]');
-      const primaryBounds = await submit.boundingBox();
+      const email = page.getByRole("button", { name: "Continue with email" });
+      await expect(email).toBeVisible();
+      await expect(sso).toHaveAttribute("data-variant", "outline");
+      await expect(email).toHaveAttribute("data-variant", "outline");
+      const emailBounds = await email.boundingBox();
       const ssoBounds = await sso.boundingBox();
-      expect(ssoBounds!.y).toBeGreaterThan(primaryBounds!.y + primaryBounds!.height);
-      await expect(sso).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      expect(emailBounds!.y).toBeGreaterThan(ssoBounds!.y + ssoBounds!.height);
+      await email.click();
+      await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
+      await expect(page.locator('button[type="submit"]')).toBeVisible();
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+      await expect(sso).toBeVisible();
     }
     await captureScreenshot(page, testInfo, `auth-${mode}-sso`);
   });

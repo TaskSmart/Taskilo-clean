@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { UI_LOCALES } from "@rakazo/i18n";
 import { captureScreenshot, completeOnboarding, openUserSettings, signup } from "./helpers/helpers";
 
 for (const variant of ["desktop", "narrow-dark"] as const) {
@@ -30,7 +31,7 @@ for (const variant of ["desktop", "narrow-dark"] as const) {
     ] as const) {
       await picker.click();
       const options = settings.getByRole("listbox");
-      await expect(options.getByRole("option")).toHaveCount(15);
+      await expect(options.getByRole("option")).toHaveCount(UI_LOCALES.length);
       expect(await options.evaluate((element) => element.clientHeight <= 256)).toBe(true);
       await options.getByRole("option", { name, exact: true }).click();
       await expect(picker).toHaveText(name);

@@ -1,4 +1,5 @@
 import type { TaskiloCompanionId } from "@rakazo/contracts";
+import { TASKILO_COMPANION_IDS } from "@rakazo/contracts";
 
 export const TASKILO_PET_LAYER_IDS = [
   "ground-shadow",
@@ -168,12 +169,11 @@ function ornament(
   }
 }
 
-function escapeSvgAttribute(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
+function paletteColor(value: string, fallback: string) {
+  if (typeof value !== "string" || !/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(value)) {
+    return fallback;
+  }
+  return value;
 }
 
 // Stable across SSR/native exports; include the instance and palette so customized
@@ -191,10 +191,14 @@ export function taskiloPetSvg(
   override: TaskiloPetAppearanceOverride = {},
   instanceId: string = companionId,
 ): string {
-  const appearance = taskiloPetAppearance(companionId, override);
-  const palette = Object.fromEntries(
-    Object.entries(appearance.palette).map(([key, value]) => [key, escapeSvgAttribute(value)]),
-  ) as TaskiloPetPalette;
+  const idFromCatalog = TASKILO_COMPANION_IDS.find((id) => id === companionId);
+  if (!idFromCatalog) throw new RangeError("Unknown companion");
+  const appearance = taskiloPetAppearance(idFromCatalog, override);
+  const preset = TASKILO_PET_PRESETS[idFromCatalog].palette;
+  const palette = { ...preset };
+  for (const key of Object.keys(preset) as (keyof TaskiloPetPalette)[]) {
+    palette[key] = paletteColor(appearance.palette[key], preset[key]);
+  }
   const bodyPath =
     "M16 56c0-18 14-32 32-32h32c18 0 32 14 32 32v20c0 18-14 32-32 32H70l-12 12v-12H48c-18 0-32-14-32-32V56Z";
   const facePath = "M34 51h60v16H72v25H56V67H34Z";
@@ -202,7 +206,7 @@ export function taskiloPetSvg(
   const paint = (name: string) => `url(#${id}-${name})`;
   // SVG gradients and paths work in both browsers and react-native-svg. Avoid
   // raster textures, filters and foreignObject so the editable layers stay portable.
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" focusable="false" aria-hidden="true" data-taskilo-pet="${companionId}" data-design="h-3d">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" focusable="false" aria-hidden="true" data-taskilo-pet="${idFromCatalog}" data-design="h-3d">
   <defs>
     <radialGradient id="${id}-ground"><stop stop-color="${palette.outline}" stop-opacity=".24"/><stop offset="1" stop-color="${palette.outline}" stop-opacity="0"/></radialGradient>
     <linearGradient id="${id}-depth" x1="0" y1="0" x2=".7" y2="1"><stop stop-color="${palette.body}"/><stop offset="1" stop-color="${palette.outline}"/></linearGradient>

@@ -152,10 +152,9 @@ const trimBaseUrl = (url: string) => trimEndChars(url.trim(), "/");
 
 export function isCatalogProviderBaseUrl(provider: string, url: string): boolean {
   listPiCatalog();
-  return catalogBaseUrls.get(provider)?.has(url.trim().replace(/\/+$/, "")) ?? false;
+  return catalogBaseUrls.get(provider)?.has(trimBaseUrl(url)) ?? false;
 }
 
-/** Pinned models-list URL for a catalog provider, taken from the model registry. */
 /** Pinned models-list URL for a catalog provider, taken from the model registry. */
 export function catalogProviderProbeBaseUrl(provider: string): string | null {
   listPiCatalog();

@@ -1,21 +1,24 @@
 import { expect, test } from "@playwright/test";
 import type { BotSecretMetadata, VaultRevealed } from "@rakazo/contracts";
-import { captureScreenshot, completeOnboarding, rpc, signup } from "./helpers/helpers";
+import {
+  captureScreenshot,
+  chooseOption,
+  completeOnboarding,
+  openBotSettings,
+  rpc,
+  signup,
+} from "./helpers/helpers";
 
 test("named login fields stay protected through the real Vault API", async ({ page }, testInfo) => {
   await signup(page, `vault-fields-${Date.now()}@rakazo.test`, "password12", "Vault fields test");
   await completeOnboarding(page);
   await page.goto("/app");
   await page.waitForURL(/\/app\/[^/]+$/);
-  await page
-    .locator("main")
-    .getByRole("button", { name: /^Chief/ })
-    .click();
+  await openBotSettings(page);
   const settings = page.getByTestId("bot-settings");
-  await settings.getByText("Advanced", { exact: true }).click();
   const credentials = settings.getByTestId("bot-credentials");
   await credentials.getByTestId("credential-add").click();
-  await credentials.getByTestId("credential-auth-type").selectOption("login");
+  await chooseOption(credentials.getByTestId("credential-auth-type"), "Website login");
   await credentials.getByTestId("credential-name").fill("members");
   await credentials.getByTestId("credential-origin").fill("https://members.example.test");
   await credentials.getByTestId("credential-username").fill("member-123");

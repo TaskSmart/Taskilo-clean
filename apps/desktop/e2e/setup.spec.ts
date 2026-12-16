@@ -121,7 +121,7 @@ test("setup offers Taskilo Cloud first, with local and existing instances", asyn
   await expect(setup.getByRole("heading", { name: "Welcome to Taskilo" })).toBeVisible();
   const logo = setup.locator(".titlebar-brand img");
   await expect(logo).toBeVisible();
-  await expect(logo).toHaveJSProperty("naturalWidth", 156);
+  await expect(logo).toHaveJSProperty("naturalWidth", 150);
   await expect(setup.getByText("Choose where Taskilo runs.")).toBeVisible();
   await expect(setup.getByText("Taskilo Cloud", { exact: true })).toBeVisible();
   await expect(setup.getByText("This computer", { exact: true })).toBeVisible();
@@ -242,6 +242,7 @@ test("Taskilo Cloud saves the hosted address and is reselected when saved", asyn
     ipcMain.handle("desktop.setup.state", () => ({
       defaultLocalUrl: "http://127.0.0.1:45173",
       cloudUrl: url,
+      taskiloServerUrl: url,
       saved: { mode: "existing", serverUrl: url },
     }));
   }, cloudUrl);

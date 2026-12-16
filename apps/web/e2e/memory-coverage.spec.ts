@@ -1,6 +1,13 @@
 import { expect, test } from "@playwright/test";
 import type { MemoryDocument } from "@rakazo/contracts";
-import { activeBotId, captureScreenshot, completeOnboarding, rpc, signup } from "./helpers/helpers";
+import {
+  activeBotId,
+  captureScreenshot,
+  completeOnboarding,
+  openBotSettings,
+  rpc,
+  signup,
+} from "./helpers/helpers";
 
 test("memory coverage and concurrent edit recovery use the real API", async ({
   page,
@@ -18,12 +25,8 @@ test("memory coverage and concurrent edit recovery use the real API", async ({
     expectedRevision: note.revision,
     content: `Older fact\n${"🙂".repeat(10_000)}\nRecent fact`,
   });
-  await page
-    .locator("main")
-    .getByRole("button", { name: /^Chief/ })
-    .click();
+  await openBotSettings(page);
   const settings = page.getByTestId("bot-settings");
-  await settings.getByText("Advanced", { exact: true }).click();
   const memory = settings.getByTestId("bot-knowledge-memory");
   await expect(memory.getByTestId("memory-budget-note")).toContainText(
     "KB of memory no longer reaches the bot.",
