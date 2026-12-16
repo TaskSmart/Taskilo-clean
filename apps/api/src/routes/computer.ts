@@ -556,6 +556,9 @@ export function computerRoutes(ctx: RouterContext) {
               if (error instanceof SandboxFileTooLargeError) {
                 throw new ClientError("BAD_REQUEST", "file is too large to preview");
               }
+              if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+                throw new ClientError("NOT_FOUND", "file not found");
+              }
               throw error;
             });
           try {

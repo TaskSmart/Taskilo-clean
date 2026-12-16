@@ -698,6 +698,15 @@ describe("computer terminal and file transfer", () => {
     });
   });
 
+  it("answers 404 when a running computer's file is gone", async () => {
+    const { call, sandbox } = setup();
+    sandbox.readFile.mockRejectedValueOnce(Object.assign(new Error("missing"), { code: "ENOENT" }));
+    await expect(call("readFile", { path: "gone.json" })).resolves.toMatchObject({
+      status: 404,
+      body: { json: { message: "file not found" } },
+    });
+  });
+
   it("answers 404 when a stopped computer's file is gone", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "rakazo-computer-read-"));
     try {

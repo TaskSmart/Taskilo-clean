@@ -19,6 +19,8 @@ Use a dedicated staging checkout and deployment account. Before enabling automat
 
 Run `bash infra/compose/prepare-hostinger-env.sh staging.example.com` with the staging hostname. Merge the output into the existing deployment environment, preserving the database, mail and private admin settings. Configure a staging-only `RAKAZO_IMAGE_TAG` shared by API and admin, `TASKILO_ADMIN_HOST`, and the admin origin and proxy token described above. Validate the three Compose files in the printed order. Route the protected admin hostname to the loopback admin listener separately. The marketing router serves only the customer hostname.
 
+For isolated staging devices, set `PASSKEY_ANDROID_PACKAGE=ai.taskilo.app.stagingcheck` with its own signing certificate fingerprint in `PASSKEY_ANDROID_CERT_SHA256`. Set `PASSKEY_APPLE_APP_IDS` to the signed staging app's application identifier. Keep these values separate from production. Verify the two [native association files](../../docs/self-host-accounts.md#passkeys) over public HTTPS before testing registration and sign-in on each device.
+
 Create a protected GitHub environment named `staging` restricted to the main branch. Configure `STAGING_SSH_HOST`, `STAGING_SSH_USER`, `STAGING_SSH_PRIVATE_KEY` and `STAGING_SSH_KNOWN_HOSTS` there. Verify the host key independently. Set the repository variable `STAGING_DEPLOY_ENABLED=true` only after the host is ready. A push to main can then deploy the exact tested commit after tests and image publication succeed. Keep production deployment disabled until the staged release passes the checks above. To pause staging deployments, disable the repository variable.
 
 ## Optional database reporting

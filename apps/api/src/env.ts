@@ -106,6 +106,8 @@ export interface AppEnv extends MessagingEnvironmentValues {
 
   passkeyAndroidCertFingerprints?: string[];
 
+  passkeyAndroidPackage?: string;
+
   privacyPolicyUrl?: string;
 
   apiUrl: string;
@@ -448,6 +450,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     webOrigin,
     extraAuthOrigins: parseExtraAuthOrigins(source.RAKAZO_EXTRA_AUTH_ORIGINS),
     passkeyAppleAppIds: list(source.PASSKEY_APPLE_APP_IDS),
+    passkeyAndroidPackage: androidPackage(source.PASSKEY_ANDROID_PACKAGE),
     passkeyAndroidCertFingerprints: androidCertFingerprints(source.PASSKEY_ANDROID_CERT_SHA256),
     privacyPolicyUrl: optional(source.PRIVACY_POLICY_URL),
     ...messagingEnvFromProcess(source),
@@ -649,6 +652,14 @@ function optional(value: string | undefined): string | undefined {
 
 function list(value: string | undefined): string[] {
   return (value ?? "").split(/[\s,]+/).filter(Boolean);
+}
+
+function androidPackage(value: string | undefined): string | undefined {
+  const name = optional(value);
+  if (name && !/^[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+$/.test(name)) {
+    throw new Error("PASSKEY_ANDROID_PACKAGE must be a single Android application ID");
+  }
+  return name;
 }
 
 /** Normalize only explicitly configured Android app signing certificates. */

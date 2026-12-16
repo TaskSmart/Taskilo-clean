@@ -38,11 +38,18 @@ vi.mock("./run-tool-audit.js", () => ({
 import { gateToolCall } from "./run-tool-gate.js";
 import { applyTool, isToolError } from "./run-tools.js";
 
-function dispatchContext(tainted: boolean) {
+function dispatchContext(
+  tainted: boolean,
+  control: {
+    controlHolder: string | null;
+    controlRunId: string | null;
+    controlBotId?: string | null;
+  } = { controlHolder: null, controlRunId: null },
+) {
   return {
     deps: {
       prisma: {
-        computer: { findUnique: async () => ({ controlHolder: null, controlRunId: null }) },
+        computer: { findUnique: async () => control },
         bot: { findUnique: async () => null },
         user: {
           findUniqueOrThrow: async () => ({
@@ -76,6 +83,35 @@ function dispatchContext(tainted: boolean) {
 
 beforeEach(() => {
   audited.length = 0;
+});
+
+describe("interactive computer control", () => {
+  it.each([
+    ["fake", "team", "bot-2", null, true, true],
+    ["desktop", "team", "bot-2", null, true, false],
+    ["fake", "team", "bot-2", null, false, false],
+    ["fake", "team", "bot-1", null, true, false],
+    ["fake", "team", null, null, true, false],
+    ["fake", "team", "bot-2", "held-run", true, false],
+    ["fake", "dedicated", "bot-2", null, true, false],
+  ] as const)(
+    "%s in %s mode with holder %s and run %s (multi-screen %s) reaches approval only on a separate display",
+    async (kind, mode, controlBotId, controlRunId, multiScreen, allowed) => {
+      const ctx = dispatchContext(false, { controlHolder: "user", controlBotId, controlRunId });
+      Object.assign(ctx.computer, { kind, mode });
+      Object.assign(ctx.deps, { sandbox: { describe: () => ({ capabilities: { multiScreen } }) } });
+      const gate = vi.mocked(gateToolCall).mockClear();
+      if (allowed) gate.mockResolvedValueOnce({ result: { text: "pending" } } as never);
+      const result = await applyTool(
+        ctx as never,
+        "write_file",
+        { path: "notes.txt", content: "sample" },
+        "call-1",
+      );
+      expect(gate).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      if (!allowed) expect(result).toMatchObject({ error: expect.any(String) });
+    },
+  );
 });
 
 describe("dispatchTool audit outcomes", () => {

@@ -103,6 +103,7 @@ test("user control leaves another Team bot's screen available", async ({ page },
     workerPage,
     `write a file in your home called notes/result.txt that says ${marker}`,
   );
+  await workerPage.getByRole("button", { name: "Allow once", exact: true }).click();
   await waitForRun(workerPage, workerId, workerRunId);
   await workerPage.close();
   await expect(
@@ -479,7 +480,9 @@ async function waitForRun(page: Page, botId: string, runId: string) {
 }
 
 async function sendAndWait(page: Page, botId: string, text: string) {
-  await waitForRun(page, botId, await sendMessage(page, text));
+  const runId = await sendMessage(page, text);
+  await page.getByRole("button", { name: "Allow once", exact: true }).click();
+  await waitForRun(page, botId, runId);
 }
 
 async function setComputerMode(
