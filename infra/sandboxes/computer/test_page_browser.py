@@ -340,12 +340,13 @@ class SnapshotTest(unittest.TestCase):
 
     def test_keeps_the_controls_and_page_text_in_one_piece_under_the_budget(self):
         controls = "".join(f'- button "Action number {n} with a long name" [ref=e{n}]\n' for n in range(1, 400))
-        browser = FakeAgentBrowser(tree=controls, state={"text": "word " * 20000}, sources={})
+        browser = FakeAgentBrowser(tree=controls, state={"text": 'Quoted " \\ 😀 ' * 3000}, sources={})
         result, _ = self.snapshot(browser)
         self.assertTrue(result["tree"].startswith("[controls: showing "))
         self.assertIn(" of 399. Snapshot with a query to find the rest.]\n", result["tree"])
         self.assertIn("[page text: showing first ", result["tree"])
-        self.assertLessEqual(helper.sent(result["tree"]), helper.TREE_BUDGET)
+        serialized = json.dumps(result["tree"], ensure_ascii=False)
+        self.assertLessEqual(len(serialized.encode("utf-16-le")) // 2 - 2, helper.TREE_BUDGET)
         shown = int(result["tree"].split("showing ")[1].split(" ")[0])
         self.assertEqual(len(result["elements"]), shown)
         for element in result["elements"]:

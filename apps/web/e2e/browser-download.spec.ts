@@ -77,7 +77,7 @@ test("owned browser downloads keep authentication, safe names and confirmed acti
     const result = await command("act", {
       actions: [
         { kind: "click", ref },
-        { kind: "click", ref: "missing" },
+        { kind: "click", ref: "e999999" },
       ],
     });
     expect(result, JSON.stringify(result)).toMatchObject({

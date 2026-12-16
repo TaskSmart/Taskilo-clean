@@ -62,10 +62,11 @@ for (const variant of ["desktop", "narrow-dark"] as const) {
     ).toBeVisible();
     await captureScreenshot(page, testInfo, `snoozed-list-${variant}`);
 
+    await sidebar.getByTestId("sidebar-search-trigger").click();
     const search = sidebar.getByTestId("sidebar-search").locator("input");
     await search.fill("Later");
     await expect(sidebar.getByRole("button", { name: /^Later conversation/ })).toBeVisible();
-    await search.fill("");
+    await search.press("Escape");
     await sidebar.getByRole("button", { name: "Unsnooze Later", exact: true }).click();
     await expect.poll(async () => (await saved()).snoozedUntil).toBeNull();
 

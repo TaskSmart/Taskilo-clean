@@ -583,8 +583,9 @@ def native_options(node: Node) -> list[Node]:
 
 
 def sent(text: str) -> int:
-    """A text's length as the bot receives it, line breaks escaped."""
-    return len(json.dumps(text, ensure_ascii=False)) - 2
+    """Match JSON.stringify(text).length in the JavaScript client, excluding quotes."""
+    encoded = json.dumps(text, ensure_ascii=False)
+    return len(encoded.encode("utf-16-le", errors="surrogatepass")) // 2 - 2
 
 
 def cut_option(text: str) -> str:
@@ -1237,7 +1238,9 @@ class PageBrowser:
         token = os.urandom(8).hex()
         _, _, start = self.step([["eval", WATCH_FOCUS.replace("TOKEN", token)],
                                  ["focus", f"@{ref}"], ["eval", TYPE_START.replace("TOKEN", token)
-                                                     .replace("WHOLE", json.dumps(len(text) > 1))]])
+                                                     .replace("WHOLE", json.dumps(len(text) > 1))
+                                                     .replace("HAS_TEXT", json.dumps(bool(text)))
+                                                     .replace("HAS_KEYS", json.dumps(bool(text.strip("\r\n"))))]])
         info = start.get("result") or {}
         multiline = info.get("multiline") is True
         # Enter in a one-line field would submit its form; Shift+Enter breaks the line elsewhere.
@@ -1480,7 +1483,11 @@ TYPE_START = "(() => {" + CODE_BOXES + r"""
     getSelection().removeAllRanges();
     getSelection().addRange(range);
   } else if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.value) {
-    empty(el);
+    // Let the first real key replace the selection. A synthetic clear can rerender the field
+    // or move focus before any key was sent.
+    if ((el instanceof HTMLTextAreaElement && HAS_TEXT) ||
+        (HAS_KEYS && /^(text|search|tel|url|password)$/.test(el.type))) el.select();
+    else empty(el);
   }
   addEventListener("beforeunload", onLeave);
   window.__rakazoTyping = { token: "TOKEN", el, code, start, leaving: () => leaving,

@@ -603,6 +603,27 @@ it("offers Always allow only when the approval card does", async () => {
   expect(labels()).toEqual(["Allow once", "Deny"]);
 });
 
+it("shows the selected computer permission without borrowing the other option’s scope", async () => {
+  const block: AskBlock = {
+    kind: "ask",
+    approvalEffectId: "effect-1",
+    text: "Run on your computer?",
+    status: "pending",
+    actions: [
+      { id: "allow", label: "Allow once" },
+      { id: "always", label: "Allow in this space" },
+      { id: "deny", label: "Deny" },
+    ],
+  };
+  await render(block);
+  expect(button("Allow once")).toBeTruthy();
+  expect(button("Allow in this space")).toBeTruthy();
+  await render({ ...block, status: "answered", answer: "allow" });
+  expect(container.textContent).toContain("Allowed once");
+  await render({ ...block, status: "answered", answer: "always" });
+  expect(container.textContent).toContain("Allowed in this space");
+});
+
 it.each(["Allow in this space", "Allow for this chat"])(
   "says a user's-computer approval labelled %s allows the whole space",
   async (label) => {

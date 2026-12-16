@@ -92,7 +92,7 @@ for (const viewport of [
         },
       }),
     );
-    await page.route("**/rpc/**", async (route) => {
+    await page.route("/rpc/**", async (route) => {
       const procedure = new URL(route.request().url()).pathname.slice(5);
       expect(route.request().headers()["x-rakazo-space-id"]).toBe("fixture-space");
       const input = route.request().postDataJSON()?.json;

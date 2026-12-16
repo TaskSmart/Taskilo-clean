@@ -9,6 +9,7 @@ import {
   isApprovalAskBlock,
   isQuestionAskBlock,
   isSecretAskBlock,
+  isSpaceApproval,
   receiptItems,
   resolveAskChoice,
   selectedAskActionLabel,
@@ -98,20 +99,12 @@ function formatAnsweredState(
   if (!approval) return answer === "approved" ? t`Sent` : selectedAskActionLabel(answer, actions);
   if (outcome === "created") return t`Created`;
   if (outcome === "cancelled") return t`Cancelled`;
-  if (answer === "allow") return allowsSpace(actions) ? t`Allowed in this space` : t`Allowed once`;
+  if (isSpaceApproval(answer, actions?.find((action) => action.id === answer)?.label))
+    return t`Allowed in this space`;
+  if (answer === "allow") return t`Allowed once`;
   if (answer === "always") return t`Always allowed`;
   if (answer === "deny") return t`Denied`;
   return t`Answered: ${answer}`;
-}
-
-/**
- * The server's labels on the user's-computer approval, whose "allow" covers the whole space. Cards
- * from before it covered the space carry the older label.
- */
-const ALLOW_IN_SPACE = new Set(["Allow in this space", "Allow for this chat"]);
-
-function allowsSpace(actions: AskBlock["actions"]): boolean {
-  return actions?.some((action) => ALLOW_IN_SPACE.has(action.label)) ?? false;
 }
 
 function approvalActionLabel(
@@ -122,7 +115,7 @@ function approvalActionLabel(
 ): string {
   if (outcome === "created") return t`Create space`;
   if (outcome === "cancelled") return t`Cancel`;
-  if (id === "allow" && ALLOW_IN_SPACE.has(fallback)) return t`Allow in this space`;
+  if (isSpaceApproval(id, fallback)) return t`Allow in this space`;
   // The server's label when approving makes the change itself, as replacing another bot's instructions.
   if (id === "allow" && fallback === "Apply now") return t`Apply now`;
   if (id === "allow") return t`Allow once`;

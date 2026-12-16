@@ -64,6 +64,14 @@ export function dismissableAskMessageIds(
   return dismissable;
 }
 
+/** Older computer cards put the Space grant on "allow". New ones also offer a one-time choice. */
+export function isSpaceApproval(id: string, label?: string): boolean {
+  return (
+    (id === "always" || id === "allow") &&
+    (label === "Allow in this space" || label === "Allow for this chat")
+  );
+}
+
 export function selectedAskActionLabel(
   answer: string,
   actions?: readonly { id: string; label: string }[],

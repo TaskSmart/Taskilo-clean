@@ -15,7 +15,7 @@ for (const mode of [
     await page.goto(`/e2e/fixtures/user-computer-approval.html?theme=${mode.theme}`);
     const shell = page.getByTestId("approval-0"),
       app = page.getByTestId("approval-1");
-    await expect(shell.getByText("Run a command on your computer?", { exact: true })).toBeVisible();
+    await expect(shell.getByText("Run on your computer?", { exact: true })).toBeVisible();
     await expect(shell.getByText("printf 'approved command'", { exact: false })).toBeVisible();
     await expect(app.getByText("com.apple.Safari", { exact: true })).toBeVisible();
     await expect(

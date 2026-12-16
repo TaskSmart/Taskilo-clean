@@ -23,7 +23,9 @@ test("Team Computer gives bots a home folder plus shared space while Private sta
   await completeOnboarding(page);
   const chiefId = activeBotId(page);
   await openComputerPanel(page);
-  await expect(page.getByText("Team Computer", { exact: true }).last()).toBeVisible();
+  await expect(rpc(page, "computer/status", { botId: chiefId })).resolves.toMatchObject({
+    mode: "team",
+  });
   await captureScreenshot(page, testInfo, "41-team-computer");
   const writerId = await createNamedBot(page, "Writer", { computerMode: "team" });
   await sendAndWait(
@@ -47,7 +49,9 @@ test("Team Computer gives bots a home folder plus shared space while Private sta
   await expect(readFile(page, chiefId, "shared/notes/result.txt")).resolves.toContain(sharedMarker);
   const privateId = await createNamedBot(page, "Private Writer", { computerMode: "dedicated" });
   await openComputerPanel(page);
-  await expect(page.getByText(/Private Writer['’]s screen/).last()).toBeVisible();
+  await expect(rpc(page, "computer/status", { botId: privateId })).resolves.toMatchObject({
+    mode: "dedicated",
+  });
   await captureScreenshot(page, testInfo, "43-private-computer");
   await expect(readFileResponse(page, privateId, "notes/result.txt")).resolves.toMatchObject({
     ok: false,
@@ -83,7 +87,7 @@ test("user control leaves another Team bot's screen available", async ({ page },
   const chiefId = activeBotId(page);
   const workerId = await createNamedBot(page, "Worker", { computerMode: "team" });
   await page.goto(`/app/${chiefId}`);
-  await page.getByTitle("Agent computer").click();
+  await openComputerPanel(page);
   await page.getByTestId("computer-preview").hover();
   await page.getByTestId("computer-preview-open").click();
   await expect(page.getByRole("button", { name: "Close computer" })).toBeVisible();
@@ -91,14 +95,16 @@ test("user control leaves another Team bot's screen available", async ({ page },
     .getByTestId("computer-chrome")
     .getByRole("button", { name: "Take control", exact: true })
     .click();
-  await expect(page.getByText("You have control", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Close computer" }).click();
-  await page.goto(`/app/${workerId}`);
+  await expect(page.getByRole("button", { name: "Hand back control", exact: true })).toBeVisible();
+  // Closing the overlay releases the lease. Keep it open while the other bot works.
+  const workerPage = await page.context().newPage();
+  await workerPage.goto(`/app/${workerId}`);
   const workerRunId = await sendMessage(
-    page,
+    workerPage,
     `write a file in your home called notes/result.txt that says ${marker}`,
   );
-  await waitForRun(page, workerId, workerRunId);
+  await waitForRun(workerPage, workerId, workerRunId);
+  await workerPage.close();
   await expect(
     rpc<{
       controlHolder: string;
@@ -126,14 +132,14 @@ test("user control leaves another Team bot's screen available", async ({ page },
     }>(page, "computer/status", {
       botId: chiefId,
     }),
-  ).resolves.toMatchObject({ controlHolder: "bot", controlBotId: null });
+  ).resolves.toMatchObject({ controlHolder: "none", controlBotId: null });
   await expect(readFileResponse(page, chiefId, "notes/result.txt")).resolves.toMatchObject({
     ok: false,
   });
   await captureScreenshot(page, testInfo, "47-team-computer-control-released");
 });
 
-test("opening and releasing the computer keep a view-only stream with maintenance available", async ({
+test("a healthy computer keeps destructive maintenance out of the screen controls", async ({
   page,
 }, testInfo) => {
   await signup(page, `view-only-${Date.now()}@rakazo.test`, "password12", "Computer");
@@ -148,17 +154,17 @@ test("opening and releasing the computer keep a view-only stream with maintenanc
   const chrome = page.getByTestId("computer-chrome");
   const screen = page.getByTitle("Bot screen").last();
   const take = chrome.getByRole("button", { name: "Take control", exact: true });
-  const release = chrome.getByRole("button", { name: "Release control", exact: true });
-  const more = chrome.getByRole("button", { name: "More computer actions" });
+  const release = chrome.getByRole("button", { name: "Hand back control", exact: true });
+  const checkHealthy = async () => {
+    await expect(chrome.getByRole("button", { name: /^(Reset|Recover) computer$/ })).toHaveCount(0);
+    await expect(chrome.getByRole("button", { name: "More computer actions" })).toHaveCount(0);
+  };
   const checkViewOnly = async () => {
     await expect(take).toBeVisible();
     await expect(release).toHaveCount(0);
     await expect(screen).toHaveAttribute("src", /view_only=true/);
     await expect(screen).toHaveCSS("pointer-events", "none");
-    await more.click();
-    await expect(page.getByRole("menuitem", { name: "Recover computer" })).toBeVisible();
-    await expect(page.getByRole("menuitem", { name: "Reset computer" })).toBeVisible();
-    await more.click();
+    await checkHealthy();
   };
   await checkViewOnly();
   expect(takeovers).toBe(0);
@@ -169,9 +175,7 @@ test("opening and releasing the computer keep a view-only stream with maintenanc
   await expect(screen).toHaveAttribute("src", /view_only=false/);
   await expect(screen).toHaveCSS("pointer-events", "auto");
   expect(takeovers).toBe(1);
-  await more.click();
-  await expect(page.getByRole("menuitem", { name: "Recover computer" })).toBeVisible();
-  await more.click();
+  await checkHealthy();
   await captureScreenshot(page, testInfo, "computer-controlling");
   await release.click();
   await checkViewOnly();
@@ -184,12 +188,12 @@ test("opening and releasing the computer keep a view-only stream with maintenanc
 test("a failed control release keeps the computer open for retry", async ({ page }, testInfo) => {
   await signup(page, `team-release-${Date.now()}@rakazo.test`, "password12", "Team Release");
   await completeOnboarding(page);
-  await page.getByTitle("Agent computer").click();
+  await openComputerPanel(page);
   await page.getByTestId("computer-preview").hover();
   await page.getByTestId("computer-preview-open").click();
   const chrome = page.getByTestId("computer-chrome");
   await chrome.getByRole("button", { name: "Take control", exact: true }).click();
-  const release = chrome.getByRole("button", { name: "Release control", exact: true });
+  const release = chrome.getByRole("button", { name: "Hand back control", exact: true });
   await expect(release).toBeVisible();
   await page.route("**/rpc/computer/release", (route) =>
     route.fulfill({ status: 500, body: "release unavailable" }),
@@ -204,7 +208,9 @@ test("a failed control release keeps the computer open for retry", async ({ page
   await expect(page.getByRole("button", { name: "Close computer" })).toBeVisible();
 });
 
-test("an active Team bot must be stopped before user takeover", async ({ page }, testInfo) => {
+test("a stale handback cannot release a newer lease while a Team bot is working", async ({
+  page,
+}, testInfo) => {
   const stamp = Date.now();
   await signup(
     page,
@@ -218,7 +224,7 @@ test("an active Team bot must be stopped before user takeover", async ({ page },
   await expect
     .poll(async () => (await threadSnapshot(page, chiefId)).run?.status ?? "idle")
     .toBe("running");
-  await captureScreenshot(page, testInfo, "48-active-team-bot-blocks-takeover");
+  await captureScreenshot(page, testInfo, "48-active-team-bot-before-control");
   await expect
     .poll(
       async () =>
@@ -241,28 +247,23 @@ test("an active Team bot must be stopped before user takeover", async ({ page },
         ).busyBotName,
     )
     .not.toBeNull();
-  const takeover = await page.request.post("/rpc/computer/takeover", {
-    data: { json: { botId: chiefId } },
+  const first = await rpc<{ leaseId: string }>(page, "computer/takeover", { botId: chiefId });
+  await rpc(page, "computer/release", { botId: chiefId, leaseId: first.leaseId });
+  const second = await rpc<{ leaseId: string }>(page, "computer/takeover", { botId: chiefId });
+  expect(second.leaseId).not.toBe(first.leaseId);
+  await rpc(page, "computer/release", { botId: chiefId, leaseId: first.leaseId });
+  await expect(rpc(page, "computer/status", { botId: chiefId })).resolves.toMatchObject({
+    controlHolder: "user",
+    controlLeaseId: second.leaseId,
+    controlBotId: chiefId,
   });
-  expect(takeover.status()).toBe(409);
-  await expect
-    .poll(async () => (await threadSnapshot(page, chiefId)).run?.status ?? "idle")
-    .toBe("running");
-  await page.getByTitle("Agent computer").click();
-  const sidePanel = page.getByTestId("side-panel");
-  await expect(sidePanel.getByRole("button", { name: /Take control/i })).toHaveCount(0);
-  await page.getByTestId("computer-preview").hover();
-  const openBusy = sidePanel.getByTestId("computer-preview-open");
-  await expect(openBusy).toBeVisible();
-  await expect(openBusy.getByText("Open", { exact: true })).toBeVisible();
-  await openBusy.click();
+  await expect.poll(async () => (await threadSnapshot(page, chiefId)).run?.status).toBe("running");
+  await rpc(page, "computer/release", { botId: chiefId, leaseId: second.leaseId });
+  await expect(rpc(page, "computer/status", { botId: chiefId })).resolves.toMatchObject({
+    controlHolder: "none",
+  });
+  await openComputerPanel(page);
   const chrome = page.getByTestId("computer-chrome");
-  await expect(page.getByRole("button", { name: "Close computer" })).toBeVisible();
-  // Open while the bot is busy must not grant control (takeover stays blocked).
-  await expect(chrome.getByText("You have control", { exact: true })).toHaveCount(0);
-  await expect(chrome.getByRole("button", { name: /Take control/i })).toHaveCount(0);
-  await captureScreenshot(page, testInfo, "48b-open-while-busy-no-control");
-  await page.getByRole("button", { name: "Close computer" }).click();
   // Stop through the shell so the client refreshes computer status (API stop alone
   // does not emit a terminal thread event).
   await page.getByRole("button", { name: "Stop", exact: true }).click();
@@ -283,12 +284,15 @@ test("an active Team bot must be stopped before user takeover", async ({ page },
   await page.getByTestId("computer-preview").hover();
   await page.getByTestId("computer-preview-open").click();
   await expect(page.getByRole("button", { name: "Close computer" })).toBeVisible();
-  await expect(chrome.getByText("You have control", { exact: true })).toHaveCount(0);
+  await expect(chrome.getByRole("button", { name: "Hand back control", exact: true })).toHaveCount(
+    0,
+  );
   await chrome.getByRole("button", { name: "Take control", exact: true }).click();
-  await expect(chrome.getByText("You have control", { exact: true })).toBeVisible();
-  await expect(chrome.getByRole("button", { name: "Release control", exact: true })).toBeVisible();
+  await expect(
+    chrome.getByRole("button", { name: "Hand back control", exact: true }),
+  ).toBeVisible();
   await captureScreenshot(page, testInfo, "49-team-computer-open-after-stop");
-  await chrome.getByRole("button", { name: "Release control", exact: true }).click();
+  await chrome.getByRole("button", { name: "Hand back control", exact: true }).click();
   await expect(chrome.getByRole("button", { name: "Take control", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Close computer" })).toBeVisible();
 });

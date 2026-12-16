@@ -13,7 +13,7 @@ const helper = path.resolve(
   "../../../infra/sandboxes/computer/rakazo-page-browser",
 );
 for (const mode of [
-  "append",
+  "replace",
   "saved-prefix",
   "focus",
   "maxlength",
@@ -52,10 +52,10 @@ for (const mode of [
           : mode === "rerender-code"
             ? `<section id="group">${unnamed}</section>`
             : mode === "editable"
-              ? '<div contenteditable="true" aria-label="Field" id="field">prefix</div>'
+              ? '<div contenteditable="true" role="textbox" aria-label="Field" id="field">prefix</div>'
               : mode === "multiline"
                 ? '<textarea aria-label="Field" id="field">prefix</textarea>'
-                : `<input aria-label="Field" id="field" ${mode === "maxlength" ? 'maxlength="2"' : ""} value="${mode === "append" || mode === "long" ? "prefix" : ""}">`;
+                : `<input aria-label="Field" id="field" ${mode === "maxlength" ? 'maxlength="2"' : ""} value="${mode === "replace" || mode === "long" ? "prefix" : ""}">`;
       res.end(`<title>Typing fixture</title><style>input{width:40px}</style><form onsubmit="event.preventDefault();window.submitted=true">${fields}<input id="other" aria-label="Other"><button id="later" type="button" onclick="window.later=true">Later</button></form><script>
     const mode=${JSON.stringify(mode)};window.events=[];window.submitted=false;window.later=false;
     document.addEventListener('input',event=>window.events.push({trusted:event.isTrusted,target:event.target.getAttribute('aria-label')}));
@@ -154,7 +154,7 @@ for (const mode of [
       if (mode === "saved-prefix") {
         expect(result).toMatchObject({ ok: false, completed: 0, uncertain: false });
         expect(JSON.stringify(result)).not.toContain(privatePrefix);
-        await expect(page.locator("#field")).toHaveValue(`${privatePrefix}a`);
+        await expect(page.locator("#field")).toHaveValue("a");
       } else if (mode === "focus" || mode === "maxlength") {
         expect(result).toMatchObject({
           ok: false,
@@ -194,11 +194,9 @@ for (const mode of [
           expect(values.slice(0, 4)).toEqual(["1", "2", "3", "4"]);
           if (mode === "code") expect(values.slice(4)).toEqual(["8", "8", "8", "8"]);
         } else if (mode === "editable") {
-          expect(await page.locator("#field").innerText()).toBe(`prefix${text}`);
+          expect(await page.locator("#field").innerText()).toBe(text);
         } else
-          await expect(page.locator("#field")).toHaveValue(
-            mode === "singleline" ? "ab" : mode === "multiline" ? `prefix${text}` : `prefix${text}`,
-          );
+          await expect(page.locator("#field")).toHaveValue(mode === "singleline" ? "ab" : text);
         expect(
           await page.evaluate(() =>
             Boolean((window as unknown as { submitted: boolean }).submitted),

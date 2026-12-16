@@ -56,7 +56,7 @@ for (const viewport of [
       }),
     );
     let preview: PluginPreview | undefined;
-    await page.route("**/rpc/**", async (route) => {
+    await page.route("/rpc/**", async (route) => {
       expect(route.request().headers()["x-rakazo-space-id"]).toBe("fixture-space");
       const procedure = new URL(route.request().url()).pathname.slice(5),
         input = route.request().postDataJSON()?.json;
