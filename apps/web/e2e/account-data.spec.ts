@@ -73,7 +73,7 @@ for (const variant of ["desktop", "narrow-dark"] as const) {
     await expect(
       page
         .getByTestId("bots-sidebar")
-        .getByRole("button", { name: "Actions for Personal", exact: true }),
+        .getByRole("button", { name: "Settings for Personal", exact: true }),
     ).toHaveCount(2);
   });
 }

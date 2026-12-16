@@ -454,7 +454,13 @@ function categoryMatches(
   const consequential = connectorToolRequiresApproval(toolName, readOnly);
   if (normalized === "email") {
     if (EMAIL_CONNECTOR_SLUGS.has(connectorKind.toLowerCase())) return consequential;
-    return consequential && /send.*mail|gmail_send|outlook_send/i.test(toolName);
+    if (!consequential) return false;
+    const name = toolName.toLowerCase();
+    if (name.includes("gmail_send") || name.includes("outlook_send")) return true;
+    return name.split(/[\r\n\u2028\u2029]/).some((line) => {
+      const send = line.indexOf("send");
+      return send !== -1 && line.includes("mail", send + 4);
+    });
   }
   if (normalized === "purchase") {
     if (PURCHASE_CONNECTOR_SLUGS.has(connectorKind.toLowerCase())) return consequential;

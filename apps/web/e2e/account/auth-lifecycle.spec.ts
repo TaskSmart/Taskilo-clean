@@ -299,7 +299,7 @@ test("logout protects bot deep links and sign-in restores the session", async ({
 
   await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
 
-  await expect(page.getByRole("button", { name: "Usage", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Usage/ })).toHaveCount(0);
 
   await expect(page.getByRole("button", { name: "Log out" })).toBeVisible();
 
@@ -400,8 +400,6 @@ test("logout protects bot deep links and sign-in restores the session", async ({
 
   await page.getByPlaceholder("Password").fill("wrong-password12");
 
-  await page.getByRole("button", { name: "Continue with email" }).click();
-
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
 
   await expect(
@@ -415,8 +413,6 @@ test("logout protects bot deep links and sign-in restores the session", async ({
   await captureScreenshot(page, testInfo, "40-restored-auth-session");
 
   await page.getByPlaceholder("Password").fill(password);
-
-  await page.getByRole("button", { name: "Continue with email" }).click();
 
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
 
@@ -560,9 +556,10 @@ test("changes and recovers an email password", async ({ page }, testInfo) => {
   await page.getByRole("button", { name: "Reset password" }).click();
   await expect(page.getByText("Password updated")).toBeVisible();
   await page.getByRole("link", { name: "Sign in" }).click();
+  await openEmailSignIn(page);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password", { exact: true }).fill(resetPassword);
-  await page.getByRole("button", { name: "Continue with email" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.waitForURL(/\/app(?:\/|$)/);
 });
 

@@ -224,6 +224,16 @@ describe("resolveActionApprovalDetail", () => {
     expect(resolveActionApprovalDetail(base).decision).toBe("allow");
     expect(resolveActionApprovalDetail({ ...base, readOnly: false }).decision).toBe("ask");
   });
+  it("blocks email sends by another connector when the category is denied", () => {
+    expect(
+      resolveActionApprovalDetail({
+        toolName: "reports_SEND_final_Mail",
+        connectorKind: "reports",
+        readOnly: false,
+        rules: [{ effect: "deny", matchKind: "category", matchValue: "email" }],
+      }).decision,
+    ).toBe("deny");
+  });
   it("pipedream-connector-rule", () => {
     const deny = (matchValue: string) => [
       { effect: "deny" as const, matchKind: "connector" as const, matchValue },

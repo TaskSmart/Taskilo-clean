@@ -23,22 +23,24 @@ function fixture(html: string) {
     runScripts: "outside-only",
   });
   dom.window.Element.prototype.getBoundingClientRect = () => ({ width: 40, height: 20 }) as DOMRect;
-  const run = (name: string, token: string, whole = false, text = "") =>
+  const run = (name: string, token: string, text = "") =>
     vm.runInContext(
       expression(name)
         .replaceAll("TOKEN", token)
-        .replace("WHOLE", String(whole))
+        .replace("WHOLE", String(Array.from(text).length > 1))
+        .replace("HAS_TEXT", String(text.length > 0))
+        .replace("HAS_KEYS", String(/[^\r\n]/.test(text)))
         .replace("TEXT", () => JSON.stringify(text)),
       dom.getInternalVMContext(),
     );
   const browser = {
-    beginType(el: HTMLElement, token: string, whole: boolean) {
+    beginType(el: HTMLElement, token: string, text: string) {
       run("WATCH_FOCUS", token);
       el.focus();
-      return run("TYPE_START", token, whole);
+      return run("TYPE_START", token, text);
     },
     checkType: (token: string) => run("TYPE_CHECK", token),
-    endType: (token: string, text: string) => run("TYPE_DONE", token, false, text),
+    endType: (token: string, text: string) => run("TYPE_DONE", token, text),
     masked: () => run("PAGE_STATE", "").masked,
   };
   return {
@@ -57,10 +59,10 @@ it("replaces saved prefixes and ends verification after the final key", () => {
     ref.setAttribute("data-rakazo-filled", "");
     (ref as HTMLInputElement).value = "saved-private-prefix";
     expect(f.browser.masked()).toContain("saved-private-prefix");
-    expect(f.browser.beginType(ref, "step", true)).toEqual({ multiline: false });
+    expect(f.browser.beginType(ref, "step", "suffix")).toEqual({ multiline: false });
     expect(f.browser.checkType("step")).toBe(true);
     const input = f.dom.window.document.querySelector("input")!;
-    input.value += "suffix";
+    input.setRangeText("suffix");
     expect(f.browser.endType("step", "suffix")).toEqual({ kept: true });
     expect((f.ref("Email") as HTMLInputElement).value).not.toContain("saved-private-prefix");
     expect(() => f.browser.checkType("step")).toThrow(/Typing stopped: page/);
@@ -72,10 +74,10 @@ it("stops when focus leaves the original field or the document starts leaving", 
   const f = fixture('<input aria-label="First"><input aria-label="Other">');
   try {
     const ref = f.ref("First");
-    f.browser.beginType(ref, "focus", false);
+    f.browser.beginType(ref, "focus", "x");
     f.dom.window.document.querySelectorAll("input")[1]!.focus();
     expect(() => f.browser.checkType("focus")).toThrow(/Typing stopped: focus/);
-    f.browser.beginType(ref, "page", false);
+    f.browser.beginType(ref, "page", "x");
     const event = new f.dom.window.Event("beforeunload");
     Object.defineProperty(event, "returnValue", { value: "" });
     f.dom.window.dispatchEvent(event);
@@ -95,7 +97,7 @@ it("replaces only the matching whole code and rejects focus in a second numbered
   );
   try {
     const ref = f.dom.window.document.querySelector("input")!;
-    f.browser.beginType(ref, "code", true);
+    f.browser.beginType(ref, "code", "1234");
     const fields = [...f.dom.window.document.querySelectorAll("input")];
     expect(fields.slice(0, 4).map((el) => el.value)).toEqual(["", "", "", ""]);
     expect(fields.slice(4).map((el) => el.value)).toEqual(["8", "8", "8", "8", "Q"]);
@@ -116,7 +118,7 @@ it("follows rerendered unnamed code fields under the same bounded container", ()
     '<input aria-label="Verification digit 1" maxlength="1"><input maxlength="1"><input maxlength="1"><input maxlength="1">';
   const f = fixture(`<section>${fields}</section>`);
   try {
-    f.browser.beginType(f.dom.window.document.querySelector("input")!, "code", true);
+    f.browser.beginType(f.dom.window.document.querySelector("input")!, "code", "1234");
     const section = f.dom.window.document.querySelector("section")!;
     section.innerHTML = fields;
     [...section.querySelectorAll("input")].forEach((el, i) => {
@@ -134,11 +136,11 @@ it("detects refused characters while accepting displayed formatting", () => {
   try {
     const ref = f.ref("Code"),
       input = f.dom.window.document.querySelector("input")!;
-    f.browser.beginType(ref, "short", true);
+    f.browser.beginType(ref, "short", "1234");
     input.value = "12";
     expect(f.browser.endType("short", "1234")).toEqual({ kept: false });
     input.value = "";
-    f.browser.beginType(ref, "formatted", true);
+    f.browser.beginType(ref, "formatted", "ab12");
     input.value = "AB-12";
     expect(f.browser.endType("formatted", "ab12")).toEqual({ kept: true });
   } finally {
@@ -150,10 +152,10 @@ it("refuses dropdowns and fields changed by focus handlers before native dispatc
     '<select aria-label="Choice"><option>One</option></select><input aria-label="First"><input aria-label="Other">',
   );
   try {
-    expect(() => f.browser.beginType(f.ref("Choice"), "select", true)).toThrow(/Use fill/);
+    expect(() => f.browser.beginType(f.ref("Choice"), "select", "x")).toThrow(/Use fill/);
     const inputs = f.dom.window.document.querySelectorAll("input");
     inputs[0]!.addEventListener("focus", () => inputs[1]!.focus());
-    expect(() => f.browser.beginType(f.ref("First"), "focus", true)).toThrow(/focus/);
+    expect(() => f.browser.beginType(f.ref("First"), "focus", "x")).toThrow(/focus/);
   } finally {
     f.close();
   }
@@ -168,9 +170,9 @@ it("keeps a saved prefix masked when the page rerenders its field after a key", 
     expect(f.browser.masked()).toContain("saved-private-prefix");
     let field = f.dom.window.document.querySelector("input")!;
     field.outerHTML = `<input aria-label="Email" value="${field.value}">`;
-    f.browser.beginType(f.ref("Email"), "rerender", true);
+    f.browser.beginType(f.ref("Email"), "rerender", "x");
     field = f.dom.window.document.querySelector("input")!;
-    field.value += "x";
+    field.setRangeText("x");
     field.outerHTML = `<input aria-label="Email" value="${field.value}">`;
     expect(() => f.browser.checkType("rerender")).toThrow(/Typing stopped: focus/);
     expect((f.ref("Email") as HTMLInputElement).value).not.toContain("saved-private-prefix");
@@ -185,7 +187,7 @@ it("keeps a late field usable outside the bounded code-widget scan", () => {
   );
   try {
     const ref = f.ref("Late digit");
-    expect(f.browser.beginType(ref, "late", false)).toEqual({ multiline: false });
+    expect(f.browser.beginType(ref, "late", "x")).toEqual({ multiline: false });
     expect(f.browser.checkType("late")).toBe(true);
   } finally {
     f.close();

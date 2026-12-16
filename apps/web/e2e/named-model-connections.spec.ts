@@ -34,25 +34,31 @@ test("named connections keep separate endpoints and rename without exposing keys
   }
   expect(connections[0]!.id).not.toBe(connections[1]!.id);
   const settings = await openUserSettings(page, "models");
-  await settings.getByPlaceholder("Search providers").fill("OpenAI-compatible");
-  await settings.getByRole("button").filter({ hasText: "OpenAI-compatible" }).first().click();
-  const picker = settings.getByRole("combobox", { name: "Connection", exact: true });
-  await picker.selectOption(connections[1]!.id);
-  await expect(settings.getByLabel("OpenAI-compatible server URL")).toHaveValue(
+  const provider = settings.getByTestId("model-provider-page");
+  const row = (index: number) => settings.getByTestId(`model-provider-${connections[index]!.id}`);
+  await row(1).getByRole("button").click();
+  await expect(provider.getByLabel("OpenAI-compatible server URL")).toHaveValue(
     "http://127.0.0.1:8092/v1",
   );
-  await expect(settings.getByLabel("API key", { exact: true })).toHaveValue("");
-  await settings.getByLabel("Name", { exact: true }).fill("Home lab");
+  await expect(provider.getByLabel("API key", { exact: true })).toHaveValue("");
+  await provider.getByRole("button", { name: "Rename", exact: true }).click();
+  const name = provider.getByLabel("Name", { exact: true });
+  await name.fill("Home lab");
   const rename = page.waitForResponse("**/rpc/models/rename");
-  await settings.getByRole("button", { name: "Save name", exact: true }).click();
+  await name.press("Enter");
   expect((await rename).ok()).toBe(true);
-  await expect(picker.locator("option:checked")).toHaveText("Home lab");
+  await expect(provider.getByRole("button", { name: "Rename", exact: true })).toBeVisible();
+  await provider.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(row(1)).toContainText("Home lab");
   await captureScreenshot(page, testInfo, "named-model-connections");
-  await picker.selectOption(connections[0]!.id);
-  await expect(settings.getByLabel("OpenAI-compatible server URL")).toHaveValue(
+  await row(0).getByRole("button").click();
+  await expect(provider.getByLabel("OpenAI-compatible server URL")).toHaveValue(
     "http://127.0.0.1:8091/v1",
   );
-  await picker.selectOption("__new__");
-  await expect(settings.getByLabel("OpenAI-compatible server URL")).toHaveValue("");
-  await expect(settings.getByLabel("API key", { exact: true })).toHaveValue("");
+  await provider.getByRole("button", { name: "Back", exact: true }).click();
+  await settings.getByRole("button", { name: "Add provider", exact: true }).click();
+  await page.getByRole("option", { name: "OpenAI-compatible", exact: true }).click();
+  const fresh = settings.getByTestId("model-connection");
+  await expect(fresh.getByLabel("OpenAI-compatible server URL")).toHaveValue("");
+  await expect(fresh.getByLabel("API key", { exact: true })).toHaveValue("");
 });

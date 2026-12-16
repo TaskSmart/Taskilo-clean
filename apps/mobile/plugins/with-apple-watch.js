@@ -88,7 +88,7 @@ function addWatchTarget(project, root, name, config) {
       GENERATE_INFOPLIST_FILE: "YES",
       // Merged into the generated one: registers the link a complication opens.
       INFOPLIST_FILE: `${TARGET}/Info.plist`,
-      INFOPLIST_KEY_CFBundleDisplayName: config.name,
+      INFOPLIST_KEY_CFBundleDisplayName: JSON.stringify(config.name),
       INFOPLIST_KEY_NSMicrophoneUsageDescription:
         '"Taskilo records your voice to send it as a message."',
       INFOPLIST_KEY_WKCompanionAppBundleIdentifier: config.ios.bundleIdentifier,
