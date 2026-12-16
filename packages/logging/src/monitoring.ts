@@ -1,4 +1,4 @@
-import { redactSensitiveText } from "./redaction.js";
+import { REDACTED, redactSensitiveText, shouldRedactKey } from "./redaction.js";
 
 /** Shared by log sinks and client adapters; these names are also the collector tags. */
 export const CORRELATION_TAG_KEYS = [
@@ -62,7 +62,10 @@ function scrubbed(value: unknown, scrub: (text: string) => string, depth = 0): u
   if (depth >= 5) return "[Truncated]";
   if (Array.isArray(value)) return value.map((item) => scrubbed(item, scrub, depth + 1));
   return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [key, scrubbed(item, scrub, depth + 1)]),
+    Object.entries(value).map(([key, item]) => [
+      key,
+      shouldRedactKey(key, item) ? REDACTED : scrubbed(item, scrub, depth + 1),
+    ]),
   );
 }
 
