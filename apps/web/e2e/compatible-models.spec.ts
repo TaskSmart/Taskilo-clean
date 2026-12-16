@@ -1,5 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { captureScreenshot, completeOnboarding, openUserSettings, signup } from "./helpers/helpers";
+import {
+  captureScreenshot,
+  completeOnboarding,
+  openModelConnection,
+  openUserSettings,
+  rpc,
+  signup,
+} from "./helpers/helpers";
 
 test("one compatible connection saves several enabled models", async ({ page }, testInfo) => {
   const stamp = Date.now();
@@ -11,12 +18,11 @@ test("one compatible connection saves several enabled models", async ({ page }, 
       body: JSON.stringify({ json: { models: ["alpha", "beta", "gamma"] } }),
     }),
   );
-  const settings = await openUserSettings(page, "models");
-  await page.getByPlaceholder("Search providers").fill("OpenAI-compatible");
-  await settings.getByRole("button").filter({ hasText: "OpenAI-compatible" }).first().click();
+  await openUserSettings(page, "models");
+  const settings = await openModelConnection(page, "OpenAI-compatible");
   await settings.getByLabel("OpenAI-compatible server URL").fill("http://127.0.0.1:8090/v1");
   await settings.getByLabel("Model id").fill("alpha");
-  await settings.getByRole("button", { name: "Find models" }).click();
+  await settings.getByRole("button", { name: "Enabled models", exact: true }).click();
   await expect(settings.getByRole("checkbox", { name: "alpha", exact: true })).toBeChecked();
   await expect(settings.getByRole("checkbox", { name: "alpha", exact: true })).toBeDisabled();
   await settings.getByRole("checkbox", { name: "beta", exact: true }).check();
@@ -26,6 +32,11 @@ test("one compatible connection saves several enabled models", async ({ page }, 
   const response = await saved;
   expect(response.ok()).toBe(true);
   expect(response.request().postDataJSON().json.enabledModelIds).toEqual(["beta"]);
-  await expect(settings.getByRole("checkbox", { name: "beta", exact: true })).toBeChecked();
+  const credentials = await rpc<{ modelId: string; enabledModelIds: string[] }[]>(
+    page,
+    "models/credentials",
+    {},
+  );
+  expect(credentials.find((c) => c.modelId === "alpha")?.enabledModelIds).toContain("beta");
   await captureScreenshot(page, testInfo, "settings-compatible-enabled-models");
 });

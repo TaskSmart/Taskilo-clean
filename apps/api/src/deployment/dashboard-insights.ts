@@ -103,7 +103,7 @@ export async function dashboardRevenue(
   if (!deps.dashboardPayments) return report;
   const since = startOfMonth(now);
   const accounts = await deps.prisma.billingAccount.findMany({ select: { customerId: true } });
-  const seen = new Set<string>();
+  const invoices = new Map<string, { customerId: string; payment: BillingPlanPayment } | null>();
   for (const account of accounts) {
     let entries: BillingPlanPayment[];
     try {
@@ -112,25 +112,44 @@ export async function dashboardRevenue(
       report.failed++;
       continue;
     }
-    let net = 0;
     for (const payment of entries) {
-      if (payment.createdAt < since || payment.createdAt > now || seen.has(payment.invoiceId))
-        continue;
-      seen.add(payment.invoiceId);
+      const { invoiceId, createdAt, amountCents, currency } = payment;
+      if (createdAt < since || createdAt > now) continue;
+      const prior = invoices.get(invoiceId);
+      if (prior === null) continue;
       if (
+        !invoiceId.trim() ||
+        !Number.isFinite(createdAt.getTime()) ||
         payment.reconciliationRequired ||
-        payment.currency.toLowerCase() !== "usd" ||
-        !Number.isSafeInteger(payment.amountCents) ||
-        payment.amountCents < 0
+        currency.toLowerCase() !== "usd" ||
+        !Number.isSafeInteger(amountCents) ||
+        amountCents < 0 ||
+        (prior &&
+          (prior.customerId !== account.customerId ||
+            prior.payment.createdAt.getTime() !== createdAt.getTime() ||
+            prior.payment.amountCents !== amountCents ||
+            prior.payment.reversed !== payment.reversed))
       ) {
+        // A later duplicate cannot restore an invoice with conflicting evidence.
+        invoices.set(invoiceId, null);
         report.excluded++;
         continue;
       }
-      report.paidCents += payment.amountCents;
-      if (payment.reversed) report.reversedCents += payment.amountCents;
-      else net += payment.amountCents;
+      invoices.set(invoiceId, { customerId: account.customerId, payment });
     }
-    if (net > 0) report.payers++;
   }
+  const payers = new Set<string>();
+  for (const invoice of invoices.values()) {
+    if (!invoice) continue;
+    const { payment, customerId } = invoice;
+    if (!Number.isSafeInteger(report.paidCents + payment.amountCents)) {
+      report.excluded++;
+      continue;
+    }
+    report.paidCents += payment.amountCents;
+    if (payment.reversed) report.reversedCents += payment.amountCents;
+    else if (payment.amountCents > 0) payers.add(customerId);
+  }
+  report.payers = payers.size;
   return report;
 }

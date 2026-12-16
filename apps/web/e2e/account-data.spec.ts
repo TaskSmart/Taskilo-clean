@@ -24,7 +24,7 @@ for (const variant of ["desktop", "narrow-dark"] as const) {
     )
       await page.getByRole("button", { name: "Open navigation" }).click();
     const settings = await openUserSettings(page);
-    const data = settings.getByRole("region", { name: "Your data", exact: true });
+    const data = settings.getByTestId("account-data");
     await expect(data.getByRole("button", { name: "Export data" })).toBeVisible();
     await data.evaluate((element) => element.scrollIntoView({ block: "center" }));
     await expect(data.getByRole("button", { name: "Import data" })).toBeInViewport({ ratio: 1 });

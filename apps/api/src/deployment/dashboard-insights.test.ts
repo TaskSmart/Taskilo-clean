@@ -62,3 +62,38 @@ it("withholds an invoice with an unresolved adjustment even when marked reversed
   );
   expect(report).toMatchObject({ excluded: 1, payers: 0, paidCents: 0, reversedCents: 0 });
 });
+
+it("withholds conflicting invoice snapshots regardless of their order", async () => {
+  const report = await dashboardRevenue(
+    {
+      prisma,
+      dashboardPayments: async (id) =>
+        id === "first" ? [payment, { ...payment, reversed: true }, payment] : [],
+    },
+    now,
+  );
+  expect(report).toMatchObject({ excluded: 1, payers: 0, paidCents: 0, reversedCents: 0 });
+});
+
+it("does not attribute one invoice to two accounts", async () => {
+  const report = await dashboardRevenue({ prisma, dashboardPayments: async () => [payment] }, now);
+  expect(report).toMatchObject({ excluded: 1, payers: 0, paidCents: 0 });
+});
+
+it("rejects invalid payment dates and totals outside exact cent precision", async () => {
+  const report = await dashboardRevenue(
+    {
+      prisma,
+      dashboardPayments: async (id) =>
+        id === "second"
+          ? []
+          : [
+              payment,
+              { ...payment, invoiceId: "missing-date", createdAt: new Date(NaN) },
+              { ...payment, invoiceId: "overflow", amountCents: Number.MAX_SAFE_INTEGER },
+            ],
+    },
+    now,
+  );
+  expect(report).toMatchObject({ excluded: 2, paidCents: 1200 });
+});

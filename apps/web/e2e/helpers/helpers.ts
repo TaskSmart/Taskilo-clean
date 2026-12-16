@@ -1,6 +1,6 @@
 import type { Locator, Page, Route, TestInfo } from "@playwright/test";
-
 import { expect } from "@playwright/test";
+import type { ModelCredential } from "@rakazo/contracts";
 
 export function isRealSandboxProvider(provider = process.env.SANDBOX_PROVIDER) {
   return (
@@ -36,6 +36,21 @@ export async function rpc<T>(page: Page, procedure: string, body: unknown): Prom
     throw new Error(`${procedure} ${response.status()}: ${parsed.error?.message ?? "failed"}`);
   }
   return parsed.json as T;
+}
+
+export async function configureApprovalChecker(page: Page) {
+  const connection = await rpc<ModelCredential>(page, "models/connect", {
+    provider: "openai-compatible",
+    label: "Local models",
+    baseUrl: "http://127.0.0.1:19/v1",
+    modelId: "alpha",
+    enabledModelIds: ["alpha", "beta"],
+  });
+  await rpc(page, "models/setRole", {
+    scope: "account",
+    role: "approval",
+    primary: { provider: "openai-compatible", modelId: "alpha", credentialId: connection.id },
+  });
 }
 
 export async function completeOnboarding(page: Page, testInfo?: TestInfo) {

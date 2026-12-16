@@ -2,13 +2,7 @@ import type { Request } from "@playwright/test";
 
 import { expect, test } from "@playwright/test";
 
-import {
-  captureScreenshot,
-  completeOnboarding,
-  openEmailSignIn,
-  signup,
-  signupThroughForm,
-} from "../helpers/helpers";
+import { captureScreenshot, completeOnboarding, openEmailSignIn, signup } from "../helpers/helpers";
 
 for (const mode of ["sign-in", "sign-up", "sso-only"] as const) {
   test(`SSO is ${mode === "sso-only" ? "the only option" : "offered with email"} on ${mode}`, async ({
@@ -34,8 +28,8 @@ for (const mode of ["sign-in", "sign-up", "sso-only"] as const) {
     } else {
       const email = page.getByRole("button", { name: "Continue with email" });
       await expect(email).toBeVisible();
-      await expect(sso).toHaveAttribute("data-variant", "outline");
-      await expect(email).toHaveAttribute("data-variant", "outline");
+      await expect(sso).toHaveClass(/\bborder-border\b/);
+      await expect(email).toHaveClass(/\bborder-border\b/);
       const emailBounds = await email.boundingBox();
       const ssoBounds = await sso.boundingBox();
       expect(emailBounds!.y).toBeGreaterThan(ssoBounds!.y + ssoBounds!.height);
@@ -223,7 +217,7 @@ test(
     await captureScreenshot(page, testInfo, "logged-out-sign-up-phone");
     await page.getByRole("link", { name: "Sign in", exact: true }).click();
     await expect(page).toHaveURL(/\/sign-in$/);
-    await expect(page.getByRole("heading", { name: "Sign in to Rakazo" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
   },
 );
 
@@ -292,8 +286,6 @@ test("logout protects bot deep links and sign-in restores the session", async ({
   );
 
   await signup(page, email, password, userName);
-
-  await signupThroughForm(page, email, password, userName);
 
   await completeOnboarding(page);
 
@@ -365,7 +357,7 @@ test("logout protects bot deep links and sign-in restores the session", async ({
 
   await page.getByRole("button", { name: "Log out" }).click();
 
-  await expect(page.getByRole("heading", { name: "Sign in to Taskilo" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
 
   page.off("request", trackRefresh);
 
@@ -387,7 +379,7 @@ test("logout protects bot deep links and sign-in restores the session", async ({
 
   await expect(page).toHaveURL(isProtectedSignIn);
 
-  await expect(page.getByRole("heading", { name: "Sign in to Rakazo" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
 
   await expect(page.getByText("Chief", { exact: true })).toHaveCount(0);
 
@@ -432,7 +424,7 @@ test("logout protects bot deep links and sign-in restores the session", async ({
     timeout: 20000,
   });
 
-  await expect(page.getByRole("heading", { name: "Sign in to Taskilo" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
 
   const composer = page.getByRole("combobox", { name: "Message Chief" });
 
@@ -496,10 +488,7 @@ test("changes and recovers an email password", async ({ page }, testInfo) => {
   await signup(page, email, originalPassword, userName);
   await completeOnboarding(page);
   await page.waitForURL(/\/app\/[^/]+$/);
-  await page.getByTestId("user-menu-trigger").click();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByTestId("user-settings");
-  await expect(settings).toBeVisible();
+  await page.getByTestId("sidebar-search-trigger").click();
   await expect(page.getByTestId("sidebar-search").locator("input")).toHaveAttribute(
     "autocomplete",
     "off",
@@ -508,6 +497,11 @@ test("changes and recovers an email password", async ({ page }, testInfo) => {
     "name",
     "sidebar-search",
   );
+  await page.getByTestId("user-menu-trigger").click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByTestId("user-settings");
+  await expect(settings).toBeVisible();
+  await settings.getByRole("button", { name: "Change password", exact: true }).click();
   await expect(settings.locator('input[name="username"]')).toHaveAttribute(
     "autocomplete",
     "username",
@@ -525,12 +519,17 @@ test("changes and recovers an email password", async ({ page }, testInfo) => {
   await settings.getByLabel("Current password").fill(originalPassword);
   await settings.getByLabel("New password").fill(changedPassword);
   await settings.getByLabel("Confirm password").fill(changedPassword);
-  await settings.getByRole("button", { name: "Change password" }).click();
+  await settings
+    .locator("form")
+    .filter({ has: settings.page().getByLabel("Current password") })
+    .getByRole("button", { name: "Save", exact: true })
+    .click();
   await expect(settings.getByText("Password updated")).toBeVisible();
   await captureScreenshot(page, testInfo, "41-password-changed");
   await settings.getByRole("button", { name: "Close user settings" }).click();
   await page.getByRole("button", { name: new RegExp(userName, "i") }).click();
   await page.getByRole("button", { name: "Log out" }).click();
+  await openEmailSignIn(page);
   await expect(page.getByRole("link", { name: "Forgot password?" })).toBeVisible();
   await page.getByRole("link", { name: "Forgot password?" }).click();
   await expect(page.getByRole("heading", { name: "Reset your password" })).toBeVisible();
@@ -592,7 +591,7 @@ test("password-off account settings hide password changes and retain password de
   await expect(settings.getByRole("button", { name: "Change password", exact: true })).toHaveCount(
     0,
   );
-  await settings.getByRole("button", { name: "Delete account", exact: true }).click();
+  await settings.getByTestId("delete-account").click();
   await expect(settings.getByLabel("Current password", { exact: true })).toBeVisible();
   await expect(settings.getByLabel("New password", { exact: true })).toHaveCount(0);
   await expect(settings.getByRole("button", { name: "Send deletion code" })).toHaveCount(0);

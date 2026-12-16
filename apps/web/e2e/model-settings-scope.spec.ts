@@ -31,11 +31,14 @@ test("model defaults follow the account until a Space keeps its own list", async
     return (await response.json()).json as T;
   }
   expect((await inSpace<Me>(other.id, "me", {})).defaultModel).toBe("alpha");
+  await rpc(page, "autoReview/set", { mode: "auto", scope: "account" });
   const settings = await openUserSettings(page, "models");
-  const approval = settings.getByRole("region", { name: "Approval models", exact: true });
+  const approval = settings.getByTestId("model-role-approval");
   await approval
-    .getByLabel("Approval model", { exact: true })
-    .selectOption(JSON.stringify(["openai-compatible", "alpha", connection.id]));
+    .getByRole("button", { name: /^(Change |Connect a model$)/ })
+    .first()
+    .click();
+  await page.getByRole("option", { name: "alpha", exact: true }).click();
   await expect
     .poll(
       async () =>
@@ -43,9 +46,8 @@ test("model defaults follow the account until a Space keeps its own list", async
           ?.credentialId,
     )
     .toBe(connection.id);
-  await approval
-    .getByLabel("Add approval fallback")
-    .selectOption(JSON.stringify(["openai-compatible", "beta", connection.id]));
+  await approval.getByRole("button", { name: "Add fallback", exact: true }).click();
+  await page.getByRole("option", { name: "beta", exact: true }).click();
   await expect
     .poll(async () =>
       (await inSpace<ModelRoleView>(other.id, "models/role", { role: "approval" })).backups.map(
@@ -55,11 +57,15 @@ test("model defaults follow the account until a Space keeps its own list", async
     .toEqual(["beta"]);
   await approval.scrollIntoViewIfNeeded();
   await captureScreenshot(page, testInfo, "approval-model-connections");
-  const override = settings.getByRole("checkbox", { name: "Use different models in this Space" });
-  await expect(override).not.toBeChecked();
-  await override.click();
-  await expect(override).toBeChecked();
-  await expect(override).toBeEnabled();
+  const { spaces } = await rpc<{ spaces: Space[] }>(page, "spaces/list", {});
+  const current = spaces.find((space) => space.id === first.spaceId)!;
+  await settings.getByTestId("settings-nav-spaces").click();
+  await settings.getByRole("button", { name: "Manage " + current.name, exact: true }).click();
+  const models = settings.getByTestId("space-setting-models");
+  const customize = models.getByRole("button", { name: "Customize Models" });
+  const reset = models.getByRole("button", { name: "Use account settings for Models" });
+  await customize.click();
+  await expect(reset).toBeEnabled();
   await captureScreenshot(page, testInfo, "model-space-override");
   await inSpace(other.id, "models/setDefault", {
     provider: "openai-compatible",
@@ -70,9 +76,8 @@ test("model defaults follow the account until a Space keeps its own list", async
   expect((await inSpace<Me>(other.id, "me", {})).defaultModel).toBe("beta");
   const third = await inSpace<Space>(first.spaceId, "spaces/create", { name: "Third Space" });
   expect((await inSpace<Me>(third.id, "me", {})).defaultModel).toBe("beta");
-  await override.click();
-  await expect(override).not.toBeChecked();
-  await expect(override).toBeEnabled();
+  await reset.click();
+  await expect(customize).toBeEnabled();
   expect((await inSpace<Me>(first.spaceId, "me", {})).defaultModel).toBe("beta");
   expect(
     (await inSpace<ModelCredential[]>(first.spaceId, "models/credentials", {})).find(

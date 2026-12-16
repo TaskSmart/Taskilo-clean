@@ -21,7 +21,7 @@ const DAY_HEADER =
 const SETS_REPS = /(\d{1,2})\s*[x×*]\s*(\d{1,3})(?:\s*(?:-|–|to)\s*\d{1,3})?\s*(?:reps?)?/i;
 const SETS_OF_REPS =
   /(\d{1,2})\s*sets?\s*(?:of|x|×)\s*(\d{1,3})(?:\s*(?:-|–|to)\s*\d{1,3})?\s*(?:reps?)?/i;
-const REST = /rest\s*:?\s*(\d{1,3})\s*(s|sec|secs|seconds|m|min|mins|minutes)?\b/i;
+const REST = /rest\s*(?::\s*)?(\d{1,3})\s*(s|sec|secs|seconds|m|min|mins|minutes)?\b/i;
 const MINUTES = /(?:\(\s*)?(\d{1,3})\s*(?:minutes|mins?)\s*\)?/i;
 const BULLET = /^\s*(?:[-*•·]|\d{1,2}[.)]|[a-z][.)])\s+/i;
 

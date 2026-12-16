@@ -21,7 +21,7 @@ test("creates an API key in Settings, shows it once, and deletes it", async ({
   const created = group.getByTestId("api-key-created");
   await expect(created.or(confirm)).toBeVisible();
   if (await confirm.isVisible()) {
-    await confirm.getByLabel("Password", { exact: true }).fill("password12");
+    await confirm.getByLabel("Current password", { exact: true }).fill("password12");
     await confirm.getByRole("button", { name: "Continue" }).click();
   }
   await expect(created).toContainText("rkz_");
