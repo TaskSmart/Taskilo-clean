@@ -13,7 +13,19 @@
     "./model-json": "./src/models/model-json.ts",
     "./personal-cli-runtime": "./src/cli-models/personal-cli-runtime.ts",
     "./wuying-screen-policy": "./src/providers/computer/wuying/wuying-screen-policy.ts",
-    "./user-device-client": "./src/computers/host/user-device-client.ts"
+    "./user-device-client": "./src/computers/host/user-device-client.ts",
+    "./web-fetch": "./src/web/web-ssrf.ts",
+    "./desktop-bridge": "./src/desktop-bridge.ts",
+    "./native-desktop": "./src/native-desktop.ts",
+    "./user-computer-executor": "./src/user-computer-executor.ts",
+    "./user-device-protocol": "./src/computers/host/user-device-protocol.ts",
+    "./approval-ask": "./src/approvals/approval-ask.ts",
+    "./pages": "./src/runs/tools/run-tools-pages.ts",
+    "./test-media-assets": "./src/media/fake-media-assets.ts",
+    "./provider-request-shape": "./src/runtime/provider-request-shape.ts",
+    "./paypal-sandbox": "./src/providers/billing/paypal/paypal-api.ts",
+    "./local-agent-dispatch": "./src/local-agent/dispatch.ts",
+    "./user-computer-consent": "./src/computers/host/user-computer-consent.ts"
   },
   "scripts": {
     "check": "tsrs --noEmit -p tsconfig.json",

@@ -7,6 +7,7 @@ import type {
   ThinkingLevel,
 } from "@rakazo/contracts";
 import { clampCatalogThinkingLevel } from "@rakazo/core";
+import { bestEffort } from "@rakazo/logging/best-effort";
 import * as Clipboard from "expo-clipboard";
 import type { RefObject } from "react";
 import { useCallback, useRef, useState } from "react";
@@ -62,7 +63,7 @@ export function useSubscriptionSignIn({
   const [pasteCode, setPasteCode] = useState("");
   const [oauthPending, setOauthPending] = useState(false);
   const oauthAbortRef = useRef<AbortController | null>(null);
-  const oauthLoginIdRef = useRef<string | null>(null);
+  const oauthAttemptRef = useRef<ModelOAuthBegin | null>(null);
   const oauthCodeSubmittingRef = useRef(false);
   const openingLoginIdRef = useRef<string | null>(null);
 
@@ -82,7 +83,8 @@ export function useSubscriptionSignIn({
 
   async function openSignInPage(login: ModelOAuthBegin) {
     const { loginId } = login;
-    if (oauthLoginIdRef.current !== loginId || openingLoginIdRef.current === loginId) return;
+    if (oauthAttemptRef.current?.loginId !== loginId || openingLoginIdRef.current === loginId)
+      return;
     openingLoginIdRef.current = loginId;
     clearFeedback();
     let error = t`Could not copy the code. Try again.`;
@@ -90,7 +92,7 @@ export function useSubscriptionSignIn({
       // Finish copying while Rakazo is still in the foreground, before switching apps.
       if (login.mode === "device-code") {
         const copied = await Clipboard.setStringAsync(login.userCode);
-        if (oauthLoginIdRef.current !== loginId) return;
+        if (oauthAttemptRef.current?.loginId !== loginId) return;
         if (!copied) {
           publishFeedback("connection", { error });
           return;
@@ -101,28 +103,37 @@ export function useSubscriptionSignIn({
       await Linking.openURL(login.verificationUri);
       reportSignInStep("page_opened", loginId);
     } catch {
-      if (oauthLoginIdRef.current === loginId) publishFeedback("connection", { error });
+      if (oauthAttemptRef.current?.loginId === loginId) publishFeedback("connection", { error });
     } finally {
       if (openingLoginIdRef.current === loginId) openingLoginIdRef.current = null;
     }
   }
 
-  /** Stops the sign-in in progress; `reason` says why for measurement only. */
+  /** Stops watching the attempt and cancels it unless the person has moved to device approval. */
   const cancelOAuth = useCallback(
     (reason: ModelSignInCancelReason = "cancelled") => {
-      const loginId = oauthLoginIdRef.current;
-      oauthLoginIdRef.current = null;
+      const attempt = oauthAttemptRef.current;
+      oauthAttemptRef.current = null;
       oauthCodeSubmittingRef.current = false;
       cancelModelOAuthAttempt(oauthAbortRef, () => {
         setOauth(null);
         setOauthPending(false);
       });
-      if (loginId) void rpc("models/cancelOAuth", { loginId, reason }).catch(() => undefined);
+      if (!attempt) return;
+      const { loginId, mode } = attempt;
+      if (
+        reason === "left" &&
+        mode === "device-code" &&
+        reportedStepsRef.current.has(`${loginId}:page_opened`)
+      ) {
+        return;
+      }
+      void bestEffort("cancel model sign-in", rpc("models/cancelOAuth", { loginId, reason }));
     },
     [rpc],
   );
 
-  /** Stops a sign-in the person left. */
+  /** Stops watching when the person leaves. */
   const leaveSignIn = useCallback(() => {
     cancelOAuth("left");
   }, [cancelOAuth]);
@@ -136,7 +147,7 @@ export function useSubscriptionSignIn({
       { signal: controller.signal },
     );
     if (controller.signal.aborted) return;
-    oauthLoginIdRef.current = null;
+    oauthAttemptRef.current = null;
     credentialIdRef.current = saved.id;
     setCredentialId(saved.id);
     onSaved?.(saved);
@@ -176,7 +187,7 @@ export function useSubscriptionSignIn({
         { signal: controller.signal },
       );
       if (controller.signal.aborted) return;
-      oauthLoginIdRef.current = started.loginId;
+      oauthAttemptRef.current = started;
       setPasteCode("");
       setOauth(started);
       // A device code must be read before its page opens, so the person opens that page.
@@ -185,8 +196,8 @@ export function useSubscriptionSignIn({
       else await finishSubscriptionSignIn(started, controller);
     } catch (err) {
       if (controller.signal.aborted) return;
-      const loginId = oauthLoginIdRef.current;
-      oauthLoginIdRef.current = null;
+      const loginId = oauthAttemptRef.current?.loginId;
+      oauthAttemptRef.current = null;
       if (loginId) {
         void rpc("models/cancelOAuth", { loginId, reason: "interrupted" }).catch(() => undefined);
       }
@@ -224,7 +235,7 @@ export function useSubscriptionSignIn({
     } catch (err) {
       if (controller.signal.aborted) return;
       if (submitted) {
-        oauthLoginIdRef.current = null;
+        oauthAttemptRef.current = null;
         setOauth(null);
         void rpc("models/cancelOAuth", { loginId: oauth.loginId, reason: "interrupted" }).catch(
           () => undefined,

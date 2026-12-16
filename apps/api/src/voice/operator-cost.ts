@@ -18,7 +18,26 @@ export async function withSpeechCost<T extends { usage?: VoiceUsage; providerReq
   work: () => Promise<T>,
 ): Promise<T> {
   const { operation } = request;
-  const policy = target.deployment ? deps.env?.deploymentVoice : undefined;
+  if (!target.deployment) {
+    const result = await work();
+    const { usage } = result;
+    await bestEffort(
+      "Record customer-connected voice usage",
+      deps.prisma.voiceConnectionUsage.create({
+        data: {
+          userId: actor.userId,
+          spaceId: actor.spaceId,
+          provider: target.cred.provider,
+          operation,
+          model: usage?.model,
+          unit: usage?.unit,
+          units: usage && Number.isFinite(usage.units) && usage.units >= 0 ? usage.units : null,
+        },
+      }),
+    );
+    return result;
+  }
+  const policy = deps.env?.deploymentVoice;
   if (!policy) return work();
   await requireDeploymentVoiceConsent(deps.prisma, actor, policy, operation);
   const id = await admitSpeech(

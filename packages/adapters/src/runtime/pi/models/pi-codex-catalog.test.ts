@@ -1,7 +1,7 @@
 import type { Deferred } from "@rakazo/core/test-async";
 import { deferred } from "@rakazo/core/test-async";
 import type { PrismaClient } from "@rakazo/db";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseModelSecret } from "../../../models/model-secret.js";
 import { listAvailablePiCatalog } from "./pi-catalog-availability.js";
 import type { CodexCatalogModel, CodexCatalogSpaceAuth } from "./pi-codex-catalog.js";
@@ -15,14 +15,21 @@ import {
   parseCodexCatalog,
   resolveCodexOAuthDefaultModel,
 } from "./pi-codex-catalog.js";
+
 import { liveCatalogEntry } from "./pi-live-catalog.js";
+
 import { listPiCatalog } from "./pi-models.js";
+
 import { CHATGPT_OAUTH_PROVIDER } from "./pi-oauth.js";
 
 const SPARK = "gpt-5.3-codex-spark";
+
 const LUNA = "gpt-6-luna";
+
 const SOL = "gpt-6-sol";
+
 const ACCESS_TOKEN = "fake-access-token-for-tests";
+
 const ACCOUNT_ID = "acct-test-1";
 
 function liveModel(slug: string, extra: Partial<CodexCatalogModel> = {}): CodexCatalogModel {
@@ -46,7 +53,7 @@ function okResponse(body: unknown) {
   });
 }
 
-function oauthPlaintext(access = ACCESS_TOKEN, expiresInMs = 3_600_000, accountId = ACCOUNT_ID) {
+function oauthPlaintext(access = ACCESS_TOKEN, expiresInMs = 3600000, accountId = ACCOUNT_ID) {
   return JSON.stringify({
     type: "oauth",
     access,
@@ -56,16 +63,29 @@ function oauthPlaintext(access = ACCESS_TOKEN, expiresInMs = 3_600_000, accountI
   });
 }
 
-function authPrisma(options: { secrets?: Array<{ id: string; ciphertext: string }> }) {
+function authPrisma(options: {
+  secrets?: Array<{
+    id: string;
+    ciphertext: string;
+  }>;
+}) {
   return {
     secret: {
-      findMany: vi
-        .fn()
-        .mockImplementation(async (args: { where: { id?: string | { in?: string[] } } }) => {
+      findMany: vi.fn().mockImplementation(
+        async (args: {
+          where: {
+            id?:
+              | string
+              | {
+                  in?: string[];
+                };
+          };
+        }) => {
           const id = args.where.id;
           const ids = typeof id === "string" ? [id] : (id?.in ?? []);
           return (options.secrets ?? []).filter((row) => ids.includes(row.id));
-        }),
+        },
+      ),
       update: vi.fn().mockResolvedValue({}),
     },
   } as unknown as PrismaClient;
@@ -76,7 +96,6 @@ describe("resolveCodexOAuthDefaultModel", () => {
   const catalog = (models: CodexCatalogModel[]) => ({
     read: vi.fn(async () => models),
   });
-
   it("keeps the requested model when the connected account lists it", async () => {
     const result = await resolveCodexOAuthDefaultModel(
       catalog([liveModel(LUNA)]),
@@ -84,10 +103,8 @@ describe("resolveCodexOAuthDefaultModel", () => {
       oauthSecret(),
       LUNA,
     );
-
     expect(result).toBe(LUNA);
   });
-
   it("uses an account model when the requested model is unavailable", async () => {
     const result = await resolveCodexOAuthDefaultModel(
       catalog([liveModel(LUNA)]),
@@ -95,10 +112,8 @@ describe("resolveCodexOAuthDefaultModel", () => {
       oauthSecret(),
       SPARK,
     );
-
     expect(result).toBe(LUNA);
   });
-
   it("uses an account model when no model was requested", async () => {
     const result = await resolveCodexOAuthDefaultModel(
       catalog([liveModel(SOL)]),
@@ -106,10 +121,8 @@ describe("resolveCodexOAuthDefaultModel", () => {
       oauthSecret(),
       undefined,
     );
-
     expect(result).toBe(SOL);
   });
-
   it("keeps the normal fallback when the account catalog cannot be trusted", async () => {
     const result = await resolveCodexOAuthDefaultModel(
       catalog([liveModel("unrelated-model")]),
@@ -117,7 +130,6 @@ describe("resolveCodexOAuthDefaultModel", () => {
       oauthSecret(),
       LUNA,
     );
-
     expect(result).toBe(LUNA);
   });
 });
@@ -125,9 +137,7 @@ describe("resolveCodexOAuthDefaultModel", () => {
 describe("fetchCodexCatalog", () => {
   it("requests the backend catalog with OAuth headers and the pinned client version", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => okResponse(catalogPayload([])));
-
     const result = await fetchCodexCatalog(ACCESS_TOKEN, ACCOUNT_ID, fetchImpl);
-
     expect(result.status).toBe("ok");
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const [url, init] = fetchImpl.mock.calls[0]!;
@@ -138,7 +148,6 @@ describe("fetchCodexCatalog", () => {
     expect(headers.get("originator")).toBe("rakazo");
     expect(headers.get("accept")).toBe("application/json");
   });
-
   it("returns typed http failures with the status code", async () => {
     const fetchImpl = vi.fn<typeof fetch>(
       async () => new Response("nope", { status: 401, statusText: "Unauthorized" }),
@@ -146,19 +155,16 @@ describe("fetchCodexCatalog", () => {
     const result = await fetchCodexCatalog(ACCESS_TOKEN, ACCOUNT_ID, fetchImpl);
     expect(result).toEqual({ status: "error", reason: "http", httpStatus: 401 });
   });
-
   it("treats invalid JSON and missing models as malformed", async () => {
     const badJson = await fetchCodexCatalog(ACCESS_TOKEN, ACCOUNT_ID, async () =>
       okResponse("<html>not json</html>"),
     );
     expect(badJson).toEqual({ status: "error", reason: "malformed" });
-
     const noModels = await fetchCodexCatalog(ACCESS_TOKEN, ACCOUNT_ID, async () =>
       okResponse({ unexpected: true }),
     );
     expect(noModels).toEqual({ status: "error", reason: "malformed" });
   });
-
   it("caps the response body size via content-length", async () => {
     const fetchImpl = vi.fn<typeof fetch>(
       async () =>
@@ -170,7 +176,6 @@ describe("fetchCodexCatalog", () => {
     const result = await fetchCodexCatalog(ACCESS_TOKEN, ACCOUNT_ID, fetchImpl);
     expect(result).toEqual({ status: "error", reason: "malformed" });
   });
-
   it("caps the response body size while streaming", async () => {
     const chunk = new Uint8Array(1024).fill(65);
     const stream = new ReadableStream<Uint8Array>({
@@ -182,19 +187,16 @@ describe("fetchCodexCatalog", () => {
     const result = await fetchCodexCatalog(ACCESS_TOKEN, ACCOUNT_ID, fetchImpl);
     expect(result).toEqual({ status: "error", reason: "malformed" });
   });
-
   it("maps abort timeouts and transport failures to typed reasons", async () => {
     const timeout = await fetchCodexCatalog(ACCESS_TOKEN, ACCOUNT_ID, async () => {
       throw new DOMException("timed out", "TimeoutError");
     });
     expect(timeout).toEqual({ status: "error", reason: "timeout" });
-
     const transport = await fetchCodexCatalog(ACCESS_TOKEN, ACCOUNT_ID, async () => {
       throw new Error("fetch failed");
     });
     expect(transport).toEqual({ status: "error", reason: "transport" });
   });
-
   it("never embeds credential material in failures", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => {
       throw new Error(`connection failed while sending ${ACCESS_TOKEN} for ${ACCOUNT_ID}`);
@@ -235,7 +237,6 @@ describe("parseCodexCatalog", () => {
         },
       ]),
     );
-
     expect(parsed).toEqual([
       {
         slug: "gpt-5.4-mini",
@@ -369,7 +370,7 @@ describe("CodexCatalogCache", () => {
   }
 
   it("serves a fresh entry without refetching inside the TTL", async () => {
-    let now = 1_000_000;
+    let now = 1000000;
     const fetchImpl = listFetch();
     const cache = new CodexCatalogCache({
       enabled: true,
@@ -377,19 +378,17 @@ describe("CodexCatalogCache", () => {
       now: () => now,
       waitMs: 50,
     });
-
     const first = await cache.read("user-1", account());
     expect(first?.map((model) => model.slug)).toEqual([SPARK]);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
-
-    now += 14 * 60_000;
+    now += 14 * 60000;
     const second = await cache.read("user-1", account());
     expect(second).toEqual(first);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("serves stale entries while revalidating in the background", async () => {
-    let now = 1_000_000;
+    let now = 1000000;
     let resolveSecond: Deferred<Response> | undefined;
     const fetchImpl = vi
       .fn<typeof fetch>()
@@ -409,14 +408,11 @@ describe("CodexCatalogCache", () => {
       now: () => now,
       waitMs: 50,
     });
-
     await cache.read("user-1", account());
-    now += 16 * 60_000;
-
+    now += 16 * 60000;
     const stale = await cache.read("user-1", account());
     expect(stale?.map((model) => model.slug)).toEqual([SPARK]);
     await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
-
     resolveSecond?.resolve(
       okResponse(
         catalogPayload([
@@ -441,9 +437,8 @@ describe("CodexCatalogCache", () => {
       enabled: true,
       fetch: fetchImpl,
       now: () => 0,
-      waitMs: 2_000,
+      waitMs: 2000,
     });
-
     const reads = Promise.all([
       cache.read("user-1", account()),
       cache.read("user-1", account()),
@@ -469,10 +464,8 @@ describe("CodexCatalogCache", () => {
       now: () => 0,
       waitMs: 30,
     });
-
     const slow = await cache.read("user-1", account());
     expect(slow).toBeUndefined();
-
     resolveFetch?.resolve(
       okResponse(catalogPayload([{ slug: SPARK, visibility: "list", supported_in_api: true }])),
     );
@@ -484,7 +477,7 @@ describe("CodexCatalogCache", () => {
   });
 
   it("a hung fetch never delays reads and later recovers", async () => {
-    let now = 1_000_000;
+    let now = 1000000;
     const hung = new Promise<Response>(() => undefined);
     const fetchImpl = vi
       .fn<typeof fetch>()
@@ -498,18 +491,16 @@ describe("CodexCatalogCache", () => {
       now: () => now,
       waitMs: 20,
       deadlineMs: 40,
-      failureTtlMs: 1_000,
+      failureTtlMs: 1000,
     });
-
     const start = Date.now();
     const result = await cache.read("user-1", account());
     expect(result).toBeUndefined();
-    expect(Date.now() - start).toBeLessThan(1_000);
-
+    expect(Date.now() - start).toBeLessThan(1000);
     // Let the hard deadline retire the hung refresh, then move past the
     // failure TTL so the next read revalidates instead of serving the miss.
     await new Promise((resolve) => setTimeout(resolve, 80));
-    now += 2_000;
+    now += 2000;
     expect(await cache.read("user-1", account())).toBeUndefined();
     await vi.waitFor(async () => {
       const retry = await cache.read("user-1", account());
@@ -519,30 +510,27 @@ describe("CodexCatalogCache", () => {
   });
 
   it("negative-caches failures for the failure TTL", async () => {
-    let now = 1_000_000;
+    let now = 1000000;
     const fetchImpl = vi.fn<typeof fetch>(async () => new Response("x", { status: 503 }));
     const cache = new CodexCatalogCache({
       enabled: true,
       fetch: fetchImpl,
       now: () => now,
       waitMs: 50,
-      failureTtlMs: 30_000,
+      failureTtlMs: 30000,
     });
-
     expect(await cache.read("user-1", account())).toBeUndefined();
     expect(fetchImpl).toHaveBeenCalledTimes(1);
-
-    now += 10_000;
+    now += 10000;
     expect(await cache.read("user-1", account())).toBeUndefined();
     expect(fetchImpl).toHaveBeenCalledTimes(1);
-
-    now += 30_000;
+    now += 30000;
     expect(await cache.read("user-1", account())).toBeUndefined();
     await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
   });
 
   it("keeps serving the last good catalog when a refresh fails", async () => {
-    let now = 1_000_000;
+    let now = 1000000;
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockImplementationOnce(async () =>
@@ -554,29 +542,26 @@ describe("CodexCatalogCache", () => {
       fetch: fetchImpl,
       now: () => now,
       waitMs: 50,
-      failureTtlMs: 30_000,
+      failureTtlMs: 30000,
     });
-
     expect((await cache.read("user-1", account()))?.[0]?.slug).toBe(SPARK);
-
     // Past the TTL a read serves the stale list and refreshes in the background;
     // the refresh fails but the good catalog must not be evicted.
-    now += 16 * 60_000;
+    now += 16 * 60000;
     expect((await cache.read("user-1", account()))?.[0]?.slug).toBe(SPARK);
     await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
     // Let the failed refresh settle so the stale-on-failure entry is stored.
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect((await cache.read("user-1", account()))?.[0]?.slug).toBe(SPARK);
-
     // The failure TTL only paces the next retry, which fails again — still stale.
-    now += 31_000;
+    now += 31000;
     expect((await cache.read("user-1", account()))?.[0]?.slug).toBe(SPARK);
     await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(3));
     expect((await cache.read("user-1", account()))?.[0]?.slug).toBe(SPARK);
   });
 
   it("stops serving the last good catalog past the staleness bound, until a refresh succeeds", async () => {
-    let now = 1_000_000;
+    let now = 1000000;
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockImplementationOnce(async () =>
@@ -588,37 +573,32 @@ describe("CodexCatalogCache", () => {
       fetch: fetchImpl,
       now: () => now,
       waitMs: 50,
-      ttlMs: 60_000,
-      failureTtlMs: 10_000,
-      staleMaxAgeMs: 120_000,
+      ttlMs: 60000,
+      failureTtlMs: 10000,
+      staleMaxAgeMs: 120000,
     });
-
     expect((await cache.read("user-1", account()))?.[0]?.slug).toBe(SPARK);
-
     // Expired but within the bound: failed refreshes keep the last good list.
-    now += 70_000;
+    now += 70000;
     expect((await cache.read("user-1", account()))?.[0]?.slug).toBe(SPARK);
     await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
     await new Promise((resolve) => setTimeout(resolve, 20));
-
-    now += 11_000;
+    now += 11000;
     expect((await cache.read("user-1", account()))?.[0]?.slug).toBe(SPARK);
     await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(3));
     await new Promise((resolve) => setTimeout(resolve, 20));
-
     // Past the bound the account's old list is distrusted: reads fall back to
     // static even though a refresh is still running and failing behind them.
-    now += 50_000;
+    now += 50000;
     expect(await cache.read("user-1", account())).toBeUndefined();
     await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(4));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(await cache.read("user-1", account())).toBeUndefined();
-
     // A refresh that finally succeeds repopulates the list as fresh data.
     fetchImpl.mockImplementation(async () =>
       okResponse(catalogPayload([{ slug: LUNA, visibility: "list", supported_in_api: true }])),
     );
-    now += 11_000;
+    now += 11000;
     expect(await cache.read("user-1", account())).toBeUndefined();
     await vi.waitFor(async () => {
       expect((await cache.read("user-1", account()))?.[0]?.slug).toBe(LUNA);
@@ -635,13 +615,11 @@ describe("CodexCatalogCache", () => {
       enabled: true,
       fetch: fetchImpl,
       now: () => 0,
-      waitMs: 30_000,
+      waitMs: 30000,
     });
-
     // A cold miss returns immediately instead of waiting on the network.
     expect(await cache.read("user-1", account(), { waitMs: 0 })).toBeUndefined();
     expect(fetchImpl).toHaveBeenCalledTimes(1);
-
     // The kicked revalidation keeps running; a later zero-wait read sees it.
     resolveFetch?.resolve(
       okResponse(catalogPayload([{ slug: SPARK, visibility: "list", supported_in_api: true }])),
@@ -660,7 +638,6 @@ describe("CodexCatalogCache", () => {
       now: () => 0,
       waitMs: 50,
     });
-
     await cache.read("user-1", account());
     await cache.read("user-2", account());
     await cache.read("user-1", { accountId: "acct-other", accessToken: async () => ACCESS_TOKEN });
@@ -675,7 +652,6 @@ describe("CodexCatalogCache", () => {
       now: () => 0,
       waitMs: 50,
     });
-
     await cache.read("ab", { accountId: "c", accessToken: async () => ACCESS_TOKEN });
     await cache.read("a", { accountId: "bc", accessToken: async () => ACCESS_TOKEN });
     expect(fetchImpl).toHaveBeenCalledTimes(2);
@@ -699,14 +675,12 @@ describe("CodexCatalogCache", () => {
       fetch: fetchImpl,
       now: () => 0,
       waitMs: 50,
-      failureTtlMs: 30_000,
+      failureTtlMs: 30000,
     });
-
     // No usable bearer: no fetch, and — unlike a real failure — no failure
     // entry, so the next read retries instead of waiting out the TTL.
     expect(await cache.read("user-1", account(null))).toBeUndefined();
     expect(fetchImpl).not.toHaveBeenCalled();
-
     // The credential's detached refresh landed: the very next read, well inside
     // what would have been the failure TTL, must reach the network.
     expect((await cache.read("user-1", account()))?.[0]?.slug).toBe(SPARK);
@@ -714,28 +688,25 @@ describe("CodexCatalogCache", () => {
   });
 
   it("keeps serving the last good catalog while the bearer is expired, then recovers", async () => {
-    let now = 1_000_000;
+    let now = 1000000;
     const fetchImpl = listFetch();
     const cache = new CodexCatalogCache({
       enabled: true,
       fetch: fetchImpl,
       now: () => now,
       waitMs: 50,
-      failureTtlMs: 30_000,
+      failureTtlMs: 30000,
     });
     let bearer: string | null = ACCESS_TOKEN;
     const liveAccount = { accountId: ACCOUNT_ID, accessToken: async () => bearer };
-
     expect((await cache.read("user-1", liveAccount))?.[0]?.slug).toBe(SPARK);
-
     // Bearer expires while the entry is stale: the last good list still serves
     // and no fetch is attempted — and nothing is cached over the stale entry,
     // so every read re-checks the credential.
-    now += 16 * 60_000;
+    now += 16 * 60000;
     bearer = null;
     expect((await cache.read("user-1", liveAccount))?.[0]?.slug).toBe(SPARK);
     await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
-
     // Refresh landed: the next read revalidates for real, not after the
     // failure TTL, and the fresh entry then serves without refetching.
     bearer = ACCESS_TOKEN;
@@ -743,16 +714,15 @@ describe("CodexCatalogCache", () => {
       await cache.read("user-1", liveAccount);
       expect(fetchImpl).toHaveBeenCalledTimes(2);
     });
-    now += 60_000;
+    now += 60000;
     expect((await cache.read("user-1", liveAccount))?.[0]?.slug).toBe(SPARK);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 });
 
 describe("codexLiveListsModel", () => {
-  const oauthSecret = (access = ACCESS_TOKEN, expiresInMs = 3_600_000, accountId = ACCOUNT_ID) =>
+  const oauthSecret = (access = ACCESS_TOKEN, expiresInMs = 3600000, accountId = ACCOUNT_ID) =>
     parseModelSecret(oauthPlaintext(access, expiresInMs, accountId));
-
   it("confirms a model the credential's own account catalog lists", async () => {
     const read = vi.fn(async () => [liveModel(SPARK)]);
     await expect(codexLiveListsModel({ read }, "user-1", oauthSecret(), SPARK)).resolves.toBe(true);
@@ -762,14 +732,12 @@ describe("codexLiveListsModel", () => {
       undefined,
     );
   });
-
   it("rejects when the live catalog does not list the model", async () => {
     const read = vi.fn(async () => [liveModel(LUNA)]);
     await expect(codexLiveListsModel({ read }, "user-1", oauthSecret(), SPARK)).resolves.toBe(
       false,
     );
   });
-
   it("rejects without a catalog, an account id, or OAuth auth", async () => {
     const read = vi.fn(async () => [liveModel(SPARK)]);
     await expect(codexLiveListsModel(undefined, "user-1", oauthSecret(), SPARK)).resolves.toBe(
@@ -779,25 +747,18 @@ describe("codexLiveListsModel", () => {
       codexLiveListsModel({ read }, "user-1", parseModelSecret("sk-plain-key"), SPARK),
     ).resolves.toBe(false);
     await expect(
-      codexLiveListsModel(
-        { read },
-        "user-1",
-        oauthSecret("opaque-not-a-jwt", 3_600_000, ""),
-        SPARK,
-      ),
+      codexLiveListsModel({ read }, "user-1", oauthSecret("opaque-not-a-jwt", 3600000, ""), SPARK),
     ).resolves.toBe(false);
     expect(read).not.toHaveBeenCalled();
   });
-
   it("extracts the account id from the access JWT when the credential lacks it", async () => {
     const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
     const access = `${b64({ alg: "none" })}.${b64({
       "https://api.openai.com/auth": { chatgpt_account_id: "acct-jwt" },
     })}.sig`;
     const read = vi.fn(async () => [liveModel(SPARK)]);
-
     await expect(
-      codexLiveListsModel({ read }, "user-1", oauthSecret(access, 3_600_000, ""), SPARK),
+      codexLiveListsModel({ read }, "user-1", oauthSecret(access, 3600000, ""), SPARK),
     ).resolves.toBe(true);
     expect(read).toHaveBeenCalledWith(
       "user-1",
@@ -805,7 +766,6 @@ describe("codexLiveListsModel", () => {
       undefined,
     );
   });
-
   it("never fetches for an expired token — and never refreshes or writes one", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () =>
       okResponse(catalogPayload([{ slug: SPARK, visibility: "list", supported_in_api: true }])),
@@ -816,12 +776,10 @@ describe("codexLiveListsModel", () => {
       now: () => Date.now(),
       waitMs: 50,
     });
-    const expired = oauthSecret(ACCESS_TOKEN, -1_000);
-
+    const expired = oauthSecret(ACCESS_TOKEN, -1000);
     await expect(codexLiveListsModel(cache, "user-1", expired, SPARK)).resolves.toBe(false);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
-
   it("fires onExpiredToken for an expired bearer but still answers statically", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () =>
       okResponse(catalogPayload([{ slug: SPARK, visibility: "list", supported_in_api: true }])),
@@ -833,16 +791,14 @@ describe("codexLiveListsModel", () => {
       waitMs: 50,
     });
     const onExpiredToken = vi.fn();
-
     await expect(
-      codexLiveListsModel(cache, "user-1", oauthSecret(ACCESS_TOKEN, -1_000), SPARK, {
+      codexLiveListsModel(cache, "user-1", oauthSecret(ACCESS_TOKEN, -1000), SPARK, {
         onExpiredToken,
       }),
     ).resolves.toBe(false);
     expect(onExpiredToken).toHaveBeenCalledTimes(1);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
-
   it("recovers on the next read once the detached refresh replaces the bearer", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () =>
       okResponse(catalogPayload([{ slug: SPARK, visibility: "list", supported_in_api: true }])),
@@ -855,21 +811,18 @@ describe("codexLiveListsModel", () => {
       waitMs: 50,
     });
     const onExpiredToken = vi.fn();
-
     await expect(
-      codexLiveListsModel(cache, "user-1", oauthSecret(ACCESS_TOKEN, -1_000), SPARK, {
+      codexLiveListsModel(cache, "user-1", oauthSecret(ACCESS_TOKEN, -1000), SPARK, {
         onExpiredToken,
       }),
     ).resolves.toBe(false);
     expect(onExpiredToken).toHaveBeenCalledTimes(1);
     expect(fetchImpl).not.toHaveBeenCalled();
-
     // The expired-bearer read left no failure entry, so a refreshed credential
     // reaches the network on the very next check.
     await expect(codexLiveListsModel(cache, "user-1", oauthSecret(), SPARK)).resolves.toBe(true);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
-
   it("does not fire onExpiredToken while the bearer is valid", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () =>
       okResponse(catalogPayload([{ slug: SPARK, visibility: "list", supported_in_api: true }])),
@@ -881,7 +834,6 @@ describe("codexLiveListsModel", () => {
       waitMs: 50,
     });
     const onExpiredToken = vi.fn();
-
     await expect(
       codexLiveListsModel(cache, "user-1", oauthSecret(), SPARK, { onExpiredToken }),
     ).resolves.toBe(true);
@@ -898,7 +850,6 @@ describe("codexLiveCatalogsForSpace", () => {
     secretIdByProvider: { [CHATGPT_OAUTH_PROVIDER]: secretId },
     secretIdByModel: {},
   });
-
   function secretsById(map: Record<string, string>) {
     return {
       load: vi.fn(async (ciphertext: string, id: string) => {
@@ -910,7 +861,6 @@ describe("codexLiveCatalogsForSpace", () => {
       put: vi.fn(async () => ({ id: "unused", ciphertext: "unused" })),
     };
   }
-
   it("reads the catalog for each OAuth credential that governs a codex slot", async () => {
     const prisma = authPrisma({
       secrets: [
@@ -919,11 +869,16 @@ describe("codexLiveCatalogsForSpace", () => {
       ],
     });
     const secrets = secretsById({
-      "cipher-a": oauthPlaintext(ACCESS_TOKEN, 3_600_000, "acct-a"),
-      "cipher-b": oauthPlaintext(ACCESS_TOKEN, 3_600_000, "acct-b"),
+      "cipher-a": oauthPlaintext(ACCESS_TOKEN, 3600000, "acct-a"),
+      "cipher-b": oauthPlaintext(ACCESS_TOKEN, 3600000, "acct-b"),
     });
-    const read = vi.fn(async (_userId: string, account: { accountId: string }) =>
-      account.accountId === "acct-b" ? [liveModel(SPARK)] : [liveModel(LUNA)],
+    const read = vi.fn(
+      async (
+        _userId: string,
+        account: {
+          accountId: string;
+        },
+      ) => (account.accountId === "acct-b" ? [liveModel(SPARK)] : [liveModel(LUNA)]),
     );
     const auth: CodexCatalogSpaceAuth = {
       byProvider: { [CHATGPT_OAUTH_PROVIDER]: "oauth" },
@@ -931,16 +886,13 @@ describe("codexLiveCatalogsForSpace", () => {
       secretIdByProvider: { [CHATGPT_OAUTH_PROVIDER]: "secret-a" },
       secretIdByModel: { [CHATGPT_OAUTH_PROVIDER]: { [SPARK]: "secret-b" } },
     };
-
     const live = await codexLiveCatalogsForSpace(prisma, secrets, scope, auth, { read });
-
     expect(live.get("secret-a")?.[0]?.slug).toBe(LUNA);
     expect(live.get("secret-b")?.[0]?.slug).toBe(SPARK);
     const accountIds = read.mock.calls.map((call) => call[1].accountId).sort();
     expect(accountIds).toEqual(["acct-a", "acct-b"]);
     expect(secrets.put).not.toHaveBeenCalled();
   });
-
   it("skips credentials that are not OAuth, unreadable, or lack an account id", async () => {
     const prisma = authPrisma({
       secrets: [
@@ -951,7 +903,7 @@ describe("codexLiveCatalogsForSpace", () => {
     });
     const secrets = secretsById({
       "cipher-a": "sk-test-plain-key",
-      "cipher-c": oauthPlaintext("opaque-token", 3_600_000, ""),
+      "cipher-c": oauthPlaintext("opaque-token", 3600000, ""),
     });
     const read = vi.fn(async () => [liveModel(SPARK)]);
     const auth: CodexCatalogSpaceAuth = {
@@ -964,13 +916,10 @@ describe("codexLiveCatalogsForSpace", () => {
         [CHATGPT_OAUTH_PROVIDER]: { [SPARK]: "secret-b", [LUNA]: "secret-c" },
       },
     };
-
     const live = await codexLiveCatalogsForSpace(prisma, secrets, scope, auth, { read });
-
     expect(live.size).toBe(0);
     expect(read).not.toHaveBeenCalled();
   });
-
   it("does not read a catalog for an api_key or disconnected slot", async () => {
     const prisma = authPrisma({ secrets: [{ id: "secret-a", ciphertext: "cipher-a" }] });
     const secrets = secretsById({ "cipher-a": "sk-test-plain-key" });
@@ -981,16 +930,13 @@ describe("codexLiveCatalogsForSpace", () => {
       secretIdByProvider: { [CHATGPT_OAUTH_PROVIDER]: "secret-a" },
       secretIdByModel: { [CHATGPT_OAUTH_PROVIDER]: { [SPARK]: "secret-b" } },
     };
-
     const live = await codexLiveCatalogsForSpace(prisma, secrets, scope, auth, { read });
-
     expect(live.size).toBe(0);
     expect(read).not.toHaveBeenCalled();
   });
-
   it("never fetches for an expired credential and never writes secrets", async () => {
     const prisma = authPrisma({ secrets: [{ id: "secret-a", ciphertext: "cipher-a" }] });
-    const secrets = secretsById({ "cipher-a": oauthPlaintext(ACCESS_TOKEN, -1_000) });
+    const secrets = secretsById({ "cipher-a": oauthPlaintext(ACCESS_TOKEN, -1000) });
     const fetchImpl = vi.fn<typeof fetch>(async () =>
       okResponse(catalogPayload([{ slug: SPARK, visibility: "list", supported_in_api: true }])),
     );
@@ -1000,7 +946,6 @@ describe("codexLiveCatalogsForSpace", () => {
       now: () => Date.now(),
       waitMs: 50,
     });
-
     const live = await codexLiveCatalogsForSpace(
       prisma,
       secrets,
@@ -1008,13 +953,11 @@ describe("codexLiveCatalogsForSpace", () => {
       oauthAuthFor("secret-a"),
       cache,
     );
-
     expect(live.size).toBe(0);
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(secrets.put).not.toHaveBeenCalled();
     expect(prisma.secret.update).not.toHaveBeenCalled();
   });
-
   it("fires onExpiredToken per expired credential so the caller can kick a refresh", async () => {
     const prisma = authPrisma({
       secrets: [
@@ -1023,8 +966,8 @@ describe("codexLiveCatalogsForSpace", () => {
       ],
     });
     const secrets = secretsById({
-      "cipher-a": oauthPlaintext(ACCESS_TOKEN, -1_000, "acct-a"),
-      "cipher-b": oauthPlaintext(ACCESS_TOKEN, 3_600_000, "acct-b"),
+      "cipher-a": oauthPlaintext(ACCESS_TOKEN, -1000, "acct-a"),
+      "cipher-b": oauthPlaintext(ACCESS_TOKEN, 3600000, "acct-b"),
     });
     const fetchImpl = vi.fn<typeof fetch>(async () =>
       okResponse(catalogPayload([{ slug: SPARK, visibility: "list", supported_in_api: true }])),
@@ -1042,11 +985,9 @@ describe("codexLiveCatalogsForSpace", () => {
       secretIdByProvider: { [CHATGPT_OAUTH_PROVIDER]: "secret-a" },
       secretIdByModel: { [CHATGPT_OAUTH_PROVIDER]: { [SPARK]: "secret-b" } },
     };
-
     const live = await codexLiveCatalogsForSpace(prisma, secrets, scope, auth, cache, {
       onExpiredToken,
     });
-
     // Only the expired credential's hook fires; the valid one fetched normally.
     expect(onExpiredToken).toHaveBeenCalledTimes(1);
     expect(onExpiredToken).toHaveBeenCalledWith("secret-a");
@@ -1063,9 +1004,32 @@ describe("applyCodexLiveCatalog", () => {
     secretIdByProvider: { [CHATGPT_OAUTH_PROVIDER]: "secret-a" },
     secretIdByModel: {},
   };
+
   const base = listAvailablePiCatalog(oauthAuth.byProvider, oauthAuth.byModel);
+
   const liveFor = (entries: Record<string, CodexCatalogModel[]>) =>
     new Map(Object.entries(entries));
+
+  it("restores statically excluded models the account can call", () => {
+    expect(
+      base.some((entry) => entry.provider === CHATGPT_OAUTH_PROVIDER && entry.id === SPARK),
+    ).toBe(false);
+    const merged = applyCodexLiveCatalog(
+      base,
+      oauthAuth,
+      liveFor({ "secret-a": [liveModel(SPARK), liveModel(LUNA)] }),
+    );
+    const ids = merged
+      .filter((entry) => entry.provider === CHATGPT_OAUTH_PROVIDER)
+      .map((entry) => entry.id);
+    expect(ids).toEqual([LUNA, SPARK]);
+    const spark = merged.find(
+      (entry) => entry.provider === CHATGPT_OAUTH_PROVIDER && entry.id === SPARK,
+    );
+    expect(spark?.auth).toBe("oauth");
+    expect(spark?.label).toBeTruthy();
+    expect(spark?.billing).toBeTruthy();
+  });
 
   it("adds Spark, which the bundled catalog lacks, when the account can call it", () => {
     expect(
@@ -1076,12 +1040,10 @@ describe("applyCodexLiveCatalog", () => {
       oauthAuth,
       liveFor({ "secret-a": [liveModel(SPARK), liveModel(LUNA)] }),
     );
-
     const ids = merged
       .filter((entry) => entry.provider === CHATGPT_OAUTH_PROVIDER)
       .map((entry) => entry.id);
     expect(ids).toEqual([LUNA, SPARK]);
-
     const spark = merged.find(
       (entry) => entry.provider === CHATGPT_OAUTH_PROVIDER && entry.id === SPARK,
     );
@@ -1102,6 +1064,24 @@ describe("applyCodexLiveCatalog", () => {
     expect(codexIds).toEqual([LUNA]);
   });
 
+  it("appends runnable live-only chat models from the selected account", () => {
+    const merged = applyCodexLiveCatalog(
+      base,
+      oauthAuth,
+      liveFor({
+        "secret-a": [
+          liveModel(LUNA),
+          liveModel("gpt-7-codex-new", { reasoningEfforts: ["low", "high"] }),
+        ],
+      }),
+    );
+    const ids = merged
+      .filter((entry) => entry.provider === CHATGPT_OAUTH_PROVIDER)
+      .map((entry) => entry.id);
+    expect(ids).toEqual([LUNA, "gpt-7-codex-new"]);
+    expect(ids).toContain("gpt-7-codex-new");
+  });
+
   it("adds live-only slugs using a runnable sibling", () => {
     const merged = applyCodexLiveCatalog(
       base,
@@ -1113,7 +1093,6 @@ describe("applyCodexLiveCatalog", () => {
         ],
       }),
     );
-
     const ids = merged
       .filter((entry) => entry.provider === CHATGPT_OAUTH_PROVIDER)
       .map((entry) => entry.id);
@@ -1121,8 +1100,8 @@ describe("applyCodexLiveCatalog", () => {
   });
 
   it.each([
-    ["gpt-6.2-sol", 500_000],
-    ["gpt-6.2-astra", 272_000],
+    ["gpt-6.2-sol", 500000],
+    ["gpt-6.2-astra", 272000],
   ] as const)("uses account capabilities for %s", (slug, contextWindow) => {
     const merged = applyCodexLiveCatalog(
       base,
@@ -1167,7 +1146,6 @@ describe("applyCodexLiveCatalog", () => {
       )
         .filter((entry) => entry.provider === CHATGPT_OAUTH_PROVIDER)
         .map((entry) => entry.id);
-
     expect(idsFor([], [liveModel(saved), liveModel(other)])).toEqual([LUNA, saved]);
     expect(idsFor([liveModel(saved)], [liveModel(saved)])).toEqual([LUNA, saved]);
     expect(idsFor([liveModel(saved)], [])).toEqual([LUNA]);
@@ -1186,7 +1164,6 @@ describe("applyCodexLiveCatalog", () => {
       (entry) => entry.provider === CHATGPT_OAUTH_PROVIDER && entry.id === LUNA,
     );
     expect(liveEntry?.thinkingLevels).toEqual(["minimal", "medium"]);
-
     const mergedUnknown = applyCodexLiveCatalog(
       base,
       oauthAuth,
@@ -1211,7 +1188,6 @@ describe("applyCodexLiveCatalog", () => {
       mixedAuth,
       liveFor({ "secret-a": [liveModel(LUNA)] }),
     );
-
     const codexIds = merged
       .filter((entry) => entry.provider === CHATGPT_OAUTH_PROVIDER)
       .map((entry) => entry.id);
@@ -1238,7 +1214,6 @@ describe("applyCodexLiveCatalog", () => {
       .filter((entry) => entry.provider === CHATGPT_OAUTH_PROVIDER)
       .map((entry) => entry.id);
     expect(codexIds).toEqual([LUNA, SPARK]);
-
     // Account A listing Spark must not unlock it — B's slot has no catalog read.
     const wrongAccount = applyCodexLiveCatalog(
       splitBase,
@@ -1288,7 +1263,6 @@ describe("applyCodexLiveCatalog", () => {
     );
     expect(bundled?.images).toBe(true);
     expect(liveCatalogEntry(CHATGPT_OAUTH_PROVIDER, terra)?.images).toBe(false);
-
     const modalities = (image: boolean) =>
       parseCodexCatalog(
         catalogPayload([
@@ -1310,7 +1284,6 @@ describe("applyCodexLiveCatalog", () => {
       applyCodexLiveCatalog(base, oauthAuth, liveFor({ "secret-a": models })).find(
         (entry) => entry.provider === CHATGPT_OAUTH_PROVIDER && entry.id === id,
       )?.images;
-
     expect(imagesOf(modalities(true), terra)).toBe(true);
     expect(imagesOf(modalities(true), sol)).toBe(true);
     expect(imagesOf(modalities(false), terra)).toBe(false);
@@ -1341,7 +1314,6 @@ describe("applyCodexLiveCatalog", () => {
       applyCodexLiveCatalog(base, oauthAuth, liveFor({ "secret-a": models })).find(
         (entry) => entry.provider === CHATGPT_OAUTH_PROVIDER && entry.id === id,
       )?.images;
-
     expect(parsed(undefined)[0]?.supportsImages).toBeUndefined();
     expect(parsed(null)[0]?.supportsImages).toBeUndefined();
     expect(imagesOf(parsed(undefined), sol)).toBe(true);
@@ -1363,3 +1335,5 @@ describe("applyCodexLiveCatalog", () => {
     );
   });
 });
+
+beforeEach(() => vi.stubEnv("RAKAZO_LIVE_MODEL_CATALOG", "on"));

@@ -2,6 +2,7 @@ import * as z from "zod";
 import { Id, IsoDate, SandboxKind } from "../ids.js";
 import type { ProviderSettingsField } from "../models/provider-settings.js";
 import { ProviderSettingsFieldSchema } from "../models/provider-settings.js";
+import { ComputerCapabilitySnapshotSchema } from "./runtime-state.js";
 
 export const ComputerModeSchema = z.enum(["team", "dedicated"]);
 export type ComputerMode = z.infer<typeof ComputerModeSchema>;
@@ -37,6 +38,7 @@ export const ComputerHomeVersionSchema = z.object({ id: Id, savedAt: IsoDate });
 export type ComputerHomeVersion = z.infer<typeof ComputerHomeVersionSchema>;
 
 export const ComputerStatusSchema = z.object({
+  capabilities: ComputerCapabilitySnapshotSchema.optional(),
   botId: Id,
   mode: ComputerModeSchema,
   kind: SandboxKind,

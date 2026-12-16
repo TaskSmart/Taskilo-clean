@@ -1,5 +1,6 @@
 import { t } from "@lingui/core/macro";
 import { SIGNUP_SURFACE_HEADER } from "@rakazo/contracts";
+import Constants from "expo-constants";
 import { Platform } from "react-native";
 import { authHeaders, currentApiBase, fetchMobileJson } from "../api/api";
 import { clearSpace } from "../api/api-server";
@@ -27,7 +28,9 @@ export async function continueWithSso(
       if (apiBase !== currentApiBase() || generation !== currentSessionGeneration())
         throw new Error(t`Could not continue`);
     };
-    const callbackURL = action === "sign-in" ? "rakazo://sign-in" : "rakazo://account";
+    const scheme =
+      Constants.expoConfig?.scheme === "taskilo-staging" ? "taskilo-staging" : "taskilo";
+    const callbackURL = `${scheme}://${action === "sign-in" ? "sign-in" : "account"}`;
     const headers = action === "sign-in" ? {} : await authHeaders();
     requireCurrentSession();
     const previous = action === "reauthenticate" ? await sessionUser(apiBase, headers) : undefined;
@@ -76,9 +79,10 @@ export async function continueWithSso(
     );
     if (result.type !== "success") return false;
     const callback = new URL(result.url);
+    const expectedCallback = new URL(callbackURL);
     if (
-      callback.protocol !== "rakazo:" ||
-      callback.host !== new URL(callbackURL).host ||
+      callback.protocol !== expectedCallback.protocol ||
+      callback.host !== expectedCallback.host ||
       (callback.pathname && callback.pathname !== "/")
     )
       throw new Error(t`Could not continue`);

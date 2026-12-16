@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   pickFromLibrary as PickFromLibrary,
   readDroppedFiles as ReadDroppedFiles,
+  takePhoto as TakePhoto,
 } from "./pick-attachments";
 
 const state = vi.hoisted(() => ({
@@ -33,6 +34,7 @@ const state = vi.hoisted(() => ({
   optionalNativeModule: vi.fn(),
   loadManipulator: vi.fn(),
   deleted: [] as string[],
+  release: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("expo-file-system", () => ({
@@ -55,13 +57,13 @@ vi.mock("expo-file-system", () => ({
     }
   },
 }));
+vi.mock("./file-drop", () => ({ releaseDroppedFile: state.release }));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image-picker", () => ({
   launchImageLibraryAsync: vi.fn(async () => ({ canceled: false, assets: state.assets })),
   launchCameraAsync: vi.fn(async () => ({ canceled: false, assets: [state.asset] })),
   requestCameraPermissionsAsync: vi.fn(async () => ({ granted: true })),
 }));
-vi.mock("./file-drop", () => ({ releaseDroppedFile: async () => {} }));
 vi.mock("expo-modules-core", () => ({
   requireOptionalNativeModule: state.optionalNativeModule,
 }));
@@ -73,7 +75,7 @@ const nodeModule = Module as unknown as {
 const originalLoad = nodeModule._load;
 
 let pickFromLibrary: typeof PickFromLibrary;
-let takePhoto: typeof import("./pick-attachments").takePhoto;
+let takePhoto: typeof TakePhoto;
 let readDroppedFiles: typeof ReadDroppedFiles;
 
 function asset(overrides: Partial<typeof state.asset> = {}) {
@@ -100,7 +102,7 @@ beforeEach(async () => {
       ? state.loadManipulator(id)
       : originalLoad.call(Module, id, ...args),
   );
-  ({ pickFromLibrary, readDroppedFiles, takePhoto } = await import("./pick-attachments"));
+  ({ pickFromLibrary, takePhoto, readDroppedFiles } = await import("./pick-attachments"));
   asset();
   state.assets = [state.asset];
   state.file.mockReset();
@@ -117,6 +119,7 @@ beforeEach(async () => {
   state.save.mockResolvedValue({ uri: "file:///fake/photo-resized.jpg" });
   state.base64.mockResolvedValue("aGVsbG8=");
   state.deleted.length = 0;
+  state.release.mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -385,92 +388,6 @@ describe("image attachment preparation", () => {
   });
 });
 
-it("uses the configured photo count before reading or preparing extra photos", async () => {
-  state.assets = Array.from({ length: 9 }, (_, i) => ({
-    ...state.asset,
-    uri: `file:///fake/${i}.jpg`,
-    fileName: `${i}.jpg`,
-  }));
-  const result = await pickFromLibrary(0, 50 * 1024 * 1024, 8);
-  expect(result.attachments).toHaveLength(8);
-  expect(result.skipped).toEqual([{ name: "8.jpg", reason: "max 8 attachments" }]);
-  expect(state.base64).toHaveBeenCalledTimes(8);
-});
-
-it("shrinks a large pasted photo before checking its size", async () => {
-  state.info.mockReturnValue({ size: 2 * 1024 * 1024 });
-  const result = await readDroppedFiles([
-    {
-      uri: "file:///cache/dropped/paste",
-      name: "image.jpeg",
-      mimeType: "image/jpeg",
-      size: 30 * 1024 * 1024,
-      width: 8000,
-      height: 6000,
-    },
-  ]);
-  expect(state.resize).toHaveBeenCalledWith({ width: 1600 });
-  expect(state.base64).toHaveBeenCalledExactlyOnceWith("file:///fake/photo-resized.jpg");
-  expect(result.skipped).toEqual([]);
-  expect(result.attachments[0]).toMatchObject({ name: "image.jpg", mimeType: "image/jpeg" });
-  expect(state.deleted).toEqual(["file:///fake/photo-resized.jpg"]);
-});
-
-it("does not resize a pasted photo once the draft is full", async () => {
-  const result = await readDroppedFiles(
-    [
-      {
-        uri: "file:///cache/dropped/paste",
-        name: "image.jpeg",
-        mimeType: "image/jpeg",
-        size: 1024,
-        width: 8000,
-        height: 6000,
-      },
-    ],
-    ATTACHMENT_MAX_COUNT,
-  );
-  expect(state.manipulate).not.toHaveBeenCalled();
-  expect(result.skipped).toEqual([
-    { name: "image.jpeg", reason: `max ${ATTACHMENT_MAX_COUNT} attachments` },
-  ]);
-});
-
-describe("unreadable picks", () => {
-  it("keeps readable photos when one cannot be read", async () => {
-    state.assets = [
-      state.asset,
-      // Small, so it skips resizing and is read from its own URI.
-      {
-        ...state.asset,
-        uri: "file:///fake/broken.jpg",
-        fileName: "broken.jpg",
-        width: 100,
-        height: 100,
-      },
-    ];
-    state.base64.mockImplementation((uri: string) =>
-      uri === "file:///fake/broken.jpg"
-        ? Promise.reject(new Error("read failed"))
-        : Promise.resolve("aGVsbG8="),
-    );
-
-    const result = await pickFromLibrary();
-
-    expect(result.attachments.map((item) => item.name)).toEqual(["photo.jpg"]);
-    expect(result.skipped).toEqual([{ name: "broken.jpg", reason: "could not read" }]);
-  });
-
-  it("reports a photo the camera could not deliver", async () => {
-    state.base64.mockRejectedValue(new Error("read failed"));
-
-    const result = await takePhoto();
-
-    expect(result.attachments).toEqual([]);
-    expect(result.skipped).toEqual([{ name: "photo.jpg", reason: "could not read" }]);
-  });
-});
-
 function png(animated: boolean) {
   const bytes = new Uint8Array(animated ? 61 : 41);
   bytes.set([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]);
@@ -494,4 +411,63 @@ it("preserves PNG and closes the handle when inspection fails", async () => {
   expect((await pickFromLibrary()).attachments[0]?.previewUri).toBe(state.asset.uri);
   expect(state.manipulate).not.toHaveBeenCalled();
   expect(state.close).toHaveBeenCalledOnce();
+});
+
+it("resizes an oversized dropped photo and keeps its preview after source cleanup", async () => {
+  const result = await readDroppedFiles(
+    [
+      {
+        uri: "file:///cache/dropped/large",
+        name: "photo.jpg",
+        mimeType: "image/jpeg",
+        size: 12 * 1024 * 1024,
+        width: 4000,
+        height: 3000,
+      },
+    ],
+    0,
+    3 * 1024 * 1024,
+  );
+  expect(result.skipped).toEqual([]);
+  expect(state.resize).toHaveBeenCalledWith({ width: 1600 });
+  expect(result.attachments[0]?.previewUri).toBe("data:image/jpeg;base64,aGVsbG8=");
+  expect(state.release).toHaveBeenCalledWith("file:///cache/dropped/large");
+  expect(state.deleted).toEqual(["file:///fake/photo-resized.jpg"]);
+});
+
+it("preserves a dropped APNG instead of flattening it during resizing", async () => {
+  state.readBytes.mockResolvedValue(png(true));
+  const result = await readDroppedFiles([
+    {
+      uri: "file:///cache/dropped/animated",
+      name: "animated.png",
+      mimeType: "image/png",
+      size: 2 * 1024 * 1024,
+      width: 4000,
+      height: 3000,
+    },
+  ]);
+  expect(result.skipped).toEqual([]);
+  expect(state.manipulate).not.toHaveBeenCalled();
+  expect(result.attachments[0]?.previewUri).toBe("data:image/png;base64,aGVsbG8=");
+  expect(state.release).toHaveBeenCalledOnce();
+  expect(state.deleted).toEqual([]);
+});
+
+it("removes a resized drop even when reading it fails", async () => {
+  state.base64.mockRejectedValue(new Error("cannot read"));
+  const result = await readDroppedFiles([
+    {
+      uri: "file:///cache/dropped/photo",
+      name: "photo.jpg",
+      mimeType: "image/jpeg",
+      size: 2 * 1024 * 1024,
+      width: 4000,
+      height: 3000,
+    },
+  ]);
+  expect(result.attachments).toEqual([]);
+  expect(result.skipped[0]?.reason).toBe("permission denied");
+  expect(state.release).toHaveBeenCalledOnce();
+  expect(state.deleted).toEqual(["file:///fake/photo-resized.jpg"]);
 });

@@ -366,7 +366,7 @@ export function createMcpServers(deps: RouterDeps, mcpOAuth: McpOAuthBroker) {
         transport: input.transport,
         endpoint: "endpoint" in input ? input.endpoint : null,
         command: "command" in input ? input.command : null,
-        hasArgs: "args" in input && input.args.length > 0,
+        hasArgs: "args" in input && (input.args?.length ?? 0) > 0,
         env: ("env" in input
           ? Object.fromEntries(Object.keys(input.env).map((key) => [key, true]))
           : {}) as Prisma.InputJsonValue,

@@ -2,6 +2,7 @@ import { randomInt } from "node:crypto";
 import type { BotAvatarSet } from "@rakazo/contracts";
 import { BOT_COLORS, parseBotAvatarValue } from "@rakazo/contracts";
 import {
+  botLookWithTaskiloType,
   ORGANIC_AVATAR_HEART_FAMILY,
   ORGANIC_AVATAR_LOOKS,
   organicAvatarFamily,
@@ -95,13 +96,17 @@ export function chooseBotAvatar(
   }: { random?: Random; now?: number; family?: number; avatarSet?: BotAvatarSet; id?: string } = {},
 ): { id: string; color: string } {
   if (avatarSet === "rakazo") {
-    // The logo uses no organic family. Keep automatic ids non-heart for a later
-    // Original-set switch, without scanning the roster or balancing unused shapes.
-    if (previewId) return { id: previewId, color: color ?? seededLogoAvatarColor(previewId) };
+    // Keep automatic ids non-heart for a later switch to the Original set.
+    if (previewId) {
+      return {
+        id: previewId,
+        color: color ?? botLookWithTaskiloType(seededLogoAvatarColor(previewId)),
+      };
+    }
     let id = family === undefined ? cuidShapedId(random, now) : idForFamily(family, random, now);
     while (family === undefined && organicAvatarFamily(id) === ORGANIC_AVATAR_HEART_FAMILY)
       id = cuidShapedId(random, now);
-    return { id, color: color ?? seededLogoAvatarColor(id) };
+    return { id, color: color ?? botLookWithTaskiloType(seededLogoAvatarColor(id)) };
   }
   const avatars = existing.map((bot) => {
     const avatar = parseBotAvatarValue(bot.color);
@@ -112,9 +117,7 @@ export function chooseBotAvatar(
           : null,
       // A color saved as its earlier value is shown as, and so counts as, its palette color.
       color:
-        avatar.kind === "color" || avatar.kind === "shape"
-          ? resolvePersonaColorDef(bot.id, avatar.color).hex.toUpperCase()
-          : null,
+        "color" in avatar ? resolvePersonaColorDef(bot.id, avatar.color).hex.toUpperCase() : null,
     };
   });
   const lookOf = (botId: string) => organicAvatarLook(organicAvatarFamily(botId));

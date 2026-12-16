@@ -4,8 +4,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Zip, ZipDeflate, ZipPassThrough } from "fflate";
 import { describe, expect, it } from "vitest";
-import { incompressibleBytes } from "./account-import.test-support.js";
-import { crc32, inflateEntry, parseZipArchive, ZipFormatError } from "./account-zip-reader.js";
+
+import {
+  crc32,
+  inflateEntry,
+  parseZipArchive,
+  readExact,
+  ZipFormatError,
+} from "./account-zip-reader.js";
 
 async function withArchive<T>(
   bytes: Uint8Array,
@@ -431,5 +437,56 @@ describe("account zip reader", () => {
     });
     expect(flushCalls).toBeGreaterThan(1);
     expect(maxPendingBytes).toBeLessThan(1024 * 1024);
+  });
+});
+
+function incompressibleBytes(size: number, seed = 0x12345678n): Uint8Array {
+  const bytes = new Uint8Array(size);
+  const view = new DataView(bytes.buffer);
+  let state = BigInt(seed);
+  for (let offset = 0; offset < size; offset += 8) {
+    state = (state + 0x9e3779b97f4a7c15n) & 0xffffffffffffffffn;
+    let value = state;
+    value = ((value ^ (value >> 30n)) * 0xbf58476d1ce4e5b9n) & 0xffffffffffffffffn;
+    value = ((value ^ (value >> 27n)) * 0x94d049bb133111ebn) & 0xffffffffffffffffn;
+    value ^= value >> 31n;
+    view.setBigUint64(offset, value, true);
+  }
+  return bytes;
+}
+
+describe("ZIP64 offsets and single-disk bounds", () => {
+  it.each(["locator offset", "locator disk", "disk count", "record disk", "entry counts"])(
+    "rejects invalid %s",
+    async (field) => {
+      const bytes = buildZip64Archive();
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const locator = bytes.length - 22 - 20;
+      const record = Number(view.getBigUint64(locator + 8, true));
+      if (field === "locator offset") view.setBigUint64(locator + 8, 2n ** 63n, true);
+      else if (field === "locator disk") view.setUint32(locator + 4, 1, true);
+      else if (field === "disk count") view.setUint32(locator + 16, 2, true);
+      else if (field === "record disk") view.setUint32(record + 16, 1, true);
+      else view.setBigUint64(record + 24, 2n, true);
+      await withArchive(bytes, (handle) =>
+        expect(parseZipArchive(handle)).rejects.toBeInstanceOf(ZipFormatError),
+      );
+    },
+  );
+  it.each([-1, Number.MAX_SAFE_INTEGER + 1])(
+    "normalizes invalid file offset %s to a format error",
+    async (offset) => {
+      await withArchive(buildZip64Archive(), (handle) =>
+        expect(readExact(handle, offset, new Uint8Array(4))).rejects.toBeInstanceOf(ZipFormatError),
+      );
+    },
+  );
+  it("rejects mismatched single-disk entry counts in a plain ZIP", async () => {
+    const bytes = buildArchive([["a.txt", "a"]]);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    view.setUint16(bytes.length - 22 + 8, 2, true);
+    await withArchive(bytes, (handle) =>
+      expect(parseZipArchive(handle)).rejects.toBeInstanceOf(ZipFormatError),
+    );
   });
 });

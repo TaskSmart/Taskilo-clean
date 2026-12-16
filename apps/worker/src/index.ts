@@ -4,6 +4,7 @@ import { liveModelCatalogEnabled, unwrapEnvFromKeyManager } from "@rakazo/adapte
 import { loadRootEnv } from "@rakazo/core/node/load-root-env";
 import { stopOnShutdownSignals } from "@rakazo/core/node/shutdown-signals";
 import { startWorkerHealth } from "./health.js";
+import { startLocalAgentReconciler } from "./local-agent/dispatch.js";
 
 loadRootEnv();
 await unwrapEnvFromKeyManager();
@@ -297,6 +298,7 @@ async function main() {
     },
     { messagingDelivery, teamChat },
   );
+  let stopLocalAgentReconciliation: (() => Promise<void>) | undefined;
   let stopHealth: (() => Promise<void>) | undefined;
   let stopping = false;
   let stopped: Promise<void> | undefined;
@@ -307,6 +309,7 @@ async function main() {
       stopStallWatch();
       try {
         await stopHealth?.();
+        await stopLocalAgentReconciliation?.();
         await reconciler.stop();
         await jobHost.stop();
         await email?.drain?.();
@@ -378,6 +381,12 @@ async function main() {
   }
   if (stopping) return;
   reconciler.start();
+  stopLocalAgentReconciliation = startLocalAgentReconciler({
+    prisma,
+    events,
+    enabled: () => process.env.LOCAL_AGENT_ENABLED === "true",
+    onError: (error) => logger.error("local-agent reconciliation failed", error),
+  });
   stopHealth = startWorkerHealth(reconciler.lastCompletedAt);
 
   logger.info("worker ready", { degraded: secrets.describe().capabilities.degraded ?? false });

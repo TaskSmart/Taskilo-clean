@@ -1,0 +1,60 @@
+---
+import SiteFrame from "../../components/SiteFrame.astro";
+import { UseCaseExplorer } from "../../components/UseCaseExplorer";
+import { DOWNLOAD_PATH, SIGN_UP_URL } from "../../site";
+import { useCaseIndexStructuredData } from "../../use-case-content";
+import { TASKILO_USE_CASES } from "../../use-cases";
+
+const structuredData = useCaseIndexStructuredData(TASKILO_USE_CASES);
+const companionCount = new Set(TASKILO_USE_CASES.map((item) => item.companion)).size;
+---
+
+<SiteFrame
+  title="AI Agent Use Cases & Ready-to-Configure Playbooks | Taskilo"
+  description="Explore practical AI agent use cases with exact setup steps, permissions, safety boundaries, and starter instructions for Taskilo companions."
+  structuredData={structuredData}
+  mainClass="use-cases-page"
+>
+  <div class="use-cases-shell">
+    <nav class="use-case-breadcrumbs" aria-label="Breadcrumb">
+      <a href="/">Home</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Playbooks</span>
+    </nav>
+
+    <header class="use-cases-hero">
+      <div>
+        <p class="use-case-eyebrow">Taskilo playbooks</p>
+        <h1>Real AI work,<br />mapped out safely.</h1>
+      </div>
+      <div class="use-cases-hero__intro">
+        <p>
+          Start with a useful outcome—not a blank chat. Every playbook shows the apps,
+          permissions, review points, and instructions needed to configure the work in Taskilo.
+        </p>
+        <div class="use-cases-stats" aria-label="Playbook library summary">
+          <div><strong>{TASKILO_USE_CASES.length}</strong><span>playbooks</span></div>
+          <div><strong>{companionCount}</strong><span>companion roles</span></div>
+          <div><strong>4</strong><span>clear setup steps</span></div>
+        </div>
+      </div>
+    </header>
+
+    <UseCaseExplorer useCases={TASKILO_USE_CASES} client:load />
+
+    <section class="use-case-newsletter" aria-labelledby="use-case-newsletter-heading">
+      <div>
+        <p class="use-case-eyebrow">Start with a practical workflow</p>
+        <h2 id="use-case-newsletter-heading">Try these playbooks in Taskilo.</h2>
+        <p>
+          Create your account to get started online. For mobile access, choose your device on the
+          download page and confirm your email to join its beta tester list.
+        </p>
+      </div>
+      <div class="cta-actions">
+        <a class="button button--primary" href={SIGN_UP_URL}>Sign up</a>
+        <a class="button button--secondary" href={DOWNLOAD_PATH}>Mobile beta access</a>
+      </div>
+    </section>
+  </div>
+</SiteFrame>

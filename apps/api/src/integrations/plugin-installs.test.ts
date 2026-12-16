@@ -16,6 +16,7 @@ const actor: Actor = {
 };
 const source = "https://github.com/example/plugin";
 const sha = "a".repeat(40);
+const pinnedSource = `${source}@${sha}`;
 const fetcher = async () => ({
   resolvedSha: sha,
   files: [
@@ -60,6 +61,8 @@ const unreachable = {
 };
 function setup() {
   const prisma = {
+    $rowSecurityBypassKey: () => "fixture",
+
     $executeRaw: vi.fn(),
     $queryRaw: vi.fn().mockResolvedValue([{ bypass: null }]),
     capabilityInstall: {
@@ -106,12 +109,13 @@ function setup() {
       secrets,
       fetcher,
       assertEndpoint: vi.fn().mockResolvedValue(undefined),
+      removeServer: vi.fn().mockResolvedValue(undefined),
     },
   };
 }
 async function input() {
   return {
-    source,
+    source: pinnedSource,
     name: "Example",
     config: {},
     pluginDigest: (await previewPluginInstall({ source, fetcher })).digest,
@@ -261,7 +265,12 @@ describe("confirmed plugin installation", () => {
       ],
     });
     const digest = (await previewPluginInstall({ source, fetcher: deps.fetcher })).digest;
-    await installPlugin(deps, actor, { source, name: "Example", config: {}, pluginDigest: digest });
+    await installPlugin(deps, actor, {
+      source: pinnedSource,
+      name: "Example",
+      config: {},
+      pluginDigest: digest,
+    });
     expect(prisma.agentSkill.create).toHaveBeenCalledTimes(1);
     expect(prisma.agentSkill.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ name: "example-skill" }),
@@ -278,7 +287,12 @@ describe("confirmed plugin installation", () => {
     });
     const digest = (await previewPluginInstall({ source, fetcher: deps.fetcher })).digest;
     await expect(
-      installPlugin(deps, actor, { source, name: "Example", config: {}, pluginDigest: digest }),
+      installPlugin(deps, actor, {
+        source: pinnedSource,
+        name: "Example",
+        config: {},
+        pluginDigest: digest,
+      }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
@@ -317,7 +331,12 @@ describe("confirmed plugin installation", () => {
     prisma.secret.count.mockResolvedValue(0);
     const digest = (await previewPluginInstall({ source, fetcher: deps.fetcher })).digest;
     await expect(
-      installPlugin(deps, actor, { source, name: "Example", config: {}, pluginDigest: digest }),
+      installPlugin(deps, actor, {
+        source: pinnedSource,
+        name: "Example",
+        config: {},
+        pluginDigest: digest,
+      }),
     ).rejects.toThrow("store unavailable");
     expect(secrets.delete).toHaveBeenCalledWith(
       "encrypted-header-material",
@@ -356,10 +375,16 @@ describe("plugin RPC boundary", () => {
     const { rpc, prisma } = client();
     const result = await rpc.capabilities.pluginPreview({ source });
     expect(result.resolvedSha).toBe(sha);
+    expect(result.pinnedSource).toBe(pinnedSource);
     expect(JSON.stringify(result)).not.toContain("package-tenant");
     expect(JSON.stringify(result)).not.toContain("Use the tools");
     await expect(
-      rpc.capabilities.install({ kind: "plugin", source, name: "Example", config: {} }),
+      rpc.capabilities.install({
+        kind: "plugin",
+        source: pinnedSource,
+        name: "Example",
+        config: {},
+      }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(prisma.capabilityInstall.create).not.toHaveBeenCalled();
   });

@@ -43,7 +43,7 @@ describe("loadPageRuntime", () => {
     await expect(loadPageRuntime(base, fetcher)).resolves.toBe("kit-v1");
     await expect(loadPageRuntime(base, fetcher)).resolves.toBe("kit-v2");
     expect(fetcher.mock.calls.map(([, init]) => init?.headers)).toEqual([
-      undefined,
+      {},
       { "if-none-match": '"v1"' },
       { "if-none-match": '"v1"' },
     ]);

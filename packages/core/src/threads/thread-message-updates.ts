@@ -1,7 +1,8 @@
 import type { MessageBlock } from "@rakazo/contracts";
+
 import { cloudAgentBlockFromPayload } from "../integrations/cloud-agent.js";
 
-/** Computer-card state while a takeover is still waiting on the user. */
+/** Shared state of a request for the person to take over the computer. */
 export const TAKEOVER_COMPUTER_PENDING_STATE = "Needs you";
 
 /** Computer-card state after the user hands the computer back. */
@@ -46,10 +47,18 @@ export function releasedTakeoverComputerBlocks(
 }
 
 /** Remove this run's live message and obsolete unscoped progress without reordering history. */
-export function takeLiveMessage<Message extends { id: string; runId?: string | null }>(
+export function takeLiveMessage<
+  Message extends {
+    id: string;
+    runId?: string | null;
+  },
+>(
   messages: readonly Message[],
   liveId: string,
-): { previous: Message | undefined; remaining: Message[] } {
+): {
+  previous: Message | undefined;
+  remaining: Message[];
+} {
   let previous: Message | undefined;
   const remaining: Message[] = [];
   for (const message of messages) {
@@ -59,10 +68,12 @@ export function takeLiveMessage<Message extends { id: string; runId?: string | n
   return { previous, remaining };
 }
 
-export function updateCloudAgentMessages<Message extends { id: string; blocks: MessageBlock[] }>(
-  messages: readonly Message[],
-  payload: Record<string, unknown>,
-): Message[] {
+export function updateCloudAgentMessages<
+  Message extends {
+    id: string;
+    blocks: MessageBlock[];
+  },
+>(messages: readonly Message[], payload: Record<string, unknown>): Message[] {
   const agentId = String(payload.agentId ?? "");
   const messageId = String(payload.messageId ?? "");
   const block = cloudAgentBlockFromPayload(payload);

@@ -1,10 +1,17 @@
 import { useLingui } from "@lingui/react/macro";
+
 import type { PageVisibility } from "@rakazo/contracts";
+
 import { accountDisplay } from "@rakazo/core";
+
 import * as Clipboard from "expo-clipboard";
+
 import { useLocalSearchParams } from "expo-router";
+
 import * as WebBrowser from "expo-web-browser";
+
 import { useState } from "react";
+
 import {
   ActivityIndicator,
   Alert,
@@ -15,27 +22,45 @@ import {
   Text,
   View,
 } from "react-native";
+
 import { NativeSymbol } from "../components/native/native-symbol";
+
 import {
   SettingsGroup,
   SettingsInputRow,
   SettingsRow,
 } from "../components/settings/settings-group";
+
 import { errorText } from "../lib/api/user-error";
+
 import { useMobileTokens } from "../lib/native/native";
+
 import { useScreenHeader } from "../lib/navigation/screen-header";
+
 import { PageLoadFailure } from "../lib/pages/page-load-failure";
+
 import { usePageReviewSignals } from "../lib/pages/page-review-reads";
+
 import { pageLoadProblem } from "../lib/pages/pages";
+
 import { rpcQuery, useSave } from "../lib/query/query";
+
 import { useScreenQuery } from "../lib/query/screen-query";
 
 type ShareAction =
-  | { kind: "visibility"; value: PageVisibility }
-  | { kind: "add" | "revoke"; value: string };
+  | {
+      kind: "visibility";
+      value: PageVisibility;
+    }
+  | {
+      kind: "add" | "revoke";
+      value: string;
+    };
 
 export default function PageShareScreen() {
-  const { pageId } = useLocalSearchParams<{ pageId: string }>();
+  const { pageId } = useLocalSearchParams<{
+    pageId: string;
+  }>();
   const { t } = useLingui();
   const tokens = useMobileTokens();
   const pageRead = rpcQuery("pages/get", { pageId, link: true });

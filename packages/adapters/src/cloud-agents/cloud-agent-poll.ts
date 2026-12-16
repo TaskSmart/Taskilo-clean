@@ -4,9 +4,13 @@ import type {
   CloudAgentProvider,
   CloudAgentSnapshot,
 } from "@rakazo/adapter-kit";
+
 import { CloudAgentRequestRejected, CloudAgentRetryLater } from "@rakazo/adapter-kit";
+
 import { cloudAgentHttpsUrl, deadlineSignal } from "@rakazo/core";
+
 import type { CloudAgent, HeldLease } from "@rakazo/db";
+
 import {
   appendEventInTransaction,
   assertLeaseHeld,
@@ -16,17 +20,26 @@ import {
   THREAD_LOCK_TRANSACTION_OPTIONS,
   withLease,
 } from "@rakazo/db";
+
 import { getLogger } from "@rakazo/logging";
+
 import { wakeRun } from "../runs/wakeups/wake-run.js";
+
 import { cloudAgentWakePrompt } from "../runs/wakeups/wakes.prompt.js";
+
 import type { CloudAgentDeps } from "./cloud-agent-service.js";
+
 import { cloudAgentBlock, cloudAgentFor, enqueueCloudAgent } from "./cloud-agent-service.js";
+
 import { cloudAgentLaunchSchema, cloudAgentPromptSchema } from "./cloud-agent-tools.js";
 
-const FOLLOWUP_SETTLE_MS = 5 * 60_000;
-const LEASE_MS = 90_000;
+const FOLLOWUP_SETTLE_MS = 5 * 60000;
 
-type Polled = CloudAgent & { lease: HeldLease };
+const LEASE_MS = 90000;
+
+type Polled = CloudAgent & {
+  lease: HeldLease;
+};
 
 /** Reconcile one persisted intent. A lease serializes remote mutations across workers. */
 export async function pollCloudAgent(
@@ -55,7 +68,7 @@ async function reconcile(deps: CloudAgentDeps, agent: Polled, provider: CloudAge
     spaceId: agent.spaceId,
     userId: agent.userId,
     botId: agent.botId,
-    signal: deadlineSignal(60_000, agent.lease.signal),
+    signal: deadlineSignal(60000, agent.lease.signal),
   };
   try {
     const [card, member, bot] = await Promise.all([
@@ -270,10 +283,10 @@ async function retryPoll(
   retryAfterMs?: number,
   data: Prisma.CloudAgentUpdateManyMutationInput = {},
 ) {
-  const backoff = Math.min(60_000, 5_000 * 2 ** Math.min(agent.errorCount, 4));
+  const backoff = Math.min(60000, 5000 * 2 ** Math.min(agent.errorCount, 4));
   // Honor a provider's Retry-After, bounded so one response cannot park an agent for long.
   const delay =
-    retryAfterMs === undefined ? backoff : Math.min(15 * 60_000, Math.max(backoff, retryAfterMs));
+    retryAfterMs === undefined ? backoff : Math.min(15 * 60000, Math.max(backoff, retryAfterMs));
   const nextPollAt = new Date(Date.now() + delay);
   const saved = await fenced(deps, agent, {
     ...data,
@@ -290,11 +303,19 @@ async function finishPoll(
   abandoned = false,
 ) {
   const committed = await deps.prisma.$transaction(async (tx) => {
+    const [space] = await tx.$queryRaw<
+      Array<{
+        deletingAt: Date | null;
+      }>
+    >`
+      SELECT "deletingAt" FROM spaces WHERE id = ${agent.spaceId} FOR SHARE
+    `;
     // Same lock order as clearing chat: thread first, then message/run changes.
     const thread = await tx.thread.updateMany({
       where: {
         id: agent.threadId,
         spaceId: agent.spaceId,
+        userId: agent.userId,
       },
       data: { nextEventSeq: { increment: 0 } },
     });
@@ -312,7 +333,7 @@ async function finishPoll(
         select: { id: true },
       }),
       tx.bot.findFirst({
-        where: { id: agent.botId, spaceId: agent.spaceId, archivedAt: null },
+        where: { id: agent.botId, spaceId: agent.spaceId, userId: agent.userId, archivedAt: null },
         select: { id: true },
       }),
     ]);
@@ -321,7 +342,7 @@ async function finishPoll(
     const terminal = status !== "running";
     const cancelRequested =
       !terminal && (detached || data.cancelRequested === true || agent.cancelRequested);
-    const nextPollAt = terminal ? null : new Date(Date.now() + 5_000);
+    const nextPollAt = terminal ? null : new Date(Date.now() + 5000);
     await assertLeaseHeld(tx, agent.lease);
     const updated = await tx.cloudAgent.updateMany({
       where: fence(agent),
@@ -337,7 +358,9 @@ async function finishPoll(
     const saved = await tx.cloudAgent.findUniqueOrThrow({ where: { id: agent.id } });
     let seq: number | undefined;
     let wakeRunId: string | undefined;
-    if (message && !detached) {
+    // Complete remote cancellation even after admission closes. A claimed Space
+    // receives no new event or wake run, both of which would revive deleted work.
+    if (message && !detached && space && !space.deletingAt) {
       const nextBlock = cloudAgentBlock(saved);
       const next = changeMessageBlocks(message, (block) =>
         block.kind === "cloud_agent" &&

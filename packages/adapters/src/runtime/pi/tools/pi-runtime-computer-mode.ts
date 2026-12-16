@@ -5,13 +5,13 @@ import type {
   ComputerModeCheckpoint,
   ComputerModeSelection,
 } from "../../../runs/turn/turn-checkpoint.js";
+import { validComputerMode } from "../../../runs/turn/turn-checkpoint.js";
 import { computerModeToolDefinition } from "../../../tools/builtin.tool-definition.js";
 import type { RuntimeModelTarget } from "../pi-runtime-models.js";
 import {
   cardOutputCeiling,
   modelForCompletion,
   resolveRuntimeModel,
-  sameModelTarget,
 } from "../pi-runtime-models.js";
 import { parametersFor } from "./pi-runtime-tool-parameters.js";
 
@@ -38,32 +38,12 @@ export function computerSelection(config: AgentRunModel): ComputerModeSelection 
   };
 }
 
-function validSelection(value: ComputerModeSelection): boolean {
-  return Boolean(
-    value &&
-      typeof value.provider === "string" &&
-      value.provider &&
-      typeof value.id === "string" &&
-      value.id &&
-      (value.connectionId === undefined || typeof value.connectionId === "string") &&
-      (value.auth === "oauth" || value.auth === "api-key") &&
-      (value.thinkingLevel == null ||
-        ["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(value.thinkingLevel)),
-  );
-}
-
 /** Resolve pinned identities through the caller's authenticated resolver, never saved credentials. */
 export async function restoreComputerModels(
   request: Pick<AgentRunRequest, "resolveFallbackModel" | "resolveModel">,
   state: ComputerModeCheckpoint,
 ) {
-  if (
-    state.version !== 1 ||
-    !["main", "computer"].includes(state.mode) ||
-    !validSelection(state.main) ||
-    !validSelection(state.computer)
-  )
-    throw new Error("Unsupported computer mode checkpoint");
+  if (!validComputerMode(state)) throw new Error("Unsupported computer mode checkpoint");
   const resolve = async (selection: ComputerModeSelection) => {
     const config = request.resolveFallbackModel
       ? await request.resolveFallbackModel(selection.provider, selection.id, selection.connectionId)
@@ -72,7 +52,9 @@ export async function restoreComputerModels(
         : undefined;
     if (
       !config ||
-      !sameModelTarget(config, selection) ||
+      config.provider !== selection.provider ||
+      config.id !== selection.id ||
+      config.connectionId !== selection.connectionId ||
       computerSelection(config).auth !== selection.auth
     )
       throw new Error("Pinned computer mode model is unavailable");

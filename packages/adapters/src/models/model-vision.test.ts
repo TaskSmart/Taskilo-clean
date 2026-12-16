@@ -7,6 +7,8 @@ import { liveCatalogEntry } from "../runtime/pi/models/pi-live-catalog.js";
 import { CHATGPT_OAUTH_PROVIDER } from "../runtime/pi/models/pi-oauth.js";
 import { resolveRuntimeModel } from "../runtime/pi/pi-runtime-models.js";
 import { builtinAgentTools } from "../tools/builtin.tool-definition.js";
+import { DEFAULT_OPENROUTER_MODEL_ID } from "./deployment-model.js";
+
 import {
   catalogKnowsModel,
   filterImageReturningComputerTools,
@@ -17,6 +19,7 @@ import {
   resolveModelRefForVisionCheck,
   updateModelImageCapabilities,
 } from "./model-vision.js";
+import { MODEL_CANNOT_SEE_MESSAGE } from "./model-vision.prompt.js";
 
 describe("model vision gating for computer tools", () => {
   afterEach(() => {
@@ -67,10 +70,9 @@ describe("model vision gating for computer tools", () => {
     vi.stubEnv("PI_DEFAULT_MODEL", "");
     expect(resolveModelRefForVisionCheck("scripted", "scripted")).toEqual({
       provider: "openrouter",
-      id: "anthropic/claude-haiku-5.5",
+      id: DEFAULT_OPENROUTER_MODEL_ID,
     });
     expect(modelAcceptsImageInput("scripted", "scripted")).toBe(true);
-
     vi.stubEnv("PI_DEFAULT_MODEL", "openai/gpt-4o");
     expect(resolveModelRefForVisionCheck("scripted", "scripted")).toEqual({
       provider: "openrouter",
@@ -92,7 +94,6 @@ describe("model vision gating for computer tools", () => {
     expect(liveCatalogEntry(provider, id)?.images).toBe(false);
     expect(modelAcceptsImageInput(provider, id)).toBe(false);
     expect(resolveRuntimeModel({ provider, id }).model?.input).toEqual(["text"]);
-
     for (const supportsImages of [true, false]) {
       const inputModalities = supportsImages ? ["text", "image"] : ["text"];
       const parsed = parseCodexCatalog({
@@ -183,6 +184,18 @@ describe("model vision gating for computer tools", () => {
     expect(names).toContain("computer_observe");
     expect(names).toContain("computer_act");
   });
+
+  it("exposes a clear operator-facing cannot-see message", () => {
+    expect(MODEL_CANNOT_SEE_MESSAGE).toMatch(/cannot see/i);
+    expect(MODEL_CANNOT_SEE_MESSAGE).toMatch(/vision-capable model/i);
+  });
+});
+
+it("uses the selected account's explicit image answer for known and newly discovered Codex models", () => {
+  expect(modelAcceptsImageInput("openai-codex", "gpt-6.1-sol", false)).toBe(false);
+  expect(modelAcceptsImageInput("openai-codex", "gpt-future-chat", true)).toBe(true);
+  expect(modelAcceptsImageInput("openai-codex", "gpt-future-chat", false)).toBe(false);
+  expect(modelAcceptsImageInput("openrouter", "deepseek/deepseek-v4-pro", true)).toBe(false);
 });
 
 describe("known attachment input capability", () => {

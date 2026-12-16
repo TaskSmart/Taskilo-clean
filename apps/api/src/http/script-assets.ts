@@ -36,15 +36,15 @@ const loadDiagramScript = cachedScript(async () => {
   };
 });
 
-// Built once per process. Revalidated on every use, so a page never renders with a kit older
-// than the server that checked it.
 const loadPageRuntime = cachedScript(async () => {
-  const body = new TextEncoder().encode(await buildPageRuntime());
-  const hash = createHash("sha256").update(body).digest("base64url").slice(0, 22);
-  return { body, etag: `"page-runtime-${hash}"`, cacheControl: "public, no-cache" };
+  const text = await buildPageRuntime();
+  return {
+    body: new Uint8Array(Buffer.from(text)),
+    etag: `"pages-${createHash("sha256").update(text).digest("hex")}"`,
+    cacheControl: "no-cache",
+  };
 });
-
-/** Public scripts that are the same for every caller: Mermaid and the page runtime. */
+/** Public scripts that are the same for every caller. */
 export function mountScriptAssets(app: Hono) {
   for (const [path, load] of [
     [DIAGRAM_SCRIPT_PATH, loadDiagramScript],

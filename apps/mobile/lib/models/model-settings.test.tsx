@@ -83,10 +83,22 @@ const { push, back, replace, params, rpcCalls, saved, pinnedTo, focus } = vi.hoi
 }));
 const settingsRouter = { push, back, replace };
 
+vi.mock("../../components/models/provider-logo", () => ({
+  ModelIdentityLogo: () => null,
+  ProviderLogo: () => null,
+  providerLogoSource: () => undefined,
+}));
 vi.mock("../platform/app-version", () => ({ analyticsAppVersion: () => undefined }));
-vi.mock("../api/session", () => ({ currentSessionGeneration: () => 1 }));
+vi.mock("../api/session", () => ({
+  currentSessionGeneration: () => 1,
+  subscribeSessionGeneration: () => () => {},
+}));
 vi.mock("../layout/side-insets", () => ({ useSideInsets: () => ({}) }));
 vi.mock("../api/api", () => ({
+  subscribeApiBase: () => () => {},
+  subscribeSpaceSelection: () => () => {},
+  currentSpaceSelectionGeneration: () => 1,
+  currentApiEndpointGeneration: () => 1,
   currentApiBase: () => "https://app.example.test",
   captureApiRequestContext: async (spaceId = "space-fixture") => pinnedTo(spaceId),
   selectedSpaceId: () => "space-fixture",
@@ -575,6 +587,7 @@ describe("a Space's model override", () => {
     expect(connect?.[1]).toMatchObject({ makeDefault: true, scope: "space" });
     expect(connect?.[2]).toEqual({
       requestContext: otherSpace,
+      skipSpaceAuthRecovery: true,
       timeoutMs: MODEL_CONNECT_TIMEOUT_MS,
     });
   });
@@ -1272,7 +1285,7 @@ it("keeps native picker credit and personal selections distinct for the same mod
   const request = modelPickerRequest(
     (push.mock.calls.at(-1)![0] as { params: { requestId: string } }).params.requestId,
   )!;
-  const credit = request.choices.find((choice) => choice.providerLabel === "Rakazo credits")!;
+  const credit = request.choices.find((choice) => choice.providerLabel === "Taskilo credits")!;
   const personal = request.choices.find((choice) => choice.providerLabel?.includes("Personal"))!;
   expect(credit.key).not.toBe(personal.key);
   await act(async () => {

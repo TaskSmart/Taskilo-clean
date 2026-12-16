@@ -10,6 +10,39 @@ export interface ContentExportFilter {
 
 export type ContentExportRecord =
   | {
+      type: "run_checkpoint";
+      id: string;
+      spaceId: string;
+      userId: string;
+      botId: string;
+      threadId: string;
+      turnCheckpoint: string | null;
+    }
+  | {
+      type: "page";
+      id: string;
+      spaceId: string;
+      userId: string;
+      botId: string | null;
+      groupId: string | null;
+      title: string;
+      visibility: string;
+      currentVersion: number;
+      createdAt: string;
+      updatedAt: string;
+    }
+  | {
+      type: "page_version";
+      id: string;
+      pageId: string;
+      spaceId: string;
+      version: number;
+      title: string;
+      source: string;
+      code: string;
+      createdAt: string;
+    }
+  | {
       type: "thread";
       id: string;
       spaceId: string;
@@ -31,6 +64,8 @@ export type ContentExportRecord =
       /** The conversational text of the blocks, for reading without parsing them. */
       text: string;
       blocks: Prisma.JsonValue;
+      /** Operator export of the private replay evidence; absent from client APIs. */
+      toolHistory: string | null;
     }
   | {
       type: "memory_document";
@@ -115,6 +150,7 @@ export async function* exportContent(
             botId: true,
             createdAt: true,
             blocks: true,
+            toolHistory: true,
           },
         });
         for (const message of messages)
@@ -131,6 +167,31 @@ export async function* exportContent(
     }
     if (threadId || threads.length < PAGE) break;
     cursor = threads.at(-1)!.id;
+  }
+  for (let cursor = ""; ; ) {
+    options.signal?.throwIfAborted();
+    const runs = await prisma.run.findMany({
+      where: {
+        id: { gt: cursor },
+        turnCheckpoint: { not: null },
+        ...(spaceId ? { spaceId } : {}),
+        ...(threadId ? { threadId } : {}),
+        ...(botId ? { botId } : {}),
+      },
+      orderBy: { id: "asc" },
+      take: PAGE,
+      select: {
+        id: true,
+        spaceId: true,
+        userId: true,
+        botId: true,
+        threadId: true,
+        turnCheckpoint: true,
+      },
+    });
+    for (const run of runs) yield { type: "run_checkpoint", ...run };
+    if (runs.length < PAGE) break;
+    cursor = runs.at(-1)!.id;
   }
   // Memory belongs to a space, user or bot, not to a thread.
   if (threadId) return;
@@ -182,5 +243,63 @@ export async function* exportContent(
     }
     if (documents.length < PAGE) break;
     cursor = documents.at(-1)!.id;
+  }
+
+  // Sharing tokens and their sealed references are deliberately never exported.
+  for (let cursor = ""; ; ) {
+    options.signal?.throwIfAborted();
+    const pages = await prisma.page.findMany({
+      where: { id: { gt: cursor }, ...(spaceId ? { spaceId } : {}), ...(botId ? { botId } : {}) },
+      orderBy: { id: "asc" },
+      take: PAGE,
+      select: {
+        id: true,
+        spaceId: true,
+        userId: true,
+        botId: true,
+        groupId: true,
+        title: true,
+        visibility: true,
+        currentVersion: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+    for (const page of pages) {
+      yield {
+        type: "page",
+        ...page,
+        createdAt: page.createdAt.toISOString(),
+        updatedAt: page.updatedAt.toISOString(),
+      };
+      for (let version = 0; ; ) {
+        options.signal?.throwIfAborted();
+        const versions = await prisma.pageVersion.findMany({
+          where: { pageId: page.id, version: { gt: version } },
+          orderBy: { version: "asc" },
+          take: PAGE,
+          select: {
+            id: true,
+            pageId: true,
+            version: true,
+            title: true,
+            source: true,
+            code: true,
+            createdAt: true,
+          },
+        });
+        for (const row of versions)
+          yield {
+            type: "page_version",
+            ...row,
+            spaceId: page.spaceId,
+            createdAt: row.createdAt.toISOString(),
+          };
+        if (versions.length < PAGE) break;
+        version = versions.at(-1)!.version;
+      }
+    }
+    if (pages.length < PAGE) break;
+    cursor = pages.at(-1)!.id;
   }
 }

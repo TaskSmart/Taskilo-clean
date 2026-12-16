@@ -1,19 +1,21 @@
+import { AppLocaleSchema } from "@rakazo/contracts";
 import { describe, expect, it } from "vitest";
-import { resolveUiLocale } from "./ui-locale";
+import { resolveUiLocale, UI_LOCALES } from "./ui-locale";
+
+describe("UI_LOCALES", () => {
+  it("offers every locale with a mobile catalog", () => {
+    expect(UI_LOCALES).toEqual(AppLocaleSchema.options);
+  });
+});
 
 describe("resolveUiLocale", () => {
-  it("prefers the saved choice over the environment and device", () => {
-    expect(resolveUiLocale({ stored: "zh-TW", envDefault: "en", deviceLanguage: "zh-CN" })).toBe(
-      "zh-TW",
-    );
+  it("prefers the saved choice over the deployment default", () => {
+    expect(resolveUiLocale({ stored: "zh-TW", envDefault: "en" })).toBe("zh-TW");
   });
-
-  it("prefers the environment over the device", () => {
-    expect(resolveUiLocale({ envDefault: "pl-PL", deviceLanguage: "en-US" })).toBe("pl");
+  it("uses the deployment default when there is no saved choice", () => {
+    expect(resolveUiLocale({ envDefault: "pl-PL" })).toBe("pl");
   });
-
-  it("uses the device language when available and English otherwise", () => {
-    expect(resolveUiLocale({ deviceLanguage: "zh-Hant-HK" })).toBe("zh-TW");
+  it("defaults to English", () => {
     expect(resolveUiLocale()).toBe("en");
   });
 });

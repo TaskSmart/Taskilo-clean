@@ -1,9 +1,10 @@
 import type { Deferred } from "@rakazo/core/test-async";
 import { deferred } from "@rakazo/core/test-async";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { MobileBot } from "../api/api";
 import { rpc, selectedSpaceId } from "../api/api";
+
 import { adoptDeletedSpaceFallback, selectSpace } from "../api/api-server";
-import type { MobileBot } from "../api/mobile-types";
 import { mobileLogoAvatarActivity } from "../bots/logo-avatar-activity";
 import { activateUiLocale } from "../i18n/i18n";
 import type { InboxSpace } from "./inbox-spaces";
@@ -19,12 +20,14 @@ import {
   snoozedHeadingKey,
   spaceInboxItems,
 } from "./inbox-spaces";
+
 import { offscreenUnreads } from "./offscreen-unreads";
 
 vi.mock("../api/api-server", () => ({
   adoptDeletedSpaceFallback: vi.fn(),
   selectSpace: vi.fn(),
 }));
+
 vi.mock("../api/api", () => ({
   rpc: vi.fn(),
   selectedSpaceId: vi.fn(),
@@ -47,6 +50,7 @@ function space(overrides: Partial<InboxSpace> = {}): InboxSpace {
 const bot: MobileBot = {
   id: "bot-1",
   name: "Helper",
+  title: "Helper",
   preview: "",
   color: "gray",
   computerMode: "team",
@@ -114,6 +118,7 @@ describe("spaceInboxItems", () => {
       activateUiLocale("en");
     }
   });
+
   it("moves snoozed chats under a folded Snoozed heading until they wake", () => {
     const now = Date.parse("2026-11-07T12:00:00.000Z");
     const input = space({
@@ -152,6 +157,7 @@ describe("spaceInboxItems", () => {
       "asking",
     ]);
   });
+
   it("keeps an empty space visible and selectable by its own id", () => {
     const empty = space();
     expect(spaceInboxItems([empty])).toEqual([
@@ -255,6 +261,28 @@ describe("spaceInboxItems", () => {
     expect(items[0]).toMatchObject({ type: "bot", bot });
   });
 
+  it("collapses a parent’s section without hiding a child in a different section", () => {
+    const parent = { ...bot, id: "parent", sectionId: "one" };
+    const child = { ...bot, id: "child", parentBotId: parent.id, sectionId: "two" };
+    const input = space({
+      isDefault: true,
+      bots: [parent, child],
+      botSections: ["one", "two"].map((id, position) => ({
+        id,
+        name: id,
+        position,
+        createdAt: bot.updatedAt,
+        updatedAt: bot.updatedAt,
+      })),
+    });
+    const visible = (collapsed: Set<string>) =>
+      spaceInboxItems([input], collapsed).flatMap((item) =>
+        item.type === "bot" ? [item.bot.id] : [],
+      );
+    expect(visible(new Set())).toEqual(["parent", "child"]);
+    expect(visible(new Set([input.id + ":section:one"]))).toEqual(["child"]);
+  });
+
   it("lists created bots as peers in roster order, ignoring saved parent collapse state", () => {
     const chief = { ...bot, id: "chief", parentBotId: null };
     const created = { ...bot, id: "created", parentBotId: "chief" };
@@ -354,6 +382,14 @@ describe("spaceInboxItems", () => {
     expect(canDeleteInboxSpace(space({ canDelete }))).toBe(false);
   });
 
+  it("offers deletion for an explicitly authorized empty non-default space", () => {
+    expect(canDeleteInboxSpace(space())).toBe(true);
+  });
+
+  it("respects a server denial for a space with content", () => {
+    expect(canDeleteInboxSpace(space({ hasContent: true, canDelete: false }))).toBe(false);
+  });
+
   it("offers deletion for an explicitly authorized non-default space", () => {
     expect(canDeleteInboxSpace(space())).toBe(true);
   });
@@ -385,7 +421,6 @@ describe("removeInboxSpace", () => {
     vi.mocked(selectSpace).mockResolvedValue(true);
     vi.mocked(adoptDeletedSpaceFallback).mockResolvedValue(true);
   });
-
   it("awaits saving the server fallback before refreshing a deleted current space", async () => {
     let finishSelection!: Deferred<boolean>;
     vi.mocked(selectSpace).mockImplementation(() => {
@@ -401,7 +436,6 @@ describe("removeInboxSpace", () => {
     expect(rpc).toHaveBeenCalledWith("spaces/remove", { spaceId: "space-work" });
     expect(refresh).toHaveBeenCalledOnce();
   });
-
   it("keeps the selection when deleting another space", async () => {
     vi.mocked(selectedSpaceId).mockReturnValue("personal");
     const refresh = vi.fn(async () => undefined);
@@ -409,7 +443,6 @@ describe("removeInboxSpace", () => {
     expect(selectSpace).not.toHaveBeenCalled();
     expect(refresh).toHaveBeenCalledOnce();
   });
-
   it("adopts and refreshes the server fallback when direct persistence fails", async () => {
     vi.mocked(selectSpace).mockResolvedValue(false);
     const refresh = vi.fn(async () => undefined);
@@ -418,7 +451,6 @@ describe("removeInboxSpace", () => {
     expect(refresh).toHaveBeenCalledOnce();
     expect(rpc).toHaveBeenCalledOnce();
   });
-
   it("retains a retry when neither fallback recovery write is durable", async () => {
     vi.mocked(selectSpace).mockResolvedValue(false);
     vi.mocked(adoptDeletedSpaceFallback).mockResolvedValue(false);
@@ -434,7 +466,6 @@ describe("removeInboxSpace", () => {
     expect(refresh).toHaveBeenCalledTimes(2);
     expect(rpc).toHaveBeenCalledOnce();
   });
-
   it("keeps the retry visible when fallback persistence still fails", async () => {
     vi.mocked(adoptDeletedSpaceFallback).mockResolvedValue(false);
     const refresh = vi.fn(async () => undefined);
@@ -442,7 +473,6 @@ describe("removeInboxSpace", () => {
     expect(refresh).not.toHaveBeenCalled();
     expect(rpc).not.toHaveBeenCalled();
   });
-
   it("selects an empty inbox without creating a bot or starting onboarding", async () => {
     const refresh = vi.fn(async () => undefined);
     await expect(selectInboxSpace("space-work", refresh)).resolves.toBe(true);
@@ -450,7 +480,6 @@ describe("removeInboxSpace", () => {
     expect(refresh).toHaveBeenCalledOnce();
     expect(rpc).not.toHaveBeenCalled();
   });
-
   it("does not refresh when selecting an empty space fails", async () => {
     vi.mocked(selectSpace).mockResolvedValue(false);
     const refresh = vi.fn(async () => undefined);
@@ -458,7 +487,6 @@ describe("removeInboxSpace", () => {
     expect(refresh).not.toHaveBeenCalled();
     expect(rpc).not.toHaveBeenCalled();
   });
-
   it("also adopts the fallback when native selection throws", async () => {
     vi.mocked(selectSpace).mockRejectedValue(new Error("storage unavailable"));
     const refresh = vi.fn(async () => undefined);
@@ -466,7 +494,6 @@ describe("removeInboxSpace", () => {
     expect(adoptDeletedSpaceFallback).toHaveBeenCalledWith("personal");
     expect(refresh).toHaveBeenCalledOnce();
   });
-
   it("leaves selection and inbox unchanged when deletion is rejected", async () => {
     vi.mocked(rpc).mockRejectedValue(new Error("Space is not empty"));
     const refresh = vi.fn(async () => undefined);
@@ -476,9 +503,44 @@ describe("removeInboxSpace", () => {
   });
 });
 
+it("shows snoozed bots and groups when expanded and restores both at their wake", () => {
+  const now = Date.parse("2026-11-15T12:00:00Z");
+  const snoozedUntil = new Date(now + 3600000).toISOString();
+  const input = space({
+    isDefault: true,
+    bots: [{ ...bot, snoozedUntil, pinned: true }],
+    groups: [
+      {
+        id: "g",
+        archivedAt: null,
+        name: "Team",
+        preview: "",
+        pinned: false,
+        sectionId: null,
+        unread: true,
+        updatedAt: snoozedUntil,
+        members: [],
+        snoozedUntil,
+      },
+    ],
+  });
+  expect(
+    spaceInboxItems([input], new Set(), undefined, now).filter((row) => row.type !== "heading"),
+  ).toHaveLength(0);
+  expect(
+    spaceInboxItems([input], new Set([snoozedHeadingKey(input.id)]), undefined, now).filter(
+      (row) => row.type !== "heading",
+    ),
+  ).toHaveLength(2);
+  expect(
+    spaceInboxItems([input], new Set(), undefined, now + 3600000).filter(
+      (row) => row.type !== "heading",
+    ),
+  ).toHaveLength(2);
+});
+
 describe("inbox attention pills", () => {
   beforeEach(() => mobileLogoAvatarActivity.clear());
-
   it("does not count a read legacy row with a routine wait and no waiting indicator", () => {
     const waiting = { ...bot, status: "waiting_input", sectionId: "custom" };
     const items = spaceInboxItems([
@@ -510,7 +572,6 @@ describe("inbox attention pills", () => {
       below: undefined,
     });
   });
-
   it("still jumps to a genuinely waiting avatar above or below the viewport", () => {
     const waiting = { ...bot, avatarSet: "rakazo" as const, status: "waiting_input" };
     const signals = [
@@ -533,7 +594,6 @@ describe("inbox attention pills", () => {
       attention: 1,
     });
   });
-
   it("honors live activity instead of a stale waiting status, including pinned chats", () => {
     mobileLogoAvatarActivity.hydrate("test", {
       threadId: bot.threadId,
@@ -548,7 +608,6 @@ describe("inbox attention pills", () => {
     );
     mobileLogoAvatarActivity.clear();
   });
-
   it("follows background suppression and live waits without changing unread counts", () => {
     const waiting = { ...bot, avatarSet: "rakazo" as const, status: "waiting_input", unread: true };
     const snapshot = {
@@ -575,7 +634,6 @@ describe("inbox attention pills", () => {
     });
     mobileLogoAvatarActivity.clear();
   });
-
   it("does not count rows removed by a collapsed section or an archived avatar", () => {
     const waiting = { ...bot, avatarSet: "rakazo" as const, pinned: true, status: "waiting_input" };
     const items = spaceInboxItems([space({ bots: [waiting] })], new Set(["space-work:pinned"]));

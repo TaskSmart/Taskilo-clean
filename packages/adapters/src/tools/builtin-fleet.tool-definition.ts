@@ -200,6 +200,7 @@ export const fleetTools: ConnectorTool[] = [
           type: "string",
           description: "Display name shown in the chat header and bot list.",
         },
+        title: { type: "string" },
         description: {
           type: "string",
           description:
@@ -496,7 +497,7 @@ export const fleetTools: ConnectorTool[] = [
         },
         marketingEmails: {
           type: "boolean",
-          description: "false unsubscribes from Rakazo's product emails; true resubscribes.",
+          description: "false unsubscribes from Taskilo's product emails; true resubscribes.",
         },
         composerModelPicker: {
           type: "boolean",
@@ -513,7 +514,7 @@ export const fleetTools: ConnectorTool[] = [
   {
     name: "feedback",
     description:
-      "Send a bug report or product feedback about Rakazo to the people who run this server. Only when the user asks you to report something. Describe what happened and what was expected in general terms; leave out names, contact details, message text, credentials and other personal details. The report already identifies this chat, bot and run.",
+      "Send a bug report or product feedback about Taskilo to the people who run this server. Only when the user asks you to report something. Describe what happened and what was expected in general terms; leave out names, contact details, message text, credentials and other personal details. The report already identifies this chat, bot and run.",
     inputSchema: {
       type: "object",
       properties: {

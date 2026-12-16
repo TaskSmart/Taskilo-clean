@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- SuperBot bean avatar, copyright (c) 2026 David Ondrej. MIT, see LICENSE.txt.
+       Source https://github.com/davidondrej/superbot/blob/652e100fc3412239fd5a07ca7bb8566213c5b6fa/web/app.js -->
+  <g id="bot-body">
+    <rect x="18.7" y="4" width="2.6" height="7" rx="1.3" fill="#9a6b3f"/>
+    <circle cx="20" cy="4" r="3" fill="#9a6b3f"/>
+    <ellipse cx="24" cy="26" rx="20" ry="14" fill="#9a6b3f" transform="rotate(-12 24 26)"/>
+    <rect x="12.5" y="20" width="23" height="12" rx="6" fill="#141414"/>
+  </g>
+  <g id="bot-eyes">
+    <rect x="17.44" y="23.1" width="3" height="5.8" rx="1.5" fill="#9a6b3f"/>
+    <rect x="27.56" y="23.1" width="3" height="5.8" rx="1.5" fill="#9a6b3f"/>
+  </g>
+</svg>

@@ -27,6 +27,7 @@ vi.mock("@rakazo/ui-web", async (importOriginal) => ({
     <label htmlFor={htmlFor}>{children}</label>
   ),
   Input: (props: ComponentProps<"input">) => <input {...props} />,
+  ModelProviderLogo: () => null,
   OptionSelect: (await importOriginal<typeof UiWeb>()).OptionSelect,
   SectionHeading: ({ children }: { children?: ReactNode }) => <h3>{children}</h3>,
 }));

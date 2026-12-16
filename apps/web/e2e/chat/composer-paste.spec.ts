@@ -31,10 +31,14 @@ test("large pasted text can stay inline or use the normal file upload", async ({
   await captureScreenshot(page, testInfo, "01-large-paste-choice");
 
   // Both actions are reachable from the field without moving focus on paste.
-  await composer.press("Shift+Tab");
-  await page.keyboard.press("Shift+Tab");
-  await page.keyboard.press("Shift+Tab");
-  await expect(page.getByRole("button", { name: "Attach as file", exact: true })).toBeFocused();
+  const attach = page.getByRole("button", { name: "Attach as file", exact: true });
+  for (
+    let step = 0;
+    step < 12 && !(await attach.evaluate((node) => node === document.activeElement));
+    step++
+  )
+    await page.keyboard.press("Shift+Tab");
+  await expect(attach).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(choice).toHaveCount(0);
   await expect(composer).toHaveValue("Review this log:\n");
@@ -51,9 +55,14 @@ test("large pasted text can stay inline or use the normal file upload", async ({
 
   await paste(log);
   await expect(choice).toBeVisible();
-  await composer.press("Shift+Tab");
-  await page.keyboard.press("Shift+Tab");
-  await expect(page.getByRole("button", { name: "Keep inline", exact: true })).toBeFocused();
+  const keep = page.getByRole("button", { name: "Keep inline", exact: true });
+  for (
+    let step = 0;
+    step < 12 && !(await keep.evaluate((node) => node === document.activeElement));
+    step++
+  )
+    await page.keyboard.press("Shift+Tab");
+  await expect(keep).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(choice).toHaveCount(0);
   await expect(composer).toHaveValue(log);

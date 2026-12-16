@@ -1,13 +1,23 @@
 import type { EffectiveApprovalTarget, SettingsScope } from "@rakazo/contracts";
+
 import { APPROVAL_RULES_CHANGED } from "@rakazo/contracts";
+
 import { ClientError } from "@rakazo/core";
+
 import type { PrismaClient } from "../database/client.js";
+
 import { Prisma } from "../database/client.js";
+
 import { lockSpaceSettings, settingsTarget } from "../spaces/space-settings.js";
 
-type Scope = { userId: string; spaceId: string };
+type Scope = {
+  userId: string;
+  spaceId: string;
+};
+
 /** A write runs in a transaction: it locks the member's settings before picking a copy. */
 type ConfirmationsTx = ConfirmationsClient & Pick<Prisma.TransactionClient, "$queryRaw">;
+
 type ConfirmationsClient = Pick<
   PrismaClient,
   | "spaceSettingOverride"
@@ -25,8 +35,26 @@ export function storedBatchActions(
   return value.filter((action): action is string => typeof action === "string");
 }
 
-export type ApprovalRuleInput = { effect: string; matchKind: string; matchValue: string };
-export type AutoReviewPreference = { enabled: boolean; skipApprovals: boolean };
+export type ApprovalRuleInput = {
+  effect: string;
+  matchKind: string;
+  matchValue: string;
+};
+
+export type AutoReviewPreference = {
+  enabled: boolean;
+  skipApprovals: boolean;
+};
+
+async function lockConfirmations(tx: ConfirmationsTx, scope: Scope) {
+  await lockSpaceSettings(tx, scope);
+  const users = await tx.$queryRaw<
+    Array<{
+      locked: number;
+    }>
+  >`SELECT 1 AS locked FROM "user" WHERE "id" = ${scope.userId} FOR UPDATE`;
+  if (users.length !== 1) throw new Error("Settings owner not found");
+}
 
 /**
  * Approval rules and auto review are confirmations: the account's copy, or the Space's
@@ -108,7 +136,13 @@ export async function saveApprovalRule(
   `);
   // One rule per match, whatever its effect or spelling. Compared here, not with Prisma's
   // insensitive mode: that is ILIKE, where "_" is a wildcard.
-  const replaced = (rows: Array<{ id: string; effect: string; matchValue: string }>) =>
+  const replaced = (
+    rows: Array<{
+      id: string;
+      effect: string;
+      matchValue: string;
+    }>,
+  ) =>
     rows
       .filter((row) => row.matchValue.toLowerCase() === value)
       .filter((row) => row.effect !== rule.effect || row.matchValue !== rule.matchValue)
@@ -186,7 +220,7 @@ export async function saveAutoReviewPreference(
     enabled: update.enabled ?? defaults.enabled,
     skipApprovals: update.skipApprovals ?? defaults.skipApprovals,
   };
-  await lockSpaceSettings(prisma, scope);
+  await lockConfirmations(prisma, scope);
   if ((await confirmationsTarget(prisma, scope, requested)) === "account") {
     await prisma.userActionAutoReviewPreference.upsert({
       where: { userId: scope.userId },

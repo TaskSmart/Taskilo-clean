@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+
 import type {
   Api,
   AssistantMessage,
@@ -8,7 +9,9 @@ import type {
   SimpleStreamOptions,
   Usage,
 } from "@earendil-works/pi-ai";
+
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+
 import type {
   AgentRuntimeEvent,
   AgentUsage,
@@ -16,31 +19,53 @@ import type {
   ModelCallObserver,
   UsageOperationKind,
 } from "@rakazo/adapter-kit";
+
 import { getLogger } from "@rakazo/logging";
+
 import { withDataRetentionPayload } from "../../../models/endpoints/data-retention.js";
+
 import { withGoogleToolHistory } from "../../../models/endpoints/google-tool-history.js";
+
 import { openRouterInferenceFetch } from "../../../models/endpoints/openrouter-usage.js";
+
 import { estimateModelContextTokens } from "../../../models/model-context.js";
+
 import { fetchForRequest } from "../../../network/undici-fetch.js";
+
 import { withChatCompletionsCompatibility } from "../../chat-completions-compat.js";
+
 import type { ContextBudget } from "../../context/context-selection.js";
+
 import { estimateTextTokens, lowTextTokens } from "../../context/context-selection.js";
+
 import type { RejectedProviderRequest } from "../../provider-request-shape.js";
+
 import { withRejectedRequestCapture } from "../../provider-request-shape.js";
+
 import { LOCAL_PROVIDER_ID } from "../models/pi-local-provider-id.js";
+
 import { requestedPiCacheWriteRetention, resolvePiCacheRetention } from "./pi-cache-retention.js";
+
 import { recordPiTelemetryContent, withPiTelemetrySpan } from "./pi-telemetry.js";
 
 /** Pi initializes absent usage to zero. Only raw numeric fields can prove reported zero. */
 export type ReportedUsageFields = Set<keyof AgentUsage>;
+
 const reportedRequestIds = new WeakMap<ReportedUsageFields, string>();
+
 const rejectedRequests = new WeakSet<ReportedUsageFields>();
+
 const sseObserved = new WeakSet<ReportedUsageFields>();
+
 const dispatchedRequests = new WeakSet<ReportedUsageFields>();
+
 const reportedCosts = new WeakMap<ReportedUsageFields, number>();
+
 const reportedValues = new WeakMap<ReportedUsageFields, Map<keyof AgentUsage, number>>();
+
 /** Calls whose reported prompt count includes any cache reads, itemized or not. */
 const cacheInclusivePrompts = new WeakSet<ReportedUsageFields>();
+
 export function normalizePiUsage(
   usage: Partial<Usage> | undefined,
   model: Pick<Model<Api>, "cost" | "provider">,
@@ -136,8 +161,14 @@ type RawUsage = Record<string, unknown> & {
 type RawUsageEvent = {
   id?: unknown;
   usage?: RawUsage;
-  response?: { id?: unknown; usage?: RawUsage };
-  message?: { id?: unknown; usage?: RawUsage };
+  response?: {
+    id?: unknown;
+    usage?: RawUsage;
+  };
+  message?: {
+    id?: unknown;
+    usage?: RawUsage;
+  };
 };
 
 async function observeRequestId(
@@ -360,7 +391,14 @@ export function observedPiStream(
     prepareContext?: (context: Context, model: Model<Api>) => Context;
     imageTokens?: ContextBudget["imageTokens"];
     onUsage?: (usage: AgentUsage) => void;
-    recordUsage?: (event: Extract<AgentRuntimeEvent, { type: "usage" }>) => void | Promise<void>;
+    recordUsage?: (
+      event: Extract<
+        AgentRuntimeEvent,
+        {
+          type: "usage";
+        }
+      >,
+    ) => void | Promise<void>;
     /** Provider failures only; excludes context, reservations and usage settlement. */
     onProviderError?: (message: AssistantMessage) => void;
     onRejectedRequest?: (rejection: RejectedProviderRequest | undefined, model: Model<Api>) => void;
@@ -493,7 +531,7 @@ export function observedPiStream(
           ? withRejectedRequestCapture(
               collectRawUsage
                 ? { ...historyOptions, fetch: historyOptions?.fetch ?? globalThis.fetch }
-                : historyOptions,
+                : (historyOptions ?? {}),
               hooks.onRejectedRequest,
             )
           : historyOptions;
@@ -711,5 +749,5 @@ export function maximumModelCallCost(
     ]),
   );
   const outputRate = Math.max(...tiers.map((tier) => tier.output));
-  return (inputTokens * inputRate + outputTokens * outputRate) / 1_000_000;
+  return (inputTokens * inputRate + outputTokens * outputRate) / 1000000;
 }

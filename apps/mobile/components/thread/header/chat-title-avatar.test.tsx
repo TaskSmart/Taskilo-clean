@@ -41,7 +41,11 @@ vi.mock("../../../lib/native/native", () => ({
 vi.mock("../../../lib/appearance/appearance", () => ({
   mobileTokens: () => ({ secondary: "secondary-fill" }),
 }));
-vi.mock("../../../lib/api/api", () => ({ currentApiBase: () => "http://api.test" }));
+vi.mock("../../../lib/api/api", () => ({
+  subscribeApiBase: () => () => {},
+  currentApiBase: () => "http://api.test",
+  currentApiEndpointGeneration: () => 1,
+}));
 const session = vi.hoisted(() => ({ generation: 1 }));
 vi.mock("../../../lib/api/session", () => ({
   currentSessionGeneration: () => session.generation,

@@ -14,6 +14,7 @@ export * from "./approvals/decision-models.js";
 export * from "./approvals/http-decisions.js";
 export * from "./approvals/scripted-auto-review.js";
 export * from "./billing/billing-emulator.js";
+export * from "./billing/billing-sandbox.js";
 export * from "./billing/plan-limits.js";
 export * from "./bots/agent-connections.js";
 export * from "./bots/agent-import-settings.js";
@@ -36,6 +37,7 @@ export {
   createApnsVoipProvider,
 } from "./calls/apns-voip-config.js";
 export { loadUserIncomingCalls, settleCallRequest } from "./calls/call-request.js";
+export * from "./cli-models/runtime.js";
 export * from "./cloud-agents/cloud-agent-emulator.js";
 export * from "./cloud-agents/cloud-agent-factory.js";
 export * from "./cloud-agents/cloud-agent-poll.js";
@@ -43,6 +45,8 @@ export * from "./cloud-agents/cloud-agent-provider-env.js";
 export * from "./cloud-agents/cloud-agent-service.js";
 export * from "./cloud-agents/cloud-agent-tools.js";
 export * from "./cloud-agents/cloud-agent-tools-select.js";
+export * from "./coach/coach-reminders.js";
+export * from "./computer-capabilities.js";
 export * from "./computers/bot-computer-switch.js";
 export * from "./computers/computer-disk.js";
 export * from "./computers/computer-idle.js";
@@ -94,7 +98,12 @@ export * from "./integrations/integration-provider-settings.js";
 export * from "./integrations/plugin-connectors.js";
 export * from "./integrations/plugin-marketplace.js";
 export * from "./integrations/third-party-connector-emulator.js";
+export * from "./local-agent/errors.js";
+export * from "./local-agent/events.js";
+export * from "./local-agent/lifecycle.js";
+export * from "./local-agent/protocol.js";
 export * from "./locks/advisory-lock.js";
+export * from "./mcp/mcp-app.js";
 export * from "./mcp/mcp-connector.js";
 export * from "./mcp/mcp-emulator.js";
 export * from "./mcp/mcp-oauth.js";
@@ -278,6 +287,7 @@ export {
   listBotSecretMetadata,
   listBotSecrets,
   listVaultItems,
+  loadCommandVariables,
   loginCodeClaim,
   newVaultItemName,
   normalizeSecretDestination,
@@ -288,6 +298,7 @@ export {
   SAVED_LOGIN_UNREADABLE,
   SPACE_VAULT_NOT_IN_USE,
   SpaceVaultNotInUseError,
+  shellCommandEnvironment,
   storeBotSecret,
   UNKNOWN_BOTS,
   UNSUPPORTED_ACCESS,
@@ -337,8 +348,15 @@ export * from "./tools/fleet-tools.js";
 export { isLazyCatalogControlRoute } from "./tools/lazy-tool-catalog.js";
 export * from "./tools/schedule-tools.js";
 export * from "./tools/skill-tools.js";
+export * from "./turnstile-challenge.js";
+export * from "./user-computer-executor.js";
+export { UserDeviceRegistry } from "./user-device-registry.js";
 export * from "./voice/voice-factory.js";
-export { VoiceProviderRefusedError, VoiceProviderUnavailableError } from "./voice/voice-http.js";
+export {
+  isSpeechModelId,
+  VoiceProviderRefusedError,
+  VoiceProviderUnavailableError,
+} from "./voice/voice-http.js";
 export * from "./voice/voice-model-connection.js";
 export * from "./voice/voice-providers.js";
 export * from "./web/favicon.js";

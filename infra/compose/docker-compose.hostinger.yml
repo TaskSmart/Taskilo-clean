@@ -1,0 +1,34 @@
+# Overlay for the staging web site. Admin stays on its separate protected origin.
+services:
+  api:
+    environment:
+      LOCAL_AGENT_ENABLED: "true"
+  worker:
+    environment:
+      LOCAL_AGENT_ENABLED: "true"
+  www:
+    build:
+      context: ../..
+      dockerfile: infra/compose/Dockerfile
+      target: marketing
+    image: taskilo-staging-www:${TASKILO_WWW_REVISION:-local}
+    pull_policy: never
+    command: ["caddy", "file-server", "--listen", ":4321", "--root", "/srv"]
+    expose: ["4321"]
+    networks: [edge]
+    read_only: true
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:4321/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+  caddy:
+    volumes:
+      - ./Caddyfile.hostinger:/etc/caddy/Caddyfile:ro
+    depends_on:
+      www:
+        condition: service_healthy

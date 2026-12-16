@@ -1,7 +1,11 @@
 import type { VoiceProvider, VoiceUsage } from "@rakazo/adapter-kit";
+
 import type { VoiceCatalogEntry } from "@rakazo/contracts";
+
 import type { VoiceConnectionFields, VoiceProviderOptions } from "./voice-provider-descriptor.js";
+
 import type { VoiceProviderId } from "./voice-providers.js";
+
 import { knownVoiceProvider, voiceProviders } from "./voice-providers.js";
 
 export function listVoiceCatalog(options: VoiceProviderOptions = {}): VoiceCatalogEntry[] {
@@ -15,6 +19,10 @@ export function listVoiceCatalog(options: VoiceProviderOptions = {}): VoiceCatal
 export function voiceCatalogEntry(id: string): VoiceCatalogEntry | undefined {
   const provider = knownVoiceProvider(id);
   return provider && { id, ...provider.catalog };
+}
+
+export function liveVoiceProvider(id: string) {
+  return knownVoiceProvider(id)?.live;
 }
 
 export function isVoiceProviderId(value: string): value is VoiceProviderId {
@@ -34,7 +42,6 @@ export function createVoiceProvider(
 
 export class NoVoiceConfigured extends Error {
   readonly reason: "key" | "voice";
-
   constructor(reason: "key" | "voice") {
     super(
       reason === "key"
@@ -46,7 +53,8 @@ export class NoVoiceConfigured extends Error {
   }
 }
 
-export { isSpeechModelId, MAX_SPEAK_CHARS } from "./voice-http.js";
+export { MAX_SPEAK_CHARS } from "./voice-http.js";
+
 export const MAX_TRANSCRIBE_BYTES = 8 * 1024 * 1024;
 
 export function voiceDeploymentModelSupported(

@@ -37,6 +37,7 @@ import {
   redactConnectorPayload,
   sanitizeConnectorError,
 } from "../integrations/connector-safety.js";
+import { mcpCredentialFileSecrets } from "../mcp-credential-files.js";
 import { appendToolCompletionAudit } from "../runs/turn/tool-completion-audit.js";
 import { credentialDigest } from "../secrets/credential-digest.js";
 import type { CatalogEntry } from "../tools/lazy-tool-catalog.js";
@@ -63,7 +64,6 @@ import type { McpOAuthBroker, OAuthMaterial } from "./mcp-oauth.js";
 import {
   accessTokenExpiresAt,
   launchArgSecrets,
-  looksLikeSecretValue,
   McpReauthorizationRequiredError,
   oauthMaterialSecrets,
   TOKEN_REFRESH_SKEW_MS,
@@ -346,31 +346,6 @@ function reportAllowlistDrift(
   );
 }
 
-/** Redact complete credential documents and values a process may quote separately. */
-function credentialContentSecrets(content: string): string[] {
-  const values = content.length >= 8 ? [content] : [];
-  const visit = (value: unknown, key = ""): void => {
-    if (typeof value === "string") {
-      if (
-        value.length >= 8 &&
-        (/(secret|token|key|password|private|credential)/i.test(key) ||
-          (value.length >= 16 && looksLikeSecretValue(value)))
-      )
-        values.push(value);
-    } else if (value && typeof value === "object") {
-      for (const [key, child] of Object.entries(value)) visit(child, key);
-    }
-  };
-  try {
-    visit(JSON.parse(content));
-  } catch {
-    for (const line of content.split(/\r?\n/).map((line) => line.trim())) {
-      if (line.length >= 16 && looksLikeSecretValue(line)) values.push(line);
-    }
-  }
-  return values;
-}
-
 /** Stop the process, then remove the credential files it was launched with. */
 async function closeEntry(entry: { session: McpSession; credentialDir?: string }): Promise<void> {
   await closeMcpResource(() =>
@@ -627,8 +602,12 @@ export class McpConnector implements ConnectorProvider {
                 "connector.id": assignment.server.id,
               },
             );
-          // Cleanup must not turn one server's failure into losing every server's tools.
+          if (context.signal.aborted) return [];
+          // A late failure belongs to the session that listed the tools.
+          const current = this.sessions.get(key);
+          if (current && current !== entry) return [unavailableTool(server, reason, catalogGroup)];
           await this.evict(key).catch(() => undefined);
+          if (this.sessions.has(key)) return [unavailableTool(server, reason, catalogGroup)];
           this.unavailable.set(key, reason);
           // A cancelled run says nothing about the server, and an install that outlived the
           // deadline is still on its way.
@@ -799,8 +778,11 @@ export class McpConnector implements ConnectorProvider {
         call.withApp ? call.route.appResourceUri : undefined,
         result,
         (uri) =>
-          this.withSession(assignment.server, context, (session) =>
-            session.readResource(uri, { signal: context.signal }),
+          this.withSession(
+            assignment.server,
+            context,
+            (session) => session.readResource(uri, { signal: context.signal }),
+            { retrySessionLoss: false },
           ),
         secrets,
       );
@@ -827,6 +809,15 @@ export class McpConnector implements ConnectorProvider {
     server: McpServer,
     context: { spaceId: string; userId: string; signal?: AbortSignal },
   ): Promise<McpServerHealthUpdate> {
+    // Organization records are authorized by the caller and have no personal scope.
+    // Check before looking up a shared session or starting a credentialed process.
+    if (
+      server.enabled === false ||
+      (server.spaceId != null && server.spaceId !== context.spaceId) ||
+      (server.userId != null && server.userId !== context.userId)
+    ) {
+      return Promise.resolve({ status: "error", message: "Server unavailable" });
+    }
     const timeoutMs =
       (this.options.installTimeoutMs ?? DEFAULT_MCP_INSTALL_TIMEOUT_MS) +
       (this.options.startupTimeoutMs ?? DEFAULT_MCP_STDIO_STARTUP_TIMEOUT_MS) +
@@ -1011,6 +1002,7 @@ export class McpConnector implements ConnectorProvider {
     server: McpServer,
     context: AdapterContext,
     use: (session: McpSession) => Promise<T>,
+    { retrySessionLoss = true } = {},
   ): Promise<T> {
     const sessionKey = this.sessionKey(server, context);
     let retriedRotation = false;
@@ -1054,12 +1046,14 @@ export class McpConnector implements ConnectorProvider {
         return await use(session);
       } catch (error) {
         context.signal.throwIfAborted();
-        if (retriedSessionLoss || !isMcpSessionGoneError(error)) throw error;
-        retriedSessionLoss = true;
+        if (!isMcpSessionGoneError(error)) throw error;
         // Stop reusing the expired session immediately, but let its other requests
         // receive their own responses before closing the shared SDK client.
         if (this.sessions.get(sessionKey)?.session === session) this.sessions.delete(sessionKey);
         this.expired.add(session);
+        // App resources belong to the session that already delivered the result.
+        if (!retrySessionLoss || retriedSessionLoss) throw error;
+        retriedSessionLoss = true;
       } finally {
         if (tracked) {
           tracked.lastUsedAt = Date.now();
@@ -1193,6 +1187,7 @@ export class McpConnector implements ConnectorProvider {
     let session = new McpSession({ name: `rakazo-${server.slug}`, elicitation: true });
     let credentialDir: string | undefined;
     const launchSecrets: string[] = [];
+    let rejectedSecrets: string[] = [];
     // Hoisted so a throw after the secret is decoded can still hand the material out.
     let material: OAuthMaterial | undefined;
     // What the process was handed; its stderr can echo any of it.
@@ -1331,7 +1326,7 @@ export class McpConnector implements ConnectorProvider {
         }
         for (const [key, content] of resolvedFiles) {
           if (!/^[A-Z_][A-Z0-9_]*$/.test(key)) throw new Error("Invalid MCP credential file name");
-          launchSecrets.push(...credentialContentSecrets(content));
+          launchSecrets.push(...mcpCredentialFileSecrets({ [key]: content }));
         }
         if (resolvedFiles.length > 0) {
           // One private directory per launched process. A file path replaces an env value of
@@ -1404,6 +1399,8 @@ export class McpConnector implements ConnectorProvider {
           await connect();
         } catch (error) {
           if (!authProvider || !isRejectedTokenError(error)) throw error;
+          // The provider replaces material in place. A failed retry may still quote the old token.
+          rejectedSecrets = oauthMaterialSecrets(material);
           await authProvider.replaceRejectedToken();
           await closeMcpResource(() => session.close());
           session = new McpSession({ name: `rakazo-${server.slug}`, elicitation: true });
@@ -1429,7 +1426,11 @@ export class McpConnector implements ConnectorProvider {
       if (!material) throw error;
       if (error instanceof McpReauthorizationRequiredError) throw error;
       throw new McpConnectFailure(
-        sanitizeConnectorError(error, [...oauthMaterialSecrets(material), ...launchSecrets]),
+        sanitizeConnectorError(error, [
+          ...oauthMaterialSecrets(material),
+          ...rejectedSecrets,
+          ...launchSecrets,
+        ]),
         isRejectedTokenError(error) ? "reconnect" : expectedFailure(error),
       );
     }

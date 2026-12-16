@@ -8,6 +8,26 @@ const PROVIDER_NAMES: Record<string, string> = {
   teams: "Microsoft Teams",
 };
 
+const PROVIDER_LOGOS: Record<string, string> = {
+  sendblue: "messages-color",
+  photon: "messages-color",
+  lark: "feishu-color",
+  slack: "slack-color",
+  teams: "teams-color",
+  telegram: "telegram-color",
+  whatsapp: "whatsapp-color",
+};
+
+export function messagingProviderLogo(provider: string, transport?: string): string | undefined {
+  if (transport === "SMS" || transport === "RCS") return undefined;
+  const app = /^(telegram|photon)-.+$/.exec(provider)?.[1] ?? provider;
+  return Object.hasOwn(PROVIDER_LOGOS, app) ? PROVIDER_LOGOS[app] : undefined;
+}
+
+const MESSAGING_SETUP_GUIDE =
+  "https://github.com/elie222/rakazo/blob/main/docs/self-host-integrations.md";
+const MESSAGING_SETUP_SECTIONS = { slack: "slack", teams: "microsoft-teams" };
+
 /** User-facing name of a messaging provider (falls back to the raw id). */
 export function messagingProviderName(provider: string): string {
   // Extra named Telegram bots mount as "telegram-<name>".
@@ -102,10 +122,21 @@ export function messagingChatApps<Identity extends { provider: string }>(input: 
   const linkProviders = options
     .filter(({ method, provider }) => method === "link" && !installProviders.includes(provider))
     .map(({ provider }) => provider);
+  const listedProviders = new Set([
+    ...installProviders,
+    ...linkProviders,
+    ...input.identities.map(({ provider }) => provider),
+  ]);
   return {
     installable,
     installProviders,
     linkProviders,
+    setupApps: Object.entries(MESSAGING_SETUP_SECTIONS)
+      .filter(([provider]) => !listedProviders.has(provider))
+      .map(([provider, section]) => ({
+        provider,
+        guideUrl: `${MESSAGING_SETUP_GUIDE}#${section}`,
+      })),
     otherIdentities: input.identities.filter(
       ({ provider }) => !installProviders.includes(provider) && !linkProviders.includes(provider),
     ),

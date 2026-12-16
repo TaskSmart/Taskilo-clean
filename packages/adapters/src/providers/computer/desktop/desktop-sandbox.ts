@@ -31,19 +31,22 @@ import type {
 } from "@rakazo/adapter-kit";
 import { SandboxFileTooLargeError } from "@rakazo/adapter-kit";
 import { boundedSandboxCommandTimeoutMs } from "@rakazo/core/node/sandbox-command";
+import { bestEffort } from "@rakazo/logging";
 import { hostCommandEnvironment } from "../../../computers/sandbox/sandbox-command-environment.js";
+
 import { abortedCommandEvents } from "../../../computers/sandbox/sandbox-command-events.js";
+
 import {
-  applyPlaceholderAction,
   boundedComputerActions,
   normalizeWorkspacePath,
-  placeholderObservation,
   WorkspacePathError,
 } from "../../../computers/screens/computer-support.js";
+
 import {
   isAllowedDesktopPath,
   normalizeDesktopWorkspacePath,
 } from "../../../computers/screens/desktop-sandbox-paths.js";
+import type { NativeDesktopDriver } from "../../../native-desktop.js";
 import {
   isTaggedCacheDirectory,
   shouldSkipPortableWorkspaceFile,
@@ -59,6 +62,7 @@ import {
   pathFromDirectoryFd,
   win32NtRelativeAvailable,
 } from "./desktop-sandbox-win32-path.js";
+
 import { removeOwnedWorkspaceChildren } from "./desktop-workspace-cleanup.js";
 
 const O_NOFOLLOW = constants.O_NOFOLLOW ?? 0;
@@ -108,16 +112,17 @@ function stoppedMarker(home: string) {
   return `${home}.stopped`;
 }
 
-async function markStopped(home: string) {
-  // Without a parent folder there is no home either, which already reads as stopped.
-  await writeFile(stoppedMarker(home), "").catch((error) => {
-    if (!hasErrorCode(error, "ENOENT")) throw error;
-  });
-}
-
 export class DesktopSandboxProvider implements SandboxProvider {
   readonly boxes = new Map<string, DesktopBox>();
-  private readonly processTrees = new Map<NativeProcessTree, { home: string; runId?: string }>();
+
+  private readonly processTrees = new Map<
+    NativeProcessTree,
+    {
+      home: string;
+      runId?: string;
+    }
+  >();
+
   private processSweep?: NodeJS.Timeout;
 
   private sweepProcesses() {
@@ -166,15 +171,35 @@ export class DesktopSandboxProvider implements SandboxProvider {
   }
 
   constructor(
-    private readonly opts: { root?: string; hostRoots?: string[]; maxFileBytes?: number } = {},
+    private readonly opts: {
+      root?: string;
+      hostRoots?: string[];
+      native?: NativeDesktopDriver;
+      maxFileBytes?: number;
+    } = {},
   ) {}
 
   describe() {
-    return describeDesktopSandbox();
+    return {
+      id: "desktop",
+      contractVersion: "1",
+      adapterVersion: "0.1.0",
+      capabilities: {
+        graphical: Boolean(this.opts.native),
+        pty: true,
+        snapshots: true,
+        takeover: Boolean(this.opts.native),
+        persistentHome: true,
+        multiScreen: false,
+      },
+    };
   }
 
   async provision(
-    request: { botId: string; homePath: string },
+    request: {
+      botId: string;
+      homePath: string;
+    },
     _context: AdapterContext,
   ): Promise<ComputerRef> {
     const home = this.homeFor(request.botId);
@@ -257,13 +282,11 @@ export class DesktopSandboxProvider implements SandboxProvider {
     return entries;
   }
 
-  // Read from disk: the API and the worker each build their own provider over the same homes.
-  // A missing home reads as stopped, so the caller reconnects and restores it.
   async isRunning(computer: ComputerRef, _context: AdapterContext) {
     const home = this.homeFor(computer.botId);
     if (!computer.providerRef || path.resolve(computer.providerRef) !== home) return false;
     const [info, stopped] = await Promise.all([
-      stat(home).catch(() => undefined),
+      bestEffort("desktop sandbox stat", stat(home)),
       // Only a missing marker means not stopped; any other failure must not read as running.
       lstat(stoppedMarker(home)).then(
         () => true,
@@ -285,6 +308,39 @@ export class DesktopSandboxProvider implements SandboxProvider {
   }
 
   async prepare(_computer: ComputerRef, _context: AdapterContext): Promise<void> {}
+
+  async runtimeState(_computer: ComputerRef, context: AdapterContext) {
+    return this.opts.native
+      ? this.opts.native.state(context)
+      : {
+          graphical: false,
+          pageBrowser: false,
+          takeover: false,
+          screenCapture: "unknown" as const,
+          accessibility: "unknown" as const,
+          reason: "The native Mac helper is not connected.",
+          recovery: "Connect the Taskilo Mac runtime in Computer settings.",
+        };
+  }
+
+  private native() {
+    if (!this.opts.native)
+      throw new Error("The native Mac helper is not connected. Connect it in Computer settings.");
+    return this.opts.native;
+  }
+
+  async setScreenControl(
+    _computer: ComputerRef,
+    interactive: boolean,
+    context: AdapterContext,
+    token?: string,
+  ) {
+    await this.native().setHumanControl(interactive, token, context);
+  }
+
+  async releaseScreen(_computer: ComputerRef, context: AdapterContext) {
+    await this.opts.native?.release(context);
+  }
 
   async *execute(
     computer: ComputerRef,
@@ -338,26 +394,23 @@ export class DesktopSandboxProvider implements SandboxProvider {
 
   async sendInput(
     computer: ComputerRef,
-    input: ComputerInput,
+    _input: ComputerInput,
     _lease: ControlLeaseRef,
     _context: AdapterContext,
   ): Promise<void> {
-    const box = this.boxFor(computer);
-    if (box) applyPlaceholderAction(box, input);
+    this.requiredBox(computer);
+    throw new Error("Use this Mac directly while you have control.");
   }
 
-  async observe(computer: ComputerRef) {
-    return placeholderObservation(this.requiredBox(computer).screen);
+  async observe(computer: ComputerRef, context: AdapterContext) {
+    this.requiredBox(computer);
+    return this.native().observe(context);
   }
 
-  async act(computer: ComputerRef, request: ComputerActionRequest, _context: AdapterContext) {
-    const box = this.requiredBox(computer);
-    const actions = boundedComputerActions(request.actions);
-    for (const action of actions) applyPlaceholderAction(box, action);
-    return {
-      completed: actions.length,
-      ...(request.observe === false ? {} : { observation: await this.observe(computer) }),
-    };
+  async act(computer: ComputerRef, request: ComputerActionRequest, context: AdapterContext) {
+    this.requiredBox(computer);
+    boundedComputerActions(request.actions);
+    return this.native().act(request, context);
   }
 
   async listFiles(
@@ -372,11 +425,15 @@ export class DesktopSandboxProvider implements SandboxProvider {
     const listed = await Promise.all(
       entries.map(async (entry) => {
         // A link that dangles or leaves the workspace is skipped, as in walkDesktopWorkspace.
-        const child = await localWorkspaceTarget(
-          box.home,
-          relative ? `${relative}/${entry.name}` : entry.name,
-          true,
-        ).catch(() => null);
+        const child =
+          (await bestEffort(
+            "desktop sandbox local workspace target",
+            localWorkspaceTarget(
+              box.home,
+              relative ? `${relative}/${entry.name}` : entry.name,
+              true,
+            ),
+          )) ?? null;
         if (!child) return null;
         const info = await stat(child);
         return {
@@ -394,7 +451,9 @@ export class DesktopSandboxProvider implements SandboxProvider {
     computer: ComputerRef,
     filePath: string,
     _context?: AdapterContext,
-    options?: { maxBytes?: number },
+    options?: {
+      maxBytes?: number;
+    },
   ) {
     const box = this.requiredBox(computer);
     const target = await localWorkspaceTarget(box.home, filePath, true);
@@ -442,7 +501,8 @@ export class DesktopSandboxProvider implements SandboxProvider {
     return { id: `desktop-snap-${computer.id}`, createdAt: new Date().toISOString() };
   }
 
-  async stop(computer: ComputerRef, _context: AdapterContext): Promise<void> {
+  async stop(computer: ComputerRef, context: AdapterContext): Promise<void> {
+    await this.opts.native?.release(context);
     const box = this.boxFor(computer);
     if (box) {
       this.cancelOwnedProcesses(box.home);
@@ -450,20 +510,16 @@ export class DesktopSandboxProvider implements SandboxProvider {
     }
   }
 
-  async destroy(computer: ComputerRef, _context: AdapterContext): Promise<void> {
+  async destroy(computer: ComputerRef, context: AdapterContext): Promise<void> {
+    await this.opts.native?.release(context);
     const box = this.boxFor(computer);
     if (box) {
       this.cancelOwnedProcesses(box.home);
+      if (this.opts.root) await markStopped(box.home);
+      else await rm(box.home, { recursive: true, force: true });
       this.boxes.delete(box.ref.id);
     }
     this.boxes.delete(computer.id);
-    if (box && this.opts.root) {
-      // The home stays on disk, so record the stop or it would still read as running.
-      await markStopped(box.home);
-    }
-    if (box && !this.opts.root) {
-      await rm(box.home, { recursive: true, force: true }).catch(() => undefined);
-    }
   }
 
   private homeFor(botId: string) {
@@ -522,12 +578,18 @@ async function localWorkspaceTarget(home: string, relative: string, mustExist: b
         // Re-bind the held parent immediately before create so a junction swap cannot
         // redirect pathname mkdir outside the workspace.
         current = await assertContainedDirectoryHandle(parentHandle, current, resolvedHome);
-        let created: { path: string; dev: number; ino: number } | undefined;
+        let created:
+          | {
+              path: string;
+              dev: number;
+              ino: number;
+            }
+          | undefined;
         try {
           if (useWin32Relative) {
             const createdPath = mkdirChildViaDirectoryFdWin32(parentHandle.fd, segment);
             if (createdPath) {
-              const createdStat = await stat(createdPath).catch(() => undefined);
+              const createdStat = await bestEffort("desktop sandbox stat", stat(createdPath));
               if (createdStat?.isDirectory()) {
                 created = { path: createdPath, dev: createdStat.dev, ino: createdStat.ino };
               }
@@ -544,13 +606,17 @@ async function localWorkspaceTarget(home: string, relative: string, mustExist: b
         }
         try {
           let nextHandle: ContainedHandle;
-          let before: { dev: number; ino: number; isDirectory(): boolean };
+          let before: {
+            dev: number;
+            ino: number;
+            isDirectory(): boolean;
+          };
           let resolved: string;
           if (useWin32Relative) {
             nextHandle = openChildDirectoryViaDirectoryFdWin32(parentHandle.fd, segment);
             before = await nextHandle.stat();
             if (!before.isDirectory()) {
-              await nextHandle.close().catch(() => undefined);
+              await bestEffort("desktop sandbox close", nextHandle.close());
               throw new WorkspacePathError("Path escapes the computer workspace");
             }
             resolved = await assertContainedDirectoryHandle(
@@ -578,20 +644,20 @@ async function localWorkspaceTarget(home: string, relative: string, mustExist: b
                 before,
               );
             } catch (error) {
-              await nextHandle.close().catch(() => undefined);
+              await bestEffort("desktop sandbox close", nextHandle.close());
               throw error;
             }
           }
           current = resolved;
-          await parentHandle.close().catch(() => undefined);
+          await bestEffort("desktop sandbox close", parentHandle.close());
           parentHandle = nextHandle;
         } catch (error) {
           // Only remove the directory inode we created; a swapped pathname must not
           // rmdir a different empty directory.
           if (created) {
-            const present = await stat(created.path).catch(() => undefined);
+            const present = await bestEffort("desktop sandbox stat", stat(created.path));
             if (present && present.dev === created.dev && present.ino === created.ino) {
-              await rmdir(created.path).catch(() => undefined);
+              await bestEffort("desktop sandbox rmdir", rmdir(created.path));
             }
           }
           throw error;
@@ -599,7 +665,7 @@ async function localWorkspaceTarget(home: string, relative: string, mustExist: b
       }
       return path.join(current, segments.at(-1) ?? "");
     } finally {
-      await parentHandle.close().catch(() => undefined);
+      await bestEffort("desktop sandbox close", parentHandle.close());
     }
   }
   const resolved = await realpath(candidate);
@@ -615,7 +681,6 @@ async function openContainedWorkspaceFile(home: string, target: string, mode: nu
   if (!name || name === "." || name === "..") {
     throw new WorkspacePathError("Path escapes the computer workspace");
   }
-
   const parentReal = await realpath(parentPath);
   if (!isAllowedDesktopPath(parentReal, [resolvedHome])) {
     throw new WorkspacePathError("Path escapes the computer workspace");
@@ -623,7 +688,6 @@ async function openContainedWorkspaceFile(home: string, target: string, mode: nu
   const parentBefore = await stat(parentReal);
   const parentHandle = await open(parentReal, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0));
   const useWin32Relative = win32NtRelativeAvailable();
-
   let handle: ContainedHandle | undefined;
   let created = false;
   let openedPath = path.join(parentReal, name);
@@ -637,7 +701,6 @@ async function openContainedWorkspaceFile(home: string, target: string, mode: nu
       resolvedHome,
       parentBefore,
     );
-
     if (useWin32Relative) {
       // Open/create relative to the held parent HANDLE so a junction swap of the
       // parent pathname cannot redirect the write (true openat-style on Windows).
@@ -647,7 +710,7 @@ async function openContainedWorkspaceFile(home: string, target: string, mode: nu
         if (!hasErrorCode(error, "ENOENT")) throw error;
         handle = createExclusiveChildViaDirectoryFdWin32(parentHandle.fd, name);
         created = true;
-        await handle.chmod(mode).catch(() => undefined);
+        await bestEffort("desktop sandbox chmod", handle.chmod(mode));
       }
       try {
         openedPath = pathFromDirectoryFd(handle.fd);
@@ -658,7 +721,6 @@ async function openContainedWorkspaceFile(home: string, target: string, mode: nu
       // Prefer directory-fd relative opens so a parent path swap cannot redirect creates.
       const viaDirFd = childPathViaDirFd(parentHandle.fd, name);
       openedPath = viaDirFd ?? path.join(containedParent, name);
-
       try {
         // Opening without O_TRUNC makes following a Windows reparse point non-destructive.
         handle = await open(openedPath, constants.O_WRONLY | O_NOFOLLOW);
@@ -672,7 +734,6 @@ async function openContainedWorkspaceFile(home: string, target: string, mode: nu
         created = true;
       }
     }
-
     const opened = await handle.stat({ bigint: true });
     // lstat the same child path we opened so a followed final symlink cannot match.
     const named = await lstat(openedPath, { bigint: true });
@@ -691,7 +752,11 @@ async function openContainedWorkspaceFile(home: string, target: string, mode: nu
     return handle;
   } catch (error) {
     if (created && handle) {
-      const createdStat = await handle.stat({ bigint: true }).catch(() => undefined);
+      const pendingStat = handle.stat({ bigint: true });
+      const createdStat = await bestEffort<Awaited<typeof pendingStat>>(
+        "stat created file for cleanup",
+        pendingStat,
+      );
       let cleanupPath = openedPath;
       if (useWin32Relative) {
         try {
@@ -700,21 +765,24 @@ async function openContainedWorkspaceFile(home: string, target: string, mode: nu
           // Keep openedPath when GetFinalPathName is unavailable.
         }
       }
-      await handle.close().catch(() => undefined);
+      await bestEffort("desktop sandbox close", handle.close());
       handle = undefined;
       // Only unlink if the path still names the inode we created.
       if (createdStat) {
-        const present = await lstat(cleanupPath, { bigint: true }).catch(() => undefined);
+        const present = await bestEffort(
+          "desktop sandbox lstat",
+          lstat(cleanupPath, { bigint: true }),
+        );
         if (present && present.dev === createdStat.dev && present.ino === createdStat.ino) {
-          await unlink(cleanupPath).catch(() => undefined);
+          await bestEffort("desktop sandbox unlink", unlink(cleanupPath));
         }
       }
     } else {
-      await handle?.close().catch(() => undefined);
+      await bestEffort("desktop sandbox close", handle?.close());
     }
     throw error;
   } finally {
-    await parentHandle.close().catch(() => undefined);
+    await bestEffort("desktop sandbox close", parentHandle.close());
   }
 }
 
@@ -722,7 +790,10 @@ async function assertContainedDirectoryHandle(
   handle: ContainedHandle,
   pathToRecheck: string,
   resolvedHome: string,
-  expected?: { dev: number; ino: number },
+  expected?: {
+    dev: number;
+    ino: number;
+  },
 ) {
   const after = await handle.stat();
   if (
@@ -734,7 +805,7 @@ async function assertContainedDirectoryHandle(
   // Prefer fd-bound realpath so containment cannot diverge from the open handle.
   const resolved = await realpathFromFd(handle.fd);
   if (resolved) {
-    const named = await lstat(resolved).catch(() => undefined);
+    const named = await bestEffort("desktop sandbox lstat", lstat(resolved));
     if (named?.isSymbolicLink() || !isAllowedDesktopPath(resolved, [resolvedHome])) {
       throw new WorkspacePathError("Path escapes the computer workspace");
     }
@@ -756,7 +827,7 @@ async function assertContainedDirectoryHandle(
       throw new WorkspacePathError("Path escapes the computer workspace");
     }
   } finally {
-    await verify.close().catch(() => undefined);
+    await bestEffort("desktop sandbox close", verify.close());
   }
   return byPath;
 }
@@ -833,7 +904,7 @@ async function assertContainedFileHandle(
       throw new WorkspacePathError("Path escapes the computer workspace");
     }
   } finally {
-    await verify.close().catch(() => undefined);
+    await bestEffort("desktop sandbox close", verify.close());
   }
 }
 
@@ -867,7 +938,11 @@ async function* walkDesktopWorkspace(
   const target = await localWorkspaceTarget(home, directory, true);
   for (const entry of await readdir(target, { withFileTypes: true })) {
     const relative = normalizeWorkspacePath(directory ? `${directory}/${entry.name}` : entry.name);
-    const child = await localWorkspaceTarget(home, relative, true).catch(() => null);
+    const child =
+      (await bestEffort(
+        "desktop sandbox local workspace target",
+        localWorkspaceTarget(home, relative, true),
+      )) ?? null;
     if (!child) continue;
     const info = await stat(child);
     if (shouldSkipPortableWorkspaceFile(relative, info.isDirectory())) continue;
@@ -1010,4 +1085,13 @@ async function* streamLocalCommand(
 
 function appendLine(existing: string, message: string) {
   return `${existing}${existing && !existing.endsWith("\n") ? "\n" : ""}${message}\n`;
+}
+
+async function markStopped(home: string) {
+  // Without a parent folder there is no home either, which already reads as stopped.
+  const marker = stoppedMarker(home);
+  await writeFile(marker, "", { flag: "wx" }).catch(async (error) => {
+    if (hasErrorCode(error, "EEXIST") && (await lstat(marker)).isFile()) return;
+    if (!hasErrorCode(error, "ENOENT")) throw error;
+  });
 }

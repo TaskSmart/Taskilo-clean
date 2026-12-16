@@ -280,6 +280,7 @@ describe("groups.archive", () => {
       },
       run: {
         findMany: vi.fn().mockResolvedValue([{ id: "run-1", taskId: "task-1" }]),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         updateManyAndReturn: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
           where.id.in.map((id) => ({ id })),
         ),
@@ -415,6 +416,7 @@ describe("groups.remove", () => {
         findMany: vi.fn(async (args: { distinct?: string[] }) =>
           args.distinct ? [{ botId: "past-bot" }] : [{ id: "run-1", taskId: "task-1" }],
         ),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         updateManyAndReturn: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => {
           calls.push("cancel run");
           return where.id.in.map((id) => ({ id }));
@@ -550,6 +552,7 @@ describe("groups.remove", () => {
         findMany: vi.fn(async (args: { distinct?: string[] }) =>
           args.distinct ? [{ botId: "past-bot" }] : [{ id: "run-1", taskId: "task-1" }],
         ),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         updateManyAndReturn: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
           where.id.in.map((id) => ({ id })),
         ),

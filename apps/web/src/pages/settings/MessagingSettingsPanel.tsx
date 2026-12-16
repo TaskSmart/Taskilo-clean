@@ -11,6 +11,7 @@ import {
   createMessagingLinkGuard,
   isRetryableError,
   messagingChatApps,
+  messagingProviderLogo,
   messagingRequests,
 } from "@rakazo/core";
 import { fetchFresh, writeSaved } from "@rakazo/core/query";
@@ -26,13 +27,13 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
+  ProviderLogo,
   SectionHeading,
 } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckIcon, EllipsisIcon, PlusIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
-
 import { SettingsGroup, SettingsRow } from "../../components/settings/SettingsRows";
 import { providerLabel } from "../../lib/integrations/messaging";
 import { useQueryUserId, useSpaceQueries } from "../../lib/query/query";
@@ -128,10 +129,15 @@ function ConnectionRequestText({
 
 function AppLabel({ provider, detail }: { provider: string; detail?: string }) {
   return (
-    <>
-      <p>{providerLabel(provider)}</p>
-      {detail ? <p className="mt-0.5 text-body-sm text-muted-foreground">{detail}</p> : null}
-    </>
+    <span className="flex items-center gap-2.5">
+      <ProviderLogo asset={messagingProviderLogo(provider)} fallback="message" />
+      <span className="min-w-0">
+        <span className="block">{providerLabel(provider)}</span>
+        {detail ? (
+          <span className="mt-0.5 block text-body-sm text-muted-foreground">{detail}</span>
+        ) : null}
+      </span>
+    </span>
   );
 }
 
@@ -159,6 +165,7 @@ export function MessagingSettingsPanel() {
     row: string;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [setupProvider, setSetupProvider] = useState<string | null>(null);
 
   const queries = useSpaceQueries();
   const statusOptions = queries.messaging.status.queryOptions();
@@ -281,14 +288,15 @@ export function MessagingSettingsPanel() {
   const slackInstallations = installationStatus.installations.filter(
     (installation) => installation.provider === "slack",
   );
-  const { installable, installProviders, linkProviders, otherIdentities } = messagingChatApps({
-    providers: (status?.providers ?? []).filter(
-      (provider) => provider !== "slack" || installationsQuery.isSuccess,
-    ),
-    installAvailable: installationsQuery.isSuccess && installationStatus.available,
-    installations: slackInstallations,
-    identities,
-  });
+  const { installable, installProviders, linkProviders, otherIdentities, setupApps } =
+    messagingChatApps({
+      providers: (status?.providers ?? []).filter(
+        (provider) => provider !== "slack" || installationsQuery.isSuccess,
+      ),
+      installAvailable: installationsQuery.isSuccess && installationStatus.available,
+      installations: slackInstallations,
+      identities,
+    });
   const slackInstall = installable.includes("slack");
   const showSlack = installProviders.includes("slack");
   // A bot answers one chat app at a time.
@@ -308,7 +316,9 @@ export function MessagingSettingsPanel() {
   const hasRequests = invites.length > 0 || connectionRequests.length > 0;
   const hasConversations =
     joinedChannels.length > 0 || otherConnections.length > 0 || externalConversations.length > 0;
-  const hasChatApps = showSlack || linkProviders.length > 0 || otherIdentities.length > 0;
+  const appsToSetUp = statusQuery.isSuccess && installationsQuery.isSuccess ? setupApps : [];
+  const hasChatApps =
+    showSlack || linkProviders.length > 0 || otherIdentities.length > 0 || appsToSetUp.length > 0;
 
   async function startLink(row: string, provider: string, botId: string) {
     const request = linkGuard.begin();
@@ -506,6 +516,11 @@ export function MessagingSettingsPanel() {
   return (
     <div data-testid="messaging-settings" className="space-y-8">
       {shownError ? <p className="text-body-sm text-destructive">{shownError}</p> : null}
+      {statusQuery.isPending ? (
+        <SettingsGroup>
+          <p className="px-4 py-3 text-body text-muted-foreground">{t`Loading messaging…`}</p>
+        </SettingsGroup>
+      ) : null}
 
       {hasRequests ? (
         <section>
@@ -629,6 +644,39 @@ export function MessagingSettingsPanel() {
             );
           })}
           {otherIdentities.map((identity) => identityRow(identity))}
+          {appsToSetUp.map(({ provider, guideUrl }) => (
+            <SettingsRow
+              key={provider}
+              label={<AppLabel provider={provider} />}
+              control={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label={connectLabel(provider)}
+                  aria-expanded={setupProvider === provider}
+                  onClick={() => setSetupProvider(setupProvider === provider ? null : provider)}
+                >
+                  <Trans>Connect</Trans>
+                </Button>
+              }
+            >
+              {setupProvider === provider ? (
+                <p className="flex flex-wrap items-baseline gap-x-2 text-body-sm text-muted-foreground">
+                  <span>
+                    <Trans>Ask your server administrator to enable this app.</Trans>
+                  </span>
+                  <a
+                    href={guideUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-foreground underline underline-offset-4"
+                  >
+                    <Trans>Setup guide</Trans>
+                  </a>
+                </p>
+              ) : null}
+            </SettingsRow>
+          ))}
         </SettingsGroup>
       ) : null}
 
@@ -693,7 +741,16 @@ export function MessagingSettingsPanel() {
                   <div className="flex items-center justify-between gap-3">
                     <span className="min-w-0 truncate">
                       {conversation.displayName || t`External conversation`}
-                      <Meta>{providerLabel(conversation.provider)}</Meta>
+                      <Meta>
+                        <span className="inline-flex items-center gap-1.5">
+                          <ProviderLogo
+                            asset={messagingProviderLogo(conversation.provider)}
+                            fallback="message"
+                            className="size-3.5"
+                          />
+                          {providerLabel(conversation.provider)}
+                        </span>
+                      </Meta>
                     </span>
                     <Button
                       size="sm"

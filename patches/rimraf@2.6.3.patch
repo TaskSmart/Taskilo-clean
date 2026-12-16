@@ -1,0 +1,17 @@
+diff --git a/rimraf.js b/rimraf.js
+--- a/rimraf.js
++++ b/rimraf.js
+@@ -67,5 +67,5 @@
+       return afterGlob(null, [p])
+ 
+-    glob(p, options.glob, afterGlob)
++    glob.glob(p, options.glob).then(matches => afterGlob(null, matches), afterGlob)
+   })
+ 
+@@ -278,5 +278,5 @@
+       results = [p]
+     } catch (er) {
+-      results = glob.sync(p, options.glob)
++      results = glob.globSync(p, options.glob)
+     }
+   }

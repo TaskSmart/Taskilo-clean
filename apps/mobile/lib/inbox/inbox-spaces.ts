@@ -6,10 +6,13 @@ import {
   groupBotsForSidebar,
   logoAvatarNeedsAttention,
 } from "@rakazo/core";
+import type { MobileBot, MobileGroup } from "../api/api";
 import { rpc, selectedSpaceId } from "../api/api";
 import { adoptDeletedSpaceFallback, selectSpace } from "../api/api-server";
-import type { MobileBot, MobileGroup, MobileSpace } from "../api/mobile-types";
+import type { MobileSpace } from "../api/mobile-types";
+
 import { mobileLogoAvatarActivity } from "../bots/logo-avatar-activity";
+
 import type { InboxSignal } from "./offscreen-unreads";
 
 export type InboxSpace = Pick<
@@ -32,7 +35,10 @@ export type InboxSpaceItem =
       type: "bot";
       bot: MobileBot | SpaceBot;
     }
-  | { type: "group"; group: MobileGroup | SpaceGroup }
+  | {
+      type: "group";
+      group: MobileGroup | SpaceGroup;
+    }
   | {
       type: "heading";
       key: string;
@@ -44,9 +50,21 @@ export type InboxSpaceItem =
     };
 
 export type PinnedChat =
-  | { kind: "bot"; bot: MobileBot | SpaceBot }
-  | { kind: "group"; group: MobileGroup | SpaceGroup };
-export type InboxItem = InboxSpaceItem | { type: "pinned"; chats: PinnedChat[] };
+  | {
+      kind: "bot";
+      bot: MobileBot | SpaceBot;
+    }
+  | {
+      kind: "group";
+      group: MobileGroup | SpaceGroup;
+    };
+
+export type InboxItem =
+  | InboxSpaceItem
+  | {
+      type: "pinned";
+      chats: PinnedChat[];
+    };
 
 /** A bot waiting on you: a question or an approval only you can answer. */
 export function botNeedsAttention(bot: MobileBot | SpaceBot): boolean {
@@ -103,12 +121,23 @@ export function deleteSpaceTitle(space: Pick<InboxSpace, "name" | "botCount" | "
 }
 
 /** Only headings with no chats under them, counting chats in collapsed sections. */
-export function inboxHasNoChats(items: readonly { type: string; count?: number }[]): boolean {
+export function inboxHasNoChats(
+  items: readonly {
+    type: string;
+    count?: number;
+  }[],
+): boolean {
   return items.every((item) => item.type === "heading" && !item.count);
 }
 
 /** A brand-new space renders only its heading until it has a bot or group. */
-export function inboxNeedsCreateHint(items: readonly { type: string; count?: number }[]): boolean {
+/** A brand-new space renders only its heading until it has a bot or group. */
+export function inboxNeedsCreateHint(
+  items: readonly {
+    type: string;
+    count?: number;
+  }[],
+): boolean {
   return items.length > 0 && inboxHasNoChats(items);
 }
 
@@ -215,6 +244,8 @@ export async function retryInboxSpaceFallback(spaceId: string, refresh: () => Pr
   return true;
 }
 
+// Return the selection to retry if native storage fails after a successful deletion.
+// The inbox must not refresh against the deleted selection in that case.
 // Return the selection to retry if native storage fails after a successful deletion.
 // The inbox must not refresh against the deleted selection in that case.
 export async function removeInboxSpace(

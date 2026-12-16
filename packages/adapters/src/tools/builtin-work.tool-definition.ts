@@ -1,5 +1,6 @@
 import type { ConnectorTool } from "@rakazo/adapter-kit";
 import {
+  ROUTINE_WATCH_MIN_MINUTES,
   TICKET_COMMENT_MAX_LENGTH,
   TICKET_DESCRIPTION_MAX_LENGTH,
   TICKET_PRIORITIES,
@@ -17,7 +18,7 @@ const scheduleCreateProperties = {
   prompt: {
     type: "string",
     description:
-      'Concrete steps for when the schedule fires: what to use, what to extract, and how to report. Name the connected plugin tools to call when one covers the data (e.g. GITHUB_LIST_RELEASES for owner/repo), preferring them over the computer browser or web search; for a website without one, describe the pages and actions to take in the computer\'s browser. Write the prompt so it makes sense without this chat. It runs in new circumstances: write the user\'s lasting request in full, keeping every standing item and preference, including their swap and skip rules. A decision that only fit this time, such as an item swapped or skipped because it was out of stock or anything the user said "this week" or "this time" about, becomes a condition, never a permanent change ("skip sourdough if it is out of stock", not "skip sourdough").',
+      'Give concrete steps, data to extract, and how to report. Prefer plugin tools over computer browser or web search. Name the connected tool (e.g. GITHUB_LIST_RELEASES for owner/repo). For other websites, specify pages and browser actions. Make the prompt self-contained. Keep every standing request, preference, swap and skip rule. A decision that only fit this time, such as an item swapped or skipped because it was out of stock or anything the user said "this week" or "this time" about, becomes a condition, never a permanent change ("skip sourdough if it is out of stock", not "skip sourdough").',
   },
   timezone: { type: "string", description: "IANA timezone (default: the user's timezone)." },
   inChat: {
@@ -73,7 +74,7 @@ const scheduleTimingSpecs = {
         description:
           "For JSON: identity field, then fields whose changes count. Other fields are ignored. HTTP watches detect changes only; other kinds can name changed items.",
       },
-      everyMinutes: { type: "number" },
+      everyMinutes: { type: "integer", minimum: ROUTINE_WATCH_MIN_MINUTES, maximum: 1440 },
       loud: {
         type: "boolean",
         description: "Also post 'No changes' in chat on quiet checks.",
@@ -369,7 +370,7 @@ export const workTools: ConnectorTool[] = [
         delaySeconds: scheduleTimingSpecs.delaySeconds,
         everyMinutes: {
           type: "integer",
-          minimum: 5,
+          minimum: ROUTINE_WATCH_MIN_MINUTES,
           maximum: 1440,
           description: "A watch's check interval in minutes.",
         },

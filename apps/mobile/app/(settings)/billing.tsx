@@ -19,7 +19,9 @@ import { computerUsageDetails, tierComputerDescription } from "@rakazo/i18n/comp
 import { useIsFocused, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Alert, ScrollView, Share, StyleSheet } from "react-native";
+import { BillingSandboxSettings } from "../../components/settings/billing-sandbox-settings";
 import {
+  SettingsFooter,
   SettingsGroup,
   SettingsRow,
   useStackedSettings,
@@ -46,10 +48,12 @@ export default function BillingScreen() {
   // This screen shows the Space it opened in; its reads and saves stay there.
   const [space] = useState(() => selectedSpaceId() ?? undefined);
   const target: SettingsTarget | undefined = space ? { scope: "space", spaceId: space } : undefined;
+  const availability = useScreenQuery(rpcQuery("me", undefined, space));
+  const billingEnabled = availability.data?.billingEnabled;
   // What is offered here depends on the status as it is now, so each visit reads it afresh.
   const statusRead = formRead(rpcQuery("billing/status", undefined, space));
-  const statusQuery = useScreenQuery(statusRead);
-  const status = (statusQuery.isFetchedAfterMount && statusQuery.data) || null;
+  const statusQuery = useScreenQuery(statusRead, { enabled: billingEnabled === true });
+  const status = (billingEnabled && statusQuery.isFetchedAfterMount && statusQuery.data) || null;
   const [showComputerUsage, setShowComputerUsage] = useState(false);
   const usageRead = rpcQuery("billing/computerUsage", undefined, space);
   const computerUsage = useScreenQuery(usageRead, {
@@ -62,7 +66,8 @@ export default function BillingScreen() {
       HeldCreditAmountSchema.catch(DEFAULT_MONTHLY_CREDIT_AMOUNT).parse(status.monthlyAmountCents),
     );
   }, [status, space]);
-  const { error: readError, errorUpdatedAt } = statusQuery;
+  const readError = availability.error ?? statusQuery.error;
+  const errorUpdatedAt = Math.max(availability.errorUpdatedAt, statusQuery.errorUpdatedAt);
   // A read that fails after leaving the screen must not alert over the page now shown.
   const focused = useRef(false);
   focused.current = useIsFocused();
@@ -87,6 +92,18 @@ export default function BillingScreen() {
   });
   const pending = change.pending;
   const action = (work: BillingChange, failure?: string) => change.run({ work, failure });
+  if (billingEnabled === false) {
+    return (
+      <ScrollView
+        style={sideInsets}
+        contentContainerStyle={[styles.content, stacked && styles.compactContent]}
+        contentInsetAdjustmentBehavior="automatic"
+      >
+        <BillingSandboxSettings spaceId={space} />
+        <SettingsFooter>{t`Live billing is not configured on this server.`}</SettingsFooter>
+      </ScrollView>
+    );
+  }
   if (!status) return null;
   const usageDetails =
     status.canManage && showComputerUsage ? computerUsageDetails(computerUsage, locale) : null;
@@ -151,6 +168,7 @@ export default function BillingScreen() {
       contentContainerStyle={[styles.content, stacked && styles.compactContent]}
       contentInsetAdjustmentBehavior="automatic"
     >
+      <BillingSandboxSettings spaceId={space} />
       <SettingsGroup>
         <SettingsRow
           title={t`Plan`}
@@ -167,7 +185,7 @@ export default function BillingScreen() {
               : plan === "byok"
                 ? t`Your subscription or API key`
                 : plan === "credits"
-                  ? t`Rakazo credits`
+                  ? t`Taskilo credits`
                   : t`None`
           }
         />
@@ -393,7 +411,7 @@ export default function BillingScreen() {
           ) : null}
           {status.canManage && status.funding === "byok" && (status.balanceUsd ?? 0) > 0 ? (
             <SettingsRow
-              title={t`Use Rakazo credits`}
+              title={t`Use Taskilo credits`}
               disabled={pending || !status.creditPurchasesEnabled}
               onPress={() =>
                 action(async (send) => {
@@ -424,6 +442,7 @@ export default function BillingScreen() {
           />
         </SettingsGroup>
       ) : null}
+      {availability.data?.isDeploymentOwner ? <BillingSandboxSettings spaceId={space} /> : null}
     </ScrollView>
   );
 }

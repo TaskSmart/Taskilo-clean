@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
-
-import type { AccountSecurity } from "@rakazo/contracts";
+import type { AccountSecurity, BotAvatarSet } from "@rakazo/contracts";
 import { localTimezone } from "@rakazo/core";
 import type { Deferred } from "@rakazo/core/test-async";
 import { deferred } from "@rakazo/core/test-async";
 import type * as UiWeb from "@rakazo/ui-web";
 import type { ReactNode } from "react";
 import { act, useEffect } from "react";
+import type * as ReactRouterDom from "react-router-dom";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
+import { composerEnterToSendPreference } from "../../lib/composer/composer-enter-to-send-pref";
+import { remoteImagesPreference } from "../../lib/preferences/remote-images-preference";
+
 import { createQueryRoot as createRoot } from "../../lib/query/query-root.test-support";
 
 vi.mock("@lingui/react/macro", () => ({
@@ -20,7 +23,9 @@ vi.mock("@lingui/react/macro", () => ({
 }));
 
 vi.mock("@rakazo/ui-web", async (importOriginal) => ({
-  BotAvatar: () => null,
+  BotAvatar: ({ color, avatarSet }: { color: string; avatarSet?: BotAvatarSet }) => (
+    <span data-avatar-preview={avatarSet} data-avatar-value={color} />
+  ),
   Button: ({ children, ...props }: React.ComponentProps<"button">) => (
     <button type="button" {...props}>
       {children}
@@ -78,19 +83,37 @@ vi.mock("../../lib/auth/auth-capabilities", () => ({
     providers: [{ id: "social-one", name: "Provider" }],
   })),
 }));
+
 vi.mock("../../lib/auth/passkeys", () => ({
   usePasskeysSupported: () => false,
   usePasskeysVersion: () => 0,
 }));
+
 const accountPolicy = vi.hoisted(() => ({
   hasPassword: true,
   linkedProviderIds: undefined as string[] | undefined,
   passwordChangeEnabled: undefined as boolean | undefined,
 }));
+
+vi.mock("../components/SoftwareUpdateSection", () => ({ SoftwareUpdateSection: () => null }));
+
+vi.mock("../../components/PairedComputersSettings", () => ({
+  PairedComputersSettings: () => null,
+}));
+
+vi.mock("react-router-dom", async (importOriginal) => ({
+  ...(await importOriginal<typeof ReactRouterDom>()),
+  Link: ({ children }: { children?: ReactNode }) => children,
+}));
+
 vi.mock("../../components/account/AccountAccess", () => ({
-  LinkSsoRow: ({ provider }: { provider: { name: string } }) => (
-    <button type="button">Link {provider.name}</button>
-  ),
+  LinkSsoRow: ({
+    provider,
+  }: {
+    provider: {
+      name: string;
+    };
+  }) => <button type="button">Link {provider.name}</button>,
   AccountAccess: ({ onSecurity }: { onSecurity: (value: AccountSecurity) => void }) => {
     useEffect(
       () =>
@@ -118,36 +141,47 @@ vi.mock("../../components/settings/ApiKeysSettings", () => ({
 vi.mock("../../components/settings/ApprovalRulesSettings", () => ({
   ApprovalRulesSettings: () => null,
 }));
+
 vi.mock("../../components/settings/TrustedLinkSitesSettings", () => ({
   TrustedLinkSitesSettings: () => null,
 }));
+
 vi.mock("../../components/ai/primitives", () => ({ SuccessPop: () => null }));
+
 vi.mock("../../components/computers/ComputersUnavailableHint", () => ({
   ComputersUnavailableHint: () => null,
 }));
+
 vi.mock("../../components/computers/ComputerDeviceSettings", () => ({
   ComputerDeviceSettings: () => null,
 }));
+
 vi.mock("../../components/DesktopUpdates", () => ({ DesktopUpdateSection: () => null }));
+
 vi.mock("../../lib/auth/auth", () => ({
-  authClient: { changePassword: vi.fn(), updateUser: vi.fn() },
+  authClient: {
+    changePassword: vi.fn(),
+    updateUser: vi.fn(),
+    useSession: () => ({ data: null }),
+  },
 }));
+
 vi.mock("../../lib/locale/i18n", () => ({
   getActiveUiLocale: () => "en",
   setUiLocale: (locale: string) => Promise.resolve(locale),
 }));
+
 vi.mock("../../lib/preferences/ui-appearance", () => ({
   getUiAppearancePreference: () => "system",
   setUiAppearance: vi.fn(),
 }));
 
 import { authClient } from "../../lib/auth/auth";
+
 import { TOOL_ACTIVITY_STORAGE_KEY } from "../../lib/chat/tool-activity-preference";
-import {
-  COMPOSER_ENTER_TO_SEND_STORAGE_KEY,
-  composerEnterToSendPreference,
-} from "../../lib/composer/composer-enter-to-send-pref";
-import { remoteImagesPreference } from "../../lib/preferences/remote-images-preference";
+
+import { COMPOSER_ENTER_TO_SEND_STORAGE_KEY } from "../../lib/composer/composer-enter-to-send-pref";
+
 import { GeneralSettingsPanels } from "./AccountSettingsOverlay";
 
 afterEach(() => {
@@ -201,24 +235,19 @@ it("flips the stored tool activity preference from the settings toggle", async (
     await act(async () => {
       root.render(<GeneralSettingsPanels name="Jamie" />);
     });
-
     const toggle = container.querySelector<HTMLButtonElement>(
       '[data-testid="tool-activity-toggle"]',
     );
     if (!toggle) throw new Error("Missing tool activity toggle");
     expect(toggle.getAttribute("aria-checked")).toBe("false");
-
     await act(async () => {
       toggle.click();
     });
-
     expect(localStorage.getItem(TOOL_ACTIVITY_STORAGE_KEY)).toBe("on");
     expect(toggle.getAttribute("aria-checked")).toBe("true");
-
     await act(async () => {
       toggle.click();
     });
-
     expect(localStorage.getItem(TOOL_ACTIVITY_STORAGE_KEY)).toBe("off");
     expect(toggle.getAttribute("aria-checked")).toBe("false");
   } finally {
@@ -237,20 +266,17 @@ it("turns loading web images on and off from the settings toggle", async () => {
     await act(async () => {
       root.render(<GeneralSettingsPanels name="Jamie" />);
     });
-
     const toggle = container.querySelector<HTMLButtonElement>(
       '[data-testid="remote-images-toggle"]',
     );
     if (!toggle) throw new Error("Missing remote images toggle");
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(remoteImagesPreference.get()).toBe(false);
-
     await act(async () => {
       toggle.click();
     });
     expect(toggle.getAttribute("aria-checked")).toBe("true");
     expect(remoteImagesPreference.get()).toBe(true);
-
     await act(async () => {
       toggle.click();
     });
@@ -292,7 +318,6 @@ it("keeps the password form closed until asked and closes it after a change", as
   try {
     await act(async () => root.render(<GeneralSettingsPanels name="Test" />));
     expect(passwordFields()).toHaveLength(0);
-
     const open = [...container.querySelectorAll("button")].find(
       (button) => button.textContent === "Change password",
     );
@@ -304,7 +329,6 @@ it("keeps the password form closed until asked and closes it after a change", as
       setValue(confirm!, "new-password-123");
     });
     await act(async () => container.querySelector("form")?.requestSubmit());
-
     expect(authClient.changePassword).toHaveBeenCalledWith({
       currentPassword: "old-password",
       newPassword: "new-password-123",
@@ -360,7 +384,6 @@ it("does not expose server integration configuration", async () => {
         </MemoryRouter>,
       );
     });
-
     expect(container.querySelector('a[href="/integrations/setup"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
@@ -430,7 +453,12 @@ it("saves a trimmed name and refreshes the account data", async () => {
 });
 
 it("refreshes the account data when the name saves after settings closed", async () => {
-  let updated!: Deferred<{ data: { status: boolean }; error: null }>;
+  let updated!: Deferred<{
+    data: {
+      status: boolean;
+    };
+    error: null;
+  }>;
   vi.mocked(authClient.updateUser).mockImplementation(() => {
     updated = deferred();
     return updated.promise as never;
@@ -602,13 +630,19 @@ it("closes the name editor before refresh finishes and ignores a refresh failure
 
 it("keeps bot style available without a saved value and saves an explicit Original choice", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const onChange = vi.fn(async () => {});
+  const saved = deferred<Response>();
+  const update = vi.fn(async (request: Request) => {
+    expect(new URL(request.url).pathname).toBe("/rpc/preferences/update");
+    expect(await request.json()).toEqual({ json: { botAvatarSet: "organic" } });
+    return saved.promise;
+  });
+  vi.stubGlobal("fetch", update);
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   try {
     await act(async () => {
-      root.render(<GeneralSettingsPanels name="Tester" onBotAvatarSetChange={onChange} />);
+      root.render(<GeneralSettingsPanels name="Tester" />);
     });
     const picker = container.querySelector('[data-testid="bot-style-select"]');
     expect(picker).not.toBeNull();
@@ -617,7 +651,10 @@ it("keeps bot style available without a saved value and saves an explicit Origin
     )!;
     expect(original.getAttribute("aria-pressed")).toBe("false");
     await act(async () => original.click());
-    expect(onChange).toHaveBeenCalledWith("organic");
+    expect(update).toHaveBeenCalledOnce();
+    expect(original.disabled).toBe(true);
+    expect(container.querySelectorAll('[data-avatar-preview="organic"]')).toHaveLength(3);
+    await act(async () => saved.resolve(Response.json({ json: { botAvatarSet: "organic" } })));
   } finally {
     await act(async () => root.unmount());
     container.remove();

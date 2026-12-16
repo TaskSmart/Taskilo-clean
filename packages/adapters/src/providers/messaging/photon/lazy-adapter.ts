@@ -222,6 +222,11 @@ export class LazyPhotonAdapter implements Adapter {
   }
   async disconnect() {
     await this.stopPolling();
+    const adapter = this.implementation;
+    this.loaded = undefined;
+    this.implementation = undefined;
+    // The underlying app owns process signal handlers even in webhook-only mode.
+    await adapter?.app?.stop();
   }
   parseMessage(raw: unknown) {
     if (!this.implementation) throw new Error("Photon adapter is not initialized");

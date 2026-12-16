@@ -1,0 +1,33 @@
+groups:
+  - name: taskilo
+    rules:
+      - alert: TaskiloHostMetricsUnavailable
+        expr: absent(node_cpu_seconds_total{job="host",mode="idle"}) or absent(node_memory_MemAvailable_bytes{job="host"}) or absent(node_memory_MemTotal_bytes{job="host"})
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Host CPU or memory metrics are missing"
+      - alert: TaskiloHighCPU
+        expr: avg by (instance) (rate(node_cpu_seconds_total{job="host",mode="idle"}[5m])) < 0.10
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Host CPU usage exceeds 90%"
+      - alert: TaskiloLowMemory
+        expr: node_memory_MemAvailable_bytes{job="host"} / node_memory_MemTotal_bytes{job="host"} < 0.10
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Less than 10% of host memory is available"
+      - alert: TaskiloProbeUnavailable
+        expr: up{job="taskilo"} == 0 or absent(up{job="taskilo"})
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Taskilo monitoring cannot reach the probe"
+      - alert: TaskiloUnavailable
+        expr: probe_success{job="taskilo"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "The Taskilo health or readiness check is failing"

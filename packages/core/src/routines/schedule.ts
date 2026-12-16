@@ -37,6 +37,7 @@ export const CRON_FREQS = [
   "Every day",
   "Weekdays",
   "Every week",
+  "Every Sunday",
   "Every month",
   "Interval",
   "Advanced",
@@ -98,6 +99,7 @@ export function cronFromPreset(input: CronPresetInput): string {
   const { hour, minute } = parseClock(input.time ?? "9:00 AM");
   if (input.freq === "Weekdays") return `${minute} ${hour} * * ${WEEKDAYS}`;
   if (input.freq === "Every week") return `${minute} ${hour} * * 1`;
+  if (input.freq === "Every Sunday") return `${minute} ${hour} * * 0`;
   if (input.freq === "Every month") return `${minute} ${hour} 1 * *`;
   return `${minute} ${hour} * * *`;
 }
@@ -144,6 +146,9 @@ export function presetFromCron(cron: string): CronPreset {
   const time = formatClock(Number(hour), Number(minute));
   if (day === "*" && dow === WEEKDAYS) {
     return { ...base, freq: "Weekdays", time };
+  }
+  if (day === "*" && (dow === "0" || dow === "7")) {
+    return { ...base, freq: "Every Sunday", time };
   }
   if (day === "*" && dow === "1") {
     return { ...base, freq: "Every week", time };
@@ -293,6 +298,9 @@ export function describeCronPreset(
   }
   if (preset.freq === "Every week") {
     return { lead: labels.everyMonday, detail: labels.atTime(preset.time) };
+  }
+  if (preset.freq === "Every Sunday") {
+    return { lead: describeWeekdays(new Set([0]), labels), detail: labels.atTime(preset.time) };
   }
   if (preset.freq === "Every month") {
     return { lead: labels.monthly, detail: labels.onThe1stAt(preset.time) };

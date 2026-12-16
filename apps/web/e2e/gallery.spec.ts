@@ -30,6 +30,15 @@ test("gallery shows a tool's question as plain text with its form", async ({ pag
   await captureScreenshot(page, testInfo, "tool-question-card");
 });
 
+test("gallery shows a readable approval when review is unavailable", async ({ page }, testInfo) => {
+  await page.goto("/e2e/fixtures/gallery.html?scenario=approvals&theme=light");
+  const notice = page.getByText("Automatic review was unavailable.");
+  await expect(notice).toBeVisible();
+  await expect(page.getByText("Allow inbox search?", { exact: true })).toBeVisible();
+  await notice.scrollIntoViewIfNeeded();
+  await captureScreenshot(page, testInfo, "approval-review-unavailable");
+});
+
 test("gallery shows routine changes as small rows", async ({ page }, testInfo) => {
   await page.goto("/e2e/fixtures/gallery.html?scenario=routines&theme=light");
   const rows = page.getByTestId("routine-event-row");

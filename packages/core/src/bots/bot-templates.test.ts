@@ -1,12 +1,25 @@
 import { BotTemplateSchema } from "@rakazo/contracts";
+
 import { describe, expect, it } from "vitest";
+
 import { looksLikeCredential } from "../agent-import/index.js";
+
 import { matchFeaturedConnectorId } from "../integrations/featured-connectors.js";
+
 import { presetFromCron } from "../routines/schedule.js";
+
 import { extractRoutineSkillMentions } from "../skills/agent-skill.js";
-import { BOT_TEMPLATES, findBotTemplate } from "./bot-templates.js";
+
+import { BOT_TEMPLATES, botTemplateAppNames, findBotTemplate } from "./bot-templates.js";
 
 describe("bot templates", () => {
+  it("shows app names rather than catalog identifiers", () => {
+    expect(botTemplateAppNames({ apps: ["googlecalendar", "gmail", "github"] })).toEqual([
+      "Google Calendar",
+      "Gmail",
+      "GitHub",
+    ]);
+  });
   it("each validates strictly and has a unique id", () => {
     for (const template of BOT_TEMPLATES) {
       expect(BotTemplateSchema.parse(template)).toEqual(template);
@@ -16,7 +29,6 @@ describe("bot templates", () => {
     expect(findBotTemplate("morning-briefing")?.name).toBe("Morning briefing");
     expect(findBotTemplate("missing")).toBeUndefined();
   });
-
   it("carry nothing shaped like a credential", () => {
     for (const template of BOT_TEMPLATES) {
       const texts = [
@@ -28,7 +40,6 @@ describe("bot templates", () => {
       expect(texts.filter(looksLikeCredential)).toEqual([]);
     }
   });
-
   it("mention only their own skills, and every skill is used by a routine", () => {
     for (const template of BOT_TEMPLATES) {
       const names = template.skills.map((skill) => skill.name);
@@ -38,7 +49,6 @@ describe("bot templates", () => {
       expect(new Set(mentioned)).toEqual(new Set(names));
     }
   });
-
   it("use schedules the routine editor shows without Advanced", () => {
     for (const template of BOT_TEMPLATES) {
       for (const cron of template.routines.flatMap((routine) => routine.crons)) {
@@ -46,7 +56,6 @@ describe("bot templates", () => {
       }
     }
   });
-
   it("name apps the connection catalog knows", () => {
     // Featured apps match by alias; the code host is matched by its own slug.
     for (const app of BOT_TEMPLATES.flatMap((template) => template.apps)) {

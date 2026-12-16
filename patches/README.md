@@ -7,6 +7,24 @@ copy this folder next to the lockfile, so a patch applies in production images
 too — removing one means editing `pnpm-workspace.yaml` and the lockfile
 (`pnpm patch-remove <pkg>`).
 
+## Legacy glob callers
+
+The desktop archiver and the two legacy rimraf releases use the callback API.
+The glob 14 security override returns a promise, so the archiver awaits it
+directly and rimraf forwards matches and errors to its existing callback.
+Remove these patches once the build tools use glob 14 natively or no longer
+depend on these versions. Verify hidden files in desktop archives and both
+synchronous and asynchronous temporary directory cleanup on upgrade.
+
+## Archive streaming with tar 8
+
+The security override for tar 8 changes streaming APIs. The node-gyp patch
+verifies the header archive before extracting it. The eas-cli patch
+uses the current archive API and imports the named merge function from ts-deepmerge 8.
+The sandbox SDK patch adapts the archive's web stream to a Node readable.
+Remove each patch when its consumer supports tar 8 and verify archive
+creation, listing and streamed extraction before updating the lockfile.
+
 ## `dockerode@5.0.1.patch`
 
 Docker builds: a BuildKit session was closed only when a build ended cleanly, so

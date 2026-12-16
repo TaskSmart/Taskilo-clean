@@ -75,6 +75,12 @@ contextBridge.exposeInMainWorld("rakazoDesktop", {
         },
       }
     : {}),
+  localAgent: {
+    state: (spaceId) => ipcRenderer.invoke("desktop.localAgent.state", spaceId),
+    pair: (spaceId) => ipcRenderer.invoke("desktop.localAgent.pair", spaceId),
+    refresh: (spaceId) => ipcRenderer.invoke("desktop.localAgent.refresh", spaceId),
+    selectFolder: (input) => ipcRenderer.invoke("desktop.localAgent.selectFolder", input),
+  },
   window: {
     close: () => ipcRenderer.invoke("desktop.window.close"),
     minimize: () => ipcRenderer.invoke("desktop.window.minimize"),

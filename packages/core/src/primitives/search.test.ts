@@ -150,11 +150,16 @@ describe("search helpers", () => {
     ]);
   });
 
+  it("handles thousands of adjacent wrapped links without recursing", () => {
+    const text = "(https://x.test/),".repeat(50000);
+    expect(extractLinksFromText(text)).toEqual(["https://x.test/"]);
+  });
+
   it.each([
     ["(https://x.test/),", "https://x.test/"],
     ["[https://[2001:db8::1]/guide],", "https://[2001:db8::1]/guide"],
   ])("handles thousands of adjacent wrapped links without recursing: %s", (wrapped, url) => {
-    expect(extractLinksFromText(wrapped.repeat(50_000))).toEqual([url]);
+    expect(extractLinksFromText(wrapped.repeat(50000))).toEqual([url]);
   });
 
   it.each([
@@ -365,14 +370,12 @@ describe("searchHitListKey", () => {
     expect(searchHitListKey(first)).not.toBe(searchHitListKey(second));
     expect(dedupeSearchHits([first, second, first])).toEqual([first, second]);
   });
-
   it("keeps two files sent in the same message distinct", () => {
     const first = file("artifact-1");
     const second = file("artifact-2");
     expect(searchHitListKey(first)).not.toBe(searchHitListKey(second));
     expect(dedupeSearchHits([first, second])).toEqual([first, second]);
   });
-
   it("drops a repeated hit", () => {
     const hit = link("https://example.com/a");
     expect(dedupeSearchHits([hit, { ...hit }])).toEqual([hit]);

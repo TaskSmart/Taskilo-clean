@@ -1,5 +1,7 @@
 import type { MessageBlock } from "@rakazo/contracts";
+
 import { progressMessageId } from "../messages/events.js";
+
 import { sentenceKey, splitSentences } from "./speech-text.js";
 
 /**

@@ -77,6 +77,7 @@ export function ShellSidebar({
   navigate,
   setNewSpaceOpen,
   openAgentImport,
+  openBotTemplates,
   setCreateBotOpen,
   chatMenu,
   roster,
@@ -84,6 +85,7 @@ export function ShellSidebar({
   footerLogos,
   user,
   boardEnabled,
+  canAdminister,
   navLinks,
   openSettings,
   openIntegrations,
@@ -109,6 +111,7 @@ export function ShellSidebar({
   navigate: (path: string) => void;
   setNewSpaceOpen: (open: boolean) => void;
   openAgentImport: () => void;
+  openBotTemplates: () => void;
   setCreateBotOpen: (open: boolean) => void;
   chatMenu: ChatMenuState;
   roster: ReactNode;
@@ -116,6 +119,7 @@ export function ShellSidebar({
   footerLogos: Array<{ name: string; logo?: string | null }>;
   user: User | undefined;
   boardEnabled: boolean;
+  canAdminister?: boolean;
   navLinks: NavLink[];
   openSettings: (section: SettingsSection) => void;
   openIntegrations: () => void;
@@ -197,6 +201,7 @@ export function ShellSidebar({
           navigate={navigate}
           setNewSpaceOpen={setNewSpaceOpen}
           openAgentImport={openAgentImport}
+          openBotTemplates={openBotTemplates}
           setCreateBotOpen={setCreateBotOpen}
         />
         {mini ||
@@ -319,6 +324,7 @@ export function ShellSidebar({
           logos={footerLogos}
           user={user}
           boardEnabled={boardEnabled}
+          canAdminister={canAdminister}
           navLinks={navLinks}
           closeMobileSidebar={() => setMobileOpen(false)}
           navigate={navigate}
@@ -337,6 +343,7 @@ function ShellSidebarFooter({
   logos,
   user,
   boardEnabled,
+  canAdminister,
   navLinks,
   closeMobileSidebar,
   navigate,
@@ -349,6 +356,7 @@ function ShellSidebarFooter({
   logos: Array<{ name: string; logo?: string | null }>;
   user: User | undefined;
   boardEnabled: boolean;
+  canAdminister?: boolean;
   navLinks: NavLink[];
   closeMobileSidebar: () => void;
   navigate: (path: string) => void;
@@ -443,6 +451,15 @@ function ShellSidebarFooter({
           setMenuOpen(false);
           openSettings("general");
         }}
+        onAdminDashboard={
+          canAdminister
+            ? () => {
+                setMenuOpen(false);
+                closeMobileSidebar();
+                navigate("/admin");
+              }
+            : undefined
+        }
         usage={usage}
         onUsage={() => {
           setMenuOpen(false);

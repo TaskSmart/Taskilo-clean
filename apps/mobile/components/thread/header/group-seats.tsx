@@ -6,8 +6,12 @@ import {
   ORGANIC_AVATAR_VIEWBOX,
   organicAvatarEyeTilt,
   organicAvatarPath,
+  resolvePersonaColorDef,
   SHIPPED_BOT_AVATAR_EYES,
   SHIPPED_BOT_AVATAR_VIEWBOX,
+  TASKILO_BOT_VIEWBOX_SIZE,
+  taskiloBotAvatarSvg,
+  taskiloBotOutline,
 } from "@rakazo/core";
 import type { ReactNode } from "react";
 import { memo, useId } from "react";
@@ -23,6 +27,7 @@ import Svg, {
   Path,
   Rect,
   Text as SvgText,
+  SvgXml,
 } from "react-native-svg";
 import { mobileBotAvatarPresentation } from "../../../lib/bots/bot-avatar";
 import type { GroupSeat } from "../../../lib/bots/group-seats";
@@ -180,6 +185,15 @@ function seatArt(
           />
         </>
       ),
+    };
+  }
+  if (parsed.kind === "taskilo") {
+    const units = TASKILO_BOT_VIEWBOX_SIZE;
+    const color = resolvePersonaColorDef(member.botId ?? "preview", parsed.color).hex;
+    return {
+      box: [0, 0, units],
+      outline: (paint) => <Path d={taskiloBotOutline(parsed.type)} {...paint} />,
+      face: <SvgXml xml={taskiloBotAvatarSvg(color, parsed.type)} width={units} height={units} />,
     };
   }
   if (parsed.kind === "shape") {

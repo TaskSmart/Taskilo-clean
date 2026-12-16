@@ -2,7 +2,9 @@
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { HTML_VIEWER_PATH } from "@rakazo/contracts/content-security-policy";
+
+const HTML_VIEWER_PATH = "/html-viewer.html";
+
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";

@@ -6,7 +6,9 @@ import { ChangeLatch } from "../threads/event-stream.js";
 
 const IDLE_WAIT_MS = 60_000;
 
+export const dashboardAccessScope = "deployment:access";
 export const deploymentModelChangesScope = "deployment:model";
+export const deploymentIntegrationChangesScope = "deployment:integrations";
 export const accountCapabilitiesChangesScope = (userId: string) => `capabilities:${userId}`;
 export const accountPreferencesChangesScope = (userId: string) => `preferences:${userId}`;
 

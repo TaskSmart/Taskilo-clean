@@ -146,4 +146,54 @@ describe("snooze queue", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(requests).toHaveLength(1);
   });
+
+  it("rolls back a synchronous send failure and allows another choice", async () => {
+    const { shown, settled, queue, change } = setup();
+    queue("bot:a", tomorrow, null, {
+      ...change,
+      send: () => {
+        throw new Error("closed client");
+      },
+    });
+    await flush();
+    expect(shown.at(-1)).toBeNull();
+    expect(settled).toEqual([true]);
+    queue("bot:a", tomorrow, null, { ...change, send: async () => undefined });
+    await flush();
+    expect(shown.at(-1)).toBe(tomorrow);
+    expect(settled).toEqual([true, false]);
+  });
+
+  it("skips queued work and late callbacks after the request owner changes", async () => {
+    const { requests, shown, settled, queue, change } = setup();
+    let current = true;
+    const owned = { ...change, isCurrent: () => current };
+    queue("session:space:bot:a", tomorrow, null, owned);
+    queue("session:space:bot:a", null, tomorrow, owned);
+    await flush();
+    current = false;
+    requests[0]!.resolve();
+    await flush();
+    expect(requests).toHaveLength(1);
+    expect(shown).toEqual([tomorrow, null]);
+    expect(settled).toEqual([]);
+    queue("session:space:bot:a", tomorrow, null, owned);
+    await flush();
+    expect(requests).toHaveLength(1);
+    expect(shown).toEqual([tomorrow, null]);
+  });
+
+  it("uses refreshed server state when a completed chat is changed again", async () => {
+    const { requests, shown, queue, change } = setup();
+    queue("bot:a", tomorrow, null, change);
+    await flush();
+    requests[0]!.resolve();
+    await flush();
+    // Another client unsnoozed in between; a failed new save restores the refreshed value.
+    queue("bot:a", tomorrow, null, change);
+    await flush();
+    requests[1]!.reject(new Error("offline"));
+    await flush();
+    expect(shown.at(-1)).toBeNull();
+  });
 });

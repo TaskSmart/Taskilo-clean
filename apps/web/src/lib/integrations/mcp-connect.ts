@@ -1,12 +1,17 @@
 import { MCP_SIGNIN_WINDOW_PREFIX } from "@rakazo/contracts";
+
 import { MCP_OAUTH_CALLBACK_PATH } from "../auth/sign-in-next";
+
 import { desktopBridge } from "../platform/desktop";
+
 import { rpc } from "../query/rpc";
+
 import { MCP_OAUTH_CHANNEL } from "./mcp-oauth-channel";
 
 export { MCP_OAUTH_CHANNEL } from "./mcp-oauth-channel";
 
 const MCP_OAUTH_TIMEOUT_MS = 2 * 60 * 1000;
+
 /** The main process closes a captured popup just before its message reaches us. */
 const CAPTURE_GRACE_MS = 500;
 
@@ -37,17 +42,22 @@ function capturesLoopback(): true | undefined {
  * broadcasts completion or the popup is closed without finishing.
  *
  * The BroadcastChannel (not window.opener) is the completion signal because
- * provider login pages with COOP sever the opener link. The desktop shell
- * gives each server its own browser session, so its popup never reaches the
- * callback page; the main process captures the code and reports it instead. */
-export async function connectMcpOauth(serverId: string): Promise<McpOauthResult> {
-  const started = await rpc.mcp.oauth.begin({
-    serverId,
-    redirectUri: mcpOAuthRedirectUri(),
-    capturesLoopback: capturesLoopback(),
-  });
+ * provider login pages with COOP sever the opener link. */
+export async function connectMcpOauth(
+  serverId: string,
+  options: { signal?: AbortSignal; current?: () => boolean; spaceId?: string | null } = {},
+): Promise<McpOauthResult> {
+  if (options.signal?.aborted || options.current?.() === false) return "cancelled";
+  const started = await rpc.mcp.oauth.begin(
+    {
+      serverId,
+      redirectUri: mcpOAuthRedirectUri(),
+      capturesLoopback: capturesLoopback(),
+    },
+    { signal: options.signal, context: { spaceId: options.spaceId } },
+  );
   if (started.status !== "authorization_required") return started.status;
-  return await signInInPopup(serverId, started);
+  return await signInInPopup(serverId, started, options);
 }
 
 /** Adds a remote MCP server by URL, or reuses the one already added, and signs in to it. The
@@ -69,8 +79,14 @@ export async function connectMcpEndpoint(input: {
 
 async function signInInPopup(
   serverId: string,
-  started: { sessionId: string; authorizationUrl: string },
+  started: {
+    sessionId: string;
+    authorizationUrl: string;
+  },
+  options: { signal?: AbortSignal; current?: () => boolean; spaceId?: string | null } = {},
 ): Promise<McpOauthResult> {
+  const current = () => !options.signal?.aborted && options.current?.() !== false;
+  if (!current()) return "cancelled";
   const browser = desktopBridge()?.mcpBrowser;
   const popup = window.open(
     started.authorizationUrl,
@@ -97,14 +113,22 @@ async function signInInPopup(
       settled = true;
       window.clearInterval(pollTimer);
       window.clearTimeout(timeoutTimer);
+      options.signal?.removeEventListener("abort", cancel);
       channel.close();
       unsubscribe?.();
       if (result instanceof Error) reject(result);
       else resolve(result);
     };
+    const cancel = () => {
+      popup.close();
+      finish("cancelled");
+    };
+    options.signal?.addEventListener("abort", cancel, { once: true });
+    if (!current()) return cancel();
     // COOP makes an open popup read as closed, but it keeps focus until the
     // user really closes it.
     pollTimer = window.setInterval(() => {
+      if (!current()) return cancel();
       if (!popup.closed || !document.hasFocus()) return;
       if (!browser) return finish("cancelled");
       // A captured sign-in closes the popup as it hands over the code; give
@@ -123,7 +147,12 @@ async function signInInPopup(
       finish("cancelled");
     }, MCP_OAUTH_TIMEOUT_MS);
     channel.onmessage = (event: MessageEvent) => {
-      const message = event.data as { type?: string; sessionId?: string; message?: string } | null;
+      if (!current()) return cancel();
+      const message = event.data as {
+        type?: string;
+        sessionId?: string;
+        message?: string;
+      } | null;
       if (message?.sessionId !== started.sessionId) return;
       const type = message?.type;
       if (type === "mcp-oauth-failed") {
@@ -135,12 +164,16 @@ async function signInInPopup(
     };
     const complete = (code: string | null) => {
       // A sign-in session completes only once; ignore a repeated report.
+      if (!current()) return cancel();
       if (captured) return;
       captured = true;
       window.clearTimeout(timeoutTimer);
       if (code === null) return finish("cancelled");
       void rpc.mcp.oauth
-        .complete({ sessionId: started.sessionId, code, state: started.sessionId })
+        .complete(
+          { sessionId: started.sessionId, code, state: started.sessionId },
+          { signal: options.signal, context: { spaceId: options.spaceId } },
+        )
         .then(
           () => {
             // Other open views refresh on the same signal the callback page sends.

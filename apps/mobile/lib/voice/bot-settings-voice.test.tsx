@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-
 import { BOT_COLORS, BOT_SETTINGS_SECTIONS } from "@rakazo/contracts";
+import { botLookWithTaskiloType, modelOptionKey } from "@rakazo/core";
 import { deferred } from "@rakazo/core/test-async";
 import { notifyManager } from "@tanstack/react-query";
 import * as Notifications from "expo-notifications";
+// @vitest-environment jsdom
 import type { ComponentProps, ReactNode } from "react";
 import { act, createElement, useEffect } from "react";
 import type { Root } from "react-dom/client";
@@ -11,7 +12,9 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import BotSettingsScreen from "../../app/bot-settings";
 import { MenuPicker } from "../../components/ui/menu-picker";
+
 import { afterChatNotifyChange } from "../notifications/live-notifications";
+
 import { queryClient } from "../query/query";
 
 const mocks = vi.hoisted(() => ({
@@ -23,6 +26,9 @@ const mocks = vi.hoisted(() => ({
   fleetManagement: false,
   avatarSet: undefined as "organic" | "rakazo" | undefined,
   focus: undefined as string | undefined,
+  picked: undefined as string | undefined,
+  catalog: [] as unknown[],
+  connections: [] as unknown[],
   os: "ios",
   work: [] as unknown[],
   history: [] as unknown[],
@@ -44,24 +50,63 @@ const mocks = vi.hoisted(() => ({
   prompt: vi.fn(),
   layouts: new WeakMap<
     HTMLElement,
-    (event: { nativeEvent: { layout: { width: number } } }) => void
+    (event: {
+      nativeEvent: {
+        layout: {
+          width: number;
+        };
+      };
+    }) => void
   >(),
 }));
+
 const offered = [
   { identifier: "voice-a", name: "Alice", language: "en-US" },
   { identifier: "voice-b", name: "Beth", language: "en-GB" },
 ];
 
+vi.mock("../../components/models/provider-logo", () => ({
+  ProviderLogo: () => null,
+  ModelIdentityLogo: () => null,
+  providerLogoSource: () => undefined,
+}));
+vi.mock("react-native-svg", () => ({
+  SvgXml: "svg",
+  default: "svg",
+  Svg: "svg",
+  Path: "path",
+  G: "g",
+  Circle: "circle",
+  Rect: "rect",
+  Ellipse: "ellipse",
+  Defs: "defs",
+  LinearGradient: "linearGradient",
+  RadialGradient: "radialGradient",
+  Stop: "stop",
+}));
+vi.mock("../native/haptics", () => ({
+  hapticSelection: vi.fn(),
+  hapticImpact: vi.fn(),
+  hapticSuccess: vi.fn(),
+}));
+
 vi.mock("../layout/side-insets", () => ({ useSideInsets: () => ({}) }));
+
 vi.mock("./bot-voices", () => ({
   voiceLabel: (voice: { language: string; name: string }) => `${voice.name} (${voice.language})`,
   deviceVoices: mocks.deviceVoices,
   voiceForBot: mocks.voiceForBot,
   setVoiceForBot: mocks.setVoiceForBot,
 }));
+
 vi.mock("./device-voice", () => ({ loadDeviceVoiceEnabled: async () => true }));
+
 vi.mock("./voice", () => ({ stopVoicePlayback: mocks.stopVoicePlayback }));
+
 vi.mock("expo-speech", () => ({ stop: mocks.stop, speak: mocks.speak }));
+
+vi.mock("../api-request-owner", () => ({ mobileRequestOwner: () => "fixture-owner" }));
+
 vi.mock("../api/api", () => ({
   currentApiBase: () => "https://api.example.test",
   selectedSpaceId: () => "space-a",
@@ -116,36 +161,53 @@ vi.mock("../api/api", () => ({
         ...mocks.saved,
       };
     }
+    if (procedure === "models/list") return mocks.catalog;
+    if (procedure === "models/credentials") return mocks.connections;
     if (procedure === "scratchpad/list") return mocks.work;
     if (procedure === "memory/list") return mocks.docs;
     if (procedure === "me") return {};
     return [];
   },
 }));
+
 // Cache updates reach the screen inside act instead of on a later timer.
 notifyManager.setScheduler((callback) => callback());
+
 vi.mock("../platform/app-foreground", () => ({ useAppForeground: () => true }));
+
 vi.mock("../api/session", () => ({
   loadSessionToken: async () => "token",
   currentSessionGeneration: () => 1,
 }));
+
 vi.mock("../notifications/live-notifications", { spy: true });
+
 vi.mock("expo-modules-core", () => ({ requireNativeModule: vi.fn() }));
+
 vi.mock("expo-secure-store", () => ({
   getItemAsync: async () => null,
   setItemAsync: async () => undefined,
   deleteItemAsync: async () => undefined,
 }));
+
 vi.mock("expo-notifications", () => ({
   getPresentedNotificationsAsync: vi.fn(async () => []),
   dismissNotificationAsync: vi.fn(async () => undefined),
 }));
+
 vi.mock("expo-router", () => ({
   Stack: { Screen: () => null },
-  useRouter: () => ({ back: mocks.back, push: mocks.push }),
-  useLocalSearchParams: () => ({ botId: "bot-fixture", focus: mocks.focus }),
+  useRouter: () => ({
+    back: mocks.back,
+    push: mocks.push,
+    setParams: ({ model }: { model?: string }) => {
+      mocks.picked = model;
+    },
+  }),
+  useLocalSearchParams: () => ({ botId: "bot-fixture", focus: mocks.focus, model: mocks.picked }),
   useFocusEffect: (effect: () => (() => void) | undefined) => useEffect(effect, [effect]),
 }));
+
 vi.mock("react-native", () => {
   const view = ({
     children,
@@ -159,8 +221,16 @@ vi.mock("react-native", () => {
     style?: unknown;
     accessibilityLabel?: string;
     accessibilityRole?: string;
-    accessibilityValue?: { text: string };
-    onLayout?: (event: { nativeEvent: { layout: { width: number } } }) => void;
+    accessibilityValue?: {
+      text: string;
+    };
+    onLayout?: (event: {
+      nativeEvent: {
+        layout: {
+          width: number;
+        };
+      };
+    }) => void;
   }) =>
     createElement(
       "div",
@@ -255,7 +325,9 @@ vi.mock("react-native", () => {
       accessibilityLabel?: string;
       accessibilityHint?: string;
       accessibilityRole?: string;
-      accessibilityState?: { expanded?: boolean };
+      accessibilityState?: {
+        expanded?: boolean;
+      };
       style?: unknown;
       hitSlop?: number;
     }) =>
@@ -275,7 +347,23 @@ vi.mock("react-native", () => {
       ),
   };
 });
+
+vi.mock("../i18n/i18n", () => {
+  const t = (
+    text: string,
+    values?: {
+      name: string;
+    },
+  ) => text.replace("{name}", values?.name ?? "");
+  return { t, useI18n: () => ({ t }), useDateLocale: () => "en-US" };
+});
+
+vi.mock("../../components/computers/computer-mode-picker", () => ({
+  ComputerModePicker: () => null,
+}));
+
 vi.mock("../appearance/appearance", () => ({ mobileTokens: () => ({}) }));
+
 vi.mock("../native/native", () => ({
   native: {
     secondaryLabel: "muted",
@@ -288,7 +376,9 @@ vi.mock("../native/native", () => ({
   useResolvedAppearance: () => "light",
   useThemedStyles: (createStyles: () => unknown) => createStyles(),
 }));
+
 vi.mock("../../components/bots/bot-avatar", () => ({ BotAvatar: () => null }));
+
 vi.mock("../../components/native/native-action-button", () => ({
   NativeActionButton: ({
     label,
@@ -300,6 +390,7 @@ vi.mock("../../components/native/native-action-button", () => ({
     disabled?: boolean;
   }) => createElement("button", { type: "button", onClick: onPress, disabled }, label),
 }));
+
 vi.mock("../../components/native/native-switch", () => ({
   NativeSwitch: ({
     accessibilityLabel,
@@ -321,10 +412,12 @@ vi.mock("../../components/native/native-switch", () => ({
       onClick: () => onValueChange(!value),
     }),
 }));
+
 vi.mock("../../components/native/native-symbol", () => ({
   NativeSymbol: ({ ios, android }: { ios: string; android: string }) =>
     createElement("i", { "data-ios": ios, "data-android": android }),
 }));
+
 vi.mock("@expo/ui/community/menu", () => ({
   MenuView: ({
     title,
@@ -334,8 +427,16 @@ vi.mock("@expo/ui/community/menu", () => ({
     style,
   }: {
     title: string;
-    actions: { id: string; title: string; state: string }[];
-    onPressAction: (event: { nativeEvent: { event: string } }) => void;
+    actions: {
+      id: string;
+      title: string;
+      state: string;
+    }[];
+    onPressAction: (event: {
+      nativeEvent: {
+        event: string;
+      };
+    }) => void;
     children: ReactNode;
     style?: unknown;
   }) =>
@@ -360,45 +461,250 @@ vi.mock("@expo/ui/community/menu", () => ({
 
 describe("bot settings device voice menu", () => {
   let root: Root;
+
   let container: HTMLDivElement;
+
   beforeEach(() => {
     queryClient.clear();
+
     mocks.saved = {};
+
     mocks.crossSpaceCommunication = false;
+
     mocks.autoSpeak = false;
+
     mocks.dailyCheckIns = undefined;
+
     mocks.fleetManagement = false;
+
     mocks.avatarSet = undefined;
+
     vi.clearAllMocks();
+
+    mocks.rpc.mockReset();
+
+    mocks.rpc.mockImplementation(async (procedure: string) => {
+      if (procedure === "bots/get")
+        return {
+          id: "bot-fixture",
+          name: "Fixture",
+          title: "",
+          instructions: "",
+          computerMode: "team",
+          instructionHistory: [
+            {
+              id: "v1",
+              instructions: "Earlier",
+              reason: "Manual edit",
+              createdAt: "2026-10-01T00:00:00Z",
+            },
+          ],
+        };
+      if (procedure === "me") return {};
+      return [];
+    });
+
     mocks.loadBot.mockReset();
+
     vi.mocked(Notifications.getPresentedNotificationsAsync).mockResolvedValue([]);
+
     mocks.focus = undefined;
+    mocks.picked = undefined;
+    mocks.catalog = [];
+    mocks.connections = [];
+
     mocks.instructions = "";
+
     mocks.description = "";
+
     mocks.os = "ios";
+
     mocks.work = [];
+
     mocks.history = [];
+
     mocks.docs = [];
+
     mocks.fill = "light-fill";
+
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
     mocks.deviceVoices.mockResolvedValue(offered);
+
     mocks.voiceForBot.mockResolvedValue("voice-a");
+
     mocks.setVoiceForBot.mockResolvedValue(undefined);
+
     mocks.stop.mockResolvedValue(undefined);
+
     container = document.createElement("div");
+
     root = createRoot(container);
   });
+
   afterEach(() => {
     act(() => root.unmount());
     vi.unstubAllGlobals();
   });
+
   const expand = async () =>
     act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Advanced"]')!.click());
+
   const render = async () => {
     await act(async () => root.render(<BotSettingsScreen />));
     await expand();
   };
+
   const menu = () => container.querySelector('[data-menu="Device voice"]');
+
+  it("opens the searchable picker and saves the exact named connection only after Save", async () => {
+    mocks.catalog = Array.from({ length: 12 }, (_, i) => ({
+      provider: "openai-compatible",
+      providerName: "Compatible",
+      id: i === 0 ? "model" : `model-${i}`,
+      label: `Model ${i}`,
+      images: false,
+    }));
+    mocks.connections = ["work", "personal"].map((id) => ({
+      id,
+      label: id,
+      provider: "openai-compatible",
+      modelId: "model",
+    }));
+    await render();
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="Model"]')!.click(),
+    );
+    expect(mocks.push).toHaveBeenCalledWith({
+      pathname: "/bot-model",
+      params: { botId: "bot-fixture", value: "" },
+    });
+    mocks.picked = modelOptionKey("openai-compatible", "model", "personal");
+    await act(async () => root.render(<BotSettingsScreen />));
+    expect(container.textContent).toContain("personal");
+    expect(mocks.rpc.mock.calls.filter(([name]) => name === "bots/update")).toHaveLength(0);
+    await act(async () =>
+      [...container.querySelectorAll("button")].find((row) => row.textContent === "Save")!.click(),
+    );
+    expect(mocks.rpc).toHaveBeenCalledWith(
+      "bots/update",
+      expect.objectContaining({
+        modelProvider: "openai-compatible",
+        modelId: "model",
+        modelCredentialId: "personal",
+      }),
+    );
+  });
+
+  it.each([false, true])("serializes history restore and Save (fails: %s)", async (fails) => {
+    mocks.history = [
+      {
+        id: "v1",
+        instructions: "Earlier",
+        reason: "Manual edit",
+        createdAt: "2026-10-01T00:00:00Z",
+      },
+    ];
+    await render();
+    const description = container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="How other bots see it"]',
+    )!;
+    await act(async () => {
+      description.value = "Unsaved summary";
+      description.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const history = container.querySelector('[data-menu="Instruction history"]')!;
+    await act(async () => history.querySelector<HTMLButtonElement>("button")!.click());
+    const confirm = mocks.alert.mock.calls.at(-1)![2][1].onPress;
+    let resolve!: (value: unknown) => void;
+    let reject!: (error: Error) => void;
+    const promiseDeferred = deferred<unknown>();
+    resolve = promiseDeferred.resolve;
+    reject = promiseDeferred.reject;
+    const promise = promiseDeferred.promise;
+    mocks.rpc.mockReturnValue(promise);
+    mocks.rpc.mockClear();
+    await act(async () => {
+      confirm();
+      confirm();
+    });
+    const input = container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Instructions"]',
+    )!;
+    const saving = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent === "Saving…",
+    )!;
+    expect(input.disabled).toBe(true);
+    expect(saving.disabled).toBe(true);
+    await act(async () => saving.click());
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("bots/restoreInstructions", {
+      botId: "bot-fixture",
+      versionId: "v1",
+      expectedInstructions: "",
+    });
+    await act(async () => {
+      if (fails) reject(new Error("restore failed"));
+      else
+        resolve({
+          id: "bot-fixture",
+          name: "Fixture",
+          title: "",
+          instructions: "Earlier",
+          computerMode: "team",
+        });
+    });
+    expect(input.disabled).toBe(false);
+    expect(input.value).toBe(fails ? "" : "Earlier");
+    expect(description.value).toBe("Unsaved summary");
+    if (fails) expect(container.textContent).toContain("restore failed");
+    expect(mocks.back).not.toHaveBeenCalled();
+  });
+
+  it("rejects a stale restore confirmation while Save is pending", async () => {
+    mocks.history = [
+      {
+        id: "v1",
+        instructions: "Earlier",
+        reason: "Manual edit",
+        createdAt: "2026-10-01T00:00:00Z",
+      },
+    ];
+    await render();
+    await act(async () =>
+      container
+        .querySelector('[data-menu="Instruction history"]')!
+        .querySelector<HTMLButtonElement>("button")!
+        .click(),
+    );
+    const confirm = mocks.alert.mock.calls.at(-1)![2][1].onPress;
+    const input = container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Instructions"]',
+    )!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+        input,
+        "Edited",
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const save = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent === "Save",
+    )!;
+    let resolve!: () => void;
+    const promiseDeferred = deferred<void>();
+    resolve = promiseDeferred.resolve;
+    const promise = promiseDeferred.promise;
+    mocks.rpc.mockClear();
+    mocks.rpc.mockReturnValue(promise);
+    await act(async () => {
+      save.click();
+      confirm();
+    });
+    expect(mocks.rpc).toHaveBeenCalledOnce();
+    expect(mocks.rpc.mock.calls[0]![0]).toBe("bots/update");
+    await act(async () => resolve());
+  });
 
   it("hides read aloud and permission switches for a bot on the defaults", async () => {
     mocks.crossSpaceCommunication = true;
@@ -549,7 +855,10 @@ describe("bot settings device voice menu", () => {
           createdAt: "2026-10-01T00:00:00Z",
         },
       ];
-      const restore = deferred<{ id: string; instructions: string }>();
+      const restore = deferred<{
+        id: string;
+        instructions: string;
+      }>();
       mocks.rpc.mockReturnValue(restore.promise);
       mocks.autoSpeak = true;
       await render();
@@ -658,7 +967,7 @@ describe("bot settings device voice menu", () => {
       )!;
     expect(option("Original").dataset.state).toBe("on");
     expect(mocks.rpc).not.toHaveBeenCalled();
-    await act(async () => option("Rakazo").click());
+    await act(async () => option("Taskilo").click());
     mocks.rpc.mockResolvedValueOnce({ avatarSet: "rakazo" });
     await act(async () =>
       [...container.querySelectorAll<HTMLButtonElement>("button")]
@@ -668,6 +977,7 @@ describe("bot settings device voice menu", () => {
     expect(mocks.rpc).toHaveBeenCalledWith("bots/update", {
       botId: "bot-fixture",
       avatarSet: "rakazo",
+      color: botLookWithTaskiloType(BOT_COLORS[0]),
     });
     act(() => root.unmount());
     root = createRoot(container);
@@ -676,7 +986,7 @@ describe("bot settings device voice menu", () => {
     await act(async () =>
       container.querySelector<HTMLButtonElement>('[aria-label="Edit avatar"]')!.click(),
     );
-    expect(option("Rakazo").dataset.state).toBe("on");
+    expect(option("Taskilo").dataset.state).toBe("on");
     await act(async () => option("Original").click());
     mocks.rpc.mockResolvedValueOnce({ avatarSet: "organic" });
     await act(async () =>
@@ -687,6 +997,7 @@ describe("bot settings device voice menu", () => {
     expect(mocks.rpc).toHaveBeenLastCalledWith("bots/update", {
       botId: "bot-fixture",
       avatarSet: "organic",
+      color: BOT_COLORS[0],
     });
   });
 
@@ -705,7 +1016,9 @@ describe("bot settings device voice menu", () => {
     await act(async () =>
       container.querySelector<HTMLButtonElement>('[aria-label="Edit name"]')!.click(),
     );
-    const buttons = mocks.prompt.mock.lastCall![2] as { onPress?: (value?: string) => void }[];
+    const buttons = mocks.prompt.mock.lastCall![2] as {
+      onPress?: (value?: string) => void;
+    }[];
     await act(async () => buttons[1]!.onPress!("Atlas"));
     expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("bots/update", {
       botId: "bot-fixture",
@@ -715,7 +1028,11 @@ describe("bot settings device voice menu", () => {
     await act(async () =>
       container.querySelector<HTMLButtonElement>('[aria-label="Edit name"]')!.click(),
     );
-    const cancel = (mocks.prompt.mock.lastCall![2] as { onPress?: () => void }[])[0]!;
+    const cancel = (
+      mocks.prompt.mock.lastCall![2] as {
+        onPress?: () => void;
+      }[]
+    )[0]!;
     await act(async () => cancel.onPress?.());
     expect(mocks.rpc).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[aria-label="Edit name"]')?.textContent).toBe("Atlas");
@@ -876,7 +1193,6 @@ describe("bot settings device voice menu", () => {
       "crossSpaceCommunication",
       "fleetManagement",
     ]);
-
     await expand();
     expect(container.textContent).not.toContain("Read replies aloud");
   });
@@ -896,7 +1212,9 @@ describe("bot settings device voice menu", () => {
         },
       },
     ] as never);
-    const first = deferred<{ threadId: string }>();
+    const first = deferred<{
+      threadId: string;
+    }>();
     mocks.rpc.mockReturnValueOnce(first.promise);
     await render();
     const toggle = container.querySelector<HTMLButtonElement>(
@@ -917,7 +1235,6 @@ describe("bot settings device voice menu", () => {
       "space-a",
       { botId: "bot-fixture", threadId: "thread-fixture", notify: false },
     );
-
     mocks.rpc.mockResolvedValueOnce({ threadId: "thread-fixture" });
     await act(async () => toggle.click());
     expect(vi.mocked(afterChatNotifyChange).mock.calls).toEqual([
@@ -1151,12 +1468,18 @@ describe("bot settings device voice menu", () => {
       const first = deferred();
       const last = deferred();
       let fleetCalls = 0;
-      mocks.rpc.mockImplementation((_procedure: string, input: { fleetManagement?: boolean }) =>
-        input.fleetManagement === undefined
-          ? Promise.resolve(undefined)
-          : ++fleetCalls === 1
-            ? first.promise
-            : last.promise,
+      mocks.rpc.mockImplementation(
+        (
+          _procedure: string,
+          input: {
+            fleetManagement?: boolean;
+          },
+        ) =>
+          input.fleetManagement === undefined
+            ? Promise.resolve(undefined)
+            : ++fleetCalls === 1
+              ? first.promise
+              : last.promise,
       );
       mocks.autoSpeak = true;
       await render();
@@ -1342,7 +1665,6 @@ describe("bot settings device voice menu", () => {
         ["bot-fixture", "voice-b"],
         ["bot-fixture", "voice-c"],
       ]);
-
       await act(async () => {
         if (firstSucceeds) first.resolve();
         else first.reject(new Error("First save failed"));
@@ -1350,7 +1672,6 @@ describe("bot settings device voice menu", () => {
       expect(actions().map((action) => action.dataset.state)).toEqual(["off", "off", "on"]);
       expect(container.textContent).not.toContain("Could not save that voice");
       expect(mocks.speak).not.toHaveBeenCalled();
-
       await act(async () => {
         if (latestSucceeds) latest.resolve();
         else latest.reject(new Error("Latest save failed"));
@@ -1377,12 +1698,15 @@ describe("bot settings device voice menu", () => {
       mocks.deviceVoices.mockResolvedValue(voices);
       await render();
       expect(menu()).toBeNull();
-      const row = container.querySelector<HTMLElement>('[aria-label="Device voice"]')!;
-      expect(row.tagName).toBe("DIV");
-      expect(row.getAttribute("role")).toBeNull();
-      expect(row.lastElementChild!.tagName).toBe("SPAN");
-      expect(row.lastElementChild!.textContent).toBe(row.getAttribute("aria-valuetext"));
-      expect(row.querySelector('i[data-ios="chevron.up.chevron.down"]')).toBeNull();
+      const label = [...container.querySelectorAll("span")].find(
+        (item) => item.textContent === "Device voice",
+      )!;
+      const row = label.closest('[aria-label="Device voice"]')!;
+      const value = row.lastElementChild!;
+      expect(value.tagName).toBe("SPAN");
+      expect(value.textContent).toBe(voices.length ? "Alice (en-US)" : "Default");
+      expect(value.getAttribute("data-style")).toContain('"maxWidth":"60%"');
+      expect(row.querySelector("i")).toBeNull();
     },
   );
 
@@ -1390,15 +1714,11 @@ describe("bot settings device voice menu", () => {
     mocks.deviceVoices.mockRejectedValueOnce(new Error("Load failed"));
     await render();
     expect(menu()).toBeNull();
-    expect(
-      container
-        .querySelector('[aria-label="Device voice"]')!
-        .querySelector('i[data-ios="chevron.up.chevron.down"]'),
-    ).toBeNull();
     const retry = () =>
       [...container.querySelectorAll("button")].find((item) =>
         item.textContent?.includes("Could not load voices"),
       )!;
+    expect(retry().querySelector("i")).toBeNull();
     expect(retry().querySelectorAll("span")[1]!.dataset.style).toContain('"color":"error"');
     mocks.deviceVoices.mockRejectedValueOnce(new Error("Still unavailable"));
     await act(async () => retry().click());

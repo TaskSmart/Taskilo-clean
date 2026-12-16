@@ -1,48 +1,159 @@
 ---
+import { LandingBotAvatar } from "./LandingBotAvatar";
+
 interface Props {
-  color: string;
-  name: string;
+  slug: string;
 }
 
-const { name } = Astro.props;
-
-const sources: Record<string, string> = {
-  "Sales Outbound": "/brand/job-bots/sales-outbound.webp",
-  "Inbox Manager": "/brand/job-bots/inbox-manager.webp",
-  "Talent Scout": "/brand/job-bots/talent-scout.webp",
-  "Expense Manager": "/brand/job-bots/expense-manager.webp",
-  "Coding Agent": "/brand/job-bots/coding-agent.webp",
-  "Account Manager": "/brand/job-bots/account-manager.webp",
-  "Paid Media": "/brand/job-bots/paid-media.webp",
-  "Chief of Staff": "/brand/job-bots/chief-of-staff.webp",
-};
-
-const src = sources[name];
-
-if (!src) {
-  throw new Error(`Missing landing avatar asset for roster bot: ${name}`);
-}
+const { slug } = Astro.props;
 ---
 
-<span class="roster-bot-avatar" role="img" aria-label={name}>
-  <img {src} alt="" width="384" height="384" loading="lazy" decoding="async" aria-hidden="true" />
+<span class="roster-bot-avatar" data-role={slug}>
+  <span class="roster-bot-pose">
+    <LandingBotAvatar botId={slug} size={104} animated />
+  </span>
 </span>
 
 <style>
   .roster-bot-avatar {
-    display: block;
-    width: 88px;
-    height: 88px;
+    position: relative;
+    display: grid;
+    width: 104px;
+    height: 104px;
+    place-items: center;
     flex: 0 0 auto;
-    overflow: hidden;
-    border-radius: 18px;
-    background: #fff;
   }
 
-  .roster-bot-avatar img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
+  .roster-bot-pose {
+    display: grid;
+    place-items: center;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    [data-role="taskilo/sales-outbound"] {
+      --bot-gesture: roster-sales-hop;
+      --bot-cycle: 2.8s;
+    }
+    [data-role="taskilo/inbox-manager"] {
+      --bot-gesture: roster-inbox-rock;
+      --bot-cycle: 3.4s;
+      --bot-lean: -8deg;
+    }
+    [data-role="taskilo/talent-scout"] {
+      --bot-gesture: roster-talent-scan;
+      --bot-cycle: 3.8s;
+    }
+    [data-role="taskilo/expense-manager"] {
+      --bot-gesture: roster-expense-nod;
+      --bot-cycle: 3.1s;
+      --bot-lean: -5deg;
+    }
+    [data-role="taskilo/coding-agent"] {
+      --bot-gesture: roster-coding-tap;
+      --bot-cycle: 3.2s;
+    }
+    [data-role="taskilo/account-manager"] {
+      --bot-gesture: roster-account-pulse;
+      --bot-cycle: 3.6s;
+      --bot-lean: -5deg;
+    }
+    [data-role="taskilo/paid-media"] {
+      --bot-gesture: roster-media-glide;
+      --bot-cycle: 4.2s;
+    }
+    [data-role="taskilo/chief-of-staff"] {
+      --bot-gesture: roster-chief-bow;
+      --bot-cycle: 4s;
+      --bot-lean: -8deg;
+    }
+
+    :global(.roster-card[data-roster-visible]) .roster-bot-pose > :global(svg) {
+      animation: var(--bot-gesture, none) var(--bot-cycle, 3.5s) ease-in-out
+        var(--roster-delay, 0ms) infinite;
+    }
+
+    @media (hover: hover) {
+      .roster-bot-avatar {
+        transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      :global(.roster-card:hover) .roster-bot-avatar {
+        transform: translateY(-7px) rotate(var(--bot-lean, 7deg)) scale(1.06);
+      }
+    }
+
+    @supports (animation-timeline: view()) {
+      .roster-bot-avatar {
+        view-timeline-name: --roster-avatar;
+      }
+
+      .roster-bot-pose {
+        animation: roster-scroll-lean auto linear both;
+        animation-timeline: --roster-avatar;
+      }
+    }
+  }
+
+  @keyframes roster-scroll-lean {
+    from { transform: translateY(12px) rotate(var(--bot-lean, 7deg)); }
+    to { transform: translateY(-12px) rotate(calc(-1 * var(--bot-lean, 7deg))); }
+  }
+
+  @keyframes roster-sales-hop {
+    0%, 100% { transform: none; }
+    18% { transform: translateY(3px) scale(1.05, 0.93); }
+    40% { transform: translate(5px, -13px) rotate(9deg) scale(0.98, 1.04); }
+    66% { transform: translateY(2px) scale(1.04, 0.95); }
+    82% { transform: translateY(-4px) rotate(-3deg); }
+  }
+
+  @keyframes roster-inbox-rock {
+    0%, 100% { transform: none; }
+    28% { transform: translate(-3px, -4px) rotate(-13deg); }
+    58% { transform: translate(4px, -5px) rotate(8deg); }
+    80% { transform: rotate(-4deg); }
+  }
+
+  @keyframes roster-talent-scan {
+    0%, 100% { transform: none; }
+    25% { transform: translateX(-11px) rotate(-6deg); }
+    62% { transform: translateX(11px) rotate(6deg); }
+    76% { transform: translateX(8px) rotate(4deg); }
+  }
+
+  @keyframes roster-expense-nod {
+    0%, 100% { transform: none; }
+    26% { transform: translateY(-5px) scale(0.97, 1.05); }
+    52% { transform: translateY(5px) scale(1.05, 0.9); }
+    73% { transform: translateY(-3px); }
+  }
+
+  @keyframes roster-coding-tap {
+    0%, 10%, 100% { transform: none; }
+    27% { transform: translate(-4px, -5px) rotate(-8deg); }
+    38% { transform: translate(4px, 1px) rotate(6deg); }
+    49% { transform: translate(-2px, -3px) rotate(-4deg); }
+    64% { transform: translateY(2px) scale(1.04, 0.96); }
+    80% { transform: translateY(-3px); }
+  }
+
+  @keyframes roster-account-pulse {
+    0%, 100% { transform: none; }
+    34% { transform: scale(1.11); }
+    49% { transform: scale(0.98); }
+    66% { transform: scale(1.07); }
+  }
+
+  @keyframes roster-media-glide {
+    0%, 100% { transform: none; }
+    30% { transform: translate(-7px, 3px) rotate(-9deg); }
+    68% { transform: translate(9px, -10px) rotate(12deg); }
+  }
+
+  @keyframes roster-chief-bow {
+    0%, 100% { transform: none; }
+    24% { transform: translateY(-5px) rotate(-4deg); }
+    51%, 61% { transform: translate(3px, 4px) rotate(10deg) scaleY(0.94); }
+    84% { transform: translateY(-2px); }
   }
 </style>

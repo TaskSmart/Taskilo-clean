@@ -84,11 +84,14 @@ const DOCKER_TIMEOUT_MS = 60_000;
 const DUMP_TIMEOUT_MS = 60 * 60_000;
 const READY_ATTEMPTS = 30;
 
-// The runtime role must exist before the restore, since the dump grants to it and its policies
-// name it. A move cut short may have created it already.
+// Restore needs both the runtime login name and the group named in database grants and policies.
+// Migrations provision the login after the restore. A previous attempt may have created either role.
 const RUNTIME_ROLE_SQL = `DO $$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'rakazo_app') THEN
     CREATE ROLE rakazo_app NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+  END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'taskilo_app') THEN
+    CREATE ROLE taskilo_app NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
   END IF;
 END $$;
 `;

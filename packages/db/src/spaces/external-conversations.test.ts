@@ -10,12 +10,6 @@ const actor: Actor = {
   isDeploymentOwner: true,
 };
 
-function sqlText(query: unknown): string {
-  if (!query || typeof query !== "object" || !("strings" in query)) return "";
-  const strings = Reflect.get(query, "strings");
-  return Array.isArray(strings) ? strings.join("") : "";
-}
-
 describe("createExternalConversationRepos", () => {
   it("lists conversations for the actor's spaces", async () => {
     const findMany = vi.fn(async () => [
@@ -36,33 +30,19 @@ describe("createExternalConversationRepos", () => {
         },
       },
     ]);
-    const queryRaw = vi.fn(async (query: unknown) => {
-      const text = sqlText(query);
-      if (text.includes("external_messages")) {
-        return [{ externalConversationId: "ext-1", senderId: "B1", senderName: "Pager" }];
-      }
-      return [
-        {
-          id: "message-1",
-          threadId: "thread-1",
-          seq: 3,
-          role: "user",
-          blocks: [{ kind: "text", text: "Latest" }],
-          botId: null,
-          replyToMessageId: null,
-          replyQuote: null,
-          runId: null,
-          clientNonce: null,
-          createdAt: new Date("2026-09-01T00:00:00.000Z"),
-        },
-      ];
-    });
     const repos = createExternalConversationRepos({
       externalConversation: { findMany },
-      $queryRaw: queryRaw,
+      $queryRaw: vi
+        .fn()
+        .mockResolvedValueOnce([
+          { threadId: "thread-1", blocks: [{ kind: "text", text: "Latest" }] },
+        ])
+        .mockResolvedValueOnce([
+          { externalConversationId: "ext-1", senderId: "B1", senderName: "Pager" },
+        ]),
     } as never);
 
-    await expect(repos.listForSpaces(["space-1"], "user-1")).resolves.toEqual([
+    await expect(repos.listForSpaces(actor, ["space-1"])).resolves.toEqual([
       expect.objectContaining({
         id: "ext-1",
         threadId: "thread-1",
@@ -73,7 +53,10 @@ describe("createExternalConversationRepos", () => {
     ]);
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ spaceId: { in: ["space-1"] } }),
+        where: expect.objectContaining({
+          spaceId: { in: ["space-1"] },
+          userId: "user-1",
+        }),
       }),
     );
   });
@@ -84,7 +67,7 @@ describe("createExternalConversationRepos", () => {
       externalConversation: { findMany: vi.fn() },
       $queryRaw: queryRaw,
     } as never);
-    await expect(repos.listForSpaces([], "user-1")).resolves.toEqual([]);
+    await expect(repos.listForSpaces(actor, [])).resolves.toEqual([]);
     expect(queryRaw).not.toHaveBeenCalled();
   });
 

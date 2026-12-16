@@ -1,3 +1,4 @@
+import type * as PgModule from "pg";
 import { describe, expect, it, vi } from "vitest";
 import {
   databaseUrls,
@@ -9,7 +10,7 @@ import {
 
 const sent = vi.hoisted(() => [] as string[]);
 vi.mock("pg", async (importActual) => ({
-  ...(await importActual<typeof import("pg")>()),
+  ...(await importActual<typeof PgModule>()),
   Client: class {
     async connect() {}
     async end() {}
@@ -22,8 +23,8 @@ vi.mock("pg", async (importActual) => ({
   },
 }));
 
-const owner = "postgres://rakazo:owner-password@postgres:5432/rakazo";
-const runtime = "postgres://rakazo_app:app-password@postgres:5432/rakazo";
+const owner = "postgres://taskilo:owner-password@postgres:5432/rakazo";
+const runtime = "postgres://taskilo_app:app-password@postgres:5432/rakazo";
 
 describe("databaseUrls", () => {
   it("migrates as the owner and runs the app as the runtime login", () => {
@@ -44,10 +45,17 @@ describe("databaseUrls", () => {
   });
 
   it("treats two URLs for the same login as shared", () => {
-    const sameLogin = "postgres://rakazo:owner-password@127.0.0.1:5433/rakazo";
+    const sameLogin = "postgres://taskilo:owner-password@127.0.0.1:5433/rakazo";
     expect(databaseUrls({ DATABASE_URL: sameLogin, DATABASE_MIGRATION_URL: owner }).separate).toBe(
       false,
     );
+  });
+
+  it("uses query-parameter login overrides consistently with PostgreSQL", () => {
+    expect(
+      databaseUrls({ DATABASE_URL: `${owner}?user=runtime-fixture`, DATABASE_MIGRATION_URL: owner })
+        .separate,
+    ).toBe(true);
   });
 
   it("requires DATABASE_URL", () => {
@@ -57,19 +65,19 @@ describe("databaseUrls", () => {
 
 describe("rowSecurityWarning", () => {
   it("is silent when the policies apply", () => {
-    expect(rowSecurityWarning({ enforced: true, role: "rakazo_app" })).toBeUndefined();
+    expect(rowSecurityWarning({ enforced: true, role: "taskilo_app" })).toBeUndefined();
   });
 
   it("says to rerun db:migrate when the bypass key is stale", () => {
-    expect(rowSecurityWarning({ enforced: true, role: "rakazo_app", systemBlocked: true })).toMatch(
-      /db:migrate/,
-    );
+    expect(
+      rowSecurityWarning({ enforced: true, role: "taskilo_app", systemBlocked: true }),
+    ).toMatch(/db:migrate/);
   });
 
   it("names the login and why it bypasses the policies", () => {
     expect(
-      rowSecurityWarning({ enforced: false, role: "rakazo", reason: "is a superuser" }),
-    ).toContain("connects as rakazo, which is a superuser");
+      rowSecurityWarning({ enforced: false, role: "taskilo", reason: "is a superuser" }),
+    ).toContain("connects as taskilo, which is a superuser");
   });
 });
 
@@ -92,11 +100,18 @@ describe("scramSha256Verifier", () => {
 });
 
 describe("provisionRuntimeRole", () => {
+  it("rejects passwordless restricted logins before connecting", async () => {
+    sent.length = 0;
+    await expect(
+      provisionRuntimeRole(owner, "postgres://runtime-fixture@postgres:5432/rakazo"),
+    ).rejects.toThrow("requires a password");
+    expect(sent).toEqual([]);
+  });
   it("sets the runtime password without sending it to the server", async () => {
     sent.length = 0;
     await provisionRuntimeRole(owner, runtime);
     const setPassword = sent.find((sql) => sql.includes("PASSWORD"));
-    expect(setPassword).toMatch(/^CREATE ROLE "rakazo_app" LOGIN PASSWORD 'SCRAM-SHA-256\$4096:/);
+    expect(setPassword).toMatch(/^CREATE ROLE "taskilo_app" LOGIN PASSWORD 'SCRAM-SHA-256\$4096:/);
     expect(sent.join("\n")).not.toContain("app-password");
   });
 });

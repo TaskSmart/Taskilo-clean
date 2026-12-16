@@ -68,7 +68,7 @@ interface Harness {
   starts: () => number;
   links: string[];
   /** Resolves the oldest pending `state` call, in call order. */
-  resolveAppState: (saved: DesktopSetup | null) => void;
+  resolveAppState: (saved: DesktopSetupState["saved"]) => void;
   /** Resolves the oldest pending `stack.state` call, in call order. */
   resolveStackState: (state: DesktopLocalStackState) => void;
   /** Rejects the oldest pending `stack.state` call. */
@@ -80,7 +80,7 @@ interface Harness {
   resolveSave: (result: DesktopSetupResult) => void;
 }
 
-function mount(saved: DesktopSetup | null, locale = ENGLISH, platform = "linux"): Harness {
+function mount(saved: DesktopSetupState["saved"], locale = ENGLISH, platform = "linux"): Harness {
   document.body.innerHTML = setupBody ?? "";
   const checkCalls: Array<Deferred<DesktopReachability>> = [];
   const startResult = deferred<DesktopLocalStackState>();
@@ -135,8 +135,13 @@ function mount(saved: DesktopSetup | null, locale = ENGLISH, platform = "linux")
   // Run the plain script the same way setup.html's script tag does.
   new Function(setupScript)();
 
+  const serverUrls = {
+    defaultLocalUrl: DEFAULT_LOCAL_URL,
+    cloudUrl: CLOUD_URL,
+    taskiloServerUrl: CLOUD_URL,
+  };
   const initState = stateCalls.shift();
-  initState?.resolve({ defaultLocalUrl: DEFAULT_LOCAL_URL, cloudUrl: CLOUD_URL, saved });
+  initState?.resolve({ ...serverUrls, saved });
   return {
     nextCheck: () => {
       const call = checkCalls.shift();
@@ -147,10 +152,7 @@ function mount(saved: DesktopSetup | null, locale = ENGLISH, platform = "linux")
     startResult,
     starts: () => starts,
     links,
-    resolveAppState: (next) =>
-      stateCalls
-        .shift()
-        ?.resolve({ defaultLocalUrl: DEFAULT_LOCAL_URL, cloudUrl: CLOUD_URL, saved: next }),
+    resolveAppState: (next) => stateCalls.shift()?.resolve({ ...serverUrls, saved: next }),
     resolveStackState: (state) => stackStateCalls.shift()?.resolve(state),
     rejectStackState: (reason) => stackStateCalls.shift()?.reject(reason),
     pushStackState: (state) => {
@@ -163,7 +165,7 @@ function mount(saved: DesktopSetup | null, locale = ENGLISH, platform = "linux")
 
 /** Loads the page and lets init settle on an idle stack. */
 async function boot(
-  saved: DesktopSetup | null,
+  saved: DesktopSetupState["saved"],
   locale = ENGLISH,
   platform = "linux",
 ): Promise<Harness> {
@@ -178,8 +180,24 @@ async function boot(
 describe("setup", () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+    delete document.documentElement.dataset.theme;
     document.body.innerHTML = "";
     delete (window as { rakazoSetup?: RakazoSetup }).rakazoSetup;
+  });
+
+  it("uses the system appearance palette and updates it without reopening setup", async () => {
+    const media = Object.assign(new EventTarget(), { matches: true });
+    const matchMedia = vi.fn(() => media);
+    vi.stubGlobal("matchMedia", matchMedia);
+
+    await boot(null);
+    expect(matchMedia).toHaveBeenCalledWith("(prefers-color-scheme: light)");
+    expect(document.documentElement.dataset.theme).toBe("light");
+
+    media.matches = false;
+    media.dispatchEvent(new Event("change"));
+    expect(document.documentElement.dataset.theme).toBe("dark");
   });
 
   it.each([
@@ -197,8 +215,14 @@ describe("setup", () => {
     const status = element("status");
     expect(status.textContent).not.toBe("");
     expect(status.getAttribute("data-tone")).toBe(tone);
-    const field = element<HTMLInputElement | HTMLTextAreaElement>(id);
-    field.value = id === "server-url" ? "https://two.example" : "X-Example: sample";
+    if (id === "server-headers") element("add-header").click();
+    const field =
+      id === "server-url"
+        ? element<HTMLInputElement>(id)
+        : element(id).querySelector<HTMLInputElement>("input[type=password]")!;
+    if (id === "server-headers")
+      element(id).querySelector<HTMLInputElement>("input[type=text]")!.value = "X-Example";
+    field.value = id === "server-url" ? "https://two.example" : "sample";
     field.dispatchEvent(new Event("input", { bubbles: true }));
     expect(status.textContent).toBe("");
     expect(status.hasAttribute("data-tone")).toBe(false);
@@ -207,7 +231,7 @@ describe("setup", () => {
     check.click();
     ui.resolveCheck({ ok: true, url: "https://two.example" });
     await flush();
-    expect(status.textContent).toBe("Rakazo answered at https://two.example.");
+    expect(status.textContent).toBe("Taskilo answered at https://two.example.");
   });
 
   it("does not clear an unrelated save error when an address is edited", async () => {
@@ -272,7 +296,7 @@ describe("setup", () => {
     currentCheck.resolve({ ok: true, url: "https://two.example" });
     await flush();
     expect(field.value).toBe("https://two.example");
-    expect(element("status").textContent).toBe("Rakazo answered at https://two.example.");
+    expect(element("status").textContent).toBe("Taskilo answered at https://two.example.");
     expect(element("status").getAttribute("data-tone")).toBe("ok");
     expect(element<HTMLButtonElement>("check").disabled).toBe(false);
     expect(element<HTMLButtonElement>("continue").disabled).toBe(false);
@@ -329,7 +353,7 @@ describe("setup", () => {
     await flush();
 
     expect(element("stack").hidden).toBe(false);
-    expect(element("stack-phase").textContent).toBe("Downloading Rakazo…");
+    expect(element("stack-phase").textContent).toBe("Downloading Taskilo…");
   });
 
   it("locks the address while it is being saved and unlocks it when the save fails", async () => {
@@ -344,12 +368,12 @@ describe("setup", () => {
     expect(ui.saves).toEqual([{ mode: "existing", serverUrl: "https://one.example", headers: {} }]);
     expect(field.disabled).toBe(true);
     // Headers saved with this address must not change while the save is pending.
-    expect(element<HTMLTextAreaElement>("server-headers").disabled).toBe(true);
+    expect(element<HTMLFieldSetElement>("server-headers").disabled).toBe(true);
 
     ui.resolveSave({ ok: false, error: "Server did not answer." });
     await flush();
     expect(field.disabled).toBe(false);
-    expect(element<HTMLTextAreaElement>("server-headers").disabled).toBe(false);
+    expect(element<HTMLFieldSetElement>("server-headers").disabled).toBe(false);
     expect(element("status").textContent).toBe("Server did not answer.");
   });
 
@@ -384,7 +408,7 @@ describe("setup", () => {
     await flush();
 
     expect(element<HTMLInputElement>("server-url").value).toBe("https://one.example");
-    expect(element("status").textContent).toBe("Rakazo answered at https://one.example.");
+    expect(element("status").textContent).toBe("Taskilo answered at https://one.example.");
     expect(element("status").getAttribute("data-tone")).toBe("ok");
     expect(element<HTMLButtonElement>("check").disabled).toBe(false);
   });
@@ -403,23 +427,24 @@ describe("setup", () => {
     expect(element<HTMLButtonElement>("check").disabled).toBe(false);
   });
 
-  it("shows saved headers and saves them with the existing server", async () => {
-    const headers = { "CF-Access-Client-Id": "id.access", "CF-Access-Client-Secret": "secret" };
-    const ui = await boot({ mode: "existing", serverUrl: "https://one.example", headers });
+  it("shows only saved header names and preserves their values in the main process", async () => {
+    const ui = await boot({
+      mode: "existing",
+      serverUrl: "https://one.example",
+      headerNames: ["X-Example"],
+    });
     expect(element<HTMLDetailsElement>("server-headers-section").open).toBe(true);
-    expect(element<HTMLTextAreaElement>("server-headers").value).toBe(
-      "CF-Access-Client-Id: id.access\nCF-Access-Client-Secret: secret",
-    );
-
+    expect(element("saved-header-names").textContent).toBe("X-Example");
+    expect(element("header-rows").children).toHaveLength(0);
     submitForm();
     await flush();
-
-    expect(ui.saves).toEqual([{ mode: "existing", serverUrl: "https://one.example", headers }]);
+    expect(ui.saves).toEqual([{ mode: "existing", serverUrl: "https://one.example" }]);
   });
 
   it("refuses a header line without a name before saving", async () => {
     const ui = await boot({ mode: "existing", serverUrl: "https://one.example" });
-    element<HTMLTextAreaElement>("server-headers").value = ": value";
+    element("add-header").click();
+    element("header-rows").querySelector<HTMLInputElement>("input[type=password]")!.value = "value";
 
     submitForm();
     await flush();
@@ -428,14 +453,14 @@ describe("setup", () => {
     expect(element("status").textContent).toBe("Invalid custom headers");
   });
 
-  it("renders a current start and follows it until it saves the ready stack", async () => {
+  it("starts on selecting This computer and saves the ready stack", async () => {
     const ui = await boot(null);
-    selectMode("new");
-    submitForm();
+    element<HTMLInputElement>("mode-new").click();
+    expect(ui.starts()).toBe(1);
     ui.startResult.resolve(stackState("pulling"));
     await flush();
     expect(element("stack").hidden).toBe(false);
-    expect(element("stack-phase").textContent).toBe("Downloading Rakazo…");
+    expect(element("stack-phase").textContent).toBe("Downloading Taskilo…");
     expect(element<HTMLButtonElement>("continue").disabled).toBe(true);
 
     ui.resolveStackState(stackState("ready"));
@@ -445,7 +470,7 @@ describe("setup", () => {
     ui.resolveSave({ ok: true });
     await flush();
 
-    expect(element("stack-phase").textContent).toBe("Rakazo is ready.");
+    expect(element("stack-phase").textContent).toBe("Taskilo is ready.");
     expect(element("stack-phase").getAttribute("data-tone")).toBe("ok");
     expect(ui.saves).toEqual([{ mode: "new", serverUrl: DEFAULT_LOCAL_URL }]);
     expect(element<HTMLButtonElement>("continue").disabled).toBe(false);
@@ -463,7 +488,8 @@ describe("setup", () => {
 
     expect(element("stack-phase").textContent).toBe("Starting OrbStack…");
     expect(element("stack-hint").hidden).toBe(true);
-    expect(element("continue").hidden).toBe(true);
+    expect(element("continue").textContent).toBe("Retry");
+    expect(element<HTMLButtonElement>("continue").disabled).toBe(false);
   });
 
   it("offers the Docker Desktop download as a next step, not an error", async () => {
@@ -553,7 +579,7 @@ describe("setup", () => {
       submitForm();
       ui.startResult.resolve(stackState("pulling"));
       await flush();
-      expect(element("stack-phase").textContent).toBe("Downloading Rakazo…");
+      expect(element("stack-phase").textContent).toBe("Downloading Taskilo…");
 
       if (leaveAfterReady) {
         ui.resolveStackState(stackState("ready"));
@@ -586,7 +612,7 @@ describe("setup", () => {
     const ui = await boot(null, { lang: "es", dir: "ltr", messages: ES_MESSAGES });
     expect(document.documentElement.lang).toBe("es");
     expect(document.documentElement.dir).toBe("ltr");
-    expect(document.querySelector("h1")?.textContent).toBe("Te damos la bienvenida a Rakazo");
+    expect(document.querySelector("h1")?.textContent).toBe("Te damos la bienvenida a Taskilo");
     expect(document.querySelector('label[for="mode-new"] .choice-title')?.textContent).toBe(
       "Esta computadora",
     );
@@ -594,12 +620,12 @@ describe("setup", () => {
       "Tus datos se quedan en esta computadora.",
     );
     expect(document.querySelector('label[for="mode-cloud"] .choice-title')?.textContent).toBe(
-      "Rakazo Cloud",
+      "Taskilo Cloud",
     );
     expect(element("quit").textContent).toBe("Salir");
-    expect(element("quit").title).toBe("Salir de Rakazo");
+    expect(element("quit").title).toBe("Salir de Taskilo");
     expect(element("stack-details").getAttribute("aria-label")).toBe("Detalles técnicos");
-    expect(element<HTMLTextAreaElement>("server-headers").placeholder).toBe("Nombre: valor");
+    expect(element("server-headers").querySelector("legend")?.textContent).toBe("Nombre: valor");
     expect(element("continue").textContent).toBe("Continuar");
 
     selectMode("existing");
@@ -610,13 +636,13 @@ describe("setup", () => {
     expect(element("status").textContent).toBe("Comprobando…");
     ui.resolveCheck({ ok: true, url: "https://one.example" });
     await flush();
-    expect(element("status").textContent).toBe("Rakazo respondió en https://one.example.");
+    expect(element("status").textContent).toBe("Taskilo respondió en https://one.example.");
 
     selectMode("new");
     submitForm();
     ui.startResult.resolve({ ...stackState("pulling"), layerBytes: { layer: 2.5e6 } });
     await flush();
-    expect(element("stack-phase").textContent).toBe("Descargando Rakazo…");
+    expect(element("stack-phase").textContent).toBe("Descargando Taskilo…");
     expect(element("stack-detail").textContent).toBe("3 MB descargados");
   });
 
@@ -696,12 +722,12 @@ describe("setup", () => {
     const ui = await boot(null, { lang: "pl", dir: "ltr", messages: PL_MESSAGES });
     expect(document.documentElement.lang).toBe("pl");
     expect(document.documentElement.dir).toBe("ltr");
-    expect(document.querySelector("h1")?.textContent).toBe("Witaj w Rakazo");
+    expect(document.querySelector("h1")?.textContent).toBe("Witaj w Taskilo");
     expect(element("continue").textContent).toBe(PL_MESSAGES.Continue);
     expect(element("stack-details").getAttribute("aria-label")).toBe(
       PL_MESSAGES["Technical details"],
     );
-    expect(element<HTMLTextAreaElement>("server-headers").placeholder).toBe(
+    expect(element("server-headers").querySelector("legend")?.textContent).toBe(
       PL_MESSAGES["Name: value"],
     );
 
@@ -714,14 +740,14 @@ describe("setup", () => {
     ui.resolveCheck({ ok: true, url: "https://one.example" });
     await flush();
     expect(element("status").textContent).toBe(
-      "Rakazo odpowiedziało pod adresem https://one.example.",
+      "Taskilo odpowiedziało pod adresem https://one.example.",
     );
 
     selectMode("new");
     submitForm();
     ui.startResult.resolve({ ...stackState("pulling"), layerBytes: { layer: 2.5e6 } });
     await flush();
-    expect(element("stack-phase").textContent).toBe(PL_MESSAGES["Downloading Rakazo…"]);
+    expect(element("stack-phase").textContent).toBe(PL_MESSAGES["Downloading Taskilo…"]);
     expect(element("stack-detail").textContent).toBe("Pobrano 3 MB");
   });
 });

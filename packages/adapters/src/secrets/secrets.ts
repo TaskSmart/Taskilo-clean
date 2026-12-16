@@ -73,7 +73,9 @@ function openSealed(sealed: SealedSecret, key: Buffer, recordId: string): string
 export function isPermanentDecryptFailure(error: unknown): boolean {
   const message = error instanceof Error ? error.message : "";
   return (
-    message.includes("unable to authenticate") || message.includes("Encrypted secret is malformed")
+    (error instanceof Error && "code" in error && error.code === "ERR_OSSL_BAD_DECRYPT") ||
+    message.includes("unable to authenticate") ||
+    message.includes("Encrypted secret is malformed")
   );
 }
 

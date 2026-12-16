@@ -7,6 +7,7 @@ export * from "./account/chat-preferences.js";
 export * from "./account/product-email-sends.js";
 export * from "./account/security-events.js";
 export * from "./account/sessions.js";
+export * from "./account-timezone.js";
 export * from "./artifacts/artifact-versions.js";
 export * from "./artifacts/board.js";
 export * from "./artifacts/board-live.js";
@@ -19,16 +20,18 @@ export * from "./billing/provider-transactions.js";
 export * from "./billing/sandbox-allowance.js";
 export * from "./billing/spending.js";
 export * from "./billing/usage.js";
+export * from "./billing-checkout-lease.js";
 export * from "./bots/approval-settings.js";
 export * from "./bots/bot-email-address.js";
 export * from "./bots/bot-email-attachments.js";
 export * from "./bots/bot-email-sends.js";
 export * from "./bots/bot-instructions.js";
 export * from "./bots/bot-repository.js";
-export * from "./bots/bot-update.js";
+export { botProfileLabelsChanged, commitBotUpdate } from "./bots/bot-update.js";
 export * from "./bots/memory-config.js";
 export * from "./bots/roster-changes.js";
 export * from "./bots/teaching-recordings.js";
+export * from "./coach/coach-access.js";
 export * from "./computers/computer-runs.js";
 export * from "./computers/computers.js";
 export * from "./database/client.js";
@@ -38,6 +41,7 @@ export * from "./database/deferred-migrations.js";
 export * from "./database/json-column.js";
 export * from "./database/leases.js";
 export * from "./database/prisma-errors.js";
+export { isRecordNotFound, isUniqueViolation } from "./database/prisma-errors.js";
 export * from "./database/row-security.js";
 export * from "./database/scope.js";
 export * from "./database/transaction-retry.js";
@@ -50,6 +54,7 @@ export * from "./history/content-export.js";
 export * from "./history/history-retention.js";
 export * from "./history/history-retrieval.js";
 export * from "./messaging/messaging.js";
+export * from "./models/model-backups.js";
 export * from "./models/model-credentials.js";
 export * from "./models/model-roles.js";
 export * from "./models/voice-credentials.js";
@@ -61,13 +66,32 @@ export * from "./runs/chat-holding-runs.js";
 export * from "./runs/expire-stuck-run.js";
 export * from "./runs/run-secrets.js";
 export * from "./runs/run-timing.js";
-export * from "./runs/run-turn-checkpoint.js";
+export {
+  dropRunTurnCheckpoint,
+  loadRunTurnCheckpoint,
+  loadRunTurnState,
+  RUN_TURN_CHECKPOINT_KIND,
+  retireIntroTurnCheckpoint,
+  runTurnCheckpointRow,
+  saveRunTurnCheckpoint,
+} from "./runs/run-turn-checkpoint.js";
 export * from "./spaces/availability.js";
 export * from "./spaces/cross-space-communication.js";
 export * from "./spaces/external-conversations.js";
 export * from "./spaces/groups.js";
 export * from "./spaces/name-claims.js";
 export * from "./spaces/organization-changes.js";
+export {
+  claimOrganizationForDeletion as claimedClaimOrganizationForDeletion,
+  clearClaimedOrganizationComputer,
+  deleteClaimedOrganization,
+  listStalledOrganizationDeletions as claimedListStalledOrganizationDeletions,
+  lockOrganizationSpaces as lockClaimableOrganizationSpaces,
+  prepareClaimedOrganizationDeletion,
+  releaseOrganizationDeletionClaim as claimedReleaseOrganizationDeletionClaim,
+  removeClaimedOrganizationResources,
+  setOrganizationDeletionLease as claimedSetOrganizationDeletionLease,
+} from "./spaces/organization-deletion.js";
 export * from "./spaces/organization-items.js";
 export * from "./spaces/organization-members.js";
 export * from "./spaces/organizations.js";

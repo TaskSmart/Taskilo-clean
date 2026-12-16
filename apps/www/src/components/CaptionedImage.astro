@@ -1,0 +1,49 @@
+---
+type Props = {
+  src: string;
+  darkSrc?: string;
+  avif?: string;
+  alt: string;
+  caption: string;
+  width?: number;
+  height?: number;
+  loading?: "eager" | "lazy";
+};
+
+const { src, darkSrc, avif, alt, caption, width, height, loading } = Astro.props;
+---
+
+<figure class="post-figure">
+  {
+    darkSrc ? (
+      <>
+        <img
+          class="post-figure__theme-image post-figure__theme-image--light"
+          src={src}
+          alt={alt}
+          width={width}
+          height={height}
+          loading={loading}
+          decoding="async"
+        />
+        <img
+          class="post-figure__theme-image post-figure__theme-image--dark"
+          src={darkSrc}
+          alt={alt}
+          width={width}
+          height={height}
+          loading={loading}
+          decoding="async"
+        />
+      </>
+    ) : avif ? (
+      <picture>
+        <source type="image/avif" srcset={avif} />
+        <img src={src} alt={alt} width={width} height={height} loading={loading} decoding="async" />
+      </picture>
+    ) : (
+      <img src={src} alt={alt} width={width} height={height} loading={loading} decoding="async" />
+    )
+  }
+  <figcaption>{caption}</figcaption>
+</figure>

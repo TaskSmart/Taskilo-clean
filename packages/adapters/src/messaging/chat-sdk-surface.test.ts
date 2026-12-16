@@ -999,16 +999,16 @@ describe("ChatSdkMessagingSurface outbound", () => {
 
   it("throws when the platform cannot open direct conversations", async () => {
     const { surface } = createSurface({}, { openDM: undefined });
-    await expect(surface.openDirectThread("mock", "+15551234567", context)).rejects.toThrow(
-      /cannot open direct/,
-    );
+    await expect(surface.openDirectThread("mock", "+15551234567", context)).rejects.toMatchObject({
+      message: "mock cannot open direct conversations",
+    });
   });
 
   it("throws for an unknown provider", async () => {
     const { surface } = createSurface();
-    await expect(surface.openDirectThread("nope", "+15551234567", context)).rejects.toThrow(
-      /Unknown messaging provider/,
-    );
+    await expect(surface.openDirectThread("nope", "+15551234567", context)).rejects.toMatchObject({
+      message: "Unknown messaging provider: nope",
+    });
   });
 });
 
@@ -1119,7 +1119,7 @@ describe("ChatSdkMessagingSurface shape", () => {
       stopPolling,
     } as Partial<Adapter>);
 
-    await expect(surface.initialize()).rejects.toThrow(/telegram unavailable/);
+    await expect(surface.initialize()).rejects.toMatchObject({ message: "telegram unavailable" });
     // Partial multi-adapter init can leave Telegram polling; clear it on failure.
     expect(stopPolling).toHaveBeenCalledTimes(1);
     await expect(surface.initialize()).resolves.toBeUndefined();

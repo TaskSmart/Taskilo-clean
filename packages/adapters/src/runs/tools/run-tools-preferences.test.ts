@@ -25,6 +25,8 @@ function fakeAccount(ownerStartedRun = true, tainted = false, nextApprovedTool?:
     return { ...users[where.id] };
   });
   const prisma = {
+    $rowSecurityBypassKey: () => "fixture",
+
     user: {
       findUnique: async ({ where }: { where: { id: Id } }) => ({
         timezone: users[where.id].timezone,

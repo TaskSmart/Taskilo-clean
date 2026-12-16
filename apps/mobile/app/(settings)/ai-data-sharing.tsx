@@ -1,7 +1,7 @@
 import { ph } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import type { AiRecipient } from "@rakazo/contracts";
-import { AI_PRIVACY_URL } from "@rakazo/contracts";
+import { taskiloWebsiteOrigin } from "@rakazo/contracts";
 import { writeSaved } from "@rakazo/core/query";
 import { useIsFocused } from "expo-router";
 import { useEffect } from "react";
@@ -13,6 +13,7 @@ import {
   SettingsSwitch,
   useStackedSettings,
 } from "../../components/settings/settings-group";
+import { currentApiBase } from "../../lib/api/api";
 import { errorText } from "../../lib/api/user-error";
 import { useSideInsets } from "../../lib/layout/side-insets";
 import { native, useThemedStyles } from "../../lib/native/native";
@@ -20,6 +21,7 @@ import { openExternalUrl } from "../../lib/platform/open-url";
 import { queryClient, rpcQuery, useSave } from "../../lib/query/query";
 import { useScreenQuery } from "../../lib/query/screen-query";
 import { aiDataDisclosure, promptAiConsent } from "../../lib/settings/ai-consent";
+
 import {
   aiDataSharingPlaceholder,
   aiPrivacyLinks,
@@ -45,9 +47,16 @@ export default function AiDataSharing() {
       { text: t`Retry`, onPress: () => void refetch() },
     ]);
   }, [loadError, focused, refetch, t]);
-
   const change = useSave({
-    save: async (ask: { recipient: AiRecipient; allowed: boolean } | "withdraw", send) => {
+    save: async (
+      ask:
+        | {
+            recipient: AiRecipient;
+            allowed: boolean;
+          }
+        | "withdraw",
+      send,
+    ) => {
       if (!status) return;
       const saved =
         ask === "withdraw"
@@ -68,7 +77,6 @@ export default function AiDataSharing() {
       Alert.alert(t`AI data sharing`, errorText(cause, t`Could not load permissions.`)),
   });
   const pending = change.pending;
-
   function requestWithdrawal() {
     Alert.alert(
       t`Withdraw all permissions?`,
@@ -79,7 +87,6 @@ export default function AiDataSharing() {
       ],
     );
   }
-
   return (
     <ScrollView
       style={[styles.screen, sideInsets]}
@@ -123,10 +130,14 @@ export default function AiDataSharing() {
               />
             ))}
             <SettingsRow
-              title={t`Rakazo`}
+              title={t`Taskilo`}
               accessibilityRole="link"
               chevron="right"
-              onPress={() => void openExternalUrl(status.privacyUrl ?? AI_PRIVACY_URL)}
+              onPress={() =>
+                void openExternalUrl(
+                  status.privacyUrl ?? `${taskiloWebsiteOrigin(currentApiBase())}/privacy/`,
+                )
+              }
             />
           </SettingsGroup>
           <SettingsGroup>

@@ -4,6 +4,7 @@
 // Drives the same state and events as the Docker controller, so the setup screen is unchanged.
 import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import type { WriteStream } from "node:fs";
 import { createWriteStream } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -57,8 +58,13 @@ import {
 /** Phases between `up-start` and a stop or failure, while the stack runs or restarts. */
 const ACTIVE_PHASES = new Set<DesktopLocalStackPhase>(["starting", "waiting-healthy", "ready"]);
 export const NATIVE_PORTS_FILE = ".native-ports";
-/** The database VM, its network and its volume; computers are `rakazo-<uuid>` with a bot label. */
-export const DATABASE_CONTAINER = "rakazo-postgres";
+const LEGACY_DATABASE_CONTAINER = "rakazo-postgres";
+
+/** The database VM, network and volume are private to the desktop stack. */
+export function nativeDatabaseContainer(stackToken: string) {
+  const id = createHash("sha256").update(stackToken).digest("hex").slice(0, 24);
+  return `taskilo-postgres-${id}`;
+}
 /** The image and digest Compose runs, so both stacks run the same database. */
 export const POSTGRES_IMAGE =
   "postgres:16@sha256:e17e86066e5ef83e0952a9347f5c792b7ece00972e2aa787a6986f471b3dd3d5";
@@ -67,7 +73,12 @@ const POSTGRES_PLATFORM = "linux/arm64";
 const NATIVE_OWNER = "rakazo";
 const NATIVE_DATABASE = "rakazo";
 /** Written once a Docker move has copied everything, so a cut-short move reruns. */
-const DOCKER_IMPORTED = ".docker-imported";
+const LEGACY_DOCKER_IMPORTED = ".docker-imported";
+
+interface DatabaseContainer {
+  running: boolean;
+  port: number | undefined;
+}
 const COMPUTER_IMAGE = "ghcr.io/elie222/rakazo/computer";
 const POSTGRES_LISTENING = "listening on IPv4 address";
 const POSTGRES_READY = "database system is ready to accept connections";
@@ -381,9 +392,9 @@ class StartFailure extends Error {
 }
 
 const downloadFailed = () =>
-  t("Downloading Rakazo failed. Check the internet connection, then retry.");
+  t("Downloading Taskilo failed. Check the internet connection, then retry.");
 const servicesFailed = () =>
-  t("Rakazo services did not start. Check the output below, then retry.");
+  t("Taskilo services did not start. Check the output below, then retry.");
 
 export class NativeStackController extends StackLifecycle {
   private background: AbortController | null = null;
@@ -558,17 +569,37 @@ export class NativeStackController extends StackLifecycle {
     const database = NATIVE_DATABASE;
     const password = stackEnv.get("POSTGRES_PASSWORD") ?? "";
     const appPassword = stackEnv.get("POSTGRES_APP_PASSWORD") ?? "";
-    const imported = this.dir(DOCKER_IMPORTED);
-    const moving = this.deps.importFromDocker !== undefined && !this.deps.exists(imported);
-    if (moving) {
-      // Without the marker, files copied by a move that was cut short are copied again.
-      await rm(this.dir("data"), { recursive: true, force: true });
-      await mkdir(this.dir("data"), { recursive: true, mode: 0o700 });
+    let container = nativeDatabaseContainer(stackToken);
+    let existing = await this.inspectDatabase(runtime.cli, container, signal);
+    if (!existing && ports.postgres !== undefined && password) {
+      // Older builds shared a container name with other installations in this runtime.
+      // Match both the stored port and the initialization password before touching that database.
+      const legacy = await this.inspectDatabase(
+        runtime.cli,
+        LEGACY_DATABASE_CONTAINER,
+        signal,
+        password,
+      );
+      if (legacy?.port === ports.postgres) {
+        container = LEGACY_DATABASE_CONTAINER;
+        existing = legacy;
+      } else {
+        // Pick a different port so restarting the other installation can still use its own.
+        ports.postgres = undefined;
+      }
     }
+    const imported = this.dir(
+      container === LEGACY_DATABASE_CONTAINER
+        ? LEGACY_DOCKER_IMPORTED
+        : `.docker-imported-${container}`,
+    );
+    const moving = this.deps.importFromDocker !== undefined && !this.deps.exists(imported);
     const portFree = this.deps.portFree ?? portFreeOnLoopback;
     const allocate = this.deps.allocatePort ?? allocateLoopbackPort;
     const databasePort = await this.ensureDatabase(
       runtime,
+      container,
+      existing,
       ports,
       password,
       portFree,
@@ -578,7 +609,7 @@ export class NativeStackController extends StackLifecycle {
     const postgres = this.service({
       name: "postgres",
       command: runtime.cli,
-      args: ["start", "--attach", DATABASE_CONTAINER],
+      args: ["start", "--attach", container],
       cwd: this.deps.stackDir,
       env: this.baseEnv(),
       stopSignal: "SIGINT",
@@ -608,13 +639,18 @@ export class NativeStackController extends StackLifecycle {
         // A retry restores into an empty database again; the Docker stack is untouched.
         await this.psql(
           runtime.cli,
+          container,
+          password,
           "postgres",
           `DROP DATABASE IF EXISTS ${database} WITH (FORCE);\nCREATE DATABASE ${database};\n`,
           signal,
         );
+        // Without the marker, files copied by a move that was cut short are copied again.
+        await rm(this.dir("data"), { recursive: true, force: true });
+        await mkdir(this.dir("data"), { recursive: true, mode: 0o700 });
         await this.deps.importFromDocker({
           cli: runtime.cli,
-          container: DATABASE_CONTAINER,
+          container,
           env: this.baseEnv(),
           user,
           database,
@@ -765,6 +801,8 @@ export class NativeStackController extends StackLifecycle {
    */
   private async ensureDatabase(
     runtime: ContainerRuntime,
+    container: string,
+    existing: DatabaseContainer | null,
     ports: NativePorts,
     password: string,
     portFree: (port: number) => Promise<boolean>,
@@ -773,10 +811,11 @@ export class NativeStackController extends StackLifecycle {
   ) {
     const cli = runtime.cli;
     const holder = runtime.ours ? "ours" : "theirs";
-    let existing = await this.inspectDatabase(cli, signal);
     if (existing === null && ports.database !== undefined && ports.database !== holder) {
       throw new StartFailure(
-        t("Your Rakazo data is in a different computer runtime. Quit the one running, then retry."),
+        t(
+          "Your Taskilo data is in a different computer runtime. Quit the one running, then retry.",
+        ),
       );
     }
     if (ports.database === undefined) {
@@ -784,16 +823,16 @@ export class NativeStackController extends StackLifecycle {
       await writePrivateFile(this.dir(NATIVE_PORTS_FILE), JSON.stringify(ports));
     }
     if (existing?.running)
-      await this.runtimeCommand(cli, ["stop", "--time", "30", DATABASE_CONTAINER], signal);
+      await this.runtimeCommand(cli, ["stop", "--time", "30", container], signal);
     const port = await choosePort(existing?.port ?? ports.postgres, portFree, allocate);
     ports.postgres = port;
     if (existing && existing.port !== port) {
-      await this.runtimeCommand(cli, ["rm", DATABASE_CONTAINER], signal);
+      await this.runtimeCommand(cli, ["rm", container], signal);
       existing = null;
     }
     if (existing === null) {
       for (const kind of ["network", "volume"]) {
-        await this.runtimeCommand(cli, [kind, "create", DATABASE_CONTAINER], signal, {
+        await this.runtimeCommand(cli, [kind, "create", container], signal, {
           exists: true,
         });
       }
@@ -802,13 +841,13 @@ export class NativeStackController extends StackLifecycle {
         [
           "create",
           "--name",
-          DATABASE_CONTAINER,
+          container,
           "--platform",
           POSTGRES_PLATFORM,
           "--network",
-          DATABASE_CONTAINER,
+          container,
           "--volume",
-          `${DATABASE_CONTAINER}:/var/lib/postgresql/data`,
+          `${container}:/var/lib/postgresql/data`,
           // The volume's root holds lost+found, which initdb refuses.
           "--env",
           "PGDATA=/var/lib/postgresql/data/pgdata",
@@ -835,9 +874,11 @@ export class NativeStackController extends StackLifecycle {
 
   private async inspectDatabase(
     cli: string,
+    container: string,
     signal: AbortSignal,
-  ): Promise<{ running: boolean; port: number | undefined } | null> {
-    const result = await this.deps.run(cli, ["inspect", DATABASE_CONTAINER], {
+    password?: string,
+  ): Promise<DatabaseContainer | null> {
+    const result = await this.deps.run(cli, ["inspect", container], {
       cwd: this.deps.stackDir,
       env: this.baseEnv(),
       timeoutMs: CLI_TIMEOUT_MS,
@@ -848,10 +889,18 @@ export class NativeStackController extends StackLifecycle {
       throw new Error(`container inspect exited with code ${result.code}: ${result.stderr.trim()}`);
     }
     const [record] = JSON.parse(result.stdout || "[]") as {
-      configuration?: { publishedPorts?: { containerPort?: number; hostPort?: number }[] };
+      configuration?: {
+        initProcess?: { environment?: string[] };
+        publishedPorts?: { containerPort?: number; hostPort?: number }[];
+      };
       status?: { state?: string };
     }[];
     if (!record) return null;
+    if (
+      password !== undefined &&
+      !record.configuration?.initProcess?.environment?.includes(`POSTGRES_PASSWORD=${password}`)
+    )
+      return null;
     return {
       running: record.status?.state === "running",
       port: record.configuration?.publishedPorts?.find((entry) => entry.containerPort === 5432)
@@ -916,15 +965,26 @@ export class NativeStackController extends StackLifecycle {
     ]);
   }
 
-  /** Runs SQL as the owner over the VM's own socket, so no password is needed or passed. */
-  private async psql(cli: string, database: string, sql: string, signal: AbortSignal) {
+  /** The restore authenticates as the configured owner before changing the database. */
+  private async psql(
+    cli: string,
+    container: string,
+    password: string,
+    database: string,
+    sql: string,
+    signal: AbortSignal,
+  ) {
     const result = await this.deps.run(
       cli,
       [
         "exec",
         "--interactive",
-        DATABASE_CONTAINER,
+        "--env",
+        "PGPASSWORD",
+        container,
         "psql",
+        "-h",
+        "127.0.0.1",
         "-v",
         "ON_ERROR_STOP=1",
         "-q",
@@ -935,7 +995,7 @@ export class NativeStackController extends StackLifecycle {
       ],
       {
         cwd: this.deps.stackDir,
-        env: this.baseEnv(),
+        env: { ...this.baseEnv(), PGPASSWORD: password },
         timeoutMs: CLI_TIMEOUT_MS,
         signal,
         input: sql,

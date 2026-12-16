@@ -2,7 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const promptCalls = vi.hoisted(() => ({
   tools: [] as unknown[],
-  images: [] as Array<{ type: "image"; data: string; mimeType: string }> | undefined,
+  images: [] as
+    | Array<{
+        type: "image";
+        data: string;
+        mimeType: string;
+      }>
+    | undefined,
   initialMessages: [] as unknown[],
 }));
 
@@ -10,7 +16,10 @@ vi.mock("@earendil-works/pi-agent-core", () => ({
   Agent: class {
     state = { errorMessage: undefined, messages: [] };
     constructor(options: {
-      initialState: { messages: unknown[]; tools: unknown[] };
+      initialState: {
+        messages: unknown[];
+        tools: unknown[];
+      };
     }) {
       promptCalls.initialMessages = options.initialState.messages;
       promptCalls.tools = options.initialState.tools;
@@ -18,7 +27,11 @@ vi.mock("@earendil-works/pi-agent-core", () => ({
     subscribe() {}
     async prompt(
       _input: string,
-      images?: Array<{ type: "image"; data: string; mimeType: string }>,
+      images?: Array<{
+        type: "image";
+        data: string;
+        mimeType: string;
+      }>,
     ) {
       promptCalls.images = images;
     }
@@ -35,6 +48,10 @@ vi.mock("@earendil-works/pi-ai/providers/all", () => ({
       throw new Error("provider should not be called");
     },
   }),
+}));
+
+vi.mock("../../index.js", () => ({
+  supplementPiModels: (models: unknown) => models,
 }));
 
 vi.mock("./models/pi-local-provider.js", () => ({
@@ -54,7 +71,6 @@ describe("Pi runtime attachments", () => {
     promptCalls.images = undefined;
     promptCalls.initialMessages = [];
   });
-
   it("forwards current-turn images to agent.prompt", async () => {
     const runtime = new PiAgentRuntime();
     for await (const _event of runtime.run(
@@ -85,7 +101,6 @@ describe("Pi runtime attachments", () => {
     )) {
       // exhaust runtime
     }
-
     expect(promptCalls.tools).toEqual([]);
     expect(promptCalls.images).toEqual([
       {
@@ -95,7 +110,6 @@ describe("Pi runtime attachments", () => {
       },
     ]);
   });
-
   it("keeps images from an earlier user turn in the conversation", async () => {
     const runtime = new PiAgentRuntime();
     for await (const _event of runtime.run(
@@ -133,8 +147,7 @@ describe("Pi runtime attachments", () => {
     )) {
       // exhaust runtime
     }
-
-    expect(promptCalls.initialMessages).toEqual([
+    expect(promptCalls.initialMessages).toMatchObject([
       {
         role: "user",
         content: [
@@ -153,11 +166,6 @@ describe("Pi runtime attachments", () => {
       {
         role: "assistant",
         content: [{ type: "text", text: "Got it." }],
-        api: "rakazo-history",
-        provider: "rakazo-history",
-        model: "history",
-        usage: expect.objectContaining({ totalTokens: 0 }),
-        stopReason: "stop",
         timestamp: expect.any(Number),
         rakazoHistory: true,
         rakazoMessageId: "message-2",

@@ -1,9 +1,11 @@
 import { i18n } from "@lingui/core";
-import { t as translate } from "@lingui/core/macro";
+import { t, t as translate } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import { ChatMarkdown } from "@rakazo/chat-ui/web";
 import { artifactPreviewKind, isAttachmentAudioMimeType } from "@rakazo/contracts";
+
 import { fileSizeParts } from "@rakazo/core";
+
 import {
   Button,
   CopyTextFallback,
@@ -13,22 +15,33 @@ import {
   DialogTitle,
   Spinner,
 } from "@rakazo/ui-web";
+
 import { Check, Code2, Copy, Download, FileText, Play, X } from "lucide-react";
+
 import type { RefObject } from "react";
+
 import { useEffect, useRef, useState } from "react";
+
 import { useCopyText } from "../../lib/copy-text";
+
 import type { ArtifactTarget } from "../../lib/pages/artifact-open";
+
 import {
   downloadArtifact,
   downloadArtifactBytes,
   fetchArtifactBytes,
 } from "../../lib/pages/artifact-open";
+
 import { selectFilePreviewContents } from "../../lib/pages/file-preview-selection";
+
 import { errorText } from "../../lib/query/user-error";
+
 import { BuiCard } from "../ai/primitives";
+
 import { IconTooltip } from "../IconTooltip";
 import { Notice } from "../Notice";
 import { PdfViewer } from "./PdfViewer";
+
 import { SandboxedHtmlViewer } from "./SandboxedHtmlViewer";
 
 type ArtifactFileCardProps = {
@@ -59,7 +72,6 @@ export function ArtifactFileCard(props: ArtifactFileCardProps) {
   const closeButton = useRef<HTMLButtonElement>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-
   async function startDownload() {
     setDownloadError(null);
     try {
@@ -68,7 +80,6 @@ export function ArtifactFileCard(props: ArtifactFileCardProps) {
       setDownloadError(t`Could not download ${props.name}. Try again.`);
     }
   }
-
   if (isAttachmentAudioMimeType(props.mimeType)) {
     return (
       <BuiCard className="min-w-[280px] p-4 text-foreground">
@@ -81,7 +92,6 @@ export function ArtifactFileCard(props: ArtifactFileCardProps) {
       </BuiCard>
     );
   }
-
   if (!previewable) {
     return (
       <div>
@@ -100,7 +110,6 @@ export function ArtifactFileCard(props: ArtifactFileCardProps) {
       </div>
     );
   }
-
   return (
     <>
       <div>
@@ -165,18 +174,28 @@ function FilePreview({
   name,
   mimeType,
   closeButtonRef,
-}: ArtifactFileCardProps & { closeButtonRef: RefObject<HTMLButtonElement | null> }) {
+}: ArtifactFileCardProps & {
+  closeButtonRef: RefObject<HTMLButtonElement | null>;
+}) {
   const { t } = useLingui();
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [state, setState] = useState<
-    | { status: "loading" }
-    | { status: "ready"; bytes: Uint8Array; text?: string }
-    | { status: "error"; message: string }
+    | {
+        status: "loading";
+      }
+    | {
+        status: "ready";
+        bytes: Uint8Array;
+        text?: string;
+      }
+    | {
+        status: "error";
+        message: string;
+      }
   >({ status: "loading" });
   const [copied, copy, copyFailed, resetCopy, copyFailedText] = useCopyText();
   const targetBotId = "botId" in target ? target.botId : undefined;
   const targetGroupId = "groupId" in target ? target.groupId : undefined;
-
   useEffect(() => {
     let cancelled = false;
     const artifactTarget: ArtifactTarget =
@@ -207,7 +226,6 @@ function FilePreview({
     };
   }, [artifactId, targetBotId, targetGroupId, mimeType, t]);
   const kind = artifactPreviewKind(mimeType);
-
   return (
     <>
       <header className="flex h-14 shrink-0 items-center gap-1 border-b border-border px-5">
@@ -312,12 +330,27 @@ function AudioArtifactPreview({
   name,
   mimeType,
   onDownload,
-}: ArtifactFileCardProps & { onDownload: () => Promise<void> }) {
+}: ArtifactFileCardProps & {
+  onDownload: () => Promise<void>;
+}) {
   const { t } = useLingui();
   const [state, setState] = useState<
-    { status: "idle" | "loading" } | { status: "ready"; src: string } | { status: "error" }
+    | {
+        status: "idle" | "loading";
+      }
+    | {
+        status: "ready";
+        src: string;
+      }
+    | {
+        status: "error";
+      }
   >({ status: "idle" });
-  const lifetime = useRef<{ cancelled: boolean; started: boolean; url?: string }>(null);
+  const lifetime = useRef<{
+    cancelled: boolean;
+    started: boolean;
+    url?: string;
+  }>(null);
   const audio = useRef<HTMLAudioElement>(null);
   useEffect(() => {
     const current = { cancelled: false, started: false, url: undefined as string | undefined };
@@ -333,7 +366,6 @@ function AudioArtifactPreview({
     void player?.play().catch(() => {});
     return () => player?.pause();
   }, [state]);
-
   async function startPlayback() {
     const current = lifetime.current;
     if (!current || current.cancelled || current.started) return;
@@ -352,7 +384,6 @@ function AudioArtifactPreview({
       }
     }
   }
-
   return (
     <>
       <div className="flex items-center gap-3">

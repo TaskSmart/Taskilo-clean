@@ -1,5 +1,8 @@
+import { McpServerConfigInput } from "@rakazo/contracts";
 import { describe, expect, it, vi } from "vitest";
+
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
+
 import {
   addMcpServerFromTool,
   buildMcpCredentialBlob,
@@ -32,7 +35,6 @@ describe("parseMcpServerToolArgs", () => {
     });
     expect(parsed?.slug).toBe("brex");
   });
-
   it("rejects missing names, bad transports, and non-http endpoints", () => {
     expect(
       parseMcpServerToolArgs({ transport: "streamable_http", endpoint: "https://x.test" }),
@@ -60,7 +62,6 @@ describe("parseMcpServerToolArgs", () => {
       parseMcpServerToolArgs({ name: "x", transport: "stdio", command: "node" }),
     ).toBeUndefined();
   });
-
   it("keeps only string-valued headers and caps their count", () => {
     const parsed = parseMcpServerToolArgs({
       name: "H",
@@ -69,7 +70,6 @@ describe("parseMcpServerToolArgs", () => {
       headers: { Authorization: "Bearer t", Broken: 42 as unknown as string },
     });
     expect(parsed?.headers).toEqual({ Authorization: "Bearer t" });
-
     const tooMany = parseMcpServerToolArgs({
       name: "H",
       transport: "sse",
@@ -97,7 +97,6 @@ describe("addMcpServerFromTool", () => {
     });
     expect(create).not.toHaveBeenCalled();
   });
-
   it("refuses a credential in the endpoint query, which would be stored in plaintext", async () => {
     const run = {
       id: "run-1",
@@ -119,7 +118,14 @@ describe("addMcpServerFromTool", () => {
 
 describe("removeMcpServerFromTool", () => {
   const run = { spaceId: "space-1", userId: "user-1" };
-  function fixture(servers: Array<{ id: string; name: string; slug: string; transport: string }>) {
+  function fixture(
+    servers: Array<{
+      id: string;
+      name: string;
+      slug: string;
+      transport: string;
+    }>,
+  ) {
     const tx = {
       message: { findMany: vi.fn(async () => []), update: vi.fn() },
       mcpServer: { delete: vi.fn() },
@@ -136,7 +142,6 @@ describe("removeMcpServerFromTool", () => {
     } as unknown as ExecutorDeps;
     return { deps, tx };
   }
-
   it("removes the owner's remote server and its credential", async () => {
     const { deps, tx } = fixture([
       { id: "srv-1", name: "Brex", slug: "brex", transport: "streamable_http" },
@@ -153,7 +158,6 @@ describe("removeMcpServerFromTool", () => {
       where: expect.objectContaining({ id: "sec-1" }),
     });
   });
-
   it("prefers the server with that exact name over one whose name shares its slug", async () => {
     const { deps, tx } = fixture([
       { id: "srv-1", name: "Brex!", slug: "brex", transport: "sse" },
@@ -165,7 +169,6 @@ describe("removeMcpServerFromTool", () => {
     });
     expect(tx.mcpServer.delete).toHaveBeenCalledWith({ where: { id: "srv-2" } });
   });
-
   it("leaves a local (stdio) server to Settings", async () => {
     const { deps, tx } = fixture([
       { id: "srv-1", name: "Local", slug: "local", transport: "stdio" },
@@ -175,7 +178,6 @@ describe("removeMcpServerFromTool", () => {
     });
     expect(tx.mcpServer.delete).not.toHaveBeenCalled();
   });
-
   it("names the remote servers it could remove when none match", async () => {
     const { deps, tx } = fixture([
       { id: "srv-1", name: "Brex", slug: "brex", transport: "sse" },
@@ -189,11 +191,81 @@ describe("removeMcpServerFromTool", () => {
 });
 
 describe("buildMcpCredentialBlob", () => {
+  it("stores a registered OAuth client even without static credentials", () => {
+    expect(
+      JSON.parse(
+        buildMcpCredentialBlob({
+          oauthClient: {
+            clientId: "client",
+            clientSecret: "synthetic-private-client",
+            scope: "read",
+            authorizationParams: "prompt=consent",
+          },
+        })!,
+      ),
+    ).toEqual({
+      env: {},
+      headers: {},
+      oauthClient: {
+        client_id: "client",
+        client_secret: "synthetic-private-client",
+        scope: "read",
+        authorization_params: "prompt=consent",
+      },
+    });
+  });
+  it("includes launch arguments and credential documents in the encrypted payload", () => {
+    expect(
+      JSON.parse(
+        buildMcpCredentialBlob({
+          args: ["--key", "synthetic-key"],
+          files: { AUTH_FILE: "synthetic-document" },
+        })!,
+      ),
+    ).toMatchObject({
+      args: ["--key", "synthetic-key"],
+      files: { AUTH_FILE: "synthetic-document" },
+    });
+    expect(
+      parseMcpServerToolArgs({
+        name: "Files",
+        transport: "stdio",
+        command: "node",
+        files: { AUTH_FILE: "document" },
+      }),
+    ).toBeUndefined();
+    const validateSettings = (input: Record<string, unknown>) =>
+      McpServerConfigInput.safeParse({ slug: "files", ...input }).data;
+    expect(
+      validateSettings({
+        name: "Files",
+        transport: "stdio",
+        command: "node",
+        files: { AUTH_FILE: "document" },
+      }),
+    ).toMatchObject({ files: { AUTH_FILE: "document" } });
+    for (const files of [
+      { "../escape": "document" },
+      { AUTH_FILE: 123 },
+      Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`FILE_${i}`, "document"])),
+    ])
+      expect(
+        validateSettings({ name: "Files", transport: "stdio", command: "node", files }),
+      ).toBeUndefined();
+    expect(
+      validateSettings({
+        name: "Files",
+        transport: "stdio",
+        command: "node",
+        env: { AUTH_FILE: "shadow" },
+        files: { AUTH_FILE: "document" },
+      }),
+    ).toBeUndefined();
+  });
   it("returns null when no credential material exists", () => {
     expect(buildMcpCredentialBlob({})).toBeNull();
     expect(buildMcpCredentialBlob({ headers: {}, env: {} })).toBeNull();
   });
-
   it("serializes secret, env, and headers into the encrypted blob shape", () => {
     expect(
       buildMcpCredentialBlob({ secret: "tok", headers: { Authorization: "Bearer tok" }, env: {} }),
@@ -206,29 +278,10 @@ describe("buildMcpCredentialBlob", () => {
     ).toEqual({ env: {}, headers: {}, args: ["--api-key", "fake-key"] });
     expect(buildMcpCredentialBlob({ args: [] })).toBeNull();
   });
-
-  it("stores a pre-registered OAuth client on its own", () => {
-    expect(
-      JSON.parse(
-        buildMcpCredentialBlob({
-          headers: {},
-          oauthClient: { clientId: "client-1", clientSecret: "client-secret" },
-        }) ?? "null",
-      ),
-    ).toEqual({
-      env: {},
-      headers: {},
-      oauthClient: { client_id: "client-1", client_secret: "client-secret" },
-    });
-    expect(
-      JSON.parse(buildMcpCredentialBlob({ oauthClient: { clientId: "public-client" } }) ?? "null"),
-    ).toMatchObject({ oauthClient: { client_id: "public-client" } });
-  });
 });
 
 describe("buildMcpCredentialBlob credential files", () => {
   const files = { CREDENTIALS_PATH: '{"refresh_token":"{{oauth.refresh_token}}"}' };
-
   it("stores file templates, which may hold secrets, in the blob", () => {
     expect(JSON.parse(buildMcpCredentialBlob({ files }) ?? "null")).toEqual({
       env: {},
@@ -236,7 +289,6 @@ describe("buildMcpCredentialBlob credential files", () => {
       files,
     });
   });
-
   it("leaves the files out when there are none", () => {
     expect(buildMcpCredentialBlob({ files: {} })).toBeNull();
     expect(JSON.parse(buildMcpCredentialBlob({ secret: "tok", files: {} }) ?? "null")).toEqual({
@@ -268,7 +320,6 @@ describe("buildMcpCredentialBlob OAuth client options", () => {
       },
     });
   });
-
   it("leaves out an empty scope and a missing authorization server", () => {
     const blob = JSON.parse(
       buildMcpCredentialBlob({ oauthClient: { clientId: "client-1", scope: "" } }) ?? "null",

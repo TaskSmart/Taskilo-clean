@@ -1,3 +1,7 @@
+import { vi } from "vitest";
+
+vi.mock("../i18n/i18n", () => ({ t: (value: string) => value }));
+
 import type { Ticket, TicketStatus } from "@rakazo/contracts";
 import { describe, expect, it } from "vitest";
 import { boardSections, ticketStatusLabel } from "./board";

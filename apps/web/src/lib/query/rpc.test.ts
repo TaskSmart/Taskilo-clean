@@ -1,3 +1,4 @@
+import { deferred } from "@rakazo/core/test-async";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearSpaceSelection,
@@ -11,11 +12,60 @@ import {
 } from "./rpc.js";
 
 const notify = vi.hoisted(() => vi.fn());
+
 vi.mock("../auth/auth", () => ({ authClient: { $store: { notify } } }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
   notify.mockClear();
+});
+
+describe("owned Space requests", () => {
+  it("keeps the captured Space and origin when global selection changes", async () => {
+    const fetcher = vi.fn(async () => Response.json({ json: [] }));
+    vi.stubGlobal("fetch", fetcher);
+    const client = createSpaceRpc("space-original", { origin: "https://app.example.test" });
+    await client.connections.list();
+    expect((fetcher.mock.calls[0] as unknown as [Request, RequestInit])[0].url).toBe(
+      "https://app.example.test/rpc/connections/list",
+    );
+    expect(
+      new Headers((fetcher.mock.calls[0] as unknown as [Request, RequestInit])[1].headers).get(
+        "x-rakazo-space-id",
+      ),
+    ).toBe("space-original");
+  });
+  it("refuses a stale owner before sending a request", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    const client = createSpaceRpc("space-a", {
+      origin: "https://app.example.test",
+      isCurrent: () => false,
+    });
+    await expect(client.connections.list()).rejects.toThrow("Request owner changed");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it("aborts in-flight requests and discards a late response", async () => {
+    let finish!: (value: Response) => void;
+    const controller = new AbortController();
+    const fetcher = vi.fn((_input: unknown, _init?: RequestInit) => {
+      const pendingResult = deferred<Response>();
+      finish = pendingResult.resolve;
+      return pendingResult.promise;
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const client = createSpaceRpc("space-a", {
+      origin: "https://app.example.test",
+      getSignal: () => controller.signal,
+    });
+    const request = client.connections.list();
+    const rejected = expect(request).rejects.toThrow("Request owner changed");
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    controller.abort();
+    expect(fetcher.mock.calls[0]![1]!.signal!.aborted).toBe(true);
+    finish(Response.json({ json: [] }));
+    await rejected;
+  });
 });
 
 describe("signed-out responses", () => {
@@ -26,7 +76,6 @@ describe("signed-out responses", () => {
     vi.stubGlobal("fetch", fetch);
     await expect(rpc.me()).rejects.toMatchObject({ status: 401 });
     expect(notify).toHaveBeenCalledWith("$sessionSignal");
-
     notify.mockClear();
     fetch.mockImplementation(async () =>
       Response.json({ json: { code: "INTERNAL_SERVER_ERROR", status: 500 } }, { status: 500 }),
@@ -90,7 +139,6 @@ describe("unavailable space", () => {
     vi.stubGlobal("fetch", fetch);
     return { items, reload };
   }
-
   it("drops a space the user is no longer in and reloads", async () => {
     const { items, reload } = browser("space-gone", ["home"]);
     items.set("rakazo:org-spaces", JSON.stringify({ work: "work-home" }));
@@ -99,7 +147,6 @@ describe("unavailable space", () => {
     expect(items.get("rakazo:org-spaces")).toBe(JSON.stringify({ work: "work-home" }));
     expect(reload).toHaveBeenCalledOnce();
   });
-
   it("recovers from a 401 on the shell's space-bound client", async () => {
     const { items, reload } = browser("space-gone", ["home"]);
     const fetch = vi.mocked(globalThis.fetch);
@@ -113,7 +160,31 @@ describe("unavailable space", () => {
     await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
     expect(items.has("rakazo:space-id")).toBe(false);
   });
-
+  it.each(["selection", "account", "storage"])(
+    "does not reload a rejected bootstrap after a %s boundary failure",
+    async (boundary) => {
+      const { items, reload } = browser("removed", ["home"]);
+      const fetch = vi.mocked(globalThis.fetch);
+      const list = fetch.getMockImplementation()!;
+      const unauthorized = () =>
+        Response.json({ json: { code: "UNAUTHORIZED", status: 401 } }, { status: 401 });
+      fetch.mockImplementation(async (request, init) => {
+        if (new Headers(init?.headers).get("x-rakazo-space-id") === "removed")
+          return unauthorized();
+        if (boundary === "selection") items.set("rakazo:space-id", "another");
+        if (boundary === "account") return unauthorized();
+        return list(request, init);
+      });
+      if (boundary === "storage")
+        window.localStorage.removeItem = () => {
+          throw new Error("storage unavailable");
+        };
+      await expect(rpc.bootstrap({ botId: "old-bot" })).rejects.toMatchObject({ status: 401 });
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+      expect(reload).not.toHaveBeenCalled();
+      expect(items.get("rakazo:space-id")).toBe(boundary === "selection" ? "another" : "removed");
+    },
+  );
   it("keeps a space the user still has, and keeps it when signed out", async () => {
     for (const spaces of [["home", "space-a"], null]) {
       const { items, reload } = browser("space-a", spaces);
@@ -122,14 +193,12 @@ describe("unavailable space", () => {
       expect(reload).not.toHaveBeenCalled();
     }
   });
-
   it("keeps a space in an organization the user is only a member of", async () => {
     const { items, reload } = browser("team-home", ["home"]);
     await leaveUnavailableSpace("team-home");
     expect(items.get("rakazo:space-id")).toBe("team-home");
     expect(reload).not.toHaveBeenCalled();
   });
-
   it("keeps a space that belongs to another of the user's organizations", async () => {
     const { items, reload } = browser("work-home", ["home"]);
     await leaveUnavailableSpace("work-home");
@@ -151,12 +220,10 @@ describe("space selection storage", () => {
     };
     vi.stubGlobal("window", { localStorage, dispatchEvent: () => true });
     vi.stubGlobal("localStorage", localStorage);
-
     expect(selectSpace("space-support")).toBe(false);
     expect(() => clearSpaceSelection()).not.toThrow();
     expect(selectedSpaceId()).toBeNull();
   });
-
   it("announces a new selection so per-organization state reloads", () => {
     const items = new Map<string, string>();
     const dispatchEvent = vi.fn(() => true);
@@ -168,13 +235,11 @@ describe("space selection storage", () => {
       },
       dispatchEvent,
     });
-
     expect(selectSpace("space-support")).toBe(true);
     expect(dispatchEvent).toHaveBeenCalledWith(
       expect.objectContaining({ type: SPACE_SELECTED_EVENT }),
     );
   });
-
   it("treats an already-persisted selection as success when writes fail", () => {
     const localStorage = {
       getItem: (key: string) => (key === "rakazo:space-id" ? "space-support" : null),
@@ -185,17 +250,14 @@ describe("space selection storage", () => {
     };
     vi.stubGlobal("window", { localStorage, dispatchEvent: () => true });
     vi.stubGlobal("localStorage", localStorage);
-
     expect(selectSpace("space-support")).toBe(true);
     expect(selectSpace("space-other")).toBe(false);
   });
-
   it("reports when a space selection was persisted", () => {
     const setItem = vi.fn();
     const localStorage = { getItem: () => null, setItem, removeItem: vi.fn() };
     vi.stubGlobal("window", { localStorage, dispatchEvent: () => true });
     vi.stubGlobal("localStorage", localStorage);
-
     expect(selectSpace("space-support")).toBe(true);
     expect(setItem).toHaveBeenCalledWith("rakazo:space-id", "space-support");
   });
@@ -210,9 +272,7 @@ describe("shell RPC space isolation", () => {
         Response.json({ json: {} }),
       );
       vi.stubGlobal("fetch", fetch);
-
       await client.me(undefined, { signal: controller.signal });
-
       const signal = fetch.mock.calls[0]?.[1].signal;
       expect(signal).toBe(controller.signal);
       controller.abort("thread retired");
@@ -220,7 +280,6 @@ describe("shell RPC space isolation", () => {
       expect(signal?.reason).toBe("thread retired");
     },
   );
-
   it.each(["space-a", null])(
     "keeps async follow-up requests in the original space %s after selection changes",
     async (originalSpace) => {
@@ -251,7 +310,6 @@ describe("shell RPC space isolation", () => {
       expect(headers).toEqual([originalSpace, originalSpace, "space-b"]);
     },
   );
-
   it.each([createSpaceRpc, rpcForSpace])(
     "honours a space a call names explicitly with %s",
     async (clientForSpace) => {
@@ -297,14 +355,12 @@ describe("space-bound clients", () => {
     );
     return sent;
   }
-
   it("sends its own space whichever space is selected", async () => {
     const sent = stubSelection("space-selected");
     await rpcForSpace("space-other").usage.summary();
     await rpc.usage.summary();
     expect(sent).toEqual(["space-other", "space-selected"]);
   });
-
   it("reuses one client per space", () => {
     expect(rpcForSpace("space-a")).toBe(rpcForSpace("space-a"));
     expect(rpcForSpace("space-a")).not.toBe(rpcForSpace("space-b"));

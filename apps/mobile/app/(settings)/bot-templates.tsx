@@ -1,87 +1,91 @@
 import { useLingui } from "@lingui/react/macro";
-import { useQuery } from "@tanstack/react-query";
-import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { COACH_TEMPLATE_ID } from "@rakazo/contracts";
+import { matchesCoachTemplate } from "@rakazo/core";
+import { useRouter } from "expo-router";
+import { useState } from "react";
+import { ActivityIndicator, ScrollView, Text } from "react-native";
 import { BotTemplateIcon } from "../../components/bots/bot-template-icon";
-import { NativeActionButton } from "../../components/native/native-action-button";
-import { SettingsGroup, SettingsRow } from "../../components/settings/settings-group";
-import { errorText } from "../../lib/api/user-error";
+import {
+  SettingsGroup,
+  SettingsInputRow,
+  SettingsRow,
+} from "../../components/settings/settings-group";
 import { botTemplateCopy } from "../../lib/bots/bot-template-copy";
 import { useSideInsets } from "../../lib/layout/side-insets";
-import { native, useThemedStyles } from "../../lib/native/native";
-import { queryClient, rpcQuery } from "../../lib/query/query";
+import { useMobileTokens } from "../../lib/native/native";
+import { rpcQuery } from "../../lib/query/query";
+import { useScreenQuery } from "../../lib/query/screen-query";
 
-/** Ready-made bots; each one's page shows an example of what it sends. */
 export default function BotTemplatesScreen() {
-  const router = useRouter();
-  const sideInsets = useSideInsets();
-  const styles = useThemedStyles(createStyles);
   const { t } = useLingui();
-  const templates = useQuery(rpcQuery("bots/templates"), queryClient);
-  const { refetch } = templates;
-  const open = (id: string) => router.push({ pathname: "/bot-template", params: { id } });
-
-  // A bot made from a template, or deleted since, changes what each one opens.
-  useFocusEffect(
-    useCallback(() => {
-      void refetch();
-    }, [refetch]),
-  );
+  const router = useRouter();
+  const tokens = useMobileTokens();
+  const sideInsets = useSideInsets();
+  const [search, setSearch] = useState("");
+  const templates = useScreenQuery(rpcQuery("bots/templates"));
+  const query = search.toLocaleLowerCase().trim();
+  const keywords = t`fitness, training, exercise, workout, nutrition, meal, food, calories, running, cardio, steps, health`;
+  const matches = (templates.data ?? []).flatMap((template) => {
+    const { name, summary } = botTemplateCopy(template);
+    return `${name} ${summary}`.toLocaleLowerCase().includes(query) ||
+      matchesCoachTemplate(template.id, query, keywords)
+      ? [{ id: template.id, name, summary }]
+      : [];
+  });
+  // Coach is listed only in a Space no one else can open, so say where it is.
+  const coachElsewhere =
+    !(templates.data ?? []).some(({ id }) => id === COACH_TEMPLATE_ID) &&
+    matchesCoachTemplate(COACH_TEMPLATE_ID, query, keywords);
 
   return (
-    <SafeAreaView edges={["bottom"]} style={styles.screen}>
-      <ScrollView
-        style={sideInsets}
-        contentContainerStyle={styles.content}
-        contentInsetAdjustmentBehavior="automatic"
-      >
-        {templates.error && !templates.data ? (
-          <View style={styles.list}>
-            <Text style={styles.error}>
-              {errorText(templates.error, t`Could not load templates`)}
-            </Text>
-            <NativeActionButton
-              fill={false}
-              label={t`Retry`}
-              onPress={() => void refetch()}
-              prominence="secondary"
-            />
-          </View>
-        ) : null}
-        {templates.isPending ? (
-          <ActivityIndicator color={native.secondaryLabel} accessibilityLabel={t`Loading…`} />
-        ) : null}
-        {templates.data?.length ? (
+    <ScrollView
+      style={sideInsets}
+      contentInsetAdjustmentBehavior="automatic"
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ padding: 16, paddingBottom: 48, gap: 16 }}
+    >
+      <SettingsGroup>
+        <SettingsInputRow
+          accessibilityLabel={t`Search templates`}
+          placeholder={t`Search templates`}
+          maxLength={120}
+          value={search}
+          onChangeText={setSearch}
+        />
+      </SettingsGroup>
+      {templates.isPending ? <ActivityIndicator accessibilityLabel={t`Loading…`} /> : null}
+      {templates.error ? (
+        <SettingsGroup footer={templates.error.message}>
+          <SettingsRow title={t`Retry`} onPress={() => void templates.refetch()} />
+        </SettingsGroup>
+      ) : templates.data ? (
+        matches.length ? (
           <SettingsGroup>
-            {templates.data.map((template) => {
-              const { name, summary } = botTemplateCopy(template);
-              return (
-                <SettingsRow
-                  key={template.id}
-                  testID="bot-template-row"
-                  accessibilityRole="button"
-                  title={name}
-                  detail={summary}
-                  leading={<BotTemplateIcon id={template.id} />}
-                  chevron="right"
-                  onPress={() => open(template.id)}
-                />
-              );
-            })}
+            {matches.map(({ id, name, summary }) => (
+              <SettingsRow
+                key={id}
+                title={name}
+                detail={summary}
+                leading={<BotTemplateIcon id={id} />}
+                chevron="right"
+                onPress={() => router.push({ pathname: "/bot-template", params: { id } })}
+              />
+            ))}
           </SettingsGroup>
-        ) : null}
-      </ScrollView>
-    </SafeAreaView>
+        ) : query ? (
+          <SettingsGroup
+            footer={
+              coachElsewhere
+                ? t`Coach is available in a private space.`
+                : t`No templates match your search.`
+            }
+          >
+            <SettingsRow title={t`Clear search`} onPress={() => setSearch("")} />
+          </SettingsGroup>
+        ) : (
+          <Text style={{ color: tokens.mutedForeground }}>{t`No templates available.`}</Text>
+        )
+      ) : null}
+    </ScrollView>
   );
-}
-
-function createStyles() {
-  return StyleSheet.create({
-    screen: { flex: 1, backgroundColor: native.page },
-    content: { padding: 16, gap: 14 },
-    list: { gap: 8 },
-    error: { color: native.secondaryLabel, fontSize: 14 },
-  });
 }

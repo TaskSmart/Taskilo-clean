@@ -1,41 +1,40 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
 import { persistUiLocale, resolveUiLocale, UI_LOCALE_STORAGE_KEY } from "./ui-locale";
 
 describe("resolveUiLocale", () => {
-  it("prefers the saved choice over env and navigator", () => {
+  it("prefers the saved choice over the deployment default", () => {
     expect(
       resolveUiLocale({
         stored: "ko",
         envDefault: "de",
-        navigatorLanguage: "en-US",
       }),
     ).toBe("ko");
   });
 
-  it("uses the environment setting ahead of the browser language", () => {
+  it("uses the deployment default when there is no saved choice", () => {
     expect(
       resolveUiLocale({
         stored: null,
         env: { VITE_DEFAULT_UI_LOCALE: " pl-PL " },
-        navigatorLanguage: "ko-KR",
       }),
     ).toBe("pl");
   });
 
-  it("uses the browser language when available and English otherwise", () => {
-    const stored = null;
-    const envDefault = null;
-    expect(
-      resolveUiLocale({ stored, envDefault, navigator: { language: "zh-Hant-HK", languages: [] } }),
-    ).toBe("zh-TW");
-    expect(resolveUiLocale({ stored, envDefault, navigatorLanguage: null })).toBe("en");
+  it("starts in English in a Spanish browser without a saved or deployment language", () => {
+    vi.stubGlobal("navigator", { language: "es-ES", languages: ["es-ES"] });
+    try {
+      expect(resolveUiLocale({ stored: null, envDefault: null })).toBe("en");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("reads localStorage via the storage helper", () => {
     const storage = {
       getItem: (key: string) => (key === UI_LOCALE_STORAGE_KEY ? "de" : null),
     };
-    expect(resolveUiLocale({ storage, envDefault: null, navigatorLanguage: null })).toBe("de");
+    expect(resolveUiLocale({ storage, envDefault: null })).toBe("de");
   });
 });
 
@@ -45,15 +44,14 @@ describe("blocked storage", () => {
     if (original) Object.defineProperty(globalThis, "localStorage", original);
     else Reflect.deleteProperty(globalThis, "localStorage");
   });
-
-  it("falls back to the browser language and skips saving when reading storage throws", () => {
+  it("falls back to English and skips saving when reading storage throws", () => {
     Object.defineProperty(globalThis, "localStorage", {
       configurable: true,
       get() {
         throw new DOMException("Access is denied for this document.", "SecurityError");
       },
     });
-    expect(resolveUiLocale({ envDefault: null, navigatorLanguage: "de-DE" })).toBe("de");
+    expect(resolveUiLocale({ envDefault: null })).toBe("en");
     expect(() => persistUiLocale("de")).not.toThrow();
   });
 });

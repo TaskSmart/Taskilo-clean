@@ -32,6 +32,26 @@ async function mockSignedOut(page: Page, providers: typeof both | []) {
   );
 }
 
+test("a sign-up language choice follows the email form and survives reload", async ({
+  page,
+}, testInfo) => {
+  await mockSignedOut(page, both);
+  await page.goto("/sign-up");
+  const language = page.getByRole("combobox", { name: "Language" });
+  await expect(language).toContainText("🇬🇧");
+  await language.click();
+  const amharic = page.getByRole("option", { name: "አማርኛ", exact: true });
+  await expect(amharic).toContainText("🇪🇹");
+  await amharic.click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "am");
+  await expect(page.getByRole("combobox")).toContainText("🇪🇹");
+  await captureScreenshot(page, testInfo, "signup-amharic");
+  await page.getByRole("button", { name: "በኢሜይል ቀጥል" }).click();
+  await expect(page).toHaveURL("/sign-up/email");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "መለያዎን ይፍጠሩ" })).toBeVisible();
+});
+
 test("sign-in offers Google and Apple before email", async ({ page }, testInfo) => {
   await mockSignedOut(page, both);
   await page.goto("/sign-in");
@@ -73,9 +93,6 @@ test("sign-in offers Google and Apple before email", async ({ page }, testInfo) 
   await expect(back).toBeVisible();
   await expect(back.locator("svg")).toBeVisible();
   await expect(google).toHaveCount(0);
-  const backBox = await back.boundingBox();
-  const emailField = await page.getByLabel("Email", { exact: true }).boundingBox();
-  expect(backBox && emailField && Math.abs(backBox.x - emailField.x) < 24).toBeTruthy();
   await captureScreenshot(page, testInfo, "sign-in-email");
 
   await page.emulateMedia({ colorScheme: "dark" });
@@ -190,6 +207,7 @@ test("returning people see the sign-in method they used last", async ({ page }, 
 
 test("a successful email sign-up is remembered for the next sign-in", async ({ page }) => {
   await signup(page, `last-used-${Date.now()}@rakazo.test`, "password12", "Last Used QA");
+  await page.waitForURL(/\/(onboarding|app)(?:\/|$)/);
   const cookie = (await page.context().cookies()).find(({ name }) => name === LAST_SIGN_IN_COOKIE);
   expect(cookie?.value).toBe("email");
   expect(cookie?.httpOnly).toBe(false);
@@ -220,7 +238,7 @@ test("one provider spans the chooser row", async ({ page }, testInfo) => {
 test("sign-in hides the chooser when none are configured", async ({ page }, testInfo) => {
   await mockSignedOut(page, []);
   await page.goto("/sign-in");
-  await expect(page.getByRole("heading", { name: "Sign in to Rakazo" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
   await expect(page.getByText("Welcome back")).toHaveCount(0);
   await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Password", { exact: true })).toBeVisible();

@@ -1,6 +1,31 @@
+.rk-chat-mermaid {
+  min-width: 0;
+  max-width: 100%;
+  overflow: auto;
+  padding: 1rem;
+  background: var(--card);
+  border-radius: 0.5rem;
+}
+.rk-chat-mermaid img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: auto;
+}
+
 .rk-chat-markdown {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.rk-chat-markdown-equation {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0.65em 0;
+}
+
+.rk-chat-markdown-math-source {
+  white-space: pre-wrap;
 }
 
 /* Semibold, not bold: the system font's 700 reads heavy and smudged beside 420 body text. */

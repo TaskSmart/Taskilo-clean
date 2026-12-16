@@ -3,6 +3,7 @@ import {
   assertAllowedOpenAiCompatibleRequestUrl,
   assertAllowedOpenAiCompatibleUrl,
   assertHttpsForKeyedOpenAiCompatibleUrl,
+  loopbackOnHost,
   normalizeOpenAiCompatibleBaseUrl,
   openAiCompatAllowPublicHosts,
   PRIVATE_MODEL_ENDPOINT_MESSAGE,
@@ -11,16 +12,95 @@ import {
 const OWNER = { allowPrivate: true };
 
 const savedAllowPublic = process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC;
+
+const savedLoopbackHost = process.env.RAKAZO_LOOPBACK_HOST;
+
 const savedPrivateHosts = process.env.RAKAZO_OPENAI_COMPAT_PRIVATE_HOSTS;
 
 afterEach(() => {
-  if (savedAllowPublic === undefined) delete process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC;
-  else process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC = savedAllowPublic;
   if (savedPrivateHosts === undefined) delete process.env.RAKAZO_OPENAI_COMPAT_PRIVATE_HOSTS;
   else process.env.RAKAZO_OPENAI_COMPAT_PRIVATE_HOSTS = savedPrivateHosts;
+  if (savedLoopbackHost === undefined) delete process.env.RAKAZO_LOOPBACK_HOST;
+  else process.env.RAKAZO_LOOPBACK_HOST = savedLoopbackHost;
+  if (savedAllowPublic === undefined) delete process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC;
+  else process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC = savedAllowPublic;
 });
 
 describe("openai-compatible URL policy", () => {
+  it.each(["localhost", "model.localhost", "localhost.", "127.0.0.2", "[::1]"])(
+    "forwards only loopback hosts while preserving the model path: %s",
+    (host) => {
+      process.env.RAKAZO_LOOPBACK_HOST = "host.docker.internal";
+      const input = new URL(`http://${host}:11434/v1/models?limit=1`);
+      expect(loopbackOnHost(input).href).toBe(
+        "http://host.docker.internal:11434/v1/models?limit=1",
+      );
+      expect(input.hostname).toBe(host);
+    },
+  );
+
+  it("keeps native loopback and other private destinations unchanged", () => {
+    delete process.env.RAKAZO_LOOPBACK_HOST;
+    const local = new URL("http://localhost:11434/v1");
+    expect(loopbackOnHost(local)).toBe(local);
+    process.env.RAKAZO_LOOPBACK_HOST = "host.docker.internal";
+    const remote = new URL("http://10.0.0.5:11434/v1");
+    expect(loopbackOnHost(remote)).toBe(remote);
+  });
+
+  it("normalizes missing /v1 suffix without doubling it", () => {
+    expect(normalizeOpenAiCompatibleBaseUrl("http://127.0.0.1:8000")).toBe(
+      "http://127.0.0.1:8000/v1",
+    );
+    expect(normalizeOpenAiCompatibleBaseUrl("http://127.0.0.1:8000/v1")).toBe(
+      "http://127.0.0.1:8000/v1",
+    );
+    expect(normalizeOpenAiCompatibleBaseUrl("http://127.0.0.1:8000/v1/")).toBe(
+      "http://127.0.0.1:8000/v1",
+    );
+  });
+
+  it("treats any /vN versioned API root as complete (no /v1 append)", () => {
+    expect(normalizeOpenAiCompatibleBaseUrl("http://127.0.0.1:8000/v4")).toBe(
+      "http://127.0.0.1:8000/v4",
+    );
+    expect(normalizeOpenAiCompatibleBaseUrl("http://127.0.0.1:8000/v2")).toBe(
+      "http://127.0.0.1:8000/v2",
+    );
+    expect(normalizeOpenAiCompatibleBaseUrl("http://127.0.0.1:8000/v3")).toBe(
+      "http://127.0.0.1:8000/v3",
+    );
+    expect(normalizeOpenAiCompatibleBaseUrl("http://127.0.0.1:8000/v10")).toBe(
+      "http://127.0.0.1:8000/v10",
+    );
+    expect(normalizeOpenAiCompatibleBaseUrl("https://open.bigmodel.cn/api/paas/v4")).toBe(
+      "https://open.bigmodel.cn/api/paas/v4",
+    );
+    expect(normalizeOpenAiCompatibleBaseUrl("https://open.bigmodel.cn/api/paas/v4/")).toBe(
+      "https://open.bigmodel.cn/api/paas/v4",
+    );
+    expect(normalizeOpenAiCompatibleBaseUrl("http://127.0.0.1:8000/api")).toBe(
+      "http://127.0.0.1:8000/api/v1",
+    );
+  });
+
+  it.each([
+    ["https://gateway.example/api/v1/model-name/", "https://gateway.example/api/v1/model-name"],
+    ["https://gateway.example/v1beta/openai", "https://gateway.example/v1beta/openai"],
+    ["https://gateway.example/openai", "https://gateway.example/openai/v1"],
+    ["https://gateway.example/preview/v1beta", "https://gateway.example/preview/v1beta"],
+    ["https://gateway.example/v1-model", "https://gateway.example/v1-model/v1"],
+  ])("preserves version segments in gateway paths: %s", (input, expected) => {
+    expect(normalizeOpenAiCompatibleBaseUrl(input)).toBe(expected);
+  });
+
+  it("allows public bigmodel host when ALLOW_PUBLIC=1 without rewriting /v4", () => {
+    process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC = "1";
+    expect(assertAllowedOpenAiCompatibleUrl("https://open.bigmodel.cn/api/paas/v4").href).toBe(
+      "https://open.bigmodel.cn/api/paas/v4",
+    );
+  });
+
   it("validates request URLs without changing their path", () => {
     expect(
       assertAllowedOpenAiCompatibleRequestUrl("http://127.0.0.1:8000/v1/chat/completions", OWNER)
@@ -36,6 +116,15 @@ describe("openai-compatible URL policy", () => {
     expect(() => assertAllowedOpenAiCompatibleRequestUrl("file:///tmp/sock", OWNER)).toThrow(
       /http or https/,
     );
+  });
+
+  it("keeps local servers private when no host policy is configured", () => {
+    delete process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC;
+    delete process.env.RAKAZO_OPENAI_COMPAT_PRIVATE_HOSTS;
+    for (const raw of privateUrls) {
+      expect(() => assertAllowedOpenAiCompatibleUrl(raw)).toThrow(PRIVATE_MODEL_ENDPOINT_MESSAGE);
+      expect(assertAllowedOpenAiCompatibleUrl(raw, OWNER).href).toBe(raw);
+    }
   });
 
   const privateUrls = [
@@ -75,7 +164,7 @@ describe("openai-compatible URL policy", () => {
       }
     }
     expect(() => assertAllowedOpenAiCompatibleUrl("http://192.168.1.20:1234/v1")).toThrow(
-      "MCP_ALLOW_PRIVATE_ENDPOINT=true on the API and worker",
+      PRIVATE_MODEL_ENDPOINT_MESSAGE,
     );
   });
 
@@ -120,6 +209,23 @@ describe("openai-compatible URL policy", () => {
         "http://[fd00:0ec2:0000:0000:0000:0000:0000:0254]/latest/meta-data/",
       ),
     ).toThrow(/blocked metadata or link-local host/);
+  });
+
+  it("can restrict public requests independently of the instance switch", () => {
+    process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC = "0";
+    expect(openAiCompatAllowPublicHosts()).toBe(false);
+    expect(() => assertAllowedOpenAiCompatibleUrl("https://api.example.com/v1")).toThrow(
+      /Public model endpoints are disabled/,
+    );
+    process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC = "1";
+    expect(() =>
+      assertAllowedOpenAiCompatibleRequestUrl("https://api.example.com/v1/models", {
+        allowPublic: false,
+      }),
+    ).toThrow(/Public model endpoints are disabled/);
+    expect(assertAllowedOpenAiCompatibleUrl("https://api.example.com/v1").href).toBe(
+      "https://api.example.com/v1",
+    );
   });
 
   it("allows only exact configured private hostnames without opening the public gate", () => {
@@ -186,7 +292,6 @@ describe("openai-compatible URL policy", () => {
     expect(assertAllowedOpenAiCompatibleUrl("https://api.example.com/v1").href).toBe(
       "https://api.example.com/v1",
     );
-
     process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC = "0";
     expect(openAiCompatAllowPublicHosts()).toBe(false);
     expect(() => assertAllowedOpenAiCompatibleUrl("https://api.example.com/v1")).toThrow(
@@ -253,14 +358,14 @@ it("keeps API-key-only HTTPS copy separate from header-aware copy", () => {
 describe("model provider allowlist and built-in public hosts", () => {
   const savedAllowPublic = process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC;
   const savedProviderAllowlist = process.env.RAKAZO_MODEL_PROVIDER_ALLOWLIST;
-
   afterEach(() => {
+    if (savedPrivateHosts === undefined) delete process.env.RAKAZO_OPENAI_COMPAT_PRIVATE_HOSTS;
+    else process.env.RAKAZO_OPENAI_COMPAT_PRIVATE_HOSTS = savedPrivateHosts;
     if (savedAllowPublic === undefined) delete process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC;
     else process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC = savedAllowPublic;
     if (savedProviderAllowlist === undefined) delete process.env.RAKAZO_MODEL_PROVIDER_ALLOWLIST;
     else process.env.RAKAZO_MODEL_PROVIDER_ALLOWLIST = savedProviderAllowlist;
   });
-
   it("keeps the built-in public host when the allowlist is unset or names its preset", () => {
     process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC = "0";
     delete process.env.RAKAZO_MODEL_PROVIDER_ALLOWLIST;
@@ -272,7 +377,6 @@ describe("model provider allowlist and built-in public hosts", () => {
       "https://ollama.com/v1",
     );
   });
-
   it("drops the built-in public host when the allowlist leaves its preset out", () => {
     process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC = "0";
     process.env.RAKAZO_MODEL_PROVIDER_ALLOWLIST = "openai-compatible";

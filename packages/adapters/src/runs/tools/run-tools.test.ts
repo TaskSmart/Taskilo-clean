@@ -42,6 +42,7 @@ function dispatchContext(tainted: boolean) {
   return {
     deps: {
       prisma: {
+        computer: { findUnique: async () => ({ controlHolder: null, controlRunId: null }) },
         bot: { findUnique: async () => null },
         user: {
           findUniqueOrThrow: async () => ({
@@ -52,6 +53,7 @@ function dispatchContext(tainted: boolean) {
       },
     },
     run: { userId: "user-1" },
+    computer: { stored: { id: "computer-1" }, heldForTakeover: false },
     bot: { id: "bot-1" },
     thread: { id: "thread-1" },
     source: { ownerStartedRun: true },

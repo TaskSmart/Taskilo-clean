@@ -1,9 +1,15 @@
 import { generateKeyPairSync } from "node:crypto";
+
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+
 import { tmpdir } from "node:os";
+
 import { join } from "node:path";
+
 import { createLogger, createTestSink, installLogger } from "@rakazo/logging";
+
 import { afterEach, describe, expect, it } from "vitest";
+
 import { loadEnv, parseExtraAuthOrigins, withEnvOverrides } from "./env.js";
 
 const base = {
@@ -12,6 +18,23 @@ const base = {
 };
 
 describe("loadEnv", () => {
+  it("keeps spoken summaries opt-in and accepts a positive character threshold", () => {
+    expect(loadEnv(base).voiceSummaryMinChars).toBeUndefined();
+    expect(
+      loadEnv({ ...base, VOICE_SUMMARY_MIN_CHARS: "  " }).voiceSummaryMinChars,
+    ).toBeUndefined();
+    expect(loadEnv({ ...base, VOICE_SUMMARY_MIN_CHARS: " 600 " }).voiceSummaryMinChars).toBe(600);
+  });
+
+  it.each(["0", "-1", "1.2", "NaN", "Infinity", "1e3", "0x10", "9007199254740992"])(
+    "rejects invalid spoken summary threshold %s",
+    (value) => {
+      expect(() => loadEnv({ ...base, VOICE_SUMMARY_MIN_CHARS: value })).toThrow(
+        "VOICE_SUMMARY_MIN_CHARS",
+      );
+    },
+  );
+
   it("defaults the attachment count to ten and accepts configured bounds", () => {
     expect(loadEnv(base).maxAttachmentsPerMessage).toBe(10);
     expect(loadEnv({ ...base, MAX_ATTACHMENTS_PER_MESSAGE: " " }).maxAttachmentsPerMessage).toBe(
@@ -23,6 +46,7 @@ describe("loadEnv", () => {
       ).toBe(count);
     }
   });
+
   it.each(["0", "1e2", "101"])("rejects invalid attachment count %s", (value) => {
     expect(() => loadEnv({ ...base, MAX_ATTACHMENTS_PER_MESSAGE: value })).toThrow(
       "MAX_ATTACHMENTS_PER_MESSAGE",
@@ -39,6 +63,7 @@ describe("loadEnv", () => {
       ]),
     );
   });
+
   it.each(["SHORT:10", "GIFT-CODE:0", "GIFT-CODE:10:0", "GIFT-CODE:10,gift-code:5"])(
     "rejects credit codes %s",
     (value) => {
@@ -53,6 +78,7 @@ describe("loadEnv", () => {
     }
     expect(loadEnv({ ...base, PHONE_CALLS_ENABLED: "true" }).phoneCallsEnabled).toBe(true);
   });
+
   it("parses the call ring window and falls back for invalid values", () => {
     expect(loadEnv(base).phoneCallRingSeconds).toBe(45);
     expect(loadEnv({ ...base, PHONE_CALL_RING_SECONDS: "90" }).phoneCallRingSeconds).toBe(90);
@@ -69,13 +95,21 @@ describe("loadEnv", () => {
     );
   });
 
+  it.each(["0", "-1", "1.5", "NaN", "Infinity", "1e3", "0x10", "9007199254740991"])(
+    "rejects invalid upload limit %s",
+    (value) => {
+      expect(() => loadEnv({ ...base, MAX_UPLOAD_SIZE_MB: value })).toThrow("MAX_UPLOAD_SIZE_MB");
+    },
+  );
+
   it.each(["0", "1e3", "9007199254740991"])("rejects invalid upload limit %s", (value) => {
     expect(() => loadEnv({ ...base, MAX_UPLOAD_SIZE_MB: value })).toThrow("MAX_UPLOAD_SIZE_MB");
   });
+
   it("keeps the 5 GiB computer save limit unless configured", () => {
     expect(loadEnv(base).workspaceSaveLimits).toEqual({
       maxBytes: 5 * 1024 ** 3,
-      maxFiles: 1_000_000,
+      maxFiles: 1000000,
     });
     expect(loadEnv({ ...base, WORKSPACE_SAVE_MAX_GB: "20" }).workspaceSaveLimits.maxBytes).toBe(
       20 * 1024 ** 3,
@@ -94,6 +128,7 @@ describe("loadEnv", () => {
       expect(loadEnv({ ...base, TICKET_BOARD_ENABLED: value }).deploymentLabs).toEqual([]);
     expect(loadEnv({ ...base, TICKET_BOARD_ENABLED: "true" }).deploymentLabs).toEqual(["board"]);
   });
+
   it("loads operator menu links and refuses to start on a bad value", () => {
     expect(loadEnv(base).navLinks).toEqual([]);
     expect(
@@ -106,6 +141,7 @@ describe("loadEnv", () => {
       loadEnv({ ...base, RAKAZO_NAV_LINKS: '[{"id":"x","label":"X","path":"/api/me"}]' }),
     ).toThrow("RAKAZO_NAV_LINKS");
   });
+
   it("keeps Crisp chat off unless a valid website ID is set", () => {
     expect(loadEnv(base).crispWebsiteId).toBeNull();
     expect(
@@ -113,6 +149,7 @@ describe("loadEnv", () => {
     ).toBe("c2c27ea6-4fdb-4350-a9fc-4b5b052dc5ec");
     expect(() => loadEnv({ ...base, CRISP_WEBSITE_ID: "nope" })).toThrow("CRISP_WEBSITE_ID");
   });
+
   it("defaults the product path to Pi, Docker, and Graphile Worker", () => {
     const env = loadEnv(base);
     expect(env.agentRuntime).toBe("pi");
@@ -127,6 +164,28 @@ describe("loadEnv", () => {
     expect(loadEnv({ ...base, PI_SESSION_RECORDING: "false" }).piSessionRecording).toBe(false);
     expect(loadEnv({ ...base, PI_SESSION_RECORDING: "1" }).piSessionRecording).toBe(false);
     expect(loadEnv({ ...base, PI_SESSION_RECORDING: "true" }).piSessionRecording).toBe(true);
+  });
+
+  it("keeps personal model credentials for self-hosting and can disable them for managed plans", () => {
+    expect(loadEnv(base).userModelCredentialsEnabled).toBe(true);
+    expect(
+      loadEnv({
+        ...base,
+        USER_MODEL_CREDENTIALS_ENABLED: "false",
+        OPENROUTER_API_KEY: "server-key",
+      }).userModelCredentialsEnabled,
+    ).toBe(false);
+    expect(
+      loadEnv({
+        ...base,
+        USER_MODEL_CREDENTIALS_ENABLED: "false",
+        PI_DEFAULT_PROVIDER: "openai",
+        OPENAI_API_KEY: "server-openai-key",
+      }).userModelCredentialsEnabled,
+    ).toBe(false);
+    expect(() => loadEnv({ ...base, USER_MODEL_CREDENTIALS_ENABLED: "false" })).toThrow(
+      "requires a deployment-wide model credential",
+    );
   });
 
   it("keeps explicit emulator settings for pnpm test", () => {
@@ -164,6 +223,18 @@ describe("loadEnv", () => {
         daytonaApiUrl: "https://daytona.test/api",
         daytonaTarget: "test-target",
       },
+    });
+  });
+
+  it("loads provider-specific Instabox configuration", () => {
+    const env = loadEnv({
+      ...base,
+      SANDBOX_PROVIDER: "instabox",
+      INSTABOX_API_KEY: "test-instabox-key",
+    });
+    expect(env).toMatchObject({
+      sandboxProvider: "instabox",
+      sandboxOptions: { instaboxApiKey: "test-instabox-key" },
     });
   });
 
@@ -236,6 +307,8 @@ describe("loadEnv", () => {
     expect(env.sandboxSupervisorToken).toBeUndefined();
     expect(env.screenProxySecret).toBe("prod-screen-proxy-secret-with-enough-length");
     expect(env.apiHost).toBe("0.0.0.0");
+    expect(env.betaChallengeRequired).toBe(true);
+    expect(env.botChallengeSecret).toBeUndefined();
   });
 
   it("encrypts content on servers by default and fails startup on an invalid switch", () => {
@@ -288,6 +361,18 @@ describe("loadEnv", () => {
     expect(loadEnv(base).gitSha).toBeUndefined();
     expect(loadEnv({ ...base, GIT_SHA: "  3c6e209  " }).gitSha).toBe("3c6e209");
     expect(loadEnv({ ...base, RAKAZO_GIT_SHA: "abc1234" }).gitSha).toBe("abc1234");
+  });
+
+  it("loads optional updater sidecar wiring without requiring the token at boot", () => {
+    expect(loadEnv(base).updaterUrl).toBeUndefined();
+    expect(loadEnv(base).updaterToken).toBeUndefined();
+    const env = loadEnv({
+      ...base,
+      RAKAZO_UPDATER_URL: " http://updater:7092 ",
+      RAKAZO_UPDATER_TOKEN: " fake-review-updater-token-000000000000 ",
+    });
+    expect(env.updaterUrl).toBe("http://updater:7092");
+    expect(env.updaterToken).toBe("fake-review-updater-token-000000000000");
   });
 
   it("loads per-client minimum builds and refuses a malformed one", () => {
@@ -362,6 +447,7 @@ describe("OIDC environment", () => {
     OIDC_CLIENT_ID: "fake-client",
     OIDC_CLIENT_SECRET: "fake-secret",
   };
+
   it("requires all credentials and an HTTPS issuer", () => {
     for (const [key, value] of Object.entries(oidc))
       expect(() => loadEnv({ ...base, [key]: value })).toThrow(/configured together/);
@@ -369,6 +455,7 @@ describe("OIDC environment", () => {
       loadEnv({ ...base, ...oidc, OIDC_ISSUER: "http://identity.example.test" }),
     ).toThrow(/HTTPS/);
   });
+
   it.each(["identity.example.test", "/issuer", "https://"])(
     "reports invalid issuer %s as a configuration error",
     (issuer) => {
@@ -377,6 +464,7 @@ describe("OIDC environment", () => {
       );
     },
   );
+
   it("reads fixed authorization parameters", () => {
     expect(
       loadEnv({
@@ -386,6 +474,7 @@ describe("OIDC environment", () => {
       }).oidc?.authorizationParams,
     ).toEqual({ domain_hint: "example.test", constructor: "x" });
   });
+
   it.each(["state=fixed", "Redirect_URI=https://attacker.example.test", "=value"])(
     "refuses authorization parameter %s, which the sign-in flow owns",
     (value) => {
@@ -394,15 +483,18 @@ describe("OIDC environment", () => {
       );
     },
   );
+
   it("refuses an authorization parameter set twice", () => {
     expect(() =>
       loadEnv({ ...base, ...oidc, OIDC_AUTHORIZATION_PARAMS: "prompt=select_account&prompt=none" }),
     ).toThrow("OIDC_AUTHORIZATION_PARAMS sets prompt twice");
   });
+
   it("guards password-only lockout without contacting discovery", () => {
     expect(() => loadEnv({ ...base, AUTH_PASSWORD_ENABLED: "false" })).toThrow(/requires OIDC/);
     expect(loadEnv({ ...base, ...oidc, AUTH_PASSWORD_ENABLED: "false" }).passwordAuth).toBe(false);
   });
+
   it("leaves the breached password check off unless explicitly enabled", () => {
     expect(loadEnv(base).breachedPasswordCheck).toBe(false);
     expect(
@@ -412,6 +504,7 @@ describe("OIDC environment", () => {
       "AUTH_BREACHED_PASSWORD_CHECK_ENABLED must be true or false",
     );
   });
+
   it("refuses an Auto Review confidence floor it can't read at startup", () => {
     expect(() => loadEnv({ ...base, RAKAZO_AUTO_REVIEW_MIN_CONFIDENCE: "90" })).toThrow(
       "RAKAZO_AUTO_REVIEW_MIN_CONFIDENCE must be a number from 0 to 1",
@@ -419,6 +512,7 @@ describe("OIDC environment", () => {
     expect(() => loadEnv({ ...base, RAKAZO_AUTO_REVIEW_MIN_CONFIDENCE: "0.9" })).not.toThrow();
     expect(() => loadEnv({ ...base, RAKAZO_AUTO_REVIEW_MIN_CONFIDENCE: "" })).not.toThrow();
   });
+
   it("refuses a SIGNUPS_ENABLED value it can't read", () => {
     for (const value of ["false", "FALSE", " true ", "0", "1", ""]) {
       expect(loadEnv({ ...base, SIGNUPS_ENABLED: value }).signupsEnabled).toBe(value);
@@ -429,6 +523,7 @@ describe("OIDC environment", () => {
       );
     }
   });
+
   it("refuses a RAKAZO_LIVE_MODEL_CATALOG value it can't read at startup", () => {
     for (const value of ["off", "false", "0", "no", "on", ""]) {
       expect(() => loadEnv({ ...base, RAKAZO_LIVE_MODEL_CATALOG: value })).not.toThrow();
@@ -437,6 +532,7 @@ describe("OIDC environment", () => {
       "RAKAZO_LIVE_MODEL_CATALOG must be on or off",
     );
   });
+
   it("reads USER_DEVICES_ENABLED strictly and refuses a value it can't read", () => {
     expect(loadEnv(base).userDevicesEnabled).toBe(true);
     for (const value of ["", "  ", "true", "TRUE", "1"]) {
@@ -451,6 +547,7 @@ describe("OIDC environment", () => {
       );
     }
   });
+
   it("refuses a RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC value it can't read", () => {
     for (const value of ["", "0", "false", "1", "TRUE"]) {
       expect(() => loadEnv({ ...base, RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC: value })).not.toThrow();
@@ -459,6 +556,7 @@ describe("OIDC environment", () => {
       "RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC must be true or false",
     );
   });
+
   it("defaults to SSO with no policy bypass", () => {
     expect(loadEnv({ ...base, ...oidc }).oidc).toMatchObject({
       name: "SSO",
@@ -484,11 +582,9 @@ describe("social sign-in environment", () => {
     APPLE_KEY_ID: "KEYID12345",
     APPLE_PRIVATE_KEY: privateKey,
   };
-
   it("leaves sign-in unchanged when no provider is configured", () => {
     expect(loadEnv(base).social).toBeUndefined();
   });
-
   it("enables a provider only when its credentials are complete", () => {
     expect(() => loadEnv({ ...base, GOOGLE_CLIENT_ID: "client" })).toThrow(/configured together/);
     expect(() => loadEnv({ ...base, ...apple, APPLE_KEY_ID: undefined })).toThrow(
@@ -508,7 +604,6 @@ describe("social sign-in environment", () => {
       ],
     });
   });
-
   it("reads the Apple private key from a file", () => {
     const dir = mkdtempSync(join(tmpdir(), "rakazo-apple-"));
     const file = join(dir, "key.p8");
@@ -553,18 +648,15 @@ describe("web origin", () => {
       "https://app.example.com",
     );
   });
-
   it("keeps the local default when none is set", () => {
     expect(loadEnv(base).webOrigin).toBe("http://127.0.0.1:5173");
     expect(loadEnv(base).authUrl).toBe("http://127.0.0.1:5173");
   });
-
   it.each(["", " \t "])("uses the local default for blank WEB_ORIGIN %j", (value) => {
     const env = loadEnv({ ...base, WEB_ORIGIN: value });
     expect(env.webOrigin).toBe("http://127.0.0.1:5173");
     expect(env.authUrl).toBe("http://127.0.0.1:5173");
   });
-
   it.each(["", " \t "])("uses webOrigin for blank BETTER_AUTH_URL %j", (value) => {
     const env = loadEnv({
       ...base,
@@ -573,7 +665,6 @@ describe("web origin", () => {
     });
     expect(env.authUrl).toBe("https://app.example.com");
   });
-
   it("normalises BETTER_AUTH_URL the same way and keeps a path", () => {
     const env = loadEnv({
       ...base,
@@ -583,25 +674,21 @@ describe("web origin", () => {
     expect(env.authUrl).toBe("https://auth.example.com/base");
     expect(env.webOrigin).toBe("https://app.example.com");
   });
-
   it("refuses something that is not an absolute URL", () => {
     expect(() => loadEnv({ ...base, WEB_ORIGIN: "app.example.com" })).toThrow(
       "WEB_ORIGIN must be an absolute http(s) URL",
     );
   });
-
   it("names BETTER_AUTH_URL when it is invalid", () => {
     expect(() => loadEnv({ ...base, BETTER_AUTH_URL: "app.example.com" })).toThrow(
       "BETTER_AUTH_URL must be an absolute http(s) URL",
     );
   });
-
   it.each(["WEB_ORIGIN", "BETTER_AUTH_URL"])("refuses non-HTTP URLs for %s", (name) => {
     expect(() => loadEnv({ ...base, [name]: "app.example.com:5173" })).toThrow(
       `${name} must be an absolute http(s) URL`,
     );
   });
-
   it.each(["WEB_ORIGIN", "BETTER_AUTH_URL"])("does not expose invalid %s values", (name) => {
     const value = "postgres://user:password@db.example.test/database";
     const load = () => loadEnv({ ...base, [name]: value });
@@ -630,7 +717,6 @@ describe("RAKAZO_EXTRA_AUTH_ORIGINS", () => {
     expect(loadEnv(base).extraAuthOrigins).toEqual([]);
     expect(parseExtraAuthOrigins(" , ")).toEqual([]);
   });
-
   it("keeps https origins and http on loopback or a private network, normalized", () => {
     expect(
       parseExtraAuthOrigins(
@@ -643,7 +729,6 @@ describe("RAKAZO_EXTRA_AUTH_ORIGINS", () => {
       "http://localhost:5173",
     ]);
   });
-
   it("drops invalid entries", () => {
     expect(
       parseExtraAuthOrigins(
@@ -657,15 +742,13 @@ describe("SANDBOX_COMMAND_TIMEOUT_MS", () => {
   afterEach(() => {
     installLogger(createLogger({ service: "rakazo-api", level: "off", sinks: [] }));
   });
-
   it("warns at startup when the value is above the maximum", () => {
     const sink = createTestSink();
     installLogger(createLogger({ service: "rakazo-api", sinks: [sink] }));
     loadEnv({ ...base, SANDBOX_COMMAND_TIMEOUT_MS: "7200000" });
     expect(sink.events).toHaveLength(1);
-    expect(sink.events[0]).toMatchObject({ level: "warn", maximumMs: 3_600_000 });
+    expect(sink.events[0]).toMatchObject({ level: "warn", maximumMs: 3600000 });
   });
-
   it.each([undefined, "300000", "3600000", "0", "invalid"])("stays quiet for %s", (value) => {
     const sink = createTestSink();
     installLogger(createLogger({ service: "rakazo-api", sinks: [sink] }));

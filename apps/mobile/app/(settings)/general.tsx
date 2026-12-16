@@ -1,12 +1,13 @@
 import { useLingui } from "@lingui/react/macro";
 import type { AccountChatPreferencesPatch } from "@rakazo/contracts";
-import { APP_LOCALE_LABELS } from "@rakazo/core";
+import { APP_LOCALE_LABELS, BOT_STYLE_PREVIEWS } from "@rakazo/core";
 import { appIconLabel } from "@rakazo/i18n/app-icon";
 import * as Notifications from "expo-notifications";
 import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Alert, AppState, Platform, ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { BotAvatar } from "../../components/bots/bot-avatar";
 import { supportsComposerHardwareEnter } from "../../components/composer/composer-keyboard";
 import { NativeSegmentedControl } from "../../components/native/native-segmented-control";
 import {
@@ -93,6 +94,7 @@ export default function General() {
     stale: [meRead.queryKey],
     onFailed: () => Alert.alert(t`Couldn't update bot style`),
   });
+  const botAvatarSet = botStyle.pending ? botStyle.input : me?.botAvatarSet;
   const chatSave = useSave({
     target: ACCOUNT_SETTINGS,
     save: async (chatPreferences: AccountChatPreferencesPatch, send) => {
@@ -243,6 +245,18 @@ export default function General() {
         contentContainerStyle={[styles.content, stacked && styles.compactContent]}
         contentInsetAdjustmentBehavior="automatic"
       >
+        <SettingsGroup>
+          <SettingsRow
+            accessibilityRole="button"
+            accessibilityLabel={t`Language`}
+            accessibilityValue={{ text: APP_LOCALE_LABELS[locale] }}
+            chevron="right"
+            onPress={() => router.push("/language")}
+            title={t`Language`}
+            value={APP_LOCALE_LABELS[locale]}
+          />
+        </SettingsGroup>
+
         <View accessibilityLabel={t`Appearance`} style={styles.section}>
           <SettingsLabel>{t`Appearance`}</SettingsLabel>
           <NativeSegmentedControl
@@ -266,23 +280,25 @@ export default function General() {
               onChange={updateBotStyle}
               options={[
                 { value: "organic", label: t`Original` },
-                { value: "rakazo", label: t`Rakazo` },
+                { value: "rakazo", label: t`Taskilo` },
               ]}
-              value={(botStyle.pending ? botStyle.input : me.botAvatarSet) ?? ""}
+              value={botAvatarSet ?? ""}
             />
+            {botAvatarSet ? (
+              <View
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+                style={{ flexDirection: "row", justifyContent: "center", gap: 6 }}
+              >
+                {BOT_STYLE_PREVIEWS[botAvatarSet].map((color) => (
+                  <BotAvatar key={color} color={color} avatarSet={botAvatarSet} size={32} />
+                ))}
+              </View>
+            ) : null}
           </View>
         ) : null}
 
         <SettingsGroup>
-          <SettingsRow
-            accessibilityRole="button"
-            accessibilityLabel={t`Language`}
-            accessibilityValue={{ text: APP_LOCALE_LABELS[locale] }}
-            chevron="right"
-            onPress={() => router.push("/language")}
-            title={t`Language`}
-            value={APP_LOCALE_LABELS[locale]}
-          />
           {appIcon?.supported ? (
             <SettingsRow
               accessibilityRole="button"

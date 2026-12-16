@@ -1,0 +1,212 @@
+{
+  "uid": "taskilo-operations",
+  "title": "Taskilo operations",
+  "schemaVersion": 39,
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "API availability",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "taskilo-metrics",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "uid": "taskilo-metrics",
+            "type": "prometheus"
+          },
+          "expr": "probe_success{job=\"taskilo\"}",
+          "legendFormat": "{{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Response time",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "taskilo-metrics",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "uid": "taskilo-metrics",
+            "type": "prometheus"
+          },
+          "expr": "probe_duration_seconds{job=\"taskilo\"}",
+          "legendFormat": "{{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Account access",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "taskilo-reports",
+        "type": "postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "uid": "taskilo-reports",
+            "type": "postgres"
+          },
+          "rawSql": "SELECT day_utc::timestamp AS time,sign_ins,failed_sign_ins,signed_in_accounts FROM taskilo_reports.daily_access WHERE $__timeFilter(day_utc) ORDER BY 1",
+          "rawQuery": true,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Bot runs",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "taskilo-reports",
+        "type": "postgres"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "uid": "taskilo-reports",
+            "type": "postgres"
+          },
+          "rawSql": "SELECT day_utc::timestamp AS time,runs,completed,failed FROM taskilo_reports.daily_runs WHERE $__timeFilter(day_utc) ORDER BY 1",
+          "rawQuery": true,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Database and runs",
+      "type": "table",
+      "datasource": {
+        "uid": "taskilo-reports",
+        "type": "postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "uid": "taskilo-reports",
+            "type": "postgres"
+          },
+          "rawSql": "SELECT * FROM taskilo_reports.operations",
+          "rawQuery": true,
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "CPU usage",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "taskilo-metrics",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "uid": "taskilo-metrics",
+            "type": "prometheus"
+          },
+          "expr": "100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"host\",mode=\"idle\"}[5m])))",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "title": "Memory usage",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "taskilo-metrics",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "uid": "taskilo-metrics",
+            "type": "prometheus"
+          },
+          "expr": "100 * (1 - node_memory_MemAvailable_bytes{job=\"host\"} / node_memory_MemTotal_bytes{job=\"host\"})",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,335 @@
+---
+import { LandingBotAvatar } from "./LandingBotAvatar";
+import { DEMO_BOTS } from "../demo";
+
+const inbox = DEMO_BOTS.find((bot) => bot.id === "inbox")!;
+const channels = ["Slack", "Microsoft Teams", "iMessage and SMS", "WhatsApp", "Telegram"];
+const capabilities = [
+  {
+    title: "Work across apps",
+    copy: "Connect Gmail, GitHub, Notion, and MCP tools.",
+    icon: "M10 13a4 4 0 0 0 6 1l4-4a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6-1l-4 4a4 4 0 0 0 6 6l2-2",
+  },
+  {
+    title: "Teach by showing",
+    copy: "Demonstrate a task and save the steps as a reusable skill.",
+    icon: "M4 5h16v12H4zM9 21h6m-3-4v4m-2-12 5 2-5 2z",
+  },
+  {
+    title: "Remember the details",
+    copy: "Bots carry preferences and context into their next task.",
+    icon: "M6 4h12a1 1 0 0 1 1 1v15l-7-4-7 4V5a1 1 0 0 1 1-1zM9 8h6m-6 4h4",
+  },
+  {
+    title: "Start on a trigger",
+    copy: "Run on a schedule, a webhook, or a new GitHub event.",
+    icon: "M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+  },
+  {
+    title: "Hand off work",
+    copy: "Let bots delegate tasks and collaborate in group conversations.",
+    icon: "M4 8h15m-4-4 4 4-4 4m5 4H5m4-4-4 4 4 4",
+  },
+];
+const wave = [8, 13, 23, 17, 31, 24, 38, 14, 29, 35, 17, 24, 11, 18, 8];
+---
+
+<section id="messaging" class="section messaging" aria-labelledby="messaging-heading">
+  <div class="section-intro">
+    <h2 id="messaging-heading" class="section-heading">Message your bots where you work</h2>
+    <p class="section-copy">Ask for an update or review a draft from a connected chat app.</p>
+    <ul class="channels" aria-label="Messaging integrations">
+      {channels.map((channel) => <li>{channel}</li>)}
+    </ul>
+  </div>
+  <div class="chat-scene" data-workflow-scene="chat">
+    <div class="scene-heading"><span aria-hidden="true">#</span> inbox-review</div>
+    <div class="chat-turns">
+      <div class="chat-turn">
+        <span class="chat-initials" aria-hidden="true">JL</span>
+        <div><strong>Jordan Lee</strong><p>Anything I should look at before lunch?</p></div>
+      </div>
+      <div class="chat-turn chat-reply">
+        <LandingBotAvatar botId={inbox.id} size={32} />
+        <div><strong>{inbox.name}</strong><p>One renewal needs your approval. The reply is drafted and ready to review.</p></div>
+      </div>
+      <div class="chat-typing" aria-hidden="true"><i></i><i></i><i></i></div>
+    </div>
+  </div>
+</section>
+
+<section id="capabilities" class="section" aria-labelledby="capabilities-heading">
+  <div class="section-intro">
+    <h2 id="capabilities-heading" class="section-heading">What your bots can do</h2>
+  </div>
+  <div class="capabilities">
+    <article class="voice">
+      <div class="voice-scene" data-workflow-scene="voice" aria-hidden="true">
+        <span class="voice-avatar"><LandingBotAvatar botId={inbox.id} size={48} /></span>
+        <div class="voice-speaker">
+          <strong>{inbox.name}</strong>
+          <span class="voice-status"><span class="voice-connected">In call</span><span class="voice-connecting">Connecting…</span></span>
+        </div>
+        <div class="voice-wave">
+          {wave.map((height, index) => (
+            <i style={`--bar-height:${height}px;--bar-duration:${500 + (index % 4) * 65}ms;--bar-offset:${index * 23}ms`}></i>
+          ))}
+        </div>
+      </div>
+      <h3>Calls and meetings</h3>
+      <p>Talk to your bot in the app, or have it join a meeting and capture a transcript.</p>
+    </article>
+    <div class="capabilities-list">
+      {capabilities.map(({ title, copy, icon }) => (
+        <article>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={icon} /></svg>
+          <div><h3>{title}</h3><p>{copy}</p></div>
+        </article>
+      ))}
+    </div>
+  </div>
+</section>
+
+<script>
+  const scenes = document.querySelectorAll("[data-workflow-scene]");
+  if ("IntersectionObserver" in window) {
+    const observer = new IntersectionObserver((entries) => {
+      for (const { target, intersectionRatio } of entries) {
+        if (target.getAttribute("data-workflow-scene") === "voice") {
+          if (intersectionRatio >= 0.75) target.setAttribute("data-playing", "");
+          if (intersectionRatio < 0.1) target.removeAttribute("data-playing");
+        } else if (intersectionRatio >= 0.5) {
+          target.setAttribute("data-playing", "");
+          observer.unobserve(target);
+        }
+      }
+    }, { threshold: [0.1, 0.5, 0.75] });
+    for (const scene of scenes) observer.observe(scene);
+  }
+</script>
+
+<style>
+  .messaging,
+  .capabilities {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    gap: clamp(24px, 5vw, 72px);
+    align-items: center;
+  }
+
+  .channels {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 0;
+    margin: 24px 0 0;
+    list-style: none;
+  }
+
+  .messaging .section-copy { color: var(--muted-2); }
+
+  .channels li {
+    padding: 6px 12px;
+    border: 1px solid var(--line-2);
+    border-radius: 999px;
+    background: var(--surface);
+    font-size: 0.875rem;
+  }
+
+  .chat-scene,
+  .voice {
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius-frame);
+    background: var(--surface);
+    box-shadow: var(--shadow-soft);
+  }
+
+  .scene-heading {
+    display: flex;
+    gap: 9px;
+    align-items: center;
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--line-2);
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+
+  .scene-heading span {
+    color: var(--site-accent);
+    font-size: 1.125rem;
+  }
+
+  .chat-turns {
+    display: grid;
+    gap: 18px;
+    position: relative;
+    padding: 20px;
+  }
+
+  .chat-turn {
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+    font-size: 0.9375rem;
+  }
+
+  .chat-turn p {
+    margin: 4px 0 0;
+    color: var(--body);
+  }
+
+  .chat-initials {
+    display: grid;
+    height: 32px;
+    place-items: center;
+    border-radius: 9px;
+    color: var(--site-accent);
+    background: var(--site-accent-soft);
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+
+  .chat-typing {
+    position: absolute;
+    display: flex;
+    gap: 4px;
+    inset-inline-start: 64px;
+    inset-block-end: 36px;
+    opacity: 0;
+  }
+
+  .chat-typing i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--site-accent);
+  }
+
+  .capabilities {
+    margin-top: 28px;
+    align-items: stretch;
+  }
+
+  .voice {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: clamp(22px, 4vw, 44px);
+  }
+
+  .voice-scene {
+    --connect-duration: 900ms;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 12px;
+    align-items: center;
+    margin-bottom: 24px;
+    padding: 18px;
+    border-radius: 18px;
+    border: 1px solid var(--line-2);
+    background: var(--surface-soft);
+  }
+
+  .voice-avatar {
+    display: grid;
+    place-items: center;
+    position: relative;
+  }
+
+  .voice-avatar::after {
+    position: absolute;
+    inset: -3px;
+    border: 1px solid var(--site-accent);
+    border-radius: 50%;
+    opacity: 0;
+    content: "";
+  }
+
+  .voice-status {
+    display: grid;
+    color: var(--site-accent);
+    font-size: 0.8125rem;
+  }
+
+  .voice-status span { grid-area: 1 / 1; }
+  .voice-connecting { visibility: hidden; }
+
+  .voice-wave {
+    display: flex;
+    grid-column: 1 / -1;
+    height: 40px;
+    justify-content: center;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .voice-wave i {
+    width: 4px;
+    height: var(--bar-height);
+    border-radius: 999px;
+    background: var(--site-accent);
+    opacity: 0.75;
+  }
+
+  .capabilities h3 {
+    margin: 0;
+    color: var(--ink);
+    font-size: 1rem;
+    font-weight: 650;
+  }
+
+  .voice h3 { font-size: 1.375rem; }
+
+  .capabilities p {
+    margin: 4px 0 0;
+    color: var(--body);
+    font-size: 0.9375rem;
+    text-wrap: pretty;
+  }
+
+  .capabilities-list article {
+    display: flex;
+    gap: 14px;
+    align-items: start;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line-2);
+  }
+
+  .capabilities-list article:first-child { padding-top: 0; }
+  .capabilities-list article:last-child { border-bottom: 0; padding-bottom: 0; }
+
+  .capabilities-list svg {
+    width: 20px;
+    height: 20px;
+    flex: none;
+    color: var(--site-accent);
+  }
+
+  @media (max-width: 760px) {
+    .messaging, .capabilities { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    [data-playing] .chat-reply { animation: workflow-reply 350ms ease-out 1.35s both; }
+    [data-playing] .chat-typing { animation: workflow-typing 1.35s linear; }
+    [data-playing] .chat-typing i { animation: workflow-dot 550ms ease-in-out 2 alternate; }
+    [data-playing] .chat-typing i:nth-child(2) { animation-delay: 100ms; }
+    [data-playing] .chat-typing i:last-child { animation-delay: 200ms; }
+    [data-playing] .voice-connecting { animation: workflow-connecting var(--connect-duration) steps(1) both; }
+    [data-playing] .voice-connected { animation: workflow-connected var(--connect-duration) steps(1) both; }
+    [data-playing] .voice-avatar::after { animation: workflow-ring 450ms ease-out 2; }
+    [data-playing] .voice-wave i {
+      animation: workflow-connected var(--connect-duration) steps(1) both,
+        workflow-wave var(--bar-duration) ease-in-out calc(var(--connect-duration) + var(--bar-offset)) 5;
+    }
+  }
+
+  @keyframes workflow-reply { from { opacity: 0; transform: translateY(6px); } }
+  @keyframes workflow-typing { 0%, 100% { opacity: 0; } 23%, 85% { opacity: 1; } }
+  @keyframes workflow-dot { 50% { transform: translateY(-3px); } }
+  @keyframes workflow-connecting { from { visibility: visible; } to { visibility: hidden; } }
+  @keyframes workflow-connected { from { visibility: hidden; } to { visibility: visible; } }
+  @keyframes workflow-ring { from { opacity: 0.65; scale: 0.88; } to { opacity: 0; scale: 1.28; } }
+  @keyframes workflow-wave { 20%, 70% { scale: 1 0.46; } 45% { scale: 1 1.18; } }
+</style>

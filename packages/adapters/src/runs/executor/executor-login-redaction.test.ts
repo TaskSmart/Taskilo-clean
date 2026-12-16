@@ -126,7 +126,13 @@ async function runAfterFill(
     yield { type: "done" as const, text: reply };
   });
   const prisma = {
-    // Ask: these cover loop guards and redaction, not what the approval model checks.
+    // Exercise the output path with shell commands the owner has already allowed.
+    userActionApprovalRule: {
+      findMany: async () => [{ matchKind: "tool", matchValue: "shell", effect: "always_allow" }],
+    },
+    actionApprovalRule: {
+      findMany: async () => [{ matchKind: "tool", matchValue: "shell", effect: "always_allow" }],
+    },
     userActionAutoReviewPreference: { findUnique: vi.fn(async () => ({ enabled: false })) },
     actionAutoReviewPreference: { findUnique: vi.fn(async () => ({ enabled: false })) },
     space: { findUnique: vi.fn(async () => null) },

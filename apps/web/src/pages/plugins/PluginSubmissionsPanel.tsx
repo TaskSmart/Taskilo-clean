@@ -67,7 +67,12 @@ export function PluginSubmissionsPanel() {
   function reject(event: FormEvent) {
     event.preventDefault();
     if (!rejecting || !reason.trim()) return;
-    review.run({ id: rejecting.id, decision: "reject", reason: reason.trim() });
+    review.run({
+      id: rejecting.id,
+      revision: rejecting.revision,
+      decision: "reject",
+      reason: reason.trim(),
+    });
   }
 
   const list = submissions.data ?? [];
@@ -124,7 +129,9 @@ export function PluginSubmissionsPanel() {
                   </h3>
                   {submission.source ? <ExternalLink href={submission.source} /> : null}
                   {submission.claim ? (
-                    <ExternalLink href={integrationPageUrl(submission.claim)} />
+                    <ExternalLink
+                      href={integrationPageUrl(submission.claim, window.location.origin)}
+                    />
                   ) : null}
                   {submission.website ? (
                     <div>
@@ -154,7 +161,13 @@ export function PluginSubmissionsPanel() {
                     <Button
                       size="sm"
                       disabled={review.pending}
-                      onClick={() => review.run({ id: submission.id, decision: "approve" })}
+                      onClick={() =>
+                        review.run({
+                          id: submission.id,
+                          revision: submission.revision,
+                          decision: "approve",
+                        })
+                      }
                     >
                       {review.pending && review.input?.id === submission.id ? (
                         <Trans>Approving…</Trans>

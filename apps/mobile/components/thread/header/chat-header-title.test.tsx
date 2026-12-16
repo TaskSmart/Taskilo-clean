@@ -59,7 +59,11 @@ vi.mock("./chat-title-label", () => ({
 }));
 vi.mock("./thread-header-styles", () => ({ createThreadHeaderStyles: () => ({}) }));
 vi.mock("../../../lib/native/native", () => ({ useThemedStyles: () => ({}) }));
-vi.mock("../../../lib/api/api", () => ({ currentApiBase: () => "http://api.test" }));
+vi.mock("../../../lib/api/api", () => ({
+  currentApiBase: () => "http://api.test",
+  currentApiEndpointGeneration: () => 1,
+  subscribeApiBase: () => () => {},
+}));
 vi.mock("../../../lib/api/session", () => ({
   currentSessionGeneration: () => 1,
   subscribeSessionGeneration: () => () => undefined,

@@ -62,10 +62,30 @@ for count in "${API_REPLICAS}" "${WORKER_REPLICAS}"; do
   [[ "${count}" =~ ^[1-9][0-9]*$ ]] || { echo "RAKAZO_API_REPLICAS and RAKAZO_WORKER_REPLICAS must be whole numbers of at least 1" >&2; exit 1; }
 done
 
+compose_file_list="${RAKAZO_COMPOSE_FILE:-}"
+if [[ -z "$compose_file_list" ]]; then
+  compose_file_list="$(sed -n 's/^RAKAZO_COMPOSE_FILE=//p' .env | tail -n 1)"
+fi
+compose_file_list="${compose_file_list:-$COMPOSE_FILE}"
+IFS=: read -r -a compose_files <<<"$compose_file_list"
+compose_args=()
+marketing=false
+admin=false
+for compose_file in "${compose_files[@]}"; do
+  case "$compose_file" in
+    infra/compose/docker-compose.prod.yml) ;;
+    infra/compose/docker-compose.hostinger.yml) marketing=true ;;
+    infra/compose/docker-compose.admin.yml) admin=true ;;
+    *) echo "Unsupported deploy overlay" >&2; exit 1 ;;
+  esac
+  compose_args+=( -f "${compose_file}" )
+done
+[[ "${compose_files[0]}" == "$COMPOSE_FILE" ]] || exit 1
+docker_command=(docker)
 compose() {
   local limit="$1"
   shift
-  timeout --kill-after=30s "${limit}" sudo docker compose --env-file .env -f "${COMPOSE_FILE}" "$@"
+  timeout --kill-after=30s "${limit}" sudo "${docker_command[@]}" compose --env-file .env "${compose_args[@]}" "$@"
 }
 
 healthy() {
@@ -92,6 +112,7 @@ use_revision_image() {
       sudo docker tag "${published}" "${app_image}"
       # Drop the sha- tag; the image stays as the app image, so these tags never pile up.
       sudo docker rmi "${published}" >/dev/null || true
+      if [[ "$marketing" == true ]]; then compose "$limit" build www; fi
       echo "Using the published image ${published}."
       return 0
     fi
@@ -268,17 +289,31 @@ roll_out() {
     fi
   done
   replace_worker
+  if [[ "$marketing" == true ]]; then
+    compose "$UP_TIMEOUT" up -d --no-deps --wait www
+  fi
+  if [[ "$admin" == true ]]; then
+    compose "$UP_TIMEOUT" up -d --no-deps --wait admin
+  fi
   # A second migration run would consume a deferred drop before the old worker has drained.
   others="$(grep -Ev '^(api|worker|migrate)$' <<<"${services}" || true)"
   # Without services, Compose would reconcile all of them, the draining ones too.
-  # shellcheck disable=SC2086 # one service name per word
-  [[ -z "${others}" ]] || compose "${UP_TIMEOUT}" up -d --no-deps --remove-orphans ${others}
+  if [[ -n "${others}" ]]; then
+    # Staging can have a separate private dashboard or monitoring overlay.
+    if [[ "$marketing" == true ]]; then
+      # shellcheck disable=SC2086
+      compose "${UP_TIMEOUT}" up -d --no-deps ${others}
+    else
+      # shellcheck disable=SC2086
+      compose "${UP_TIMEOUT}" up -d --no-deps --remove-orphans ${others}
+    fi
+  fi
 }
 
 # Caddy mounts its config as a single file, which keeps the old inode after a git checkout, so a
 # changed Caddyfile only applies when the container is recreated.
 apply_caddyfile() {
-  if ! git diff --quiet "$1" "$2" -- infra/compose/Caddyfile.prod; then
+  if ! git diff --quiet "$1" "$2" -- infra/compose/Caddyfile.prod infra/compose/Caddyfile.hostinger; then
     compose "${UP_TIMEOUT}" up -d --no-deps --force-recreate caddy
   fi
 }
@@ -304,9 +339,25 @@ for dir in "${APP_DIR}" "${docker_root}"; do
 done
 
 previous_revision="$(git rev-parse HEAD)"
-git fetch --quiet --prune origin main
-# The launcher pins the commit its copy of this script came from.
-target_revision="$(git rev-parse --verify "${RAKAZO_DEPLOY_REVISION:-origin/main}^{commit}")"
+if [[ "${RAKAZO_DEPLOY_FROM_STDIN:-false}" == true ]]; then
+  target_revision="${RAKAZO_DEPLOY_REVISION:-}"
+  [[ "$marketing" == true && "$target_revision" =~ ^[0-9a-f]{40}$ ]] || exit 1
+  bundle_file="$(mktemp)"
+  trap 'rm -f -- "$bundle_file"' EXIT
+  # Bound the upload and require precisely the HEAD tested by the staging job.
+  timeout 10m head -c 2147483649 >"$bundle_file"
+  [[ "$(wc -c <"$bundle_file")" -le 2147483648 ]] || exit 1
+  git bundle verify "${bundle_file}"
+  [[ "$(git bundle list-heads "$bundle_file" HEAD)" == "$target_revision HEAD" ]] || exit 1
+  git fetch --quiet "${bundle_file}" HEAD
+  git merge-base --is-ancestor "$previous_revision" "$target_revision" ||
+    { echo "Refusing a stale or divergent staging revision" >&2; exit 1; }
+else
+  git fetch --quiet --prune origin main
+  # The launcher pins the commit its copy of this script came from.
+  target_revision="$(git rev-parse --verify "${RAKAZO_DEPLOY_REVISION:-origin/main}^{commit}")"
+fi
+export TASKILO_WWW_REVISION="$previous_revision"
 
 # Written only after a healthy rollout. A reset can make HEAD match before containers change.
 deployed_revision=""
@@ -339,6 +390,7 @@ rollback() {
   trap - ERR
   echo "Deployment failed; restoring the previous revision ${previous_revision}." >&2
   git reset --hard "${previous_revision}"
+  export TASKILO_WWW_REVISION="$previous_revision"
   app_image="$(compose_app_image)"
   # The image the previous containers ran is still here, so restoring it is a retag. Without a
   # running API to read it from, pull or build the previous revision instead.
@@ -383,6 +435,7 @@ prune_docker() {
 }
 
 git reset --hard "${target_revision}"
+export TASKILO_WWW_REVISION="$target_revision"
 # The app's own database login (subject to row-level security) needs a password
 # that older .env files do not have. Appending one leaves existing lines alone.
 if ! grep -Eq '^POSTGRES_APP_PASSWORD=[^[:space:]]' .env; then
@@ -409,6 +462,15 @@ use_revision_image "${target_revision}" "${BUILD_TIMEOUT}"
 finish_draining
 roll_out
 apply_caddyfile "${previous_revision}" "${target_revision}"
+if [[ "$admin" == true ]]; then
+  finish_draining api
+  (
+    trap - ERR
+    docker() { timeout --kill-after=30s 1m sudo docker "$@"; }
+    # shellcheck source=../management/verify-release.sh
+    source infra/management/verify-release.sh "$target_revision" --env-file .env "${compose_args[@]}"
+  )
+fi
 
 for _ in {1..30}; do
   if healthy; then

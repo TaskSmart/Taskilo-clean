@@ -22,6 +22,7 @@ import {
 } from "../providers/billing/stripe/stripe-billing.js";
 
 const WEBHOOK_SECRET = "billing-emulator-webhook-secret";
+
 const BYOK_PRICE_ID = "price_byok_emulated";
 
 export interface BillingEmulatorOptions {
@@ -31,29 +32,56 @@ export interface BillingEmulatorOptions {
   now?: () => number;
 }
 
-type EmulatedSubscription = BillingSubscriptionSnapshot & { customerId: string; created: number };
+type EmulatedSubscription = BillingSubscriptionSnapshot & {
+  customerId: string;
+  created: number;
+};
 
 /** Offline, deterministic billing provider for development and tests. */
 export class BillingEmulator implements BillingProvider {
   readonly price: BillingPrice;
+
   readonly modelCredits: boolean;
+
   readonly creditCheckouts = new Map<string, BillingCreditCheckoutRequest>();
+
   readonly byokCheckouts = new Map<string, BillingByokCheckoutRequest>();
+
   readonly creditPurchases = new Map<string, BillingCreditPurchase[]>();
-  readonly customers = new Map<string, { email: string; organizationId: string }>();
+
+  readonly customers = new Map<
+    string,
+    {
+      email: string;
+      organizationId: string;
+    }
+  >();
+
   readonly checkouts = new Map<string, BillingCheckoutRequest>();
+
   readonly subscriptions: EmulatedSubscription[] = [];
+
   /** Account credit granted per customer, in cents. */
   readonly balanceCredits = new Map<string, number>();
+
   private readonly now: () => number;
+
   private sequence = 0;
+
   private customerSequence = 0;
+
   /** Each checkout session by id, with the request a later checkout of the customer replaces. */
   private readonly sessions = new Map<
     string,
-    { open: Map<string, object>; customerId: string; request: object }
+    {
+      open: Map<string, object>;
+      customerId: string;
+      request: object;
+    }
   >();
+
   private sessionSequence = 0;
+
   private readonly namespace: string;
 
   constructor(options: BillingEmulatorOptions = {}) {
@@ -128,7 +156,13 @@ export class BillingEmulator implements BillingProvider {
   async changeByokPlan(
     customerId: string,
     subscriptionId: string,
-    { from, to }: { from: BillingByokPlan; to: BillingByokPlan },
+    {
+      from,
+      to,
+    }: {
+      from: BillingByokPlan;
+      to: BillingByokPlan;
+    },
   ) {
     const subscriptions = this.forCustomer(customerId);
     const plan = subscriptions.find((s) => s.subscriptionId === subscriptionId);

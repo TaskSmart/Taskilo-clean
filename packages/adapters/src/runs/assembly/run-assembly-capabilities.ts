@@ -17,6 +17,11 @@ import { createApprovedEffectReplayQueue } from "../../approvals/approval-effect
 import { appendOutsideText, taskPromptIsOutside } from "../../approvals/review-target-sources.js";
 import { loadGroupContext } from "../../bots/group-handoff.js";
 import { USER_CLOUD_AGENT_KEY_PREFIX } from "../../cloud-agents/cloud-agent-factory.js";
+import { privateCoachChatAvailable } from "../../coach/coach-chat.js";
+import { coachMealTool, coachWorkoutTool } from "../../coach/coach-log.tool-definition.js";
+import { coachPlanTool } from "../../coach/coach-plan.tool-definition.js";
+import { coachMenuTool, coachRecipeTool } from "../../coach/coach-recipe.tool-definition.js";
+import { coachSummaryTool } from "../../coach/coach-summary.tool-definition.js";
 import { diskNoteInstruction, recordComputerDisk } from "../../computers/computer-disk.js";
 import { scheduleComputerSleep } from "../../computers/computer-idle.js";
 import {
@@ -515,6 +520,7 @@ export async function resolveRunCapabilities(
             id: true,
             clientNonce: true,
             role: true,
+            authorUserId: true,
             blocks: true,
             threadId: true,
           },
@@ -577,9 +583,12 @@ export async function resolveRunCapabilities(
       userComputerShell = !device.screenOnly;
       // The macOS and Windows desktops fetch a screen driver; Linux has none yet.
       const computers = await deps.userDevices.list(userComputerOwnerId);
-      userComputerScreen = [device, ...computers.filter((computer) => computer.connected)].some(
-        (computer) => computer.platform === "darwin" || computer.platform === "win32",
-      );
+      userComputerScreen =
+        acceptsImages &&
+        !heldForTakeover &&
+        [device, ...computers.filter((computer) => computer.connected)].some(
+          (computer) => computer.platform === "darwin" || computer.platform === "win32",
+        );
     } else userComputer = "offline";
   }
   const cloudAgent = await cloudAgentPromise;
@@ -716,7 +725,21 @@ export async function selectRunTools(
     select: { id: true },
     take: 1,
   });
+  const coachTools = [
+    coachSummaryTool,
+    coachPlanTool,
+    coachMealTool,
+    coachWorkoutTool,
+    coachRecipeTool,
+    coachMenuTool,
+  ];
+  const eligibleCoachTools = coachTools.filter(({ name }) => !disabledBuiltinTools.has(name));
   const builtins = [
+    ...(!voiceCall &&
+    eligibleCoachTools.length > 0 &&
+    (await privateCoachChatAvailable(deps.prisma, run, parts.records.thread, sourceMessage))
+      ? eligibleCoachTools
+      : []),
     ...selectBuiltinToolsForRun({
       ticketBoardEnabled,
       // A call rings the bot's own person in its own app chat, and only once they set up a voice
@@ -787,7 +810,11 @@ export async function selectRunTools(
   // never reads (see selectBuiltinToolsForRun's ownPromptOnly).
   const exposedConnectorTools = ownerComputerRoutine
     ? []
-    : discovered.filter((tool) => !builtinAgentTools.some((builtin) => builtin.name === tool.name));
+    : discovered.filter(
+        (tool) =>
+          !coachTools.some((coachTool) => coachTool.name === tool.name) &&
+          !builtinAgentTools.some((builtin) => builtin.name === tool.name),
+      );
   const strategicConnectorTools = filterStrategicInitiativeTools(exposedConnectorTools, {
     trigger: run.trigger,
     clientNonce: run.clientNonce,
@@ -877,7 +904,7 @@ export async function loadComputerInstructions(
   const { heldForTakeover } = hold.takeover;
   const { bot } = parts.records;
   const { context } = parts.connected;
-  const { computerKind, computerMode, graphical, runComputer, storedComputer } = parts.computer;
+  const { computerKind, computerMode, graphical, storedComputer } = parts.computer;
   const { disabledBuiltinTools, graphicalToolsAllowed } = parts.capabilities;
   const { tools } = parts.tools;
   const baseComputerInstruction = persistentComputerInstruction({

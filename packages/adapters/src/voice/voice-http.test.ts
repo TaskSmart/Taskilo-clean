@@ -269,13 +269,17 @@ describe("voiceAccountIssue", () => {
     );
   });
 
-  it("raises other refusals of the account without a code and keeps the provider message", () => {
+  it("raises other refusals of the account without a code and keeps provider details private", () => {
     const permission = "The API key you used is missing the permission text_to_speech.";
     const error = voiceRequestError(401, "ElevenLabs", "speaking", {
       detail: { status: "missing_permissions", message: permission },
     });
     expect(error).toBeInstanceOf(VoiceAccountError);
-    expect(error).toMatchObject({ code: undefined, message: permission });
+    expect(error).toMatchObject({
+      code: undefined,
+      message: "That ElevenLabs key is missing a permission this needs.",
+    });
+    expect(error.message).not.toContain(permission);
     expect(voiceRequestError(400, "ElevenLabs", "speaking", null)).not.toBeInstanceOf(
       VoiceAccountError,
     );

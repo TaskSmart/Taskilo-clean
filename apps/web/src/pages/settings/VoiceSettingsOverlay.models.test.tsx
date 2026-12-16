@@ -39,6 +39,8 @@ vi.mock("@rakazo/ui-web", async (importOriginal) => {
   const { Disclosure, OptionSelect, Switch, useCopyText } = await importOriginal<typeof UiWeb>();
   const Container = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
+    ProviderLogo: () => null,
+    ModelProviderLogo: () => null,
     Spinner: (props: ComponentProps<"svg">) => <svg role="status" {...props} />,
     Button: ({
       variant: _variant,

@@ -6,19 +6,28 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'"
     />
-    <title>Set up Rakazo</title>
-    <link rel="stylesheet" href="tokens.css" />
+    <title>Set up Taskilo</title>
+    <link rel="stylesheet" href="../../../../packages/ui-tokens/src/tokens.css" />
     <link rel="stylesheet" href="setup.css" />
   </head>
   <body>
     <header class="titlebar">
-      <span class="titlebar-name">Rakazo</span>
-      <button id="quit" class="titlebar-quit" type="button" title="Quit Rakazo">Quit</button>
+      <div class="titlebar-brand">
+        <img
+          src="../../../../packages/brand/assets/logos/taskilo-echo.svg"
+          width="28"
+          height="28"
+          alt=""
+          draggable="false"
+        />
+        <span class="titlebar-name">Taskilo</span>
+      </div>
+      <button id="quit" class="titlebar-quit" type="button" title="Quit Taskilo">Quit</button>
     </header>
 
     <main class="shell">
-      <h1 class="heading">Welcome to Rakazo</h1>
-      <p class="subheading">Choose where Rakazo runs.</p>
+      <h1 class="heading">Welcome to Taskilo</h1>
+      <p class="subheading">Choose where Taskilo runs.</p>
 
       <form id="setup" novalidate>
         <fieldset class="choices">
@@ -27,7 +36,7 @@
           <label class="choice" for="mode-cloud">
             <input id="mode-cloud" type="radio" name="mode" value="cloud" checked />
             <span class="choice-text">
-              <span class="choice-title">Rakazo Cloud</span>
+              <span class="choice-title">Taskilo Cloud</span>
               <span class="choice-description">Nothing to install.</span>
             </span>
           </label>
@@ -80,7 +89,7 @@
               <div id="stack-progress-fill" class="progress-fill"></div>
             </div>
             <p id="stack-detail" class="stack-detail"></p>
-            <pre id="stack-output" class="stack-output" hidden></pre>
+            <pre id="stack-output" dir="ltr" class="stack-output" hidden></pre>
             <p id="stack-hint" class="stack-hint" hidden></p>
           </div>
         </section>
@@ -89,23 +98,22 @@
           <label class="field-label" for="server-url">Server address</label>
           <input
             id="server-url"
+            dir="ltr"
             class="field"
             type="text"
             spellcheck="false"
             autocomplete="off"
-            placeholder="https://rakazo.example.com"
+            placeholder="https://taskilo.example.com"
           />
           <details id="server-headers-section" class="headers">
             <summary>Headers</summary>
-            <textarea
-              id="server-headers"
-              class="field"
-              rows="2"
-              spellcheck="false"
-              autocomplete="off"
-              aria-label="Headers"
-              placeholder="Name: value"
-            ></textarea>
+            <fieldset id="server-headers" class="header-editor">
+              <legend class="sr-only">Name: value</legend>
+              <span id="saved-header-names" dir="ltr"></span>
+              <div id="header-rows"></div>
+              <button class="button button-secondary" id="add-header" type="button">Add header</button>
+              <button class="button button-secondary" id="clear-headers" type="button" hidden>Clear headers</button>
+            </fieldset>
           </details>
         </section>
 

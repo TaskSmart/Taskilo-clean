@@ -32,7 +32,15 @@ import { useQuery } from "@tanstack/react-query";
 import * as Clipboard from "expo-clipboard";
 import type { NativeStackNavigationOptions } from "expo-router";
 import { useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { BotEmailAddressesGroup } from "../../components/bots/bot-email";
@@ -48,6 +56,7 @@ import { VaultItemSheet } from "../../components/vault/vault-item-sheet";
 import { VaultTile } from "../../components/vault/vault-tile";
 import type { MobileBot } from "../../lib/api/mobile-types";
 import { errorText } from "../../lib/api/user-error";
+import { mobileRequestOwner, subscribeMobileRequestOwner } from "../../lib/api-request-owner";
 import { mobileTokens } from "../../lib/appearance/appearance";
 import { useSideInsets } from "../../lib/layout/side-insets";
 import { presentMessageActionSheet } from "../../lib/messages/message-action-sheet";
@@ -82,9 +91,14 @@ type Editing = { kind: VaultKind; item?: VaultItem; revealed?: VaultRevealed };
  */
 export default function Vault() {
   const { spaceId } = useLocalSearchParams<{ spaceId?: string }>();
+  const owner = useSyncExternalStore(
+    subscribeMobileRequestOwner,
+    mobileRequestOwner,
+    mobileRequestOwner,
+  );
   // Everything the screen holds belongs to one vault, so another vault starts it over: nothing
   // read, saved or failed for the first is ever shown as the second's.
-  return <VaultItems key={spaceId ?? ""} spaceId={spaceId} />;
+  return <VaultItems key={`${owner}:${spaceId ?? ""}`} spaceId={spaceId} />;
 }
 
 function VaultItems({ spaceId }: { spaceId: string | undefined }) {
@@ -135,6 +149,8 @@ function VaultItems({ spaceId }: { spaceId: string | undefined }) {
   const afterChange = () => void queryClient.invalidateQueries({ queryKey: listRead.queryKey });
   // A value that arrives after the screen lost focus is dropped instead of shown.
   const focused = useRef(false);
+  const [requestOwner] = useState(mobileRequestOwner);
+  const current = () => focused.current && requestOwner === mobileRequestOwner();
   const { withIdentityConfirmation, identityDialog } = useIdentityConfirmation();
 
   useFocusEffect(
@@ -276,14 +292,16 @@ function VaultItems({ spaceId }: { spaceId: string | undefined }) {
       ].join("\n");
     };
     async function save() {
+      if (!current()) return;
       setPending(true);
       try {
         await beforeChange();
         // Each login is encrypted and saved in turn: a batch of 100 took about 4 s without a
         // database.
-        const result = await sendVaultImport(plan.rows, (rows) =>
-          rpc("vault/import", { scope, rows }, { timeoutMs: IMPORT_TIMEOUT_MS }),
-        );
+        const result = await sendVaultImport(plan.rows, (rows) => {
+          if (!current()) throw new Error(t`Something went wrong. Try again.`);
+          return rpc("vault/import", { scope, rows }, { timeoutMs: IMPORT_TIMEOUT_MS });
+        });
         const reminder = t`Delete the exported file now. It holds your passwords unencrypted.`;
         // Not over another screen the person has moved to, as a value shown from here isn't.
         if (focused.current) Alert.alert(t`Import CSV`, `${lines(result)}\n\n${reminder}`);
@@ -310,8 +328,10 @@ function VaultItems({ spaceId }: { spaceId: string | undefined }) {
   importCsv.current = reviewImport;
 
   async function save(change: VaultSave, policy?: VaultPolicy, access?: VaultBots) {
+    if (!current()) return;
     setError(null);
     await beforeChange();
+    if (!current()) return;
     const saved = await rpc("vault/put", {
       scope,
       ...change,
@@ -325,10 +345,12 @@ function VaultItems({ spaceId }: { spaceId: string | undefined }) {
   }
 
   async function remove(name: string) {
+    if (!current()) return;
     setPending(true);
     setError(null);
     try {
       await beforeChange();
+      if (!current()) return;
       await rpc("vault/remove", { scope, name }).finally(afterChange);
       setItems((current) => current.filter((entry) => entry.name !== name));
       setOpened(null);
@@ -427,7 +449,7 @@ function VaultItems({ spaceId }: { spaceId: string | undefined }) {
       } finally {
         setPending(false);
       }
-      if (!focused.current) return;
+      if (!current()) return;
     }
     setOpened(null);
     setEditing({ kind, item: readable, revealed });

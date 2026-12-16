@@ -1,11 +1,18 @@
 import { readFileSync } from "node:fs";
+
 import path from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 const workflow = readFileSync(
   path.resolve(import.meta.dirname, "../../../../../.github/workflows/release-desktop.yml"),
   "utf8",
 );
+
+const desktopPackage = JSON.parse(
+  readFileSync(path.resolve(import.meta.dirname, "../../../package.json"), "utf8"),
+);
+
 const releaseScript = readFileSync(
   path.resolve(import.meta.dirname, "../../../../../scripts/release/desktop-release.mjs"),
   "utf8",
@@ -14,6 +21,18 @@ const releaseScript = readFileSync(
 const expression = (inner: string) => `\${{ ${inner} }}`;
 
 describe("desktop release workflow", () => {
+  it("builds universal Mac installers and verifies both native architectures before publication", () => {
+    expect(desktopPackage.build.mac.target).toEqual([
+      { target: "dmg", arch: ["universal"] },
+      { target: "zip", arch: ["universal"] },
+    ]);
+    expect(workflow).toContain("for arch in x86_64 arm64; do");
+    expect(workflow).toContain('lipo "$app/Contents/MacOS/Taskilo" -verify_arch "$arch"');
+    expect(workflow).toContain(
+      'lipo "$app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework" -verify_arch "$arch"',
+    );
+  });
+
   it("cannot execute contributor pull-request code with release credentials", () => {
     expect(workflow).not.toMatch(/^\s*pull_request:/m);
     expect(workflow).toContain("permissions:\n  contents: read");
@@ -29,16 +48,20 @@ describe("desktop release workflow", () => {
   });
 
   it("requires signed platform builds before a single publication job", () => {
-    expect(workflow).toContain('RAKAZO_DESKTOP_RELEASE: "1"');
     expect(workflow).toContain("-c.forceCodeSigning=true");
     expect(workflow).toContain("codesign --verify --deep --strict");
+    expect(workflow).toContain('xcrun stapler validate "$dmg"');
+    expect(workflow).toContain(
+      'spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"',
+    );
     expect(workflow).toContain("Get-AuthenticodeSignature");
     expect(workflow).toContain("needs: [validate, build]");
     expect(workflow).toContain("attestations: write");
     expect(workflow).toContain("actions/attest-build-provenance@");
+    expect(workflow).toContain("subject-path: release-artifacts/*");
     expect(workflow).not.toContain("--publish always");
     expect(workflow).toContain("DESKTOP_MAC_CSC_LINK");
-    expect(workflow).not.toContain("DESKTOP_WIN_CSC");
+    expect(workflow).toContain("secrets.DESKTOP_WIN_AZURE_CLIENT_ID");
     expect(workflow).not.toMatch(/secrets\.DESKTOP_CSC_(?:LINK|KEY_PASSWORD)/);
     expect(workflow).not.toContain("cache: pnpm");
     expect(workflow).toContain("apps/desktop/out/latest*.yml");
@@ -58,6 +81,23 @@ describe("desktop release workflow", () => {
     expect(workflow).toMatch(
       /if: always\(\) && runner\.os == 'macOS'\n(?:.*\n){3}\s+run: rm -f "\$APPLE_API_KEY"/,
     );
+  });
+
+  it("checks the Taskilo download channel on every stable platform and disables it on staging", () => {
+    expect(desktopPackage.build.publish).toMatchObject([
+      { provider: "generic", url: "https://downloads.taskilo.ai/desktop" },
+    ]);
+    for (const target of ['"$app/Contents/Resources/app-update.yml"', "$config", '"$config"']) {
+      expect(workflow).toContain(
+        `node apps/desktop/scripts/release-feed.mjs --verify-channel ${target}`,
+      );
+    }
+    expect(workflow).not.toContain("owner: elie222");
+    expect(workflow).not.toContain("repo: rakazo");
+    expect(workflow).toContain("release-feed.mjs --disable apps/desktop/package.json");
+    expect(workflow).toContain("Windows update config missing");
+    expect(workflow).toContain("RELEASE_VERSION:");
+    expect(workflow).toContain('grep -Fqx "version: $RELEASE_VERSION"');
   });
 
   it("always signs Windows with Azure Artifact Signing and has no unsigned fallback", () => {
@@ -103,16 +143,6 @@ describe("desktop release workflow", () => {
     expect(workflow).toContain('if [[ ! -s "$image.sig" ]]; then');
   });
 
-  it("pins every platform update feed to the official GitHub owner and repo", () => {
-    expect(workflow).toContain('grep -Fqx "provider: github"');
-    expect(workflow).toContain('grep -Fqx "owner: elie222"');
-    expect(workflow).toContain('grep -Fqx "repo: rakazo"');
-    expect(workflow).toContain("Verify Linux update feed is pinned to the official GitHub channel");
-    expect(workflow).toContain("Windows update config missing");
-    expect(workflow).toContain("RELEASE_VERSION:");
-    expect(workflow).toContain('grep -Fqx "version: $RELEASE_VERSION"');
-  });
-
   it("adds the system passkey association only when a provisioning profile is configured", () => {
     expect(workflow).toContain(
       `PROVISIONING_PROFILE: ${expression("secrets.DESKTOP_MAC_PROVISIONING_PROFILE")}`,
@@ -156,7 +186,10 @@ describe("desktop release workflow", () => {
     );
     expect(releaseScript).toContain("const STABLE_TAG = /^v(\\d+)\\.(\\d+)\\.(\\d+)$/;");
     expect(releaseScript).toContain("must be newer than published release");
-    expect(workflow).toContain("group: release-desktop-stable");
+    expect(workflow).toContain(
+      `group: release-desktop-${expression("inputs.channel || 'stable'")}`,
+    );
+    expect(workflow).toContain("cancel-in-progress: false");
     expect(workflow).toContain("latest.yml");
     expect(workflow).toContain("latest-mac.yml");
     expect(workflow).toContain("latest-linux.yml");

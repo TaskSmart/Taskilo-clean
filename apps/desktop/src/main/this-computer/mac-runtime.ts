@@ -2,7 +2,7 @@
 // the Rakazo server bundle and, unless the person already runs one, the computer runtime. Every
 // download is pinned by size and SHA-256 and checked before it is unpacked.
 import { createHash, randomUUID } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -48,16 +48,17 @@ const CONTAINER_API_LABEL = "com.apple.container.apiserver";
 
 export interface ServerBundle {
   version: string;
-  /** Release builds download and verify this; a development override names a local file. */
   download?: PinnedDownload;
+  bundled?: { file: string; sha256: string; size: number };
   file?: string;
 }
 
 export const SERVER_BUNDLE_FILE = "server-bundle.json";
+const SERVER_BUNDLE_ARCHIVE = "server-bundle.tar.xz";
 
 /**
- * Release builds for Apple silicon name the server bundle in their resources; others have none.
- * An unpackaged build may point `override` at a locally built archive instead.
+ * Builds for Apple silicon pin a downloaded or packaged server bundle in their resources.
+ * An unpackaged build may point `override` at a development archive instead.
  */
 export async function readServerBundle(input: {
   resourcesPath: string;
@@ -74,22 +75,29 @@ export async function readServerBundle(input: {
   const raw = await readFile(path.join(input.resourcesPath, SERVER_BUNDLE_FILE), "utf8").catch(
     () => null,
   );
-  return raw === null ? null : parseServerBundle(raw);
+  return raw === null
+    ? null
+    : parseServerBundle(raw, path.join(input.resourcesPath, SERVER_BUNDLE_ARCHIVE));
 }
 
-function parseServerBundle(raw: string): ServerBundle | null {
+function parseServerBundle(raw: string, bundledFile?: string): ServerBundle | null {
   try {
     const { url, sha256, size, version } = JSON.parse(raw) as Record<string, unknown>;
     if (
-      typeof url === "string" &&
-      url.startsWith("https://") &&
       typeof sha256 === "string" &&
       /^[a-f0-9]{64}$/.test(sha256) &&
+      typeof size === "number" &&
       Number.isSafeInteger(size) &&
+      size > 0 &&
       typeof version === "string" &&
       /^[\w.-]+$/.test(version)
     ) {
-      return { version, download: { url, sha256, size: size as number } };
+      if (typeof url === "string" && url.startsWith("https://")) {
+        return { version, download: { url, sha256, size } };
+      }
+      if (url === null && bundledFile !== undefined) {
+        return { version, bundled: { file: bundledFile, sha256, size } };
+      }
     }
   } catch {
     // An unreadable descriptor means no bundle, like a build that has none.
@@ -213,7 +221,7 @@ async function runChecked(deps: RuntimeDeps, binary: string, args: string[], tim
 async function installVersion(
   deps: RuntimeDeps,
   name: string,
-  source: PinnedDownload | { file: string },
+  source: PinnedDownload | NonNullable<ServerBundle["bundled"]> | { file: string },
   unpack: (archive: string, into: string) => Promise<void>,
 ): Promise<string> {
   const target = path.join(deps.dir, name);
@@ -221,13 +229,31 @@ async function installVersion(
   // used only when the updated app's own pin matches it. Older builds left it empty.
   const pin = "sha256" in source ? source.sha256 : "";
   const marker = await readFile(path.join(target, COMPLETE_MARKER), "utf8").catch(() => null);
-  if (marker === "" || marker === pin) return target;
+  if (marker === pin || (marker === "" && !("file" in source))) return target;
   await mkdir(path.join(deps.dir, "downloads"), { recursive: true, mode: 0o700 });
   const scratch = path.join(deps.dir, `.${name}.${randomUUID()}`);
   let archive: string;
   let downloaded = false;
   if ("file" in source) {
     archive = source.file;
+    if ("sha256" in source) {
+      const hash = createHash("sha256");
+      let size = 0;
+      const contents = createReadStream(archive, { signal: deps.signal });
+      try {
+        for await (const chunk of contents) {
+          size += chunk.length;
+          if (size > source.size) break;
+          hash.update(chunk);
+        }
+      } catch {
+        deps.signal.throwIfAborted();
+        throw new DownloadError(`${name} could not be read from the installer`);
+      }
+      if (size !== source.size || hash.digest("hex") !== source.sha256) {
+        throw new DownloadError(`${name} does not match its pinned checksum`);
+      }
+    }
   } else {
     archive = path.join(
       deps.dir,
@@ -262,7 +288,7 @@ export async function installServerBundle(
   deps: RuntimeDeps,
   bundle: ServerBundle,
 ): Promise<{ dir: string; manifest: ServerManifest }> {
-  const source = bundle.download ?? (bundle.file ? { file: bundle.file } : null);
+  const source = bundle.download ?? bundle.bundled ?? (bundle.file ? { file: bundle.file } : null);
   if (source === null) throw new Error("No server bundle is configured");
   const root = await installVersion(deps, `server-${bundle.version}`, source, (archive, into) =>
     runChecked(deps, "/usr/bin/tar", ["-xJf", archive, "-C", into], RUNTIME_TIMEOUT_MS).then(

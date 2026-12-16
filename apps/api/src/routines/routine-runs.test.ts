@@ -13,7 +13,7 @@ const actor: Actor = {
 };
 const at = new Date("2026-01-02T12:00:00Z");
 function fixture() {
-  const routine = vi.fn().mockResolvedValue({ botId: "bot-1" });
+  const routine = vi.fn().mockResolvedValue({ botId: "bot-1", handler: null, userId: "user-1" });
   const runs = vi.fn().mockResolvedValue([]);
   const messages = vi.fn().mockResolvedValue([]);
   const prisma = {
@@ -36,7 +36,7 @@ describe("routine history", () => {
         spaceId: actor.spaceId,
         bot: { archivedAt: null },
       },
-      select: { botId: true },
+      select: { botId: true, handler: true, userId: true },
     });
     expect(runs).not.toHaveBeenCalled();
     expect(messages).not.toHaveBeenCalled();

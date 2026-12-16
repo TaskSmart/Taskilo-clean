@@ -3018,6 +3018,17 @@ describe("BoatSandboxProvider", () => {
     const seen: Array<{ command: string; input: string }> = [];
     api.withInput = (script, input) => {
       seen.push({ command: script, input });
+      if (JSON.parse(input).command === "snapshot")
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            protectedLoginFields: true,
+            url: "https://example.com/",
+            title: "Example",
+            tree: "",
+            elements: [],
+          }),
+        };
       return {
         stdout: JSON.stringify({
           ok: true,
@@ -3046,6 +3057,10 @@ describe("BoatSandboxProvider", () => {
 
     // The saved login reaches the helper on stdin, never in a command Boat logs.
     expect(seen).toEqual([
+      {
+        command: expect.stringMatching(/rakazo-page-browser snapshot/),
+        input: `${JSON.stringify({ command: "snapshot" })}\n`,
+      },
       {
         command: desktopWorkCommand(
           "bot-a",

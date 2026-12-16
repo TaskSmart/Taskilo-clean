@@ -140,16 +140,19 @@ describePostgres("account export (PostgreSQL)", () => {
           pinnedAt: now,
           visibility: "link",
           shareTokenHash: `share-hash-${suffix}`,
-          versions: {
-            create: [1, 2].map((version) => ({
-              version,
-              title: "Launch plan",
-              source: source(`Draft ${version}`),
-              code: "",
-            })),
-          },
         },
       });
+      for (const version of [1, 2]) {
+        await prisma.pageVersion.create({
+          data: {
+            pageId: page.id,
+            version,
+            title: "Launch plan",
+            source: source(`Draft ${version}`),
+            code: "",
+          },
+        });
+      }
       await createThreadMessage(prisma, {
         threadId: thread.id,
         role: "bot",
@@ -321,7 +324,7 @@ describePostgres("account export (PostgreSQL)", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("application/zip");
     expect(response.headers.get("content-disposition")).toMatch(
-      /^attachment; filename="rakazo-export-\d{4}-\d{2}-\d{2}\.zip"$/,
+      /^attachment; filename="taskilo-export-\d{4}-\d{2}-\d{2}\.zip"$/,
     );
     const entries = unzipSync(new Uint8Array(await response.arrayBuffer()));
     const decode = (path: string) => new TextDecoder().decode(entries[path]);
@@ -490,10 +493,8 @@ describePostgres("account export (PostgreSQL)", () => {
         {
           prisma,
           artifacts: {
-            put: async ({ bytes }: { bytes: Uint8Array }) => {
-              const id = `roundtrip-${blobs.size}-${suffix}`;
-              blobs.set(id, bytes);
-              return { id, hash: "" };
+            putReserved: async (storageKey: string, { bytes }: { bytes: Uint8Array }) => {
+              blobs.set(storageKey, bytes);
             },
             remove: async (id: string) => void blobs.delete(id),
           } as never,

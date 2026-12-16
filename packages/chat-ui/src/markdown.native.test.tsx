@@ -1,5 +1,5 @@
+import { MAX_FONT_SCALE } from "@rakazo/ui-tokens";
 // @vitest-environment jsdom
-
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type {
@@ -10,6 +10,7 @@ import type {
   MarkdownLinkOccurrence,
 } from "react-native-enriched-markdown";
 import { describe, expect, it, vi } from "vitest";
+import { MarkdownPageLinksProvider } from "./markdown.js";
 
 const alert = vi.hoisted(() => vi.fn());
 
@@ -26,7 +27,14 @@ const reactNativeText = vi.hoisted(() => ({ current: undefined as unknown }));
 // The handlers of the code scroll view, so a test can report its measured sizes.
 const scrollEvents = vi.hoisted(() => ({
   onLayout: undefined as
-    | ((event: { nativeEvent: { layout: { width: number; height: number } } }) => void)
+    | ((event: {
+        nativeEvent: {
+          layout: {
+            width: number;
+            height: number;
+          };
+        };
+      }) => void)
     | undefined,
   onStartShouldSetResponder: undefined as (() => boolean) | undefined,
   onContentSizeChange: undefined as ((width: number, height: number) => void) | undefined,
@@ -43,14 +51,11 @@ const enriched = vi.hoisted(() => ({
 // code and image views set.
 vi.mock("react-native", async () => {
   const { createElement } = await import("react");
-
   const flattenStyle = (style: unknown): Record<string, unknown> =>
     Array.isArray(style)
       ? Object.assign({}, ...style.map(flattenStyle))
       : ((style ?? {}) as Record<string, unknown>);
-
   const kebab = (name: string) => name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
-
   const mockComponent = (tag: string, dataKeys: string[] = [], booleanKeys: string[] = []) =>
     function MockNativeComponent(props: Record<string, unknown>) {
       const {
@@ -115,7 +120,6 @@ vi.mock("react-native", async () => {
         children as ReactNode,
       );
     };
-
   reactNativeText.current = mockComponent("rn-text", [
     "accessibilityRole",
     "accessibilityLabel",
@@ -132,7 +136,6 @@ vi.mock("react-native", async () => {
     "writingDirection",
     "maxFontSizeMultiplier",
   ]);
-
   return {
     View: mockComponent("rn-view", [
       "backgroundColor",
@@ -196,7 +199,6 @@ vi.mock("react-native-enriched-markdown", async () => {
     children: Token[] | null;
     attrGet(name: string): string | null;
   };
-
   function blocks(markdown: string): (MarkdownCodeBlock | MarkdownImageBlock)[] {
     const tokens: Token[] = parser.parse(markdown, {});
     return tokens.flatMap((token, index): (MarkdownCodeBlock | MarkdownImageBlock)[] => {
@@ -231,7 +233,6 @@ vi.mock("react-native-enriched-markdown", async () => {
       ];
     });
   }
-
   function EnrichedMarkdownText(props: EnrichedMarkdownTextProps) {
     enriched.props = props;
     useEffect(() => {
@@ -252,17 +253,23 @@ vi.mock("react-native-enriched-markdown", async () => {
       ),
     );
   }
-
   return { EnrichedMarkdownText };
 });
 
-import { darkTokens, lightTokens, MAX_FONT_SCALE } from "@rakazo/ui-tokens";
+import { darkTokens, lightTokens } from "@rakazo/ui-tokens";
+
 import { themes } from "prism-react-renderer";
+
 import { act, createElement } from "react";
+
 import { createRoot } from "react-dom/client";
+
 import type { TextProps } from "react-native";
+
 import { Pressable } from "react-native";
+
 import type { LinkFavicons, MentionLink, MermaidDiagramProps } from "./markdown.native";
+
 import {
   ChatMarkdown,
   CodeCopyButtonContext,
@@ -273,8 +280,11 @@ import {
   markdownCodeBlocks,
   RemoteImagesContext,
 } from "./markdown.native";
+
 import { RemoteMarkdownImage } from "./native/images";
+
 import { textBlocks } from "./native/linkified-text";
+
 import { markdownStyles } from "./native/styles";
 
 // The data attributes of the innermost text element holding exactly `content`.
@@ -360,7 +370,6 @@ describe("native markdown view", () => {
     renderToStaticMarkup(<ChatMarkdown>{"Done."}</ChatMarkdown>);
     expect(nativeProps().streamingAnimation).toBe(false);
   });
-
   it("draws tables on the message's own background", () => {
     renderToStaticMarkup(<ChatMarkdown>{"| A |\n| - |\n| 1 |"}</ChatMarkdown>);
     expect(nativeProps().markdownStyle?.table).toMatchObject({
@@ -411,14 +420,12 @@ describe("native markdown code blocks", () => {
     // The native view draws its own copy control.
     expect(html).not.toContain("<copy-probe");
   });
-
   it("keeps native code blocks from offering to wrap", () => {
     renderToStaticMarkup(<ChatMarkdown>{"```ts\nconst a = 1;\n```"}</ChatMarkdown>);
     expect(nativeProps().enableCodeBlockWrapToggle).toBe(false);
     expect(nativeProps().renderers?.code?.(codeBlock("const a = 1;", "ts"))).toBeUndefined();
     expect(nativeProps().renderers?.code?.(codeBlock("npm test"))).toBeUndefined();
   });
-
   it("lists the code of every fenced and indented block, and nothing else", () => {
     const markdown = [
       "Run `npm test` first.",
@@ -444,8 +451,12 @@ describe("native markdown code blocks", () => {
 describe("native markdown prose fences", () => {
   const draft =
     "Dear team, this line of prose is far wider than a bubble, so it wraps instead of scrolling.";
-
-  function renderProse(markdown: string, props: { streaming?: boolean } = {}) {
+  function renderProse(
+    markdown: string,
+    props: {
+      streaming?: boolean;
+    } = {},
+  ) {
     return renderToStaticMarkup(
       <CodeCopyButtonContext.Provider value={CopyProbe}>
         <ChatMarkdown palette={lightTokens} colorScheme="light" {...props}>
@@ -454,7 +465,6 @@ describe("native markdown prose fences", () => {
       </CodeCopyButtonContext.Provider>,
     );
   }
-
   it.each(["text", "txt", "plaintext", "Text"])(
     "wraps a fence marked %j as prose in the body font",
     (language) => {
@@ -478,7 +488,6 @@ describe("native markdown prose fences", () => {
       expect(textStyle(html, draft)["data-font-family"]).toBeUndefined();
     },
   );
-
   it("preserves a prose fence's lines and blank lines", () => {
     const html = renderToStaticMarkup(
       <ChatMarkdown colorScheme="light">
@@ -491,7 +500,6 @@ describe("native markdown prose fences", () => {
       .map((text) => text.textContent);
     expect(lines).toEqual(["text", "Dear team,", " ", "  see you Monday."]);
   });
-
   it("gives a prose fence a copy button for its exact code, outside any scroll view", () => {
     const code = "Dear team,\n\n  see you Monday.";
     const document = new DOMParser().parseFromString(
@@ -507,7 +515,6 @@ describe("native markdown prose fences", () => {
     expect(frame?.getAttribute("data-border-width")).toBeTruthy();
     expect(frame?.getAttribute("data-background-color")).toBe(lightTokens.secondary);
   });
-
   it("shows the button while a reply streams, and none for an empty fence or without one", () => {
     expect(renderProse("```text\nDear team,", { streaming: true })).toContain("<copy-probe");
     expect(renderProse("```text\n\n\n```")).not.toContain("<copy-probe");
@@ -515,7 +522,6 @@ describe("native markdown prose fences", () => {
     expect(html).not.toContain("<copy-probe");
     expect(html).toContain("Dear team,");
   });
-
   it("draws prose with the Text the app installs after this package loads", () => {
     // As the app's text-size cap does when it starts.
     const original = reactNativeText.current as (props: TextProps) => ReactNode;
@@ -530,7 +536,6 @@ describe("native markdown prose fences", () => {
       reactNativeText.current = original;
     }
   });
-
   it("aligns each prose line by its own direction, like a paragraph", () => {
     const align = (markdown: string, line: string) =>
       textStyle(
@@ -553,10 +558,12 @@ describe("native markdown prose fences", () => {
 describe("native markdown diagrams", () => {
   const SOURCE = "graph LR\n  A[Clone] --> B[Branch]";
   const FLOW = `\`\`\`mermaid\n${SOURCE}\n\`\`\``;
-
   function renderWithDiagrams(
     markdown: string,
-    props: { streaming?: boolean; colorScheme?: "light" | "dark" } = {},
+    props: {
+      streaming?: boolean;
+      colorScheme?: "light" | "dark";
+    } = {},
   ) {
     const { colorScheme = "light", ...rest } = props;
     return renderToStaticMarkup(
@@ -573,7 +580,6 @@ describe("native markdown diagrams", () => {
       </MermaidDiagramContext.Provider>,
     );
   }
-
   it("hands a mermaid fence to the app's diagram with its code block as the fallback", () => {
     const html = renderWithDiagrams(FLOW);
     const document = new DOMParser().parseFromString(html, "text/html");
@@ -584,7 +590,6 @@ describe("native markdown diagrams", () => {
     expect(probe?.textContent).toContain("A[Clone] --> B[Branch]");
     expect(document.querySelector("native-block")).toBeNull();
   });
-
   it("gives the fallback code a copy button for its exact code, beside its scroll view", () => {
     const document = new DOMParser().parseFromString(renderWithDiagrams(FLOW), "text/html");
     const probe = document.querySelector("diagram-probe copy-probe");
@@ -597,7 +602,6 @@ describe("native markdown diagrams", () => {
     expect(frame?.getAttribute("data-border-width")).toBeTruthy();
     expect(frame?.getAttribute("data-background-color")).toBe(lightTokens.secondary);
   });
-
   it.each([
     ["dark", darkTokens, themes.oneDark],
     ["light", lightTokens, themes.oneLight],
@@ -613,7 +617,6 @@ describe("native markdown diagrams", () => {
     expect(token?.hasAttribute("data-line-height")).toBe(false);
     expect(html.split(`data-background-color="${palette.secondary}"`)).toHaveLength(2);
   });
-
   it("scrolls a fallback with a line wider than the bubble", async () => {
     const line =
       'graph LR\n  A["a label far wider than the bubble, so the code scrolls sideways"] --> B';
@@ -633,7 +636,6 @@ describe("native markdown diagrams", () => {
     expect(scrollEvents.onStartShouldSetResponder?.()).toBe(true);
     await view.cleanup();
   });
-
   it.each([
     [
       "without a diagram from the app",
@@ -659,7 +661,6 @@ describe("native markdown images", () => {
     expect(html).toContain('accessibilityHint="Q3 revenue"');
     // A filled chip on the muted bubble reads as a control in both themes.
     expect(html).toContain(`data-background-color="${darkTokens.background}"`);
-
     linking.openURL.mockClear();
     const view = await mount(<ChatMarkdown>{markdown}</ChatMarkdown>);
     expect(view.container.querySelector("rn-stub")).toBeNull();
@@ -670,11 +671,9 @@ describe("native markdown images", () => {
     expect(view.container.querySelector("[data-accessibility-role='button']")).toBeNull();
     expect(linking.openURL).not.toHaveBeenCalled();
     await view.cleanup();
-
     // The reader's choice holds for the session, so a remounted bubble keeps the image.
     expect(renderToStaticMarkup(<ChatMarkdown>{markdown}</ChatMarkdown>)).toContain("<rn-stub");
   });
-
   it("shows a placeholder when a tapped image is replaced with another url", async () => {
     const styles = markdownStyles(darkTokens);
     const remote = (href: string) => (
@@ -689,13 +688,11 @@ describe("native markdown images", () => {
       view.container.querySelector<HTMLElement>("[data-accessibility-role='button']")?.click();
     });
     expect(view.container.querySelector("rn-stub")).not.toBeNull();
-
     await view.render(remote("https://images.example.test/native-second.png"));
     expect(view.container.querySelector("rn-stub")).toBeNull();
     expect(view.container.querySelector("[data-accessibility-role='button']")).not.toBeNull();
     await view.cleanup();
   });
-
   it("loads remote images at once when the reader turned that on", async () => {
     const html = renderToStaticMarkup(
       <RemoteImagesContext.Provider value={true}>
@@ -714,7 +711,6 @@ describe("native markdown images", () => {
       ).resolves.toEqual({ uri: "https://badge.example.test/auto.svg" });
     }
   });
-
   it("never requests an image inside text until the reader allows remote images", async () => {
     renderToStaticMarkup(
       <ChatMarkdown>{"See ![build](https://badge.example.test/b.svg) now"}</ChatMarkdown>,
@@ -733,7 +729,6 @@ describe("native markdown images", () => {
       );
     }
   });
-
   it("lets an image inside text load once the reader tapped the same image", async () => {
     const url = "https://images.example.test/tapped-then-inline.png";
     const view = await mount(<ChatMarkdown>{`![chart](${url})`}</ChatMarkdown>);
@@ -748,7 +743,6 @@ describe("native markdown images", () => {
     ).resolves.toEqual({ uri: url });
     await view.cleanup();
   });
-
   it("starts the native view over when the reader turns remote images on", async () => {
     const markdown = "See ![build](https://badge.example.test/remount.svg)";
     const view = await mount(<ChatMarkdown>{markdown}</ChatMarkdown>);
@@ -763,7 +757,6 @@ describe("native markdown images", () => {
     expect(enriched.mounts).toBe(mounts + 1);
     await view.cleanup();
   });
-
   it("leaves embedded image data and unopenable sources to the native view", async () => {
     const html = renderToStaticMarkup(
       <ChatMarkdown>
@@ -781,6 +774,7 @@ describe("native markdown images", () => {
 });
 
 const ICON = "data:image/png;base64,iVBORw0KGgo=";
+
 const globe = createElement("rn-globe");
 
 function withFavicons(favicons: LinkFavicons, node: ReactNode) {
@@ -874,7 +868,6 @@ describe("native website links", () => {
       "https://native-i.example.test/": {},
     });
     await first.cleanup();
-
     const again = await mount(withFavicons({ load, globe }, <ChatMarkdown>{"[A]"}</ChatMarkdown>));
     await reportLinks(links);
     expect(nativeProps().linkPillContent).toEqual({
@@ -920,10 +913,10 @@ describe("native website links", () => {
 });
 
 describe("native mention links", () => {
-  it("colors a mention by its bot and opens it, and does nothing for a bot that is gone", async () => {
+  it("underlines a readable mention and opens it, and does nothing for a bot that is gone", async () => {
     const open = vi.fn();
     const mentionLink = (id: string): MentionLink | undefined =>
-      id === "bot.1" ? { color: lightTokens.destructive, open } : undefined;
+      id === "bot.1" ? { open } : undefined;
     alert.mockClear();
     linking.openURL.mockClear();
     const view = await mount(
@@ -934,16 +927,15 @@ describe("native mention links", () => {
       link("rakazo-mention:gone", "Old bot"),
     ]);
     expect(variantFor("rakazo-mention:bot.1")).toEqual({
-      color: lightTokens.destructive,
-      underline: false,
+      color: darkTokens.foreground,
+      underline: true,
     });
-    // Only its own URL takes the bot's color: the pattern is exact, dots included.
-    expect(variantFor("rakazo-mention:botx1")?.color).toBe(darkTokens.foreground);
+    // Only its own URL is underlined: the pattern is exact, dots included.
+    expect(variantFor("rakazo-mention:botx1")?.underline).toBe(false);
     expect(variantFor("rakazo-mention:gone")).toEqual({
       color: darkTokens.foreground,
       underline: false,
     });
-
     await pressLink("rakazo-mention:bot.1");
     expect(open).toHaveBeenCalledTimes(1);
     await pressLink("rakazo-mention:gone");
@@ -967,7 +959,6 @@ describe("native markdown page links", () => {
     await pressLink("page:a/b");
     await pressLink("javascript:alert(1)");
     expect(openPage).toHaveBeenCalledTimes(1);
-
     await view.render(<ChatMarkdown>{markdown}</ChatMarkdown>);
     expect(variantFor("page:page_1")).toMatchObject({ underline: false });
     await pressLink("page:page_1");
@@ -991,7 +982,6 @@ describe("native external link confirmation", () => {
       ),
     );
   }
-
   it("asks before an external link and leaves it closed on cancel", async () => {
     const view = await mountLinks();
     await pressLink("https://example.test/docs?x=1");
@@ -1005,7 +995,6 @@ describe("native external link confirmation", () => {
     expect(linking.openURL).not.toHaveBeenCalled();
     await view.cleanup();
   });
-
   it("opens mailto and tel without asking", async () => {
     const view = await mountLinks();
     await pressLink("mailto:user@example.test");
@@ -1017,7 +1006,6 @@ describe("native external link confirmation", () => {
     });
     await view.cleanup();
   });
-
   it("opens a same-origin link without asking", async () => {
     const view = await mountLinks("https://app.example.test");
     await pressLink("https://app.example.test/threads/1");
@@ -1027,7 +1015,6 @@ describe("native external link confirmation", () => {
     });
     await view.cleanup();
   });
-
   it("ignores a link that is not safe to open", async () => {
     const view = await mountLinks();
     await pressLink("javascript:alert(1)");
@@ -1036,7 +1023,6 @@ describe("native external link confirmation", () => {
     expect(linking.openURL).not.toHaveBeenCalled();
     await view.cleanup();
   });
-
   it("shows a full long URL and opens it only on confirmation", async () => {
     const url = `https://example.test/${"a".repeat(10000)}`;
     const view = await mountLinks();
@@ -1055,6 +1041,60 @@ describe("native external link confirmation", () => {
   });
 });
 
+describe("native Mermaid rendering", () => {
+  it("passes completed fences to the app renderer and leaves streaming source readable", async () => {
+    const { ChatMarkdown, MermaidRendererContext } = await import("./markdown.native");
+    const render = vi.fn(({ source }: { source: string }) => <span data-diagram>{source}</span>);
+    const source = "```mermaid\ngraph LR; A-->B\n```";
+    expect(
+      renderToStaticMarkup(
+        <MermaidRendererContext.Provider value={render}>
+          <ChatMarkdown>{source}</ChatMarkdown>
+        </MermaidRendererContext.Provider>,
+      ),
+    ).toContain("data-diagram");
+    expect(render).toHaveBeenCalledWith(
+      expect.objectContaining({ source: "graph LR; A-->B", fallback: expect.anything() }),
+      undefined,
+    );
+    render.mockClear();
+    expect(
+      renderToStaticMarkup(
+        <MermaidRendererContext.Provider value={render}>
+          <ChatMarkdown streaming>{source}</ChatMarkdown>
+        </MermaidRendererContext.Provider>,
+      ),
+    ).toContain('<native-block data-kind="code">');
+    expect(render).not.toHaveBeenCalled();
+  });
+});
+
+describe("native internal page links", () => {
+  it("routes a tapped page id internally without invoking Linking or confirmation", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const open = vi.fn();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const opened = linking.openURL.mock.calls.length;
+    await act(async () =>
+      root.render(
+        <MarkdownPageLinksProvider value={open}>
+          <ChatMarkdown>{"[Plan](page:page-1) [Invalid](page:../secret)"}</ChatMarkdown>
+        </MarkdownPageLinksProvider>,
+      ),
+    );
+    expect(variantFor("page:page-1")).toMatchObject({ underline: true });
+    await pressLink("page:../secret");
+    expect(open).not.toHaveBeenCalled();
+    await pressLink("page:page-1");
+    expect(open).toHaveBeenCalledExactlyOnceWith("page-1");
+    expect(linking.openURL.mock.calls.length).toBe(opened);
+    await act(async () => root.unmount());
+    container.remove();
+  });
+});
+
 describe("native trusted link sites", () => {
   async function mountTrusted(trustedSites: string[], trustSite = vi.fn()) {
     alert.mockClear();
@@ -1065,14 +1105,16 @@ describe("native trusted link sites", () => {
       </MarkdownLinkPromptProvider>,
     );
   }
-
   it("opens the link and trusts its site from the third button", async () => {
     const trustSite = vi.fn(async () => {
       throw new Error("offline");
     });
     const view = await mountTrusted([], trustSite);
     await pressLink("https://docs.example.test/a");
-    const buttons = alert.mock.calls.at(-1)![2] as Array<{ text: string; onPress?: () => void }>;
+    const buttons = alert.mock.calls.at(-1)![2] as Array<{
+      text: string;
+      onPress?: () => void;
+    }>;
     expect(buttons.map((button) => button.text)).toEqual([
       "Cancel",
       "Always open example.test",
@@ -1087,7 +1129,6 @@ describe("native trusted link sites", () => {
     expect(trustSite).toHaveBeenCalledWith("https://docs.example.test/a");
     await view.cleanup();
   });
-
   it("opens a link to a trusted site directly", async () => {
     const view = await mountTrusted(["example.test"]);
     await pressLink("https://docs.example.test/a");
@@ -1101,11 +1142,9 @@ describe("native trusted link sites", () => {
 
 describe("long user messages", () => {
   const line = (index: number) => `Line ${index} ${"x".repeat(60)}`;
-
   it("keeps a short message whole", () => {
     expect(textBlocks("one\n\ntwo")).toEqual(["one\n\ntwo"]);
   });
-
   it.each([
     ["plain lines", Array.from({ length: 200 }, (_, i) => line(i)).join("\n")],
     [
@@ -1125,12 +1164,10 @@ describe("long user messages", () => {
       expect(block.length).toBeLessThan(1100);
     }
   });
-
   it("keeps a single long line whole", () => {
     const text = "y".repeat(5000);
     expect(textBlocks(text)).toEqual([text]);
   });
-
   it("draws a long message as stacked paragraphs with the same text and style", () => {
     const text = Array.from({ length: 60 }, (_, i) => `${line(i)} https://example.com/${i}`).join(
       "\n",
@@ -1152,7 +1189,6 @@ describe("long user messages", () => {
       paragraphs[0]?.querySelectorAll("[data-accessibility-role='link']").length,
     ).toBeGreaterThan(0);
   });
-
   it("sets user message text at 17pt on a 22pt line", () => {
     const user = renderToStaticMarkup(
       <LinkifiedText color={darkTokens.foreground} linkColor={darkTokens.link} palette={darkTokens}>
@@ -1187,7 +1223,6 @@ describe("user message links", () => {
         </Pressable>
       </Pressable>,
     );
-
     const userLink = view.container.querySelector<HTMLElement>(
       "rn-pressable rn-pressable [data-accessibility-role='link']",
     );
@@ -1195,7 +1230,6 @@ describe("user message links", () => {
     expect(userLink?.textContent).toBe("⁠⁨example.com/docs⁩");
     expect(view.container.textContent).toContain("# Title");
     expect(view.container.textContent).toContain("**important**");
-
     await act(async () => {
       userLink?.click();
     });
@@ -1209,7 +1243,6 @@ describe("user message links", () => {
     expect(longPress).not.toHaveBeenCalled();
     await view.cleanup();
   });
-
   it("underlines a user-message link in the bubble's text colour", () => {
     const html = renderToStaticMarkup(
       <LinkifiedText
@@ -1225,7 +1258,6 @@ describe("user message links", () => {
     );
     expect(html).not.toContain(`data-text-decoration-color="${darkTokens.input}"`);
   });
-
   it("draws the tile in user messages, in the message's own colour", async () => {
     const view = await mount(
       withFavicons(
@@ -1255,7 +1287,6 @@ describe("user message links", () => {
 describe("user message direction", () => {
   const directionAttributes =
     /data-text-align|data-writing-direction|data-flex-direction="row-reverse"/;
-
   function userBubble(text: string) {
     const html = renderToStaticMarkup(
       <LinkifiedText color={darkTokens.foreground} linkColor={darkTokens.link} palette={darkTokens}>
@@ -1267,7 +1298,6 @@ describe("user message direction", () => {
       root: new DOMParser().parseFromString(html, "text/html").querySelector("rn-text"),
     };
   }
-
   it("right-aligns a user message whose first letter is Hebrew or Arabic", () => {
     for (const text of [
       "שלום! זה מבחן של טקסט בעברית בלבד, עם סימני פיסוק בסוף.",
@@ -1280,13 +1310,11 @@ describe("user message direction", () => {
       expect(root?.hasAttribute("data-writing-direction")).toBe(false);
     }
   });
-
   it("leaves Latin, CJK and messages that start in English as they were", () => {
     for (const text of ["Hello there.", "你好，世界。", "Translate: שלום", "😀 123 !!", ""]) {
       expect(userBubble(text).html).not.toMatch(directionAttributes);
     }
   });
-
   it("aligns an English message to the far side in a right-to-left app", () => {
     i18n.isRTL = true;
     try {

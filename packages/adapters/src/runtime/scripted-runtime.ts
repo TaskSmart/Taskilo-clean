@@ -441,7 +441,7 @@ export function inferScript(
             args: {
               merchantName: "Fixture Shop",
               merchantUrl: "https://shop.example.test/checkout",
-              amount: 2_340,
+              amount: 2340,
               currency: "usd",
               reason:
                 "The owner asked to buy the groceries already in the cart at this shop, and the checkout page shows this total.",
@@ -751,14 +751,14 @@ code-b
         toolCalls: [
           {
             name: "destination.write",
-            args: { collection: "notes", title: "Rakazo result", body: prompt },
+            args: { collection: "notes", title: "Taskilo result", body: prompt },
           },
         ],
         complete: true,
       },
     ];
   }
-  if (lower.includes("attach") && (lower.includes("thread") || lower.includes("into the thread"))) {
+  if (/\battach\b/.test(lower) && lower.includes("thread")) {
     const said = /says?\s+(.+)$/i.exec(prompt)?.[1]?.replace(/[.]+$/, "") ?? prompt;
     const content = `${said.trim()}\n`;
     const filePath =
@@ -809,7 +809,7 @@ code-b
     ];
   }
   if (
-    lower.includes("write") &&
+    /\bwrite\b/.test(lower) &&
     (lower.includes("file") || lower.includes("home") || lower.includes("note"))
   ) {
     const said = /says?\s+(.+)$/i.exec(prompt)?.[1]?.replace(/[.]+$/, "") ?? prompt;
@@ -842,9 +842,12 @@ code-b
 }
 
 /** The outcome a helper-result turn relays, from the block its prompt wraps it in. */
-function helperOutcome(
-  prompt: string,
-): { status: "completed" | "failed"; text: string } | undefined {
+function helperOutcome(prompt: string):
+  | {
+      status: "completed" | "failed";
+      text: string;
+    }
+  | undefined {
   if (prompt.startsWith(BACKGROUND_HELPER_TASK_CUE)) return undefined;
   const match =
     /<helper_result from="[^"]*" status="(completed|failed)">\n([\s\S]*?)\n<\/helper_result>/.exec(
@@ -908,7 +911,12 @@ function hangDuration(prompt: string): number | undefined {
 }
 
 /** One fleet tool call per prompt, so journeys can drive each tool in plain words. */
-function fleetCall(prompt: string): { name: string; args: Record<string, unknown> } | undefined {
+function fleetCall(prompt: string):
+  | {
+      name: string;
+      args: Record<string, unknown>;
+    }
+  | undefined {
   const target = (kind: string, name: string) => ({
     [kind.toLowerCase() === "group" ? "group_name" : "bot_name"]: clean(name),
   });
@@ -989,9 +997,12 @@ function fleetCall(prompt: string): { name: string; args: Record<string, unknown
 }
 
 /** Child edits a journey can chain in one run: instruction rewrites, a rename, a self-rename. */
-function childEditCalls(
-  prompt: string,
-): Array<{ name: string; args: Record<string, unknown> }> | undefined {
+function childEditCalls(prompt: string):
+  | Array<{
+      name: string;
+      args: Record<string, unknown>;
+    }>
+  | undefined {
   const edit =
     /rewrite the instructions of bot\s+([A-Za-z0-9_-]+)(?:\s+at version\s+([A-Za-z0-9_-]+))?\s+to\s+([^\n<&]+)/i.exec(
       prompt,
@@ -1039,7 +1050,12 @@ const REPLY_CONTEXT =
  * The sender and body of a bot-message wake prompt, without the wake instructions around it. A
  * delivery that threads back to this bot's own message opens with that message quoted.
  */
-function peerMessage(prompt: string): { from: string; text: string } | undefined {
+function peerMessage(prompt: string):
+  | {
+      from: string;
+      text: string;
+    }
+  | undefined {
   if (!prompt.replace(REPLY_CONTEXT, "").startsWith(BOT_MESSAGE_WAKE_CUE)) return undefined;
   const match = /<bot_message from="([^"]*)">\n([\s\S]*?)\n<\/bot_message>/.exec(prompt);
   if (!match) return undefined;
@@ -1052,7 +1068,12 @@ function peerMessage(prompt: string): { from: string; text: string } | undefined
 }
 
 /** A delegated result or status to relay: who sent it and its last paragraph. */
-function delegatedReport(prompt: string): { from: string; gist: string } | undefined {
+function delegatedReport(prompt: string):
+  | {
+      from: string;
+      gist: string;
+    }
+  | undefined {
   if (!/^This is a (?:result|status) for work you delegated\./m.test(prompt)) return undefined;
   const message = peerMessage(prompt);
   if (!message?.text) return undefined;

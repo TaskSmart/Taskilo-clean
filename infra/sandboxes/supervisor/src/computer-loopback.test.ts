@@ -11,8 +11,10 @@ import {
   computerBridgeNameFor,
   computerNetworkNameFor,
   computerNetworkOwnerFor,
+  containerCreateOptions,
   containerNameFor,
   hostComputerUser,
+  resolveComputerMounts,
   screenPorts,
 } from "./computer-spec.js";
 
@@ -408,6 +410,109 @@ describe("computer loopback provision lifecycle", () => {
       );
     }
   });
+  it.each([
+    { previous: "", configured: "/srv/docs:/mnt/docs", resumed: false },
+    { previous: "/srv/docs:/mnt/docs", configured: "", resumed: false },
+    { previous: "/srv/old:/mnt/docs", configured: "/srv/docs:/mnt/docs", resumed: false },
+    { previous: "/srv/docs:/mnt/docs:rw", configured: "/srv/docs:/mnt/docs", resumed: false },
+    { previous: "/srv/docs:/mnt/docs", configured: "/srv/docs:/mnt/docs", resumed: true },
+  ])(
+    "replaces or resumes computers for changed shared folders: %j",
+    async ({ previous, configured, resumed }) => {
+      vi.stubEnv("SANDBOX_CONTROL_VIA_LOOPBACK", "false");
+      vi.stubEnv("SANDBOX_COMPUTER_MOUNTS", configured);
+      const { supervisorApp } = await import("./index.js");
+      const homePath = path.join(process.env.DATA_DIR!, "homes", "bot");
+      const options = containerCreateOptions({
+        name: "old",
+        image: COMPUTER_IMAGE,
+        botId: "bot",
+        spaceId: "space",
+        homePath,
+        mounts: resolveComputerMounts(previous),
+      });
+      const info = {
+        Image: "test-image-id",
+        Config: {
+          User: hostComputerUser(),
+          Labels: options.Labels,
+        },
+        HostConfig: {
+          Mounts: options.HostConfig.Mounts,
+          NetworkMode: computerNetworkNameFor("bot"),
+          PortBindings: { "7070/tcp": [] },
+        },
+        State: { Running: false },
+        NetworkSettings: {
+          Ports: { "6080/tcp": [{ HostIp: "127.0.0.1", HostPort: screenPort }] },
+          Networks: { [computerNetworkNameFor("bot")]: { NetworkID: "bot-network" } },
+        },
+      };
+      const existing = {
+        id: "existing",
+        inspect: vi.fn().mockResolvedValue(info),
+        start: vi.fn().mockResolvedValue(undefined),
+        remove: vi.fn().mockResolvedValue(undefined),
+      };
+      const replacement = {
+        id: "replacement",
+        inspect: vi.fn().mockResolvedValue(info),
+        start: vi.fn().mockResolvedValue(undefined),
+      };
+      mocks.docker.getImage.mockReturnValue({
+        inspect: vi.fn().mockResolvedValue({ Id: info.Image }),
+      });
+      mocks.docker.getContainer.mockReturnValue(existing);
+      mocks.docker.listContainers.mockResolvedValue([{ Id: existing.id }]);
+      mocks.docker.createContainer.mockResolvedValue(replacement);
+      mocks.docker.createNetwork.mockResolvedValue({});
+      mocks.docker.getNetwork.mockReturnValue({
+        inspect: vi.fn().mockResolvedValue({ Id: "bot-network" }),
+      });
+
+      const response = await supervisorApp.request("/computers", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${resolveSupervisorToken(process.env)}`,
+          "content-type": "application/json",
+          "x-rakazo-bot-id": "bot",
+          "x-rakazo-space-id": "space",
+        },
+        body: JSON.stringify({ botId: "bot", spaceId: "space", homePath }),
+      });
+      expect(await response.json()).toMatchObject({
+        resumed,
+        id: resumed ? "existing" : "replacement",
+        ...(resumed ? { started: true } : {}),
+      });
+      expect(response.status).toBe(200);
+      if (resumed) {
+        expect(mocks.docker.createNetwork).not.toHaveBeenCalled();
+        expect(existing.start).toHaveBeenCalledOnce();
+        expect(existing.remove).not.toHaveBeenCalled();
+        expect(mocks.docker.createContainer).not.toHaveBeenCalled();
+      } else {
+        expect(existing.remove).toHaveBeenCalledWith({ force: true });
+        expect(replacement.start).toHaveBeenCalledOnce();
+        const [options] = mocks.docker.createContainer.mock.calls[0]!;
+        expect(options.HostConfig.Mounts).toEqual(
+          configured
+            ? [
+                expect.objectContaining({
+                  Source: "/srv/docs",
+                  Target: "/mnt/docs",
+                  ReadOnly: true,
+                }),
+              ]
+            : undefined,
+        );
+        expect(options.HostConfig.Binds).toEqual([`${homePath}:/home/rakazo`]);
+        expect(options.Env).toContainEqual(
+          expect.stringMatching(/^RAKAZO_COMPUTER_CONTROL_TOKEN=.+/),
+        );
+      }
+    },
+  );
 });
 
 describe("provisioning network rollback", () => {

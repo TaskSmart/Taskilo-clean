@@ -1,0 +1,26 @@
+{$TASKILO_HOST} {
+	encode zstd gzip
+	header {
+		X-Robots-Tag "noindex, nofollow"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Strict-Transport-Security "max-age=31536000"
+	}
+	@framed not path /computer-screen/sdk/ASP/container.html
+	header @framed X-Frame-Options SAMEORIGIN
+
+	handle /api/* {
+		reverse_proxy api:3100
+	}
+	@backend path /rpc/* /health /.well-known/apple-app-site-association /.well-known/assetlinks.json
+	handle @backend {
+		reverse_proxy api:3100
+	}
+	@product path /assets/* /app /app/* /sign-in /sign-up /sign-in/* /sign-up/* /onboarding /onboarding/* /integrations/setup /reset-password/* /verify-email /p/* /novnc/* /computer-screen/* /oauth/* /invite/* /thread/* /settings/* /auth/*
+	handle @product {
+		reverse_proxy web:5173
+	}
+	handle {
+		reverse_proxy www:4321
+	}
+}

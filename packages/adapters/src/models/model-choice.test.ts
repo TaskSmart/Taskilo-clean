@@ -274,6 +274,15 @@ describe("custom server models", () => {
     expect(await listModelCredentials(deps, scope)).toMatchObject([{ reconnectRequired: true }]);
   });
 
+  it("asks for a new sign-in when the saved sign-in cannot be decrypted", async () => {
+    const deps = customServer(async () => {
+      throw new Error("Unsupported state or unable to authenticate data");
+    }, "openai-codex");
+    expect(await listModelCredentials(deps, scope)).toMatchObject([
+      { id: "cred-custom", reconnectRequired: true },
+    ]);
+  });
+
   it("skips a provider the deployment does not allow without loading its secret", async () => {
     vi.stubEnv("RAKAZO_MODEL_PROVIDER_ALLOWLIST", "anthropic");
     const load = vi.fn(async () => secret);

@@ -1,4 +1,4 @@
-import type { QueryFunction, QueryKey } from "@tanstack/react-query";
+import type { QueryFunction, QueryKey, UseQueryOptions } from "@tanstack/react-query";
 import { useQuery } from "@tanstack/react-query";
 import { useFocusEffect } from "expo-router";
 import { useCallback } from "react";
@@ -17,6 +17,7 @@ export function useScreenQuery<T>(
     queryFn: QueryFunction<T>;
     gcTime?: number;
     meta?: Record<string, unknown>;
+    placeholderData?: UseQueryOptions<T>["placeholderData"];
   },
   { enabled = true, onFocus = true, onForeground = true } = {},
 ) {

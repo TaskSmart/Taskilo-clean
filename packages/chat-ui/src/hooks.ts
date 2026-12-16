@@ -1,6 +1,15 @@
-import type { ListSearchOptions } from "@rakazo/core";
-import { listSearch } from "@rakazo/core";
-import { useEffect, useEffectEvent, useState } from "react";
+import type { BotAvatarSet, CoachActivityTarget } from "@rakazo/contracts";
+import { parseBotAvatarValue } from "@rakazo/contracts";
+import type { ListSearchOptions, LogoAvatarReplyBeat } from "@rakazo/core";
+import {
+  avatarSharedTimeMs,
+  botLookWithTaskiloType,
+  coachActivityProgress,
+  listSearch,
+  newBotLook,
+  TASKILO_REPLY_BEAT_MS,
+} from "@rakazo/core";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 /**
  * Calls `callback` once, `ms` after mount. A new `ms` or `restartKey` starts the wait again and
@@ -27,8 +36,96 @@ export function useNow(ms: number | null): number {
   return now;
 }
 
+/** The timer is shared by every interactive Coach activity screen. */
+export function useCoachActivity(target: CoachActivityTarget) {
+  const [startedAt, setStartedAt] = useState<number>();
+  const [pausedSeconds, setPausedSeconds] = useState(0);
+  const [reps, setReps] = useState(0);
+  const now = useNow(startedAt === undefined ? null : 250);
+  const elapsed =
+    pausedSeconds + (startedAt === undefined ? 0 : Math.max(0, now - startedAt) / 1_000);
+  const bound = (seconds: number) => {
+    if (target.mode === "countdown") return Math.min(seconds, target.minutes * 60);
+    if (target.mode === "intervals")
+      return Math.min(
+        seconds,
+        target.rounds * target.workSeconds + (target.rounds - 1) * target.restSeconds,
+      );
+    return seconds;
+  };
+  const progress = coachActivityProgress(target, bound(Math.floor(elapsed)));
+  const secondsNow = () =>
+    bound(
+      pausedSeconds + (startedAt === undefined ? 0 : Math.max(0, Date.now() - startedAt) / 1_000),
+    );
+
+  function toggle() {
+    if (startedAt === undefined) setStartedAt(Date.now());
+    else {
+      setPausedSeconds(secondsNow());
+      setStartedAt(undefined);
+    }
+  }
+
+  return {
+    elapsed: bound(elapsed),
+    progress,
+    running: startedAt !== undefined && !progress.finished,
+    reps,
+    setReps,
+    toggle,
+    secondsNow,
+  };
+}
+
 /** A list filtered by a search box's query, with the query state the box binds to. */
 export function useListSearch<T>(items: readonly T[], options: ListSearchOptions<T>) {
   const [query, setQuery] = useState("");
   return { query, setQuery, ...listSearch(items, query, options) };
 }
+
+/** Plays the same reply gesture used in chat once when a character is picked. */
+export function useBotAvatarPreview() {
+  const nextId = useRef(0);
+  const [beat, setBeat] = useState<LogoAvatarReplyBeat>();
+  useTimeout(() => setBeat(undefined), beat ? TASKILO_REPLY_BEAT_MS : null, beat);
+
+  function play(value: string) {
+    if (parseBotAvatarValue(value).kind !== "taskilo") {
+      setBeat(undefined);
+      return;
+    }
+    setBeat({ id: ++nextId.current, startedAt: avatarSharedTimeMs() });
+  }
+
+  return { beat, play };
+}
+
+/** Keep each family's draft while comparing looks. A late account read only sets the initial choice. */
+export function useNewBotLook(accountSet: BotAvatarSet) {
+  const [seed] = useState(newBotLook);
+  const [picked, setPicked] = useState<BotAvatarSet>();
+  const [colors, setColors] = useState(() => ({
+    organic: seed.color,
+    rakazo: botLookWithTaskiloType(),
+  }));
+  const preview = useBotAvatarPreview();
+  const avatarSet = picked ?? accountSet;
+  const color = colors[avatarSet];
+  return {
+    avatarSet,
+    input: { id: seed.id, color, ...(picked && { chosenAvatarSet: picked }) },
+    beat: preview.beat,
+    chooseSet(next: BotAvatarSet) {
+      setPicked(next);
+      preview.play(colors[next]);
+    },
+    chooseColor(value: string) {
+      setPicked(avatarSet);
+      setColors((previous) => ({ ...previous, [avatarSet]: value }));
+      preview.play(value);
+    },
+  };
+}
+
+export { useVoiceCatalog, voiceLanguages } from "./use-voice-catalog.js";

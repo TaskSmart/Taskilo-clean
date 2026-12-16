@@ -191,7 +191,7 @@ export function mapTurnTranscript(
       return { ...message, content: change(message.content, kind) } as Message;
     return {
       ...message,
-      content: (message.content as Part[]).flatMap((part): Part[] => {
+      content: message.content.flatMap((part): Part[] => {
         if (part.type === "text") return [{ ...part, text: change(part.text, kind) }];
         // Reasoning is signed as written: one that had to change goes, rather than be rejected
         // on every later turn.

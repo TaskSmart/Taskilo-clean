@@ -1276,6 +1276,7 @@ class ActTest(unittest.TestCase):
     def test_steps_are_checked_before_any_runs(self):
         for step, error in (({"kind": "fill", "ref": "e2"}, "Text is required"),
                             ({"kind": "click", "ref": "e2", "origin": MERCHANT}, "origin applies only to fill"),
+                            ({"kind": "fill", "ref": "e2", "text": "x", "field": "password"}, "protected fill needs its origin"),
                             ({"kind": "fill", "ref": "e2", "text": "x", "field": "card"}, "card fill needs its origin"),
                             ({"kind": "fill", "text": "x", "origin": MERCHANT, "field": "card"}, "needs its card field"),
                             ({"kind": "fill", "ref": "e2", "text": "x", "origin": MERCHANT}, "needs its field"),
@@ -1746,7 +1747,7 @@ class NewTabTest(unittest.TestCase):
         reports = {"ok": True, "title": "Report", "tree": "", "elements": []}
         with patch.object(helper.Tabs, "end", side_effect=OSError("read-only")):
             result = self.run_call(FakeTabs("a"), reports)[0]
-        self.assertEqual(result, {**reports, "url": "https://portal.example.test/a"})
+        self.assertEqual(result, {**reports, "url": "https://portal.example.test/a", "protectedLoginFields": True})
 
 class RunTest(unittest.TestCase):
     def test_without_a_browser_falls_back_to_the_desktop_without_doubt(self):
@@ -2768,7 +2769,7 @@ class DownloadTest(unittest.TestCase):
         with patch.object(helper.PageBrowser, "save_pdf", autospec=True) as save_pdf:
             result = self.run_helper("snapshot", {"downloads": "bots/b1/Downloads"}, page_result)
         save_pdf.assert_called_once()
-        self.assertEqual(result, {**page_result, "downloads": [{"name": "statement.pdf",
+        self.assertEqual(result, {**page_result, "protectedLoginFields": True, "downloads": [{"name": "statement.pdf",
             "path": "bots/b1/Downloads/statement.pdf", "size": 4, "type": "application/pdf"}]})
 
     def test_download_links_are_tracked_before_clicking(self):

@@ -98,7 +98,7 @@ export function useThreadRead({
       heldUnread.current !== visit &&
       AppState.currentState === "active" &&
       navigation.isFocused()
-        ? rpc("threads/markRead", groupId ? { groupId } : { botId: botId! })
+        ? rpc("threads/markRead", groupId ? { groupId } : { botId: botId!, opened: true })
         : Promise.resolve(null),
     )
       .then((answer) => {

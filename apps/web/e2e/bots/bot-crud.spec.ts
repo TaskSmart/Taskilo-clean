@@ -2,7 +2,6 @@ import { expect, test } from "@playwright/test";
 import {
   captureScreenshot,
   completeOnboarding,
-  createBotFromPicker,
   openBotPanel,
   openBotSettings,
   openNewBot,
@@ -55,7 +54,17 @@ test("bot creation, editing, and deletion persist", async ({ page }, testInfo) =
     failedPostCreateRefresh = true;
     await route.abort("failed");
   });
-  await createBotFromPicker(page);
+  await openNewBot(page);
+  await dialog.getByPlaceholder("Name your Bot").fill("New Bot");
+  await dialog.getByRole("tab", { name: "Taskilo" }).click();
+  await dialog.getByRole("button", { name: "3D", exact: true }).click();
+  await dialog.getByRole("button", { name: "Headphones" }).click();
+  await dialog.getByRole("button", { name: "Playful" }).click();
+  await dialog.getByRole("button", { name: "Cobalt Blue" }).click();
+  await captureScreenshot(page, testInfo, "new-bot-taskilo-avatar");
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("side-panel")).toHaveAttribute("data-panel", "closed");
   await expect(page.getByPlaceholder("Message New Bot")).toBeVisible();
   await expect.poll(() => failedPostCreateRefresh).toBe(true);
   await page.unroute("**/rpc/spaces/list");
@@ -138,7 +147,19 @@ test("bot creation, editing, and deletion persist", async ({ page }, testInfo) =
   const studio = page.getByTestId("avatar-studio");
   await expect(studio).toBeVisible();
   await expect(studio.getByTestId("avatar-studio-bot-tab")).toBeVisible();
-  await studio.getByRole("button", { name: "Color #FFAF38" }).click();
+  await expect(studio.getByRole("tab", { name: "Taskilo" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(studio.getByRole("button", { name: "Cobalt Blue" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(studio.getByRole("button", { name: "Headphones" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await studio.getByRole("button", { name: "Amber Gold" }).click();
   await studio.getByRole("button", { name: "Done", exact: true }).click();
   await expect(studio).toBeHidden();
   await expect(botList.getByRole("button", { name: /^Researcher/ })).toBeVisible();
@@ -155,7 +176,7 @@ test("bot creation, editing, and deletion persist", async ({ page }, testInfo) =
   const settings = page.getByTestId("bot-settings");
   await settings.getByTestId("avatar-studio-trigger").click();
   await expect(studio).toBeVisible();
-  await expect(studio.getByRole("button", { name: "Color #FFAF38" })).toHaveClass(/ring-2/);
+  await expect(studio.getByRole("button", { name: "Amber Gold" })).toHaveClass(/ring-2/);
   await studio.getByRole("button", { name: "Done", exact: true }).click();
   const modelRow = settings.getByRole("button", { name: /^Model/ });
   const openWork = settings.getByTestId("bot-scratchpad");

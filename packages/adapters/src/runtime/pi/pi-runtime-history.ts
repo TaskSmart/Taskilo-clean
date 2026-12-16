@@ -1,22 +1,29 @@
 import { createHash } from "node:crypto";
-import type { AssistantMessage, Context, Message, ToolCall } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Message, ToolCall } from "@earendil-works/pi-ai";
 import type { AgentRunRequest, AgentSteeringMessage } from "@rakazo/adapter-kit";
+
 import { TOOL_STEP_CALLS_KEPT, toolStepOutcomeText } from "@rakazo/core";
+
+import { normalizeAgentToolName } from "../../pi-tool-names.js";
+
 import {
   bounded,
   IMAGE_NOT_KEPT,
   TOOL_CALL_SAVED_TEXT_MAX_CHARS,
 } from "../../runs/turn/tool-step-calls.js";
+
 import { USE_TOOL } from "../../tools/builtin.tool-definition.js";
+
 import {
   CONVERSATION_START,
   imageNotKeptNote,
   REPLAYED_SCREENSHOT_LEAD,
   toolNotAvailableNote,
 } from "../context/history-replay.prompt.js";
+
 import { neutralizeSpeakerLabels } from "../context/history-speakers.js";
+
 import { readTurnTranscript } from "./pi-runtime-transcript.js";
-import { normalizeAgentToolName } from "./tools/pi-runtime-tools.js";
 
 export function toPiImages(images: AgentRunRequest["currentTurnImages"]) {
   return (images ?? []).map((image) => ({
@@ -37,6 +44,7 @@ export const HISTORY_FORMAT_VERSION = 4;
  * replays them as plain text from another model: no signatures or reasoning, same on every provider.
  */
 const HISTORY_ASSISTANT = { api: "rakazo-history", provider: "rakazo-history", model: "history" };
+
 const NO_USAGE = {
   input: 0,
   output: 0,
@@ -53,10 +61,14 @@ type HistoryMessage = Message & {
 };
 
 type HistoryEntry = AgentRunRequest["history"][number];
+
 type HistoryStep = Extract<
   NonNullable<HistoryEntry["segments"]>[number],
-  { steps: unknown }
+  {
+    steps: unknown;
+  }
 >["steps"][number];
+
 type HistoryCommon = Pick<
   HistoryMessage,
   "timestamp" | "rakazoHistory" | "rakazoMessageId" | "rakazoCreatedAt"
@@ -129,7 +141,10 @@ function replayedResult(
   step: HistoryStep,
   call: NonNullable<HistoryStep["calls"]>[number],
   wordsAfter: string,
-): { text: string; isError: boolean } {
+): {
+  text: string;
+  isError: boolean;
+} {
   const outcome = toolStepOutcomeText(step);
   // A call in a step with mixed outcomes says itself whether it failed.
   const isError = call.failed === true || outcome === "failed" || outcome === "stopped";
@@ -424,7 +439,13 @@ export function toHistory(
 export function isHistoryReply(message: Message | undefined): boolean {
   return (
     (message?.role === "assistant" || message?.role === "toolResult") &&
-    Boolean((message as Message & { rakazoHistory?: true }).rakazoHistory)
+    Boolean(
+      (
+        message as Message & {
+          rakazoHistory?: true;
+        }
+      ).rakazoHistory,
+    )
   );
 }
 
@@ -433,13 +454,32 @@ export function isHistoryReply(message: Message | undefined): boolean {
  * chat templates assume it), but a window or a trim can start on one of this bot's replies.
  * Called on each model call, so it holds whatever the context policy kept.
  */
-export function withLeadingUser(context: Context): Context {
-  const first = context.messages.findIndex((message) => (message.role as string) !== "system");
-  if (first < 0 || context.messages[first]!.role === "user") return context;
+export function withLeadingUser<
+  T extends {
+    messages: Message[];
+  },
+>(context: T): T {
+  // Pi's current prompt is a text part, while a stored human turn is a string. Keep their
+  // provider form identical so appending the next turn preserves the cached prefix.
+  let changed = false;
+  const messages = context.messages.map((message) => {
+    if (
+      message.role !== "user" ||
+      !Array.isArray(message.content) ||
+      message.content.length !== 1 ||
+      message.content[0]?.type !== "text"
+    )
+      return message;
+    changed = true;
+    return { ...message, content: message.content[0].text };
+  });
+  const first = messages.findIndex((message) => (message.role as string) !== "system");
+  if (first < 0 || messages[first]!.role === "user")
+    return changed ? { ...context, messages } : context;
   const start: Message = { role: "user", content: CONVERSATION_START, timestamp: 0 };
   return {
     ...context,
-    messages: [...context.messages.slice(0, first), start, ...context.messages.slice(first)],
+    messages: [...messages.slice(0, first), start, ...messages.slice(first)],
   };
 }
 

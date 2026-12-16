@@ -74,6 +74,18 @@ afterEach(() => {
 });
 
 describe("Photon messaging conformance", () => {
+  it("releases process signal handlers when the messaging surface shuts down", async () => {
+    const handlers = () => [process.listeners("SIGINT"), process.listeners("SIGTERM")];
+    const before = handlers();
+    const { surface } = createSurface();
+    try {
+      await surface.handleWebhook("photon", webhook(delivery()));
+    } finally {
+      await surface.shutdown();
+    }
+    expect(handlers()).toEqual(before);
+  });
+
   it("preserves a dedicated line in the reply thread", async () => {
     const { surface, events } = createSurface();
     const payload = delivery();

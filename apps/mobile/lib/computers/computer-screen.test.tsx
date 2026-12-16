@@ -1,75 +1,125 @@
 // @vitest-environment jsdom
-
 import type { ComputerStatus } from "@rakazo/contracts";
+
 import { COMPUTER_ALLOWANCE_USED_ERROR } from "@rakazo/contracts";
+
 import type { Deferred } from "@rakazo/core/test-async";
+
 import { deferred } from "@rakazo/core/test-async";
+
 import type { ReactNode } from "react";
+
 import { act, createElement, Fragment, useEffect } from "react";
+
 import type { Root } from "react-dom/client";
+
 import { createRoot } from "react-dom/client";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import Computer from "../../app/computer";
 
 const rpc = vi.hoisted(() => vi.fn());
+
 const textScale = vi.hoisted(() => ({ fontScale: 1 }));
+
 const appState = vi.hoisted(() => ({ listeners: new Set<(state: string) => void>() }));
+
 const foreground = vi.hoisted(() => ({ value: true }));
+
 const folds = vi.hoisted(() => ({
-  regions: [] as Array<{ x: number; y: number; width: number; height: number }>,
+  regions: [] as Array<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }>,
 }));
+
+vi.mock("../notifications/live-notifications", () => ({
+  resumeLiveNotifications: vi.fn(),
+  stopLiveNotifications: vi.fn(),
+}));
+vi.mock("expo-modules-core", () => ({
+  requireOptionalNativeModule: () => null,
+  requireNativeModule: () => ({}),
+}));
+vi.mock("expo-secure-store", () => ({
+  getItemAsync: vi.fn(async () => null),
+  setItemAsync: vi.fn(async () => undefined),
+  deleteItemAsync: vi.fn(async () => undefined),
+}));
+vi.mock("../layout/fold-regions", () => ({ useFoldRegions: () => folds.regions }));
+
 const screens = vi.hoisted(() => ({
   mounts: 0,
   error: undefined as undefined | (() => void),
   onMessage: undefined as
-    | ((event: { nativeEvent: { data: string; url?: string } }) => void)
+    | ((event: {
+        nativeEvent: {
+          data: string;
+          url?: string;
+        };
+      }) => void)
     | undefined,
   source: "",
-  onLoadStart: undefined as ((event?: { nativeEvent: { url: string } }) => void) | undefined,
+  onLoadStart: undefined as
+    | ((event?: {
+        nativeEvent: {
+          url: string;
+        };
+      }) => void)
+    | undefined,
 }));
+
 const picker = vi.hoisted(() => ({
   mounts: 0,
   props: undefined as
-    | { value?: string; disabled?: boolean; onChange: (mode: string) => void }
+    | {
+        value?: string;
+        disabled?: boolean;
+        onChange: (mode: string) => void;
+      }
     | undefined,
 }));
 
 vi.mock("../layout/side-insets", () => ({ useSideInsets: () => ({}) }));
+
 vi.mock("react-native", () => {
   function MockView(props: {
     children?: ReactNode;
+    keyboardShouldPersistTaps?: string;
     style?: {
       flexDirection?: string;
       flex?: number;
-      alignSelf?: string;
       color?: string;
+      alignSelf?: string;
       height?: number;
       paddingTop?: number;
     };
-    keyboardShouldPersistTaps?: string;
   }) {
     return createElement(
       "div",
       {
+        "data-persist-taps": props.keyboardShouldPersistTaps,
         "data-color": props.style?.color,
         "data-direction": props.style?.flexDirection,
         "data-flex": props.style?.flex,
         "data-align-self": props.style?.alignSelf,
         "data-height": props.style?.height,
         "data-padding-top": props.style?.paddingTop,
-        "data-persist-taps": props.keyboardShouldPersistTaps,
       },
       props.children,
     );
   }
-
   function MockPressable(props: {
     children?: ReactNode;
     onPress?: () => void;
     accessibilityLabel?: string;
     accessibilityRole?: string;
-    accessibilityState?: { busy?: boolean };
+    accessibilityState?: {
+      busy?: boolean;
+    };
     disabled?: boolean;
   }) {
     return createElement(
@@ -85,12 +135,17 @@ vi.mock("react-native", () => {
       props.children,
     );
   }
-
   function MockModal(props: { children?: ReactNode; visible?: boolean }) {
     return props.visible ? createElement("section", null, props.children) : null;
   }
-
   return {
+    Modal: MockModal,
+    Pressable: MockPressable,
+    ScrollView: MockView,
+    Text: MockView,
+    View: MockView,
+    useWindowDimensions: () => ({ width: 393, height: 852, scale: 3, ...textScale }),
+
     ActivityIndicator: (props: { size?: string }) =>
       createElement("progress", { "data-size": props.size }),
     AppState: {
@@ -99,23 +154,29 @@ vi.mock("react-native", () => {
         return { remove: () => appState.listeners.delete(listener) };
       },
     },
-    Modal: MockModal,
     StyleSheet: { create: <T,>(styles: T) => styles },
-    Pressable: MockPressable,
-    ScrollView: MockView,
-    Text: MockView,
-    View: MockView,
-    useWindowDimensions: () => ({ width: 393, height: 852, scale: 3, ...textScale }),
   };
 });
 
 vi.mock("../platform/app-foreground", () => ({
   useAppForeground: () => foreground.value,
 }));
+
 vi.mock("react-native-keyboard-controller", () => ({
-  KeyboardAvoidingView: ({ children, enabled }: { children: ReactNode; enabled?: boolean }) =>
-    createElement("div", { "data-avoids-keyboard": String(enabled ?? true) }, children),
+  KeyboardAvoidingView: ({
+    children,
+    enabled = true,
+  }: {
+    children: ReactNode;
+    enabled?: boolean;
+  }) =>
+    createElement(
+      "div",
+      { "data-keyboard-avoid": true, "data-enabled": String(enabled) },
+      children,
+    ),
 }));
+
 vi.mock("../../components/computers/computer-keyboard-bar", () => ({
   ComputerKeyboardBar: (props: { active: boolean }) =>
     createElement("div", { "data-keyboard-bar": true, "data-active": String(props.active) }),
@@ -126,10 +187,21 @@ vi.mock("react-native-webview", () => {
     WebView: (props: {
       accessibilityElementsHidden?: boolean;
       importantForAccessibility?: string;
-      onMessage?: (event: { nativeEvent: { data: string; url?: string } }) => void;
+      onMessage?: (event: {
+        nativeEvent: {
+          data: string;
+          url?: string;
+        };
+      }) => void;
       onError?: () => void;
-      source?: { uri: string };
-      onLoadStart?: (event?: { nativeEvent: { url: string } }) => void;
+      source?: {
+        uri: string;
+      };
+      onLoadStart?: (event?: {
+        nativeEvent: {
+          url: string;
+        };
+      }) => void;
     }) => {
       screens.onMessage = props.onMessage;
       screens.error = props.onError;
@@ -158,12 +230,28 @@ vi.mock("react-native-safe-area-context", () => {
 });
 
 const routeParams = vi.hoisted(() => ({ botId: "bot-1" as string | undefined }));
+
 const routerPush = vi.hoisted(() => vi.fn());
+
 vi.mock("expo-router", () => ({
   useLocalSearchParams: () => ({ botId: routeParams.botId, name: "Basil" }),
   useNavigation: () => ({ setOptions: () => undefined }),
   useRouter: () => ({ push: routerPush }),
 }));
+
+vi.mock("../lib/orientation", () => ({
+  holdFreeRotation: () => () => undefined,
+}));
+
+vi.mock("../../components/computers/computer-maintenance-actions", () => ({
+  ComputerMaintenanceActions: () => null,
+}));
+
+vi.mock("../i18n/i18n", () => {
+  const t = (text: string, values?: Record<string, string>) =>
+    text.replace(/\{(\w+)\}/g, (_, key: string) => values?.[key] ?? key);
+  return { t, useI18n: () => ({ t }) };
+});
 
 vi.mock("../layout/fold-regions", () => ({ useFoldRegions: () => folds.regions }));
 
@@ -218,7 +306,25 @@ vi.mock("../../components/computers/computer-mode-picker", () => {
 });
 
 const apiBase = vi.hoisted(() => ({ current: "https://api.example.test" }));
-vi.mock("../api/api", () => ({ currentApiBase: () => apiBase.current, rpc }));
+
+vi.mock("../api/session", () => ({
+  currentSessionGeneration: () => 1,
+  subscribeSessionGeneration: () => () => {},
+}));
+vi.mock("../api/api", () => ({
+  currentApiBase: () => apiBase.current,
+  captureApiRequestContext: async () => ({
+    apiBase: apiBase.current,
+    sessionGeneration: 1,
+    headers: { "x-rakazo-space-id": "space-1" },
+  }),
+  selectedSpaceId: () => "space-1",
+  currentApiEndpointGeneration: () => 1,
+  currentSpaceSelectionGeneration: () => 1,
+  subscribeSpaceSelection: () => () => {},
+  subscribeApiBase: () => () => {},
+  rpc,
+}));
 
 vi.mock("../native/native", () => ({
   useMobileTokens: () => ({
@@ -235,6 +341,7 @@ vi.mock("../native/native", () => ({
 }));
 
 vi.mock("../native/native-controls", () => ({ iosAtLeast: () => false }));
+
 vi.mock("../appearance/appearance", () => ({ mobileTokens: () => ({}) }));
 
 const botWorking: ComputerStatus = {
@@ -268,18 +375,16 @@ function calls(method: string) {
 
 describe("computer screen", () => {
   let root: Root | undefined;
+
   let container: HTMLDivElement | undefined;
 
   beforeEach(() => {
-    rpc.mockReset();
     routeParams.botId = "bot-1";
+    rpc.mockReset();
     textScale.fontScale = 1;
+    folds.regions = [];
     picker.mounts = 0;
     picker.props = undefined;
-    appState.listeners.clear();
-    foreground.value = true;
-    folds.regions = [];
-    screens.mounts = 0;
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   });
 
@@ -339,7 +444,7 @@ describe("computer screen", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     respond(botWorking);
     const original = rpc.getMockImplementation()!;
-    const expiresAt = Date.now() + 60 * 60_000;
+    const expiresAt = Date.now() + 60 * 60000;
     let token = 0;
     rpc.mockImplementation(async (method: string, ...args: unknown[]) => {
       if (method !== "computer/screenUrl") return original(method, ...args);
@@ -352,7 +457,7 @@ describe("computer screen", () => {
     const mounted = screens.mounts;
     const reads = calls("computer/screenUrl").length;
     for (let poll = 0; poll < 5; poll += 1) {
-      await act(async () => vi.advanceTimersByTimeAsync(2_000));
+      await act(async () => vi.advanceTimersByTimeAsync(2000));
       await settle();
     }
     // The failed URL is read again once, and that fresh token alone does not reload the page.
@@ -373,7 +478,7 @@ describe("computer screen", () => {
         : original(method, ...args),
     );
     const view = await render();
-    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    await act(async () => vi.advanceTimersByTimeAsync(15000));
     expect(view.textContent).toContain("Could not connect to the computer screen");
     expect(view.textContent).toContain("Retry screen");
     vi.useRealTimers();
@@ -390,7 +495,7 @@ describe("computer screen", () => {
         nativeEvent: { url: "null", data: '{"rakazoScreen":"connected"}' },
       });
     });
-    await act(async () => vi.advanceTimersByTimeAsync(16_000));
+    await act(async () => vi.advanceTimersByTimeAsync(16000));
     expect(view.querySelector("iframe")).not.toBeNull();
     expect(view.textContent).not.toContain("Could not connect to the computer screen");
     expect(view.textContent).not.toContain("Retry screen");
@@ -407,7 +512,7 @@ describe("computer screen", () => {
         nativeEvent: { url: "null", data: '{"rakazoScreen":"connected"}' },
       });
     });
-    await act(async () => vi.advanceTimersByTimeAsync(16_000));
+    await act(async () => vi.advanceTimersByTimeAsync(16000));
     expect(view.textContent).toContain("Could not connect to the computer screen");
     vi.useRealTimers();
   });
@@ -419,7 +524,7 @@ describe("computer screen", () => {
     let token = "first";
     rpc.mockImplementation(async (method: string, ...args: unknown[]) =>
       method === "computer/screenUrl"
-        ? { url: "https://screen.example.test/novnc/session/view/1." + token + "/vnc.html" }
+        ? { url: `https://screen.example.test/novnc/session/view/1.${token}/vnc.html` }
         : original(method, ...args),
     );
     const view = await render();
@@ -429,9 +534,9 @@ describe("computer screen", () => {
       }),
     );
     token = "second";
-    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
     await settle();
-    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    await act(async () => vi.advanceTimersByTimeAsync(15000));
     expect(view.textContent).not.toContain("Could not connect to the computer screen");
     expect(view.textContent).not.toContain("Retry screen");
     vi.useRealTimers();
@@ -446,7 +551,7 @@ describe("computer screen", () => {
     });
     const view = await render();
     const release = Array.from(view.querySelectorAll("button")).find(
-      (button) => button.textContent === "Hand back control",
+      (button) => button.textContent === "Release",
     );
     expect(release).toBeDefined();
     await act(async () => release?.click());
@@ -512,12 +617,19 @@ describe("computer screen", () => {
   it("gives a switched-to bot a fresh reconnect budget", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const bot2Working = { ...botWorking, botId: "bot-2" };
-    rpc.mockImplementation(async (method: string, args?: { botId?: string }) => {
-      const status = args?.botId === "bot-2" ? bot2Working : botWorking;
-      if (method === "computer/status") return status;
-      if (method === "computer/screenUrl") return { url: "https://screen.example.test/embed" };
-      return {};
-    });
+    rpc.mockImplementation(
+      async (
+        method: string,
+        args?: {
+          botId?: string;
+        },
+      ) => {
+        const status = args?.botId === "bot-2" ? bot2Working : botWorking;
+        if (method === "computer/status") return status;
+        if (method === "computer/screenUrl") return { url: "https://screen.example.test/embed" };
+        return {};
+      },
+    );
     const view = await render();
     const report = (data: Record<string, string>) =>
       act(() =>
@@ -551,10 +663,8 @@ describe("computer screen", () => {
     respond(botWorking);
     const view = await render();
     expect(view.querySelector("section")).toBeNull();
-
     await act(async () => preview(view).click());
     await settle();
-
     const fullWindow = view.querySelector("section");
     expect(fullWindow?.querySelector('[aria-label="Close computer"]')).not.toBeNull();
     expect(calls("computer/takeover")).toEqual([]);
@@ -567,13 +677,11 @@ describe("computer screen", () => {
     const buttons = takeControlButtons(view);
     expect(buttons).toHaveLength(2);
     for (const button of buttons) expect(button.dataset.prominence).toBe("secondary");
-
     const headerTakeControl = buttons.find((button) => fullWindow?.contains(button));
     expect(headerTakeControl).toBeDefined();
     respond({ ...botWorking, controlHolder: "user", controlBotId: "bot-1", busyBotName: null });
     await act(async () => headerTakeControl?.click());
     await settle();
-
     expect(calls("computer/takeover")).toEqual([["computer/takeover", { botId: "bot-1" }]]);
     expect(fullWindow?.querySelector("iframe")?.getAttribute("data-elements-hidden")).toBe("false");
     expect(fullWindow?.querySelector("iframe")?.getAttribute("data-important")).toBe("auto");
@@ -584,10 +692,8 @@ describe("computer screen", () => {
     respond({ ...botWorking, state: "suspended", busyBotName: null });
     const view = await render();
     expect(calls("computer/boot")).toEqual([]);
-
     await act(async () => preview(view).click());
     await settle();
-
     expect(calls("computer/boot")).toHaveLength(1);
     expect(calls("computer/takeover")).toEqual([]);
     expect(view.querySelector("[data-keyboard-bar]")).toBeNull();
@@ -596,10 +702,8 @@ describe("computer screen", () => {
   it("takes control only from the Take control button", async () => {
     respond(botWorking);
     const view = await render();
-
     await act(async () => takeControlButtons(view)[0]?.click());
     await settle();
-
     expect(calls("computer/takeover")).toEqual([["computer/takeover", { botId: "bot-1" }]]);
   });
 
@@ -614,10 +718,21 @@ describe("computer screen", () => {
   it("keeps the status beside Take control at standard text sizes", async () => {
     respond(botWorking);
     const view = await render();
-
     expect(statusLabel(view).parentElement?.dataset.direction).toBe("row");
     expect(statusLabel(view).dataset.flex).toBe("1");
     expect(statusLabel(view).dataset.alignSelf).toBeUndefined();
+  });
+
+  it("puts Take control under the status at accessibility text sizes", async () => {
+    // At AX5 the native button took the row and the label wrapped one letter per line.
+    textScale.fontScale = 3.571;
+    respond(botWorking);
+    const view = await render();
+    const row = statusLabel(view).parentElement;
+    expect(row?.dataset.direction).toBe("column");
+    expect(statusLabel(view).dataset.flex).toBeUndefined();
+    expect(statusLabel(view).dataset.alignSelf).toBe("stretch");
+    expect(row?.lastElementChild?.textContent).toBe("Take control");
   });
 
   it("puts Take control under the status once text reaches its largest size", async () => {
@@ -626,7 +741,6 @@ describe("computer screen", () => {
     textScale.fontScale = 1.353;
     respond(botWorking);
     const view = await render();
-
     const row = statusLabel(view).parentElement;
     expect(row?.dataset.direction).toBe("column");
     expect(statusLabel(view).dataset.flex).toBeUndefined();
@@ -643,19 +757,16 @@ describe("computer screen", () => {
     );
     const view = await render();
     expect(picker.mounts).toBe(1);
-
     await act(async () => picker.props?.onChange("dedicated"));
     await settle();
     expect(picker.props).toMatchObject({ value: "team", disabled: true });
     const callsBefore = rpc.mock.calls.length;
-
     // The native picker keeps a stale height when the row above restacks.
     textScale.fontScale = 1.353;
     act(() => {
       root?.render(<Computer />);
     });
     await settle();
-
     expect(statusLabel(view).parentElement?.dataset.direction).toBe("column");
     expect(picker.mounts).toBe(2);
     expect(picker.props).toMatchObject({ value: "team", disabled: true });
@@ -666,14 +777,12 @@ describe("computer screen", () => {
   it("names the preview as a button", async () => {
     respond(botWorking);
     const view = await render();
-
     expect(preview(view).getAttribute("role")).toBe("button");
   });
 
   it("keeps the view-only screen out of the accessibility tree", async () => {
     respond(botWorking);
     const view = await render();
-
     const screen = view.querySelector("iframe");
     expect(screen?.getAttribute("data-elements-hidden")).toBe("true");
     expect(screen?.getAttribute("data-important")).toBe("no-hide-descendants");
@@ -696,11 +805,9 @@ describe("computer screen", () => {
       }
       expect(view.querySelectorAll("iframe")).toHaveLength(1);
       const mounted = screens.mounts;
-
       await setForeground(false);
       expect(view.querySelector("iframe")).toBeNull();
       expect(screens.mounts).toBe(mounted);
-
       await setForeground(true);
       expect(view.querySelectorAll("iframe")).toHaveLength(1);
       expect(screens.mounts).toBe(mounted + 1);
@@ -714,16 +821,14 @@ describe("computer screen", () => {
       respond(botWorking);
       await render();
       expect(calls("computer/heartbeat")).toHaveLength(1);
-      await act(async () => vi.advanceTimersByTime(60_000));
+      await act(async () => vi.advanceTimersByTime(60000));
       expect(calls("computer/heartbeat")).toHaveLength(2);
-
       await setForeground(false);
-      await act(async () => vi.advanceTimersByTime(120_000));
+      await act(async () => vi.advanceTimersByTime(120000));
       expect(calls("computer/heartbeat")).toHaveLength(2);
-
       await setForeground(true);
       expect(calls("computer/heartbeat")).toHaveLength(3);
-      await act(async () => vi.advanceTimersByTime(60_000));
+      await act(async () => vi.advanceTimersByTime(60000));
       expect(calls("computer/heartbeat")).toHaveLength(4);
     } finally {
       vi.useRealTimers();
@@ -733,14 +838,88 @@ describe("computer screen", () => {
   it("keeps the screen accessible in the full window while the user has control", async () => {
     respond({ ...botWorking, controlHolder: "user", controlBotId: "bot-1", busyBotName: null });
     const view = await render();
-
     await act(async () => preview(view).click());
     await settle();
-
     const screens = view.querySelectorAll("iframe");
     expect(screens).toHaveLength(1);
     expect(screens[0]?.getAttribute("data-elements-hidden")).toBe("false");
     expect(screens[0]?.getAttribute("data-important")).toBe("auto");
+  });
+
+  it("keeps the desktop mounted above the tabletop hinge while only the lower bar avoids the keyboard", async () => {
+    folds.regions = [{ x: 0, y: 400, width: 393, height: 24 }];
+    respond({ ...botWorking, controlHolder: "user", controlBotId: "bot-1", busyBotName: null });
+    const view = await render();
+    await act(async () => preview(view).click());
+    await settle();
+    const fullWindow = view.querySelector("section");
+    const screen = fullWindow?.querySelector("iframe");
+    expect(screen).not.toBeNull();
+    const avoiding = fullWindow?.querySelectorAll<HTMLElement>("[data-keyboard-avoid]");
+    expect(Array.from(avoiding ?? [], (element) => element.dataset.enabled)).toEqual([
+      "false",
+      "true",
+    ]);
+    const lower = fullWindow?.querySelector<HTMLElement>('[data-padding-top="24"]');
+    expect(lower?.dataset.height).toBe("452");
+    expect(lower?.querySelector("[data-keyboard-bar]")).not.toBeNull();
+    expect(lower?.contains(screen ?? null)).toBe(false);
+    const callsBefore = rpc.mock.calls.length;
+    // Flattening changes geometry without navigating, reloading the desktop or taking control again.
+    folds.regions = [];
+    act(() => root?.render(<Computer />));
+    await settle();
+    expect(view.querySelector("section iframe")).toBe(screen);
+    expect(fullWindow?.querySelectorAll("[data-keyboard-avoid]")).toHaveLength(1);
+    expect(fullWindow?.querySelector<HTMLElement>("[data-keyboard-avoid]")?.dataset.enabled).toBe(
+      "true",
+    );
+    expect(fullWindow?.querySelector('[data-padding-top="24"]')).toBeNull();
+    expect(fullWindow?.querySelectorAll("[data-keyboard-bar]")).toHaveLength(1);
+    expect(rpc.mock.calls.length).toBe(callsBefore);
+  });
+
+  it("uses tabletop controls only after the user explicitly takes control", async () => {
+    folds.regions = [{ x: 0, y: 400, width: 393, height: 24 }];
+    respond(botWorking);
+    const view = await render();
+    await act(async () => preview(view).click());
+    await settle();
+    const fullWindow = view.querySelector("section");
+    const screen = fullWindow?.querySelector("iframe");
+    expect(fullWindow?.querySelectorAll("[data-keyboard-avoid]")).toHaveLength(1);
+    expect(fullWindow?.querySelector('[data-padding-top="24"]')).toBeNull();
+    expect(fullWindow?.querySelector("[data-keyboard-bar]")).toBeNull();
+    expect(calls("computer/takeover")).toEqual([]);
+    respond({ ...botWorking, controlHolder: "user", controlBotId: "bot-1", busyBotName: null });
+    const button = takeControlButtons(view).find((element) => fullWindow?.contains(element));
+    await act(async () => button?.click());
+    await settle();
+    expect(calls("computer/takeover")).toEqual([["computer/takeover", { botId: "bot-1" }]]);
+    expect(fullWindow?.querySelector('[data-padding-top="24"] [data-keyboard-bar]')).not.toBeNull();
+    // Taking control intentionally reloads the page to install its native keyboard bridge.
+    expect(fullWindow?.querySelector("iframe")).not.toBe(screen);
+    expect(fullWindow?.querySelector("iframe")?.getAttribute("data-elements-hidden")).toBe("false");
+  });
+
+  it.each([
+    ["book fold", { x: 190, y: 0, width: 13, height: 852 }],
+    ["short upper half", { x: 0, y: 159, width: 393, height: 24 }],
+    ["short lower half", { x: 0, y: 700, width: 393, height: 24 }],
+    ["outside the window", { x: 500, y: 400, width: 393, height: 24 }],
+  ])("keeps the usual keyboard layout for a %s", async (_name, region) => {
+    folds.regions = [region];
+    respond({ ...botWorking, controlHolder: "user", controlBotId: "bot-1", busyBotName: null });
+    const view = await render();
+    await act(async () => preview(view).click());
+    await settle();
+    const fullWindow = view.querySelector("section");
+    expect(fullWindow?.querySelectorAll("[data-keyboard-avoid]")).toHaveLength(1);
+    expect(fullWindow?.querySelector<HTMLElement>("[data-keyboard-avoid]")?.dataset.enabled).toBe(
+      "true",
+    );
+    expect(fullWindow?.querySelector("[data-padding-top]")).toBeNull();
+    expect(fullWindow?.querySelectorAll("[data-keyboard-bar]")).toHaveLength(1);
   });
 
   it("keeps the desktop above a tabletop fold and the keys below it", async () => {
@@ -749,15 +928,12 @@ describe("computer screen", () => {
     const view = await render();
     await act(async () => preview(view).click());
     await settle();
-
     const fullWindow = view.querySelector("section");
-    expect(
-      fullWindow?.querySelector("[data-avoids-keyboard]")?.getAttribute("data-avoids-keyboard"),
-    ).toBe("false");
+    expect(fullWindow?.querySelector("[data-enabled]")?.getAttribute("data-enabled")).toBe("false");
     const lowerHalf = fullWindow?.querySelector('[data-height="436"]');
     expect(lowerHalf?.getAttribute("data-padding-top")).toBe("20");
     expect(lowerHalf?.contains(view.querySelector("[data-keyboard-bar]"))).toBe(true);
-    expect(lowerHalf?.querySelector('[data-avoids-keyboard="true"]')).not.toBeNull();
+    expect(lowerHalf?.querySelector('[data-enabled="true"]')).not.toBeNull();
     expect(lowerHalf?.contains(fullWindow?.querySelector("iframe") ?? null)).toBe(false);
   });
 
@@ -766,13 +942,10 @@ describe("computer screen", () => {
     const flat = await render();
     await act(async () => preview(flat).click());
     await settle();
-    expect(
-      flat.querySelector("section [data-avoids-keyboard]")?.getAttribute("data-avoids-keyboard"),
-    ).toBe("true");
+    expect(flat.querySelector("section [data-enabled]")?.getAttribute("data-enabled")).toBe("true");
     expect(flat.querySelector("section [data-height]")).toBeNull();
     act(() => root?.unmount());
     container?.remove();
-
     folds.regions = [{ x: 0, y: 416, width: 393, height: 20 }];
     respond(botWorking);
     const viewing = await render();
@@ -787,7 +960,6 @@ describe("computer screen", () => {
     const view = await render();
     await act(async () => preview(view).click());
     await settle();
-
     const close = view.querySelector('section [aria-label="Close computer"]');
     const scroll = close?.closest("[data-persist-taps]");
     expect(scroll?.getAttribute("data-persist-taps")).toBe("always");
@@ -807,17 +979,15 @@ describe("computer screen", () => {
     const view = await render();
     await act(async () => preview(view).click());
     await settle();
-
     const fullWindow = view.querySelector("section");
     const bar = () => fullWindow?.querySelector<HTMLElement>("[data-keyboard-bar]");
     expect(bar()?.dataset.active).toBe("true");
     const release = Array.from(fullWindow?.querySelectorAll("button") ?? []).find(
-      (button) => button.textContent === "Hand back control",
+      (button) => button.textContent === "Release",
     );
     await act(async () => release?.click());
     expect(calls("computer/release")).toHaveLength(1);
     expect(bar()?.dataset.active).toBe("false");
-
     await act(async () => fail.reject(new Error("offline")));
     await settle();
     expect(bar()?.dataset.active).toBe("true");
@@ -859,10 +1029,9 @@ describe("computer screen", () => {
       const view = await render();
       await takeControl(view);
       const beats = calls("computer/heartbeat").length;
-      await act(async () => vi.advanceTimersByTime(15_000));
+      await act(async () => vi.advanceTimersByTime(15000));
       expect(calls("computer/heartbeat").length).toBeGreaterThan(beats);
       expect(calls("computer/release")).toHaveLength(0);
-
       await act(async () =>
         view.querySelector<HTMLButtonElement>('[aria-label="Close computer"]')?.click(),
       );
@@ -893,7 +1062,7 @@ describe("computer screen", () => {
     await settle();
     const handBack = Array.from(
       view.querySelector("section")?.querySelectorAll("button") ?? [],
-    ).find((button) => button.textContent === "Hand back control");
+    ).find((button) => button.textContent === "Release");
     await act(async () => handBack?.click());
     await settle();
     expect(calls("computer/release")[0]).toEqual(["computer/release", { botId: "bot-1" }]);
@@ -905,7 +1074,6 @@ describe("computer screen", () => {
     await act(async () => preview(view).click());
     await settle();
     const opened = screens.mounts;
-
     const emit = async (state: string) => {
       await act(async () => {
         for (const listener of appState.listeners) listener(state);
@@ -915,7 +1083,6 @@ describe("computer screen", () => {
     await emit("inactive");
     await emit("active");
     expect(screens.mounts).toBe(opened);
-
     await emit("background");
     await emit("active");
     expect(screens.mounts).toBe(opened + 1);
@@ -923,6 +1090,7 @@ describe("computer screen", () => {
       "false",
     );
   });
+
   describe("when a connected screen drops", () => {
     // A screen through the web server's proxy, which answers the status-only probe.
     async function openScreen(
@@ -948,7 +1116,6 @@ describe("computer screen", () => {
       act(async () => {
         await new Promise((resolve) => setTimeout(resolve, ms));
       });
-
     it("loads the screen again by itself, a second after the drop", async () => {
       const fetchStub = vi.fn(async () => ({ status: 200 }) as Response);
       vi.stubGlobal("fetch", fetchStub);
@@ -964,7 +1131,6 @@ describe("computer screen", () => {
       expect(fetchStub).toHaveBeenCalledTimes(1);
       // It asks the server's status-only probe, never the computer's page itself.
       expect(String((fetchStub.mock.calls[0] as unknown[])[0])).toContain("rakazo_probe=1");
-
       // A second drop of a connection that only flashed up reconnects too, waiting twice
       // as long this time.
       await load();
@@ -977,7 +1143,6 @@ describe("computer screen", () => {
       await settle();
       expect(screens.mounts).toBe(opened + 2);
     });
-
     it("keeps one reconnect while its reload is still on its way", async () => {
       const fetchStub = vi.fn(async () => ({ status: 200 }) as Response);
       vi.stubGlobal("fetch", fetchStub);
@@ -1014,7 +1179,6 @@ describe("computer screen", () => {
       await settle();
       expect(screens.mounts).toBe(opened + 1);
     });
-
     it("waits for a screen the API can't check yet before loading it again", async () => {
       const statuses = [503, 503, 200];
       const fetchStub = vi.fn(async () => ({ status: statuses.shift() ?? 200 }) as Response);
@@ -1033,7 +1197,6 @@ describe("computer screen", () => {
       expect(fetchStub).toHaveBeenCalledTimes(3);
       expect(screens.mounts).toBe(opened + 1);
     });
-
     it("stops waiting when the screen is closed", async () => {
       const fetchStub = vi.fn(async () => ({ status: 503 }) as Response);
       vi.stubGlobal("fetch", fetchStub);
@@ -1051,7 +1214,6 @@ describe("computer screen", () => {
       await wait(2200);
       expect(fetchStub.mock.calls.length).toBeLessThanOrEqual(asked + 1);
     });
-
     it("probes a screen the web server serves on another port than the API", async () => {
       // The default setup: the app talks to the API on :3100, and screens are sealed for the
       // web server on :5173.
@@ -1074,7 +1236,6 @@ describe("computer screen", () => {
         apiBase.current = "https://api.example.test";
       }
     });
-
     it("loads a screen outside the proxy again without probing it", async () => {
       const fetchStub = vi.fn(async () => ({ status: 200 }) as Response);
       vi.stubGlobal("fetch", fetchStub);
@@ -1088,7 +1249,6 @@ describe("computer screen", () => {
       expect(screens.mounts).toBe(opened + 1);
       expect(fetchStub).not.toHaveBeenCalled();
     });
-
     it("only hears states from the screen's own page", async () => {
       vi.stubGlobal(
         "fetch",
@@ -1104,7 +1264,6 @@ describe("computer screen", () => {
       await settle();
       expect(screens.mounts).toBe(opened);
     });
-
     it("doesn't reload a screen that never connected or posted something else", async () => {
       await openScreen();
       await load();
@@ -1124,8 +1283,10 @@ describe("computer screen", () => {
     const stopped: ComputerStatus = { ...botWorking, state: "stopped", busyBotName: null };
     const idle: ComputerStatus = { ...botWorking, busyBotName: null };
     let status: ComputerStatus;
-    let boots: { resolve: () => void; reject: (error: Error) => void }[];
-
+    let boots: {
+      resolve: () => void;
+      reject: (error: Error) => void;
+    }[];
     beforeEach(() => {
       boots = [];
       status = stopped;
@@ -1138,28 +1299,23 @@ describe("computer screen", () => {
         return {};
       });
     });
-
     function previewButton(view: HTMLElement) {
       const element = view.querySelector<HTMLButtonElement>('button[role="button"]');
       if (!element) throw new Error("missing preview");
       return element;
     }
-
     function tryAgain(view: HTMLElement) {
       return Array.from(view.querySelectorAll("button")).find(
         (button) => button.textContent === "Try again",
       );
     }
-
     async function finishBoot(next: ComputerStatus) {
       status = next;
       await act(async () => boots.at(-1)?.resolve());
       await settle();
     }
-
     it("shows the boot in the preview, without covering Back, and blocks a second start", async () => {
       const view = await render();
-
       expect(calls("computer/boot")).toHaveLength(1);
       expect(view.querySelector("section")).toBeNull();
       expect(view.querySelector("progress")?.getAttribute("data-size")).toBe("large");
@@ -1169,9 +1325,7 @@ describe("computer screen", () => {
       expect(previewButton(view).getAttribute("aria-busy")).toBe("true");
       expect(takeControlButtons(view)[0]?.disabled).toBe(true);
       expect(picker.props?.disabled).toBe(true);
-
       await finishBoot(idle);
-
       expect(view.querySelector("section")).toBeNull();
       expect(view.querySelector("progress")).toBeNull();
       expect(view.querySelector("iframe")).not.toBeNull();
@@ -1179,37 +1333,29 @@ describe("computer screen", () => {
       expect(takeControlButtons(view)[0]?.disabled).toBe(false);
       expect(picker.props?.disabled).toBe(false);
     });
-
     it("opens the full window once a tapped boot finishes", async () => {
       status = { ...stopped, state: "suspended" };
       const view = await render();
       expect(calls("computer/boot")).toEqual([]);
-
       await act(async () => preview(view).click());
       await settle();
       expect(view.querySelector("section")).toBeNull();
       expect(view.querySelector("progress")).not.toBeNull();
-
       await finishBoot(idle);
-
       expect(view.querySelector("section")).not.toBeNull();
       expect(calls("computer/takeover")).toEqual([]);
     });
-
     it("leaves the boot to finish on the server when the screen closes", async () => {
       await render();
       expect(calls("computer/boot")).toHaveLength(1);
       act(() => root?.unmount());
       root = undefined;
       const callsBefore = rpc.mock.calls.length;
-
       status = idle;
       await act(async () => boots[0]?.resolve());
       await settle();
-
       expect(rpc.mock.calls.length).toBe(callsBefore);
     });
-
     it.each([
       new Error("Internal server error"),
       Object.assign(new Error("Service failed"), { status: 500 }),
@@ -1220,7 +1366,6 @@ describe("computer screen", () => {
       const view = await render();
       await act(async () => boots[0]?.reject(error));
       await settle();
-
       const title = Array.from(view.querySelectorAll("[data-color]")).find(
         (element) => element.textContent === "Couldn't start the computer",
       );
@@ -1233,7 +1378,6 @@ describe("computer screen", () => {
       expect(tryAgain(view)?.getAttribute("data-size")).toBe("default");
       expect(tryAgain(view)?.disabled).toBe(false);
     });
-
     it.each([
       new Error("Network request failed"),
       Object.assign(new Error("Service failed"), { status: 500 }),
@@ -1243,19 +1387,16 @@ describe("computer screen", () => {
       expect(calls("computer/boot")).toHaveLength(1);
       await act(async () => boots[0]?.reject(error));
       await settle();
-
       expect(view.textContent).not.toContain("Couldn't start the computer");
       expect(view.textContent).toContain(
         "Something went wrong while it was starting. Try again in a moment.",
       );
       expect(tryAgain(view)?.disabled).toBe(false);
     });
-
     it("offers Upgrade instead of Try again once the computer hours are spent", async () => {
       const view = await render();
       await act(async () => boots[0]?.reject(new Error(COMPUTER_ALLOWANCE_USED_ERROR)));
       await settle();
-
       expect(view.textContent).toContain(COMPUTER_ALLOWANCE_USED_ERROR);
       expect(view.textContent).not.toContain("Couldn't start the computer");
       expect(tryAgain(view)).toBeUndefined();
@@ -1265,45 +1406,37 @@ describe("computer screen", () => {
       await act(async () => upgrade?.click());
       expect(routerPush).toHaveBeenCalledWith("/billing");
     });
-
     it("offers Try again after a failed boot", async () => {
       const view = await render();
       expect(tryAgain(view)).toBeUndefined();
-
       await act(async () => boots[0]?.reject(new Error("Computer is busy")));
       await settle();
-
       expect(view.textContent).toContain("Computer is busy");
       expect(view.querySelector("progress")).toBeNull();
       expect(preview(view).disabled).toBe(false);
       expect(tryAgain(view)).toBeDefined();
-
       await act(async () => tryAgain(view)?.click());
       await settle();
       expect(calls("computer/boot")).toHaveLength(2);
       expect(tryAgain(view)).toBeUndefined();
       expect(view.textContent).not.toContain("Computer is busy");
       expect(view.querySelector("progress")).not.toBeNull();
-
       await finishBoot(idle);
       expect(view.textContent).not.toContain("Computer is busy");
       expect(view.querySelector("iframe")).not.toBeNull();
     });
-
     it("keeps a failed boot's error and Try again through later status checks", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
         const view = await render();
         await act(async () => boots[0]?.reject(new Error("Computer is busy")));
         await settle();
-
         // The next poll reads a stopped computer with no screen and no error of its own.
         await act(async () => vi.advanceTimersByTime(2000));
         await settle();
         expect(calls("computer/screenUrl").length).toBeGreaterThan(0);
         expect(view.textContent).toContain("Computer is busy");
         expect(tryAgain(view)).toBeDefined();
-
         status = { ...stopped, state: "error" };
         await act(async () => vi.advanceTimersByTime(2000));
         await settle();
@@ -1313,7 +1446,6 @@ describe("computer screen", () => {
         vi.useRealTimers();
       }
     });
-
     it("drops Try again once a later status shows the computer running", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
@@ -1321,7 +1453,6 @@ describe("computer screen", () => {
         await act(async () => boots[0]?.reject(new Error("Computer is busy")));
         await settle();
         expect(tryAgain(view)).toBeDefined();
-
         // Another client started it.
         status = idle;
         await act(async () => vi.advanceTimersByTime(2000));
@@ -1333,7 +1464,6 @@ describe("computer screen", () => {
         vi.useRealTimers();
       }
     });
-
     it("reports a takeover that times out on a running computer", async () => {
       status = idle;
       const base = rpc.getMockImplementation()!;
@@ -1351,10 +1481,8 @@ describe("computer screen", () => {
       await settle();
       expect(view.querySelector("iframe")).not.toBeNull();
       const bootsBefore = calls("computer/boot").length;
-
       await act(async () => takeControlButtons(view)[0]?.click());
       await settle();
-
       expect(calls("computer/takeover")).toHaveLength(1);
       expect(calls("computer/boot")).toHaveLength(bootsBefore);
       expect(view.textContent).toContain("Request timed out");
@@ -1362,7 +1490,6 @@ describe("computer screen", () => {
       expect(tryAgain(view)).toBeUndefined();
       expect(view.querySelector("section")).toBeNull();
     });
-
     it("keeps and later hands back a Take control the server granted after timing out", async () => {
       status = idle;
       const base = rpc.getMockImplementation()!;
@@ -1384,12 +1511,10 @@ describe("computer screen", () => {
       const view = await render();
       await act(async () => boots[0]?.resolve());
       await settle();
-
       await act(async () => takeControlButtons(view)[0]?.click());
       await settle();
       expect(view.textContent).not.toContain("Request timed out");
       expect(view.querySelector("section")).not.toBeNull();
-
       await act(async () =>
         view.querySelector<HTMLButtonElement>('[aria-label="Close computer"]')?.click(),
       );
@@ -1399,7 +1524,6 @@ describe("computer screen", () => {
         { botId: "bot-1", leaseId: "lease-1" },
       ]);
     });
-
     it("keeps following the boot after the request times out", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
@@ -1410,16 +1534,13 @@ describe("computer screen", () => {
         status = { ...stopped, state: "booting" };
         await act(async () => boots[0]?.reject(timeout));
         await settle();
-
         expect(view.textContent).not.toContain("Request timed out");
         expect(view.textContent).not.toContain("Could not reach the server");
         expect(tryAgain(view)).toBeUndefined();
-
         await act(async () => vi.advanceTimersByTime(2000));
         await settle();
         expect(view.querySelector("progress")).not.toBeNull();
         expect(view.textContent).toContain("Booting live desktop…");
-
         status = idle;
         await act(async () => vi.advanceTimersByTime(2000));
         await settle();

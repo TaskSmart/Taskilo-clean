@@ -13,6 +13,7 @@ describe("create menu", () => {
     resetI18nForTests("de");
     expect(createMenuActions("ios")).toEqual([
       { id: "bot", title: "Neuer Bot", image: "person.crop.circle.badge.plus" },
+      { id: "templates", title: "Bot-Vorlagen", image: "square.grid.2x2" },
       { id: "group", title: "Neuer Gruppenchat", image: "person.2" },
       { id: "space", title: "Neuer privater Space", image: "square.grid.2x2" },
     ]);
@@ -21,12 +22,13 @@ describe("create menu", () => {
   it("uses Material icon assets on Android in the same order", () => {
     expect(createMenuActions("android").map(({ id, image }) => [id, image])).toEqual([
       ["bot", 101],
+      ["templates", 103],
       ["group", 102],
       ["space", 103],
     ]);
   });
 
-  it.each(["bot", "group", "space"])("accepts %s", (id) => {
+  it.each(["bot", "group", "space", "templates"])("accepts %s", (id) => {
     expect(isCreateAction(id)).toBe(true);
   });
 

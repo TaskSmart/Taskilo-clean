@@ -1,4 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AstroIntegration } from "astro";
 import { getMarkdownAlternate } from "./agent-content";
 import { DEFAULT_LOCALE, isLocale } from "./i18n/locales";
@@ -6,6 +8,29 @@ import { localizedPath, TRANSLATED_PAGES } from "./i18n/translations";
 import { SITE_URL } from "./site";
 
 const OG_IMAGE = /<meta property="og:image" content="([^"]+)"/;
+
+// Astro inserts the generated hashes at the end of <head>, after authored scripts.
+// Move the complete policy without changing the bytes of any hashed script.
+function placePolicyFirst(dir: URL) {
+  const root = fileURLToPath(dir);
+  for (const pathname of globSync("**/*.html", { cwd: root })) {
+    const file = join(root, pathname);
+    const html = readFileSync(file, "utf8");
+    const policy = /<meta\b[^>]*http-equiv="Content-Security-Policy"[^>]*>/i.exec(html);
+    const head = /<head\b[^>]*>(?:\s*<meta\s+charset=[^>]+>)?/i.exec(html);
+    if (!policy || !head || policy.index < head.index + head[0].length) {
+      throw new Error(`Missing or misplaced page security policy for ${pathname}`);
+    }
+    const start = head.index + head[0].length;
+    writeFileSync(
+      file,
+      html.slice(0, start) +
+        policy[0] +
+        html.slice(start, policy.index) +
+        html.slice(policy.index + policy[0].length),
+    );
+  }
+}
 
 /** Built pages whose Open Graph image is missing from the build, e.g. a blog post with no rendered card. */
 function missingOgImages(pathnames: string[], dir: URL): string[] {
@@ -58,6 +83,7 @@ export function buildChecks(): AstroIntegration {
     hooks: {
       "astro:build:done": ({ dir, pages }) => {
         const pathnames = pages.map((page) => page.pathname);
+        placePolicyFirst(dir);
         const problems = [
           ...missingOgImages(pathnames, dir).map(
             (page) =>

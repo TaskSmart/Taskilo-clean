@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_LOCAL_WEB_URL,
+  DEFAULT_TASKILO_SERVER_URL,
+  desktopSetupEntryUrl,
   desktopStackImageTag,
   isRakazoHealth,
+  managedDesktopAppUrl,
   managedLocalOpenUrl,
   maySendDesktopStackToken,
   normalizeServerUrl,
@@ -10,7 +13,6 @@ import {
   parseSetupInput,
   parseStoredSetup,
   probeFailureMessage,
-  RAKAZO_CLOUD_URL,
   readProbeJson,
   resolveStartupTarget,
   safeExternalUrl,
@@ -24,7 +26,7 @@ describe("server address normalization", () => {
   it("assumes http locally and https for a bare public host", () => {
     expect(normalizeServerUrl("127.0.0.1:5173")).toBe("http://127.0.0.1:5173");
     expect(normalizeServerUrl("localhost:5173")).toBe("http://localhost:5173");
-    expect(normalizeServerUrl("192.168.1.20:3100")).toBe("http://192.168.1.20:3100");
+    expect(normalizeServerUrl("192.168.1.20:3100")).toBe("https://192.168.1.20:3100");
     expect(normalizeServerUrl("rakazo.example.com")).toBe("https://rakazo.example.com");
   });
 
@@ -43,11 +45,11 @@ describe("server address normalization", () => {
     );
   });
 
-  it("rejects cleartext public servers but permits private-network development", () => {
+  it("requires HTTPS outside loopback, including private networks", () => {
     expect(normalizeServerUrl("http://rakazo.example.com")).toBeNull();
-    expect(normalizeServerUrl("http://10.0.0.8:3100")).toBe("http://10.0.0.8:3100");
-    expect(normalizeServerUrl("http://[fd00::1]:3100")).toBe("http://[fd00::1]:3100");
-    expect(normalizeServerUrl("100.101.102.103:3100")).toBe("http://100.101.102.103:3100");
+    expect(normalizeServerUrl("http://10.0.0.8:3100")).toBeNull();
+    expect(normalizeServerUrl("http://[fd00::1]:3100")).toBeNull();
+    expect(normalizeServerUrl("100.101.102.103:3100")).toBe("https://100.101.102.103:3100");
   });
 
   it("rejects cleartext link-local addresses used by cloud metadata endpoints", () => {
@@ -71,6 +73,51 @@ describe("server address normalization", () => {
 
   it("rejects embedded credentials rather than writing them to disk", () => {
     expect(normalizeServerUrl("https://user:secret@rakazo.example.com")).toBeNull();
+  });
+});
+
+describe("built-in Taskilo account entry", () => {
+  it("opens welcome for the saved built-in service", () => {
+    const saved = { mode: "existing", serverUrl: DEFAULT_TASKILO_SERVER_URL } as const;
+    expect(desktopSetupEntryUrl(saved)).toBe(`${DEFAULT_TASKILO_SERVER_URL}/welcome`);
+    expect(resolveStartupTarget({ saved })).toEqual({
+      kind: "app",
+      url: `${DEFAULT_TASKILO_SERVER_URL}/welcome`,
+      source: "saved",
+    });
+  });
+
+  it("supports the pinned release service without rewriting custom or local servers", () => {
+    expect(
+      desktopSetupEntryUrl(
+        { mode: "existing", serverUrl: "https://release.example.com" },
+        "https://release.example.com",
+      ),
+    ).toBe("https://release.example.com/welcome");
+    expect(
+      desktopSetupEntryUrl({ mode: "existing", serverUrl: "https://private.example.com" }),
+    ).toBe("https://private.example.com");
+    expect(desktopSetupEntryUrl({ mode: "new", serverUrl: "http://127.0.0.1:45173" })).toBe(
+      "http://127.0.0.1:45173",
+    );
+  });
+});
+
+describe("managed desktop app URL", () => {
+  it("opens the welcome route on the configured origin", () => {
+    expect(managedDesktopAppUrl("https://staging.taskilo.ai")).toBe(
+      "https://staging.taskilo.ai/welcome",
+    );
+  });
+
+  it("normalizes paths before selecting the product entry route", () => {
+    expect(managedDesktopAppUrl("https://taskilo.ai/download?source=desktop")).toBe(
+      "https://taskilo.ai/welcome",
+    );
+  });
+
+  it("rejects an invalid server URL", () => {
+    expect(managedDesktopAppUrl("not a url")).toBeNull();
   });
 });
 
@@ -131,21 +178,22 @@ describe("saved setup", () => {
 
   it("keeps the new-instance choice on this computer", () => {
     expect(parseSetupInput({ mode: "new", serverUrl: "http://192.168.1.20:3100" })).toBeNull();
-    expect(parseSetupInput({ mode: "existing", serverUrl: "http://192.168.1.20:3100" })).toEqual({
+    expect(parseSetupInput({ mode: "existing", serverUrl: "http://192.168.1.20:3100" })).toBeNull();
+    expect(parseSetupInput({ mode: "existing", serverUrl: "https://192.168.1.20:3100" })).toEqual({
       mode: "existing",
-      serverUrl: "http://192.168.1.20:3100",
+      serverUrl: "https://192.168.1.20:3100",
     });
   });
 
-  it("saves Rakazo Cloud as an existing server under the exact origin setup matches", () => {
+  it("saves the built-in service under the exact origin setup matches", () => {
     // The setup window recognizes a saved Cloud choice by comparing against this constant.
-    expect(normalizeServerUrl(RAKAZO_CLOUD_URL)).toBe(RAKAZO_CLOUD_URL);
-    expect(parseSetupInput({ mode: "existing", serverUrl: RAKAZO_CLOUD_URL })).toEqual({
+    expect(normalizeServerUrl(DEFAULT_TASKILO_SERVER_URL)).toBe(DEFAULT_TASKILO_SERVER_URL);
+    expect(parseSetupInput({ mode: "existing", serverUrl: DEFAULT_TASKILO_SERVER_URL })).toEqual({
       mode: "existing",
-      serverUrl: RAKAZO_CLOUD_URL,
+      serverUrl: DEFAULT_TASKILO_SERVER_URL,
     });
-    expect(parseSetupInput({ mode: "new", serverUrl: RAKAZO_CLOUD_URL })).toBeNull();
-    expect(servesBundledRenderer(RAKAZO_CLOUD_URL, false)).toBe(false);
+    expect(parseSetupInput({ mode: "new", serverUrl: DEFAULT_TASKILO_SERVER_URL })).toBeNull();
+    expect(servesBundledRenderer(DEFAULT_TASKILO_SERVER_URL, false)).toBe(false);
   });
 });
 
@@ -158,7 +206,7 @@ describe("server request headers", () => {
   } as const;
 
   it("saves headers for an existing server and drops an empty set", () => {
-    expect(parseStoredSetup(serializeSetup(setup))).toEqual(setup);
+    expect(() => serializeSetup(setup)).toThrow("Server headers require encrypted storage.");
     expect(
       parseSetupInput({ mode: "existing", serverUrl: "https://rakazo.example.com", headers: {} }),
     ).toEqual({ mode: "existing", serverUrl: "https://rakazo.example.com" });
@@ -186,13 +234,24 @@ describe("server request headers", () => {
 describe("startup target", () => {
   const saved = { mode: "existing", serverUrl: "https://rakazo.example.com" } as const;
 
-  it("opens Rakazo Cloud on a first launch", () => {
-    expect(resolveStartupTarget({})).toEqual({
+  it("opens setup on a first launch", () => {
+    expect(resolveStartupTarget({})).toEqual({ kind: "setup" });
+    expect(resolveStartupTarget({ saved: null })).toEqual({ kind: "setup" });
+  });
+
+  it("opens welcome on the managed build's pinned server", () => {
+    expect(
+      resolveStartupTarget({
+        managedUrl: "https://managed.example.com/path",
+        envUrl: "https://override.example.com",
+        saved,
+        forceSetup: true,
+      }),
+    ).toEqual({
       kind: "app",
-      url: RAKAZO_CLOUD_URL,
-      source: "cloud",
+      url: "https://managed.example.com/welcome",
+      source: "managed",
     });
-    expect(resolveStartupTarget({ saved: null })).toMatchObject({ source: "cloud" });
   });
 
   it("opens the saved instance on later launches", () => {
@@ -233,6 +292,22 @@ describe("startup target", () => {
 });
 
 describe("bundled renderer eligibility", () => {
+  it("uses the release UI only for the exact HTTPS account-service origin", () => {
+    const account = "https://account.example.com";
+    expect(servesBundledRenderer(`${account}/welcome`, false, account)).toBe(true);
+    expect(servesBundledRenderer(`${account}/sign-in`, false, account)).toBe(true);
+    for (const target of [
+      "https://custom.example.com",
+      "https://account.example.com.evil.test",
+      "https://account.example.com:8443",
+      "http://account.example.com",
+      "https://user:secret@account.example.com",
+      "not a url",
+    ])
+      expect(servesBundledRenderer(target, false, account)).toBe(false);
+    expect(servesBundledRenderer(account, false)).toBe(false);
+    expect(servesBundledRenderer(account, false, "invalid")).toBe(false);
+  });
   it("overlays the bundle only for the managed loopback stack", () => {
     expect(servesBundledRenderer(DEFAULT_LOCAL_WEB_URL, true)).toBe(true);
     expect(servesBundledRenderer("http://localhost:5173", true)).toBe(true);

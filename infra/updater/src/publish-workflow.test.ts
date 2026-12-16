@@ -71,6 +71,24 @@ describe("server image publish workflow", () => {
     expect(runners).toEqual({ amd64: "ubuntu-latest", arm64: "ubuntu-24.04-arm" });
   });
 
+  it("publishes one verified multi-arch manifest per image after both builds", () => {
+    const publish = workflow.jobs.publish;
+    expect(publish.needs).toEqual(["build"]);
+    expect(workflowText).toContain("push-by-digest=true");
+    expect(publish.steps.some((step) => step.uses === publicationAction)).toBe(true);
+    const script = readFileSync(path.join(publisherDir, "publish.sh"), "utf8");
+    expect(script).toContain("docker buildx imagetools create");
+    expect(script).toContain("for arch in amd64 arm64");
+    expect(script).toContain('.platform.os == "linux" and .platform.architecture == $arch');
+    expect(localActions[publicationAction]).toContain("actions/attest-build-provenance@");
+  });
+
+  it("normalizes the GitHub repository before using it as a GHCR image name", () => {
+    expect(workflowText).toContain("uses: ./.github/actions/registry-image");
+    expect(workflowText).toMatch(/\$\{\{ steps\.registry\.outputs\.image \}\}/);
+    expect(workflowText).not.toMatch(/ghcr\.io\/\$\{\{ github\.repository \}\}/);
+  });
+
   it("publishes Depot images in their build job and combines native architecture builds separately", () => {
     const depot = workflow.jobs["build-depot"];
     expect(depot.steps.some((step) => step.uses === publicationAction)).toBe(true);

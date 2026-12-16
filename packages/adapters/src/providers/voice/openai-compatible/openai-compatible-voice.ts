@@ -9,20 +9,25 @@ import type {
   VoiceTranscribeRequest,
   VoiceVerifyResult,
 } from "@rakazo/adapter-kit";
+
 import {
   ConnectionSetupError,
   DEFAULT_COMPATIBLE_STT_MODEL,
   DEFAULT_COMPATIBLE_TTS_MODEL,
   OPENAI_COMPATIBLE_PROVIDER_ID,
 } from "@rakazo/contracts";
+
 import { deadlineSignal, redactSecrets } from "@rakazo/core";
+
 import {
   assertAllowedOpenAiCompatibleUrl,
   assertHttpsForKeyedOpenAiCompatibleUrl,
   normalizeOpenAiCompatibleBaseUrl,
   openAiCompatAllowPublicHosts,
 } from "../../../models/endpoints/openai-compatible-url.js";
+
 import { createOpenAiCompatibleFetch } from "../../../runtime/pi/models/pi-openai-compatible-provider.js";
+
 import {
   readVoiceAudio,
   readVoiceJson,
@@ -33,30 +38,48 @@ import {
   voiceLanguageHint,
   voiceRequestError,
 } from "../../../voice/voice-http.js";
+
 import type { VoiceProviderDefinition } from "../../../voice/voice-provider-descriptor.js";
+
 import { OPENAI_VOICES } from "../openai/openai-voice.js";
 
 export { DEFAULT_COMPATIBLE_STT_MODEL, DEFAULT_COMPATIBLE_TTS_MODEL };
+
 export const OPENAI_COMPATIBLE_VOICE_PROVIDER_ID = OPENAI_COMPATIBLE_PROVIDER_ID;
 
 const PROVIDER_NAME = "The speech server";
+
 const MAX_MODEL_ID_LENGTH = 200;
-const VERIFY_DEADLINE_MS = 20_000;
-const LIST_VOICES_DEADLINE_MS = 15_000;
-const SPEAK_DEADLINE_MS = 60_000;
-const TRANSCRIBE_DEADLINE_MS = 60_000;
+
+const VERIFY_DEADLINE_MS = 20000;
+
+const LIST_VOICES_DEADLINE_MS = 15000;
+
+const SPEAK_DEADLINE_MS = 60000;
+
+const TRANSCRIBE_DEADLINE_MS = 60000;
+
 const MODEL_ID_PATTERN = /^[\w.:/@+-]+$/;
+
 /** Visible ASCII only, so a key can never break the Authorization header. */
 const API_KEY_PATTERN = /^[\x21-\x7e]+$/;
+
 const MAX_SERVER_DETAIL_LENGTH = 160;
+
 /** A voice list is shown to the user, so it stays small: ids, short names, a few hundred. */
 const MAX_LISTED_VOICES = 500;
+
 const MAX_VOICE_LABEL_LENGTH = 120;
+
 /** Off-the-shelf voice ids are short and boring, so anything else in a hint is dropped. */
 const SUGGESTED_VOICE_ID = /^[\w.-]{1,64}$/;
+
 const MAX_SUGGESTED_VOICES = 8;
+
 const SUGGESTION_TAIL_LENGTH = 400;
+
 const MAX_SUGGESTION_LEAD = 20;
+
 /** "supported voice(s):", "try using a supported voice:", "valid voices are:". */
 const VOICE_HINT_PHRASE =
   /\b(?:supported|valid|available|allowed)\s+voices?|\btry\s+(?:using\s+)?(?:one\s+of\s+)?(?:the\s+|a\s+)?(?:supported\s+|valid\s+)?voices?/i;
@@ -64,14 +87,21 @@ const VOICE_HINT_PHRASE =
 /** What the encrypted voice secret holds for a self-hosted speech server. */
 export interface OpenAiCompatibleVoiceSecret {
   kind: "openai_compatible";
+
   baseUrl: string;
+
   /** An explicit transcription server. Absent when transcription inherits the main connection. */
   sttBaseUrl?: string;
+
   apiKey?: string;
+
   /** Sent only to `sttBaseUrl`; `apiKey` never reaches the transcription server. */
   sttApiKey?: string;
+
   ttsModel: string;
+
   sttModel: string;
+
   transcriptionVocabulary?: string;
 }
 
@@ -110,7 +140,9 @@ export function serializeOpenAiCompatibleVoiceSecret(
     transcriptionVocabulary?: string;
   },
   previousPlaintext?: string,
-  policy?: { allowPrivate?: boolean },
+  policy?: {
+    allowPrivate?: boolean;
+  },
 ): string {
   const url = assertAllowedOpenAiCompatibleUrl(input.baseUrl, policy);
   const baseUrl = normalizeOpenAiCompatibleBaseUrl(input.baseUrl);
@@ -317,6 +349,7 @@ function rejectsKey(body: unknown, key: string): boolean {
 }
 
 const KOKORO_ID = /^([abefhijpz])([fm])_([a-z]+)$/;
+
 const KOKORO_LANGUAGES: Record<string, string> = {
   a: "American English",
   b: "British English",
@@ -389,13 +422,23 @@ export function parseCompatibleVoiceList(body: unknown): VoiceInfo[] {
       typeof entry === "string"
         ? entry
         : entry && typeof entry === "object"
-          ? (entry as { id?: unknown }).id
+          ? (
+              entry as {
+                id?: unknown;
+              }
+            ).id
           : undefined;
     if (voices.length >= MAX_LISTED_VOICES) break;
     if (typeof id !== "string" || !id.trim() || id.length > 120 || seen.has(id)) continue;
     seen.add(id);
     const name =
-      entry && typeof entry === "object" ? (entry as { name?: unknown }).name : undefined;
+      entry && typeof entry === "object"
+        ? (
+            entry as {
+              name?: unknown;
+            }
+          ).name
+        : undefined;
     voices.push(voiceInfo(id, typeof name === "string" ? name : undefined));
   }
   const preferred = voices.findIndex((voice) => voice.id === "af_heart");
@@ -426,9 +469,14 @@ function endpoint(secret: OpenAiCompatibleVoiceSecret, path: string, baseUrl = s
 export class OpenAiCompatibleVoiceProvider implements VoiceProvider {
   private readonly fetch: typeof globalThis.fetch;
 
-  constructor(options: { fetch?: typeof globalThis.fetch; allowPrivateEndpoint?: boolean } = {}) {
+  constructor(
+    options: {
+      fetch?: typeof globalThis.fetch;
+      allowPrivateEndpoint?: boolean;
+    } = {},
+  ) {
     this.fetch = createOpenAiCompatibleFetch(options.fetch, undefined, {
-      allowPrivate: options.allowPrivateEndpoint,
+      allowPrivate: options.allowPrivateEndpoint ?? false,
     });
   }
 
@@ -474,7 +522,10 @@ export class OpenAiCompatibleVoiceProvider implements VoiceProvider {
       };
     } catch (error) {
       if (context.signal.aborted) throw error;
-      return { ok: false, message: `Couldn't reach the speech server at ${origin}.` };
+      return {
+        ok: false,
+        message: `Couldn't reach the speech server at ${origin}.`,
+      };
     }
   }
 
@@ -513,7 +564,12 @@ export class OpenAiCompatibleVoiceProvider implements VoiceProvider {
      * refusal naming lang_code is retried once without it. Resolves with the failed response's
      * body when the attempt still fails.
      */
-    const attempt = async (voice: string): Promise<{ res: Response; refusal?: unknown }> => {
+    const attempt = async (
+      voice: string,
+    ): Promise<{
+      res: Response;
+      refusal?: unknown;
+    }> => {
       const send = (lang: string | undefined) =>
         this.fetch(endpoint(secret, "audio/speech"), {
           method: "POST",
@@ -557,7 +613,9 @@ export class OpenAiCompatibleVoiceProvider implements VoiceProvider {
   async transcribe(
     request: VoiceTranscribeRequest,
     context: AdapterContext,
-  ): Promise<{ text: string }> {
+  ): Promise<{
+    text: string;
+  }> {
     const secret = parseOpenAiCompatibleVoiceSecret(request.apiKey);
     const apiKey = secret.sttBaseUrl ? secret.sttApiKey : secret.apiKey;
     const form = new FormData();
@@ -595,7 +653,15 @@ export class OpenAiCompatibleVoiceProvider implements VoiceProvider {
     }
     const parsed = parseJson(raw);
     if (parsed && typeof parsed === "object") {
-      return { text: String((parsed as { text?: unknown }).text ?? "").trim() };
+      return {
+        text: String(
+          (
+            parsed as {
+              text?: unknown;
+            }
+          ).text ?? "",
+        ).trim(),
+      };
     }
     // Anything else that is not labelled JSON is the transcript itself, even "1234" or "null".
     if (type === "application/json" || raw === null) {

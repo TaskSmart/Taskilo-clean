@@ -1,5 +1,6 @@
 import { USER_DEVICE_CONNECT_PATH } from "@rakazo/contracts";
 import { secureHttpOrigin } from "@rakazo/contracts/network-host";
+import { bestEffort } from "@rakazo/logging";
 import WebSocket from "ws";
 import type { HostScreen } from "../screens/host-screen.js";
 import type { HostComputerFrame } from "./host-computer-protocol.js";
@@ -40,7 +41,16 @@ export interface UserDeviceClientOptions {
 export function startUserDeviceClient(options: UserDeviceClientOptions) {
   if (secureHttpOrigin(options.serverUrl) === null)
     throw new Error("Local computer access requires HTTPS or loopback");
+  if (!/^[a-f0-9]{64}$/.test(options.token)) throw new Error("Invalid device credential");
   const retry = options.retryMs ?? { min: 1_000, max: 60_000 };
+  if (
+    !Number.isSafeInteger(retry.min) ||
+    !Number.isSafeInteger(retry.max) ||
+    retry.min < 1 ||
+    retry.max < retry.min ||
+    retry.max > 60_000
+  )
+    throw new Error("Invalid device reconnect interval");
   const runner = createHostComputerRunner({ root: options.root, screen: options.screen });
   runner.setEnabled(true);
   const url = new URL(USER_DEVICE_CONNECT_PATH, options.serverUrl);
@@ -69,7 +79,10 @@ export function startUserDeviceClient(options: UserDeviceClientOptions) {
   function revoked(reason?: UserDeviceRevokeReason) {
     if (stopped) return;
     stop();
-    options.onRevoked(reason);
+    bestEffort(
+      "notify paired computer revocation",
+      Promise.resolve().then(() => options.onRevoked(reason)),
+    );
   }
 
   function scheduleReconnect() {
@@ -96,6 +109,7 @@ export function startUserDeviceClient(options: UserDeviceClientOptions) {
       { call: HostComputerCall; cancelled: boolean; settled: boolean }
     >();
     const authorizing = new Set<string>();
+    const seen = new Set<string>();
     let alive = true;
     let openedAt = 0;
     let ping: NodeJS.Timeout | undefined;
@@ -168,7 +182,16 @@ export function startUserDeviceClient(options: UserDeviceClientOptions) {
         }
         return;
       }
-      if (calls.has(message.id) || authorizing.has(message.id)) return;
+      if (seen.has(message.id)) return;
+      if (seen.size >= 4096) {
+        ws.close(4000, "Connection rotation");
+        return;
+      }
+      seen.add(message.id);
+      if (calls.size + authorizing.size >= 4) {
+        bestEffort("refuse busy computer request", send(message.id, { error: BUSY_MESSAGE }));
+        return;
+      }
       void handle(message.id, message.request);
     });
 
@@ -230,3 +253,5 @@ export function startUserDeviceClient(options: UserDeviceClientOptions) {
 }
 
 export type UserDeviceClient = ReturnType<typeof startUserDeviceClient>;
+
+export class UserDeviceOperationError extends Error {}

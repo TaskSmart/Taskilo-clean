@@ -98,7 +98,7 @@ export class MacOsVoiceProvider implements VoiceProvider {
     if (!voices.some((voice) => voice.id === request.voiceId)) {
       throw new Error("That voice is not installed on this Mac.");
     }
-    const dir = await mkdtemp(join(tmpdir(), "rakazo-say-"));
+    const dir = await mkdtemp(join(tmpdir(), "taskilo-say-"));
     try {
       const file = join(dir, "speech.wav");
       await this.run(
@@ -179,6 +179,7 @@ function runSay(
 
 export const macOsVoice: VoiceProviderDefinition = {
   catalog: {
+    logo: "apple",
     name: "Server (Mac)",
     description: "Voices installed on the Mac running the server.",
     transcribe: false,

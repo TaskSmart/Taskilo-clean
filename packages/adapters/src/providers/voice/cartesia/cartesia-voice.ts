@@ -129,6 +129,7 @@ function voicesFrom(body: unknown): Array<Record<string, unknown>> {
 
 export const cartesiaVoice: VoiceProviderDefinition = {
   catalog: {
+    logo: "cartesia-color",
     name: "Cartesia",
     description: "Lowest-latency Sonic voices for interruptible calls.",
     transcribe: false,

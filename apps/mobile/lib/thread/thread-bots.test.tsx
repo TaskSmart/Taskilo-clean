@@ -1,20 +1,37 @@
 // @vitest-environment jsdom
-
 import { deferred } from "@rakazo/core/test-async";
+
 import { act, createElement } from "react";
+
 import type { Root } from "react-dom/client";
+
 import { createRoot } from "react-dom/client";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MobileBot, MobileGroup } from "../api/api";
 import { rpc } from "../api/api";
-import type { MobileBot, MobileGroup } from "../api/mobile-types";
+
 import { loadSavedInbox } from "../inbox/saved-chats";
+
 import { queryClient } from "../query/query";
+
 import { useThreadBots } from "./thread-bots";
 
+const scope = vi.hoisted(() => ({ owner: "server:login:space:1" }));
+
+vi.mock("../api-request-owner", () => ({
+  mobileRequestOwner: () => scope.owner,
+  subscribeMobileRequestOwner: () => () => {},
+}));
+
 const router = vi.hoisted(() => ({ setParams: vi.fn() }));
+
 vi.mock("expo-router", () => ({ useRouter: () => router }));
+
 vi.mock("../api/api", () => ({ rpc: vi.fn() }));
+
 vi.mock("../inbox/saved-chats", () => ({ loadSavedInbox: vi.fn(async () => null) }));
+
 vi.mock("../query/query", async () => {
   const { QueryClient } = await import("@tanstack/react-query");
   return { queryClient: new QueryClient(), rpcQuery: (proc: string) => ({ queryKey: [proc] }) };
@@ -24,23 +41,35 @@ const group = (id: string, name: string) => ({ id, name }) as MobileGroup;
 
 describe("thread roster refresh", () => {
   let root: Root;
+
   let state: ReturnType<typeof useThreadBots>;
+
   const activeBotId = { current: undefined as string | undefined };
+
   function Thread(props: { groupId?: string; botId?: string; name?: string }) {
     activeBotId.current = props.botId;
     state = useThreadBots({ ...props, activeBotId });
     return null;
   }
+
   async function render(props = { groupId: "group-1", name: "Old name" }) {
     await act(async () => root.render(createElement(Thread, props)));
   }
+
   beforeEach(() => {
     vi.clearAllMocks();
+
+    scope.owner = "server:login:space:1";
+
     queryClient.clear();
+
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
     root = createRoot(document.createElement("div"));
+
     vi.mocked(rpc).mockImplementation(async () => []);
   });
+
   afterEach(() => {
     act(() => root.unmount());
     vi.unstubAllGlobals();
@@ -73,7 +102,6 @@ describe("thread roster refresh", () => {
     });
     act(() => root.unmount());
     root = createRoot(document.createElement("div"));
-
     await act(async () => root.render(createElement(Thread, { botId: "bot-2" })));
     const shown = state.mentionBots;
     expect(shown).toEqual(bots);
@@ -105,7 +133,6 @@ describe("thread roster refresh", () => {
       older.resolve([{ id: "bot-1", name: "Stale" }] as MobileBot[]);
       await first;
     });
-
     expect(queryClient.getQueryData(["bots/list"])).toEqual([{ id: "bot-1", name: "Newest" }]);
   });
 
@@ -290,3 +317,42 @@ describe("thread roster refresh", () => {
     expect(router.setParams).not.toHaveBeenCalled();
   });
 });
+
+it.each(["server", "login", "space"])(
+  "discards pending group refreshes after changing %s",
+  async (part) => {
+    const pending = deferred<MobileGroup[]>();
+    vi.mocked(rpc).mockImplementation(async (method) =>
+      method === "groups/list" ? pending.promise : [],
+    );
+    let state!: ReturnType<typeof useThreadBots>;
+    const activeBotId = { current: undefined };
+    function Harness() {
+      state = useThreadBots({ groupId: "group-1", name: "Old", activeBotId });
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    scope.owner = "initial";
+    try {
+      await act(async () => root.render(createElement(Harness)));
+      let refreshing!: Promise<void>;
+      act(() => {
+        refreshing = state.refreshMentionRoster();
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      scope.owner = part;
+      await act(async () => {
+        pending.resolve([group("group-1", "Stale")]);
+        await refreshing;
+      });
+      expect(state.mentionGroups).toEqual([]);
+      expect(router.setParams).not.toHaveBeenCalledWith({ name: "Stale" });
+    } finally {
+      act(() => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  },
+);

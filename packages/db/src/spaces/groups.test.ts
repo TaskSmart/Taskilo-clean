@@ -192,7 +192,11 @@ describe("archiveGroup", () => {
       message: { findMany: vi.fn(async () => []) },
       $queryRaw: queryRaw,
       chatGroup: { findFirst, update: groupUpdate },
-      run: { findMany: findManyRuns, updateManyAndReturn: runUpdateMany },
+      run: {
+        findMany: findManyRuns,
+        updateManyAndReturn: runUpdateMany,
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
       attempt: { updateMany: attemptUpdateMany },
       task: { updateMany: taskUpdateMany },
       secret: { findMany: vi.fn().mockResolvedValue([]), deleteMany: vi.fn() },

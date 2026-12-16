@@ -10,6 +10,7 @@ import SignIn from "../../app/sign-in";
 import { rpc } from "../api/api";
 import type * as Endpoint from "../api/endpoint";
 import { loadSessionToken } from "../api/session";
+import { setUiLocale } from "../i18n/i18n";
 import type { NativeActionButtonProps } from "../native/native-controls";
 import { confirmUnsentSendLoss } from "../thread/send/unsent-send-warning";
 import {
@@ -19,11 +20,15 @@ import {
   signInWithCode,
   signUp,
 } from "./api-auth";
+
 import { passkeysAvailable, signInWithPasskey } from "./passkey";
+
 import { continueWithSso } from "./sso";
 
 const route = vi.hoisted(() => ({ mode: "in", waiting: false, redirect: vi.fn() }));
+
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
+
 const server = vi.hoisted(() => ({ base: "https://example.invalid", refocus: () => {} }));
 
 vi.mock("expo-router", () => ({
@@ -37,6 +42,7 @@ vi.mock("expo-router", () => ({
     server.refocus = effect;
   },
 }));
+
 vi.mock("react-native", () => {
   const Container = ({ children }: { children: ReactNode }) => <div>{children}</div>;
   return {
@@ -45,11 +51,9 @@ vi.mock("react-native", () => {
     AccessibilityInfo: { announceForAccessibility: vi.fn() },
     KeyboardAvoidingView: Container,
     TouchableWithoutFeedback: Container,
-    ActivityIndicator: ({ accessibilityLabel }: { accessibilityLabel?: string }) => (
-      <div role="progressbar" aria-label={accessibilityLabel} />
-    ),
     View: Container,
     ScrollView: Container,
+    Image: () => <img alt="" />,
     Text: ({ children }: { children: ReactNode }) => <span>{children}</span>,
     TextInput: ({
       accessibilityLabel,
@@ -88,17 +92,64 @@ vi.mock("react-native", () => {
         }}
       />
     ),
-    Pressable: ({ children, onPress }: { children: ReactNode; onPress: () => void }) => (
-      <button type="button" onClick={onPress}>
+    Pressable: ({
+      accessibilityLabel,
+      children,
+      onPress,
+    }: {
+      accessibilityLabel?: string;
+      children: ReactNode;
+      onPress: () => void;
+    }) => (
+      <button type="button" aria-label={accessibilityLabel} onClick={onPress}>
         {children}
       </button>
+    ),
+
+    ActivityIndicator: ({ accessibilityLabel }: { accessibilityLabel?: string }) => (
+      <div role="progressbar" aria-label={accessibilityLabel} />
     ),
     useWindowDimensions: () => ({ width: 390, height: 844, scale: 1, fontScale: 1 }),
   };
 });
+
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
+
+vi.mock("../../components/native/native-symbol", () => ({
+  NativeSymbol: () => <span aria-hidden="true" />,
+}));
+
+vi.mock("../i18n/i18n", () => ({
+  setUiLocale: vi.fn(async () => "am"),
+  useUiLocale: () => "en",
+  useI18n: () => ({
+    t: (text: string, values?: Record<string, string>) =>
+      text.replace(/\{(\w+)\}/g, (_, key: string) => values?.[key] ?? key),
+  }),
+}));
+
+vi.mock("../../components/ui/menu-picker", () => ({
+  MenuPicker: ({
+    label,
+    choices,
+    onChange,
+  }: {
+    label: string;
+    choices: readonly { key: string; label: string }[];
+    onChange: (key: string) => void;
+  }) => (
+    <select aria-label={label} defaultValue="en" onChange={(e) => onChange(e.target.value)}>
+      {choices.map(({ key, label }) => (
+        <option key={key} value={key}>
+          {label}
+        </option>
+      ))}
+    </select>
+  ),
+}));
+
 vi.mock("../../components/native/native-action-button", () => ({
   NativeActionButton: ({
     label,
@@ -118,10 +169,12 @@ vi.mock("../../components/native/native-action-button", () => ({
     </button>
   ),
 }));
+
 vi.mock("../native/native", () => ({
   useMobileTokens: () => tokensForAppearance("light"),
   useResolvedAppearance: () => "light",
 }));
+
 vi.mock("expo-apple-authentication", () => ({
   isAvailableAsync: vi.fn(async () => true),
   AppleAuthenticationButton: ({
@@ -138,10 +191,12 @@ vi.mock("expo-apple-authentication", () => ({
   AppleAuthenticationButtonType: { CONTINUE: 1, SIGN_IN: 0, SIGN_UP: 2 },
   AppleAuthenticationButtonStyle: { WHITE: 0, WHITE_OUTLINE: 1, BLACK: 2 },
 }));
+
 vi.mock("react-native-svg", () => ({
   default: () => null,
   Path: () => null,
 }));
+
 vi.mock("../api/api", () => ({
   currentApiBase: () => server.base,
   selectedSpaceId: () => null,
@@ -152,15 +207,18 @@ vi.mock("../api/api", () => ({
   }),
   rpc: vi.fn(),
 }));
+
 vi.mock("../api/endpoint", async (importOriginal) => ({
   ...(await importOriginal<typeof Endpoint>()),
   displayApiHost: () => "example.invalid",
   usesCustomApiBase: () => false,
 }));
+
 vi.mock("../api/session", () => ({
   currentSessionGeneration: () => 1,
   loadSessionToken: vi.fn().mockResolvedValue(null),
 }));
+
 vi.mock("./api-auth", () => ({
   passwordResetCapabilities: vi.fn(),
   requestPasswordReset: vi.fn(),
@@ -169,10 +227,18 @@ vi.mock("./api-auth", () => ({
   signInWithCode: vi.fn(),
   signUp: vi.fn(),
 }));
+
 vi.mock("../composer/incoming-share", () => ({ hasIncomingShare: () => route.waiting }));
+
 vi.mock("./sso", () => ({ continueWithSso: vi.fn() }));
-vi.mock("./passkey", () => ({ passkeysAvailable: vi.fn(), signInWithPasskey: vi.fn() }));
+
+vi.mock("./passkey", () => ({
+  passkeysAvailable: vi.fn(async () => false),
+  signInWithPasskey: vi.fn(),
+}));
+
 vi.mock("../thread/send/unsent-send-warning", () => ({ confirmUnsentSendLoss: vi.fn() }));
+
 vi.mock("../api/user-error", () => ({ credentialIssueText: vi.fn(), errorText: vi.fn() }));
 
 const capabilities = {
@@ -181,47 +247,82 @@ const capabilities = {
   resetUrl: "https://example.invalid/reset-password",
   sso: null,
 };
+
 const exampleSso = { name: "Example", availability: "available" as const };
+
 let host: HTMLDivElement;
+
 let root: Root;
 
 beforeEach(() => {
   route.mode = "in";
+
   route.waiting = false;
+
   server.base = "https://example.invalid";
+
   vi.clearAllMocks();
+
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
   vi.mocked(passwordResetCapabilities).mockResolvedValue(capabilities);
+
   vi.mocked(passkeysAvailable).mockReset().mockResolvedValue(false);
+
   vi.mocked(signInWithPasskey).mockReset();
+
   // No waiting messages: every ordinary sign-in goes through without a prompt.
   vi.mocked(confirmUnsentSendLoss).mockResolvedValue(true);
+
   host = document.createElement("div");
+
   document.body.append(host);
+
   root = createRoot(host);
 });
+
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
 });
+
 async function render() {
   await act(async () => root.render(<SignIn />));
 }
+
+it("lets a signed-out applicant select Amharic before entering account details", async () => {
+  route.mode = "up";
+  await render();
+  const picker = host.querySelector<HTMLSelectElement>('select[aria-label="Language"]');
+  expect(picker?.querySelector('option[value="am"]')?.textContent).toBe("🇪🇹 አማርኛ");
+  await act(async () => {
+    if (!picker) throw new Error("Language picker did not render");
+    picker.value = "am";
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(setUiLocale).toHaveBeenCalledWith("am");
+  expect(signUp).not.toHaveBeenCalled();
+});
+
 function labelOf(node: Element) {
   return node.textContent?.replace(/\s+/g, " ").trim() ?? "";
 }
+
 function ssoButtons() {
   return [...host.querySelectorAll("button")].filter(
     (button) => labelOf(button) === "Continue with Example",
   );
 }
+
 function button(label: string) {
   return [...host.querySelectorAll("button")].find((button) => labelOf(button) === label);
 }
+
 function input(label: string) {
   return host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
 }
+
 async function type(field: HTMLInputElement, value: string) {
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
   await act(async () => {
@@ -229,12 +330,30 @@ async function type(field: HTMLInputElement, value: string) {
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+
 async function press(label: string) {
   await act(async () => button(label)!.click());
 }
+
 function expectBefore(first: Element, second: Element) {
   expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 }
+
+it.each(["in", "up"])("shows and hides the password in %s mode", async (mode) => {
+  route.mode = mode;
+  await render();
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="Password"]')?.type).toBe(
+    "password",
+  );
+  const show = host.querySelector('button[aria-label="Show password"]')!;
+  act(() => show.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="Password"]')?.type).toBe("text");
+  const hide = host.querySelector('button[aria-label="Hide password"]')!;
+  act(() => hide.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="Password"]')?.type).toBe(
+    "password",
+  );
+});
 
 it.each(["in", "up"])("offers a provider before the email form in %s mode", async (mode) => {
   route.mode = mode;
@@ -243,7 +362,7 @@ it.each(["in", "up"])("offers a provider before the email form in %s mode", asyn
   expect(input("Email")).toBeNull();
   expect(button("Continue with Example")).toBeDefined();
   expect(button("Continue with email")).toBeDefined();
-  expect(host.textContent).toContain("Welcome to Rakazo");
+  expect(host.textContent).toContain("Welcome to Taskilo");
   expect(host.textContent).not.toContain("account?");
   await press("Continue with email");
   expect(input("Email")).not.toBeNull();
@@ -332,7 +451,6 @@ it("drops the code step when the server changes", async () => {
   await type(input("Email")!, "ada@example.test");
   await press("Continue");
   expect(input("Code")).not.toBeNull();
-
   server.base = "https://other.invalid";
   await act(async () => server.refocus());
   expect(input("Code")).toBeNull();
@@ -363,7 +481,6 @@ it.each(["in", "up"])("signs in with an emailed code by default in %s mode", asy
   await press("Continue");
   expect(sendSignInCode).toHaveBeenCalledWith("ada@example.test");
   expect(host.textContent).toContain("Check your email");
-
   const code = input("Code")!;
   expect(code.dataset.textContentType).toBe("oneTimeCode");
   expect(code.autocomplete).toBe("one-time-code");
@@ -404,7 +521,6 @@ it("asks before a sign-in deletes the queue a rejected session kept", async () =
   expect(confirmUnsentSendLoss).toHaveBeenCalledExactlyOnceWith("sign-in");
   expect(signIn).not.toHaveBeenCalled();
   expect(router.replace).not.toHaveBeenCalled();
-
   vi.mocked(confirmUnsentSendLoss).mockResolvedValue(true);
   vi.mocked(rpc).mockResolvedValue({ needsSetup: false } as never);
   await press("Sign in");
@@ -430,7 +546,6 @@ it("ignores a second tap while an external sign-in waits on the queue check", as
   await act(async () => sso.click());
   await act(async () => sso.click());
   expect(confirmUnsentSendLoss).toHaveBeenCalledOnce();
-
   await act(async () => decide.resolve(false));
   expect(continueWithSso).not.toHaveBeenCalled();
   expect(router.replace).not.toHaveBeenCalled();
@@ -538,7 +653,6 @@ it("offers a secondary passkey sign-in only in sign-in mode on a supported serve
   expectBefore(host.querySelector('button[data-prominence="primary"]')!, passkey);
   await act(async () => passkey.click());
   expect(signInWithPasskey).toHaveBeenCalledOnce();
-
   act(() => buttonNamed("Sign up")!.click());
   expect(buttonNamed("Sign in with passkey")).toBeUndefined();
 });
@@ -556,7 +670,6 @@ it.each(["in", "up"])("offers passkey sign-in in the provider chooser in %s mode
   expectBefore(button("Continue with email")!, button("Continue with passkey")!);
   await press("Continue with passkey");
   expect(signInWithPasskey).toHaveBeenCalledOnce();
-
   await press("Continue with email");
   expect(button("Sign in with passkey")).toBeUndefined();
   await press("Back");
@@ -590,19 +703,16 @@ it.each(["in", "up"])(
     await type(password, "example-password");
     expect(password.type).toBe("password");
     expect(password.autocomplete).toBe(mode === "in" ? "current-password" : "new-password");
-
     await act(async () =>
       host.querySelector<HTMLButtonElement>('button[aria-label="Show password"]')!.click(),
     );
     expect(password.type).toBe("text");
     expect(password.value).toBe("example-password");
-
     await act(async () =>
       host.querySelector<HTMLButtonElement>('button[aria-label="Hide password"]')!.click(),
     );
     expect(password.type).toBe("password");
     expect(password.value).toBe("example-password");
-
     await act(async () =>
       host.querySelector<HTMLButtonElement>('button[aria-label="Show password"]')!.click(),
     );
@@ -616,6 +726,23 @@ it.each(["in", "up"])(
   },
 );
 
+it("requires matching passwords and updates feedback when the original changes", async () => {
+  route.mode = "up";
+  await render();
+  await type(input("Email")!, "reader@example.test");
+  await type(input("Password")!, "Fog&Maple7");
+  expect(host.textContent).toContain("Medium");
+  await type(input("Confirm password")!, "Fog&Maple7");
+  expect(host.textContent).toContain("Passwords match");
+  await type(input("Password")!, "jasmine velvet orchard");
+  expect(host.textContent).toContain("Strong");
+  expect(host.textContent).toContain("Passwords do not match");
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('button[data-prominence="primary"]')!.click(),
+  );
+  expect(signUp).not.toHaveBeenCalled();
+});
+
 it("hides a revealed password after switching servers", async () => {
   await render();
   await type(input("Password")!, "example-password");
@@ -623,7 +750,6 @@ it("hides a revealed password after switching servers", async () => {
     host.querySelector<HTMLButtonElement>('button[aria-label="Show password"]')!.click(),
   );
   expect(input("Password")!.type).toBe("text");
-
   server.base = "https://other.invalid";
   await act(async () => server.refocus());
   expect(input("Password")!.type).toBe("password");
@@ -639,6 +765,7 @@ it.each(["in", "up"])(
     await render();
     await type(input("Email")!, "share@example.test");
     await type(input("Password")!, "test-password-123");
+    if (mode === "up") await type(input("Confirm password")!, "test-password-123");
     await act(async () =>
       host.querySelector<HTMLButtonElement>('button[data-prominence="primary"]')!.click(),
     );

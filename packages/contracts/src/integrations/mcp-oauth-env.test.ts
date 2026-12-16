@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { expectLinearTime } from "../testing/timing.test-support.js";
 import {
+  McpServerConfigInput,
   mcpOAuthEnvReferences,
   parseMcpOAuthAuthorizationParams,
   resolveMcpOAuthEnv,
@@ -101,5 +102,42 @@ describe("MCP OAuth env references", () => {
       "redirect_uri",
     );
     expect(() => parseMcpOAuthAuthorizationParams("scope=a")).toThrow("scope");
+  });
+});
+
+describe("stdio OAuth client input", () => {
+  const config = { slug: "stdio", name: "Local", transport: "stdio", command: "node" };
+  it("requires an explicit issuer only when a client is configured", () => {
+    expect(McpServerConfigInput.safeParse(config).success).toBe(true);
+    expect(
+      McpServerConfigInput.safeParse({ ...config, oauthClient: { clientId: "client" } }).success,
+    ).toBe(false);
+    expect(
+      McpServerConfigInput.parse({
+        ...config,
+        oauthClient: { clientId: "client", authorizationServer: "https://issuer.example.test" },
+      }).oauthClient,
+    ).toEqual({ clientId: "client", authorizationServer: "https://issuer.example.test" });
+  });
+  it("refuses issuer credentials and flow-owned authorization parameters", () => {
+    expect(
+      McpServerConfigInput.safeParse({
+        ...config,
+        oauthClient: {
+          clientId: "client",
+          authorizationServer: "https://user:synthetic-secret@issuer.example.test",
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      McpServerConfigInput.safeParse({
+        ...config,
+        oauthClient: {
+          clientId: "client",
+          authorizationServer: "https://issuer.example.test",
+          authorizationParams: "state=override",
+        },
+      }).success,
+    ).toBe(false);
   });
 });

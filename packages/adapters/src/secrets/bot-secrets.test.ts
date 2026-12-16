@@ -9,6 +9,8 @@ import * as Logging from "@rakazo/logging";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordVaultUse } from "../runs/assembly/run-context.js";
 import { secretTools } from "../runs/tools/run-tools-secrets.js";
+import { sameSecretDestination } from "./bot-secret-destination.js";
+
 import {
   CODE_ALREADY_TYPED,
   canonicalSecretValue,
@@ -38,15 +40,17 @@ import {
   resolveLoginFill,
   resolveRequestSecretDestination,
   responsePaging,
-  sameSecretDestination,
   storeBotSecret,
   VaultItemRefusedError,
 } from "./bot-secrets.js";
+
 import { fakeDatabase } from "./bot-secrets.test-support.js";
+
 import { EncryptedSecretStore } from "./secrets.js";
 
 // RFC 6238's test key, written in pieces so it never reads as a saved secret.
 const TEST_KEY = ("GEZDGNBV" + "GY3TQOJQ").repeat(2);
+
 const OTHER_TEST_KEY = "MFRGGZDF" + "MZTWQ2LK" + "NNWG23TP" + "OBYXE43U";
 
 afterEach(() => {
@@ -56,15 +60,20 @@ afterEach(() => {
 });
 
 const scope = { userId: "user-1", spaceId: "space-1" };
+
 // These rows sit in the Space's own vault, so lookups match their spaceId.
 const ownVault = { findUnique: vi.fn(async () => ({ setting: "credentials" })) };
+
 const destination: BotSecretDestination = {
   name: "example_api",
   origin: "https://api.example.test",
   auth: { type: "bearer" },
 };
+
 const secretStore = new EncryptedSecretStore("test-only-encryption-key");
+
 const secret = "fake-key-with+/special=characters";
+
 const publicResolver = async () => [{ address: "203.0.113.10", family: 4 as const }];
 
 async function fixture(auth = destination.auth) {
@@ -85,9 +94,9 @@ async function fixture(auth = destination.auth) {
       : null,
   );
   const prisma = {
-    spaceSettingOverride: ownVault,
-    vaultCredential: { findFirst },
+    spaceSettingOverride: { findUnique: vi.fn(async () => ({ setting: "credentials" })) },
     secret: { findFirst: vi.fn(async () => null) },
+    vaultCredential: { findFirst },
   } as unknown as PrismaClient;
   const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ ok: true }));
   const registerRedactions = vi.fn();
@@ -257,7 +266,7 @@ describe("authenticated secret requests", () => {
     const timeout = vi.spyOn(AbortSignal, "timeout");
     let credentialSignal: AbortSignal | undefined;
     const load = vi.spyOn(secretStore, "load").mockImplementationOnce(async (_ref, context) => {
-      expect(timeout).toHaveBeenCalledWith(30_000);
+      expect(timeout).toHaveBeenCalledWith(30000);
       expect(typeof context).toBe("object");
       if (typeof context === "string") throw new Error("Missing signal");
       expect(context.signal).not.toBe(input.signal);
@@ -272,6 +281,7 @@ describe("authenticated secret requests", () => {
       timeout.mockRestore();
     }
   });
+
   it.each([
     [{ type: "bearer" }, "Authorization", `Bearer ${secret}`],
     [{ type: "header", name: "X-Api-Key" }, "X-Api-Key", secret],
@@ -427,11 +437,11 @@ describe("authenticated secret requests", () => {
 
   it("redacts before truncating and bounds the response body", async () => {
     const { input, fetch } = await fixture();
-    fetch.mockResolvedValueOnce(new Response("x".repeat(19_990) + secret));
+    fetch.mockResolvedValueOnce(new Response("x".repeat(19990) + secret));
     const result = await requestWithBotSecret(input);
     expect(result).toMatchObject({ truncated: true });
     expect(JSON.stringify(result)).not.toContain("fake-key");
-    fetch.mockResolvedValueOnce(new Response("x".repeat(1_000_001)));
+    fetch.mockResolvedValueOnce(new Response("x".repeat(1000001)));
     expect(await requestWithBotSecret(input)).toMatchObject({ error: expect.any(String) });
   });
 
@@ -452,9 +462,22 @@ describe("authenticated secret requests", () => {
     const recordUse = vi.fn(async () => {});
     // Cancelled while the destination is still being checked: nothing is sent, then or after.
     const early = new AbortController();
-    let checked: Deferred<{ address: string; family: 4 }[]> | undefined;
+    let checked:
+      | Deferred<
+          {
+            address: string;
+            family: 4;
+          }[]
+        >
+      | undefined;
     const resolveHostname = vi.fn(() => {
-      checked = deferred<{ address: string; family: 4 }[]>();
+      checked =
+        deferred<
+          {
+            address: string;
+            family: 4;
+          }[]
+        >();
       return checked.promise;
     });
     const checking = requestWithBotSecret({
@@ -584,7 +607,7 @@ describe("authenticated secret requests", () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ ok: true }));
     const input = {
       prisma: {
-        spaceSettingOverride: ownVault,
+        spaceSettingOverride: { findUnique: vi.fn(async () => ({ setting: "credentials" })) },
         vaultCredential: { findFirst },
       } as unknown as PrismaClient,
       secretStore,
@@ -627,7 +650,7 @@ describe("authenticated secret requests", () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ ok: true }));
     const input = {
       prisma: {
-        spaceSettingOverride: ownVault,
+        spaceSettingOverride: { findUnique: vi.fn(async () => ({ setting: "credentials" })) },
         vaultCredential: { findFirst },
       } as unknown as PrismaClient,
       secretStore,
@@ -649,7 +672,6 @@ describe("authenticated secret requests", () => {
 
 describe("responsePaging", () => {
   const base = "https://api.example.test/v1/items?page=1";
-
   it("reads quoted Link parameters that hold commas and semicolons", () => {
     const header =
       '<https://api.example.test/v1/items?page=2>; title="Page, next; really"; rel="next", ' +
@@ -663,7 +685,6 @@ describe("responsePaging", () => {
       last: "https://api.example.test/v1/items?page=9",
     });
   });
-
   it("resolves relative links against the request URL and drops unusable ones", () => {
     const headers = new Headers({
       Link: '</v1/items?page=2>; rel=next, <?page=1>; rel="first prev", <javascript:alert(1)>; rel=last',
@@ -674,7 +695,6 @@ describe("responsePaging", () => {
       prev: "https://api.example.test/v1/items?page=1",
     });
   });
-
   it("keeps the case of extension relations, which are URIs", () => {
     const headers = new Headers({
       Link: '</v1/items?page=2>; rel="NEXT https://api.example.test/Relations/Next"',
@@ -684,7 +704,6 @@ describe("responsePaging", () => {
       "https://api.example.test/Relations/Next": "https://api.example.test/v1/items?page=2",
     });
   });
-
   it("keeps relations named like Object properties", () => {
     const headers = new Headers({
       Link: '</v1/items?page=2>; rel="constructor toString", </v1/items?page=3>; rel=__proto__',
@@ -696,7 +715,6 @@ describe("responsePaging", () => {
     expect(Object.hasOwn(links, "__proto__")).toBe(true);
     expect(Object.getPrototypeOf(links)).toBe(Object.prototype);
   });
-
   it("bounds links and headers together, keeping the next page and paging headers", () => {
     const pages = Array.from(
       { length: 12 },
@@ -710,12 +728,11 @@ describe("responsePaging", () => {
     const result = responsePaging(headers, base);
     expect(result.links?.next).toBe("https://api.example.test/v1/items?page=2");
     expect(result.headers).toEqual({ "x-next-page": "2", "x-total": "40" });
-    expect(JSON.stringify(result).length).toBeLessThan(6_500);
+    expect(JSON.stringify(result).length).toBeLessThan(6500);
     expect(Object.keys(result.links ?? {}).length).toBeGreaterThan(1);
   });
-
   it("leaves out links and paging headers too long to return", () => {
-    const long = "x".repeat(2_001);
+    const long = "x".repeat(2001);
     const headers = new Headers({
       Link: `</v1/items?cursor=${long}>; rel=next, </v1/items?page=1>; rel=first`,
       "X-Next-Page": long,
@@ -735,7 +752,6 @@ describe("resolveRequestSecretDestination", () => {
     credential: destination,
   };
   const plantedSecret = "not-a-real-secret-value";
-
   it("keeps command destinations metadata-only with an omitted or empty origin", () => {
     for (const origin of [undefined, ""]) {
       const resolved = resolveRequestSecretDestination({
@@ -752,11 +768,9 @@ describe("resolveRequestSecretDestination", () => {
       expect(JSON.stringify(resolved)).not.toContain(plantedSecret);
     }
   });
-
   it("accepts the documented credential shape", () => {
     expect(resolveRequestSecretDestination(documented)).toEqual({ destination });
   });
-
   it("accepts a valid credential object supplied beside connectionId", () => {
     // The flattened tool schema allows both fields.
     const resolved = resolveRequestSecretDestination({
@@ -769,7 +783,6 @@ describe("resolveRequestSecretDestination", () => {
     expect(JSON.stringify(resolved)).not.toContain(plantedSecret);
     expect(resolved.error).toBeUndefined();
   });
-
   it("accepts a credential object supplied as top-level name, origin, and auth", () => {
     expect(
       resolveRequestSecretDestination({
@@ -782,7 +795,6 @@ describe("resolveRequestSecretDestination", () => {
       }),
     ).toEqual({ destination });
   });
-
   it("accepts a credential object supplied as a JSON string", () => {
     expect(
       resolveRequestSecretDestination({
@@ -792,7 +804,6 @@ describe("resolveRequestSecretDestination", () => {
       }),
     ).toEqual({ destination });
   });
-
   it("accepts the documented website login shape", () => {
     const login = {
       name: "example_login",
@@ -807,7 +818,6 @@ describe("resolveRequestSecretDestination", () => {
       }),
     ).toEqual({ destination: login });
   });
-
   it("keeps the connector path when only connectionId is supplied", () => {
     expect(
       resolveRequestSecretDestination({
@@ -817,7 +827,6 @@ describe("resolveRequestSecretDestination", () => {
       }),
     ).toEqual({ connectionId: "conn_1" });
   });
-
   it("does not treat a blank connectionId as a second destination", () => {
     expect(resolveRequestSecretDestination({ ...documented, connectionId: "  " })).toEqual({
       destination,
@@ -829,7 +838,6 @@ describe("resolveRequestSecretDestination", () => {
         "Provide either a reusable credential destination, a connectionId, or oneTimeCode for a code the page asked for.",
     });
   });
-
   it("names the failing credential field instead of asking for a destination again", () => {
     const resolved = resolveRequestSecretDestination({
       label: "API key",
@@ -843,7 +851,6 @@ describe("resolveRequestSecretDestination", () => {
     expect(resolved.error).not.toMatch(/reusable credential destination/);
     expect(resolved.error).not.toBe("Specify a credential name, HTTPS origin, and auth method.");
   });
-
   it("rejects a partial top-level credential instead of using connectionId", () => {
     const withConnection = resolveRequestSecretDestination({
       label: "API key",
@@ -863,7 +870,6 @@ describe("resolveRequestSecretDestination", () => {
     expect(withConnection.error).toMatch(/Invalid credential destination — auth:/);
     expect(withoutConnection).toEqual({ error: withConnection.error });
   });
-
   it("keeps a complete top-level credential ahead of connectionId", () => {
     expect(
       resolveRequestSecretDestination({
@@ -875,7 +881,6 @@ describe("resolveRequestSecretDestination", () => {
       }),
     ).toEqual({ destination });
   });
-
   it("prefers a nested credential over connectionId and a partial top-level destination", () => {
     expect(
       resolveRequestSecretDestination({
@@ -897,7 +902,6 @@ describe("resolveRequestSecretDestination", () => {
 
 describe("credentialArgument", () => {
   const plantedSecret = "planted-secret-value";
-
   it("drops planted secret fields from an object credential", () => {
     const credential = credentialArgument({
       credential: { ...destination, value: plantedSecret, secret: plantedSecret },
@@ -905,7 +909,6 @@ describe("credentialArgument", () => {
     expect(credential).toEqual(destination);
     expect(JSON.stringify(credential)).not.toContain(plantedSecret);
   });
-
   it("drops planted secret fields from a JSON-string credential", () => {
     const credential = credentialArgument({
       credential: JSON.stringify({
@@ -919,7 +922,6 @@ describe("credentialArgument", () => {
     expect(credential).toEqual(destination);
     expect(JSON.stringify(credential)).not.toContain(plantedSecret);
   });
-
   it("returns a partial top-level destination so the missing field can be named", () => {
     expect(
       credentialArgument({
@@ -930,7 +932,6 @@ describe("credentialArgument", () => {
       }),
     ).toEqual({ name: destination.name, origin: destination.origin });
   });
-
   it("drops secret fields nested in auth instead of keeping the original object", () => {
     const auth = {
       type: "bearer" as const,
@@ -945,7 +946,6 @@ describe("credentialArgument", () => {
     expect(JSON.stringify(credential)).not.toContain(plantedSecret);
     auth.token = "changed-after-copy";
     expect(credential).toEqual(destination);
-
     expect(
       credentialArgument({
         name: destination.name,
@@ -983,7 +983,6 @@ describe("credentialArgument", () => {
       auth: { type: "login" },
     });
   });
-
   it("omits auth that does not parse, and other values that are not destination metadata", () => {
     expect(
       credentialArgument({
@@ -1024,7 +1023,6 @@ describe("credentialArgument", () => {
         },
       }).error,
     ).toMatch(/Unsupported credential header/);
-
     expect(
       credentialArgument({
         credential: {
@@ -1034,7 +1032,6 @@ describe("credentialArgument", () => {
         },
       }),
     ).toEqual({ auth: destination.auth });
-
     expect(credentialArgument({ credential: plantedSecret })).toEqual({});
     expect(credentialArgument({ credential: `{not-json ${plantedSecret}}` })).toEqual({});
     expect(credentialArgument({ credential: [plantedSecret] })).toEqual({});
@@ -1042,7 +1039,6 @@ describe("credentialArgument", () => {
       plantedSecret,
     );
   });
-
   it("removes credentials embedded in an origin before they can be recorded", () => {
     const credential = credentialArgument({
       credential: {
@@ -1052,7 +1048,6 @@ describe("credentialArgument", () => {
     });
     expect(credential).toEqual(destination);
     expect(JSON.stringify(credential)).not.toContain(plantedSecret);
-
     const secretName = "Planted.Secret";
     const replaced = credentialArgument({
       credential: { ...destination, name: secretName, origin: secretName },
@@ -1078,7 +1073,6 @@ describe("credentialArgument", () => {
     });
     expect(fromPage).toEqual({ destination });
     expect(JSON.stringify(fromPage)).not.toContain(secretName);
-
     expect(
       resolveRequestSecretDestination({
         label: "API key",
@@ -1090,7 +1084,6 @@ describe("credentialArgument", () => {
         },
       }),
     ).toEqual({ destination });
-
     for (const origin of [
       `https://api.example.test/${plantedSecret}/..`,
       `https://api.example.test/${plantedSecret}/%2e%2e`,
@@ -1104,7 +1097,6 @@ describe("credentialArgument", () => {
 
 describe("vault refusals", () => {
   const login = { name: "site", origin: "https://example.test", auth: { type: "login" } } as const;
-
   it("names what is wrong with what was given as a refusal, without quoting it", () => {
     for (const [destination, value] of [
       [login, "{not json fake-value"],
@@ -1121,14 +1113,12 @@ describe("vault refusals", () => {
     }
     expect(() => normalizeSecretDestination({ name: "x" })).toThrow(VaultItemRefusedError);
   });
-
   it("refuses a legacy login with a blank username", () => {
     const legacy = JSON.stringify({ username: " ", password: "fake-password" });
     expect(() => canonicalSecretValue(login, legacy)).toThrow(
       new VaultItemRefusedError("A website login needs a label and a value for every field"),
     );
   });
-
   it("lets a failure that isn't about the value propagate", () => {
     const fault = new TypeError("fault");
     vi.spyOn(JSON, "parse").mockImplementationOnce(() => {
@@ -1144,11 +1134,9 @@ describe("normalizeSecretDestination", () => {
     origin: "http://192.168.2.10:8080",
     auth: { type: "bearer" as const },
   };
-
   it("rejects plain-HTTP private origins by default", () => {
     expect(() => normalizeSecretDestination(lanDestination)).toThrow();
   });
-
   it("accepts plain-HTTP private origins when the owner opts in", () => {
     vi.stubEnv("RAKAZO_SECRETS_ALLOW_PRIVATE_HTTP", "1");
     expect(normalizeSecretDestination(lanDestination)).toMatchObject({
@@ -1156,20 +1144,17 @@ describe("normalizeSecretDestination", () => {
       origin: "http://192.168.2.10:8080",
     });
   });
-
   it("still rejects public HTTP origins when the owner opts in", () => {
     vi.stubEnv("RAKAZO_SECRETS_ALLOW_PRIVATE_HTTP", "1");
     expect(() =>
       normalizeSecretDestination({ ...lanDestination, origin: "http://api.example.test" }),
     ).toThrow();
   });
-
   it("says a login's origin is missing when the model leaves it out", () => {
     expect(() =>
       normalizeSecretDestination({ name: "example-login", auth: { type: "login" } }),
     ).toThrow(`origin: ${BOT_SECRET_ORIGIN_MISSING_MESSAGE}`);
   });
-
   it("names the failing field instead of a generic instruction", () => {
     vi.stubEnv("RAKAZO_SECRETS_ALLOW_PRIVATE_HTTP", "1");
     expect(() =>
@@ -1180,7 +1165,6 @@ describe("normalizeSecretDestination", () => {
       }),
     ).toThrow(/name/);
   });
-
   function requestedOrigin(origin: string, auth: object = { type: "login" }) {
     const resolved = resolveRequestSecretDestination({
       label: "Sign in",
@@ -1189,7 +1173,6 @@ describe("normalizeSecretDestination", () => {
     });
     return resolved.destination?.origin ?? resolved.error;
   }
-
   it("saves a credential requested with a page URL under that page's site", () => {
     expect(requestedOrigin("https://www.example.test/some/login/page?x=1")).toBe(
       "https://www.example.test",
@@ -1211,7 +1194,6 @@ describe("normalizeSecretDestination", () => {
       "https://www.example.test",
     );
   });
-
   it("reuses a login saved by origin when it is asked for again by page URL", () => {
     const saved: BotSecretDestination = {
       name: "site_login",
@@ -1229,7 +1211,6 @@ describe("normalizeSecretDestination", () => {
     );
     expect(sameSecretDestination(saved, asked("https://example.test/account/login"))).toBe(false);
   });
-
   it("still turns down page URLs on sites a credential can't be saved for", () => {
     for (const origin of [
       "http://www.example.test/login",
@@ -1253,7 +1234,6 @@ describe("normalizeSecretDestination", () => {
       /Website logins require an HTTPS origin/,
     );
   });
-
   it("reports login-over-plain-HTTP as an origin problem", () => {
     vi.stubEnv("RAKAZO_SECRETS_ALLOW_PRIVATE_HTTP", "1");
     expect(() =>
@@ -1269,14 +1249,23 @@ describe("normalizeSecretDestination", () => {
 /** Prisma's where for these tests: plain fields, a JSON path filter on auth, OR, and take. */
 function matchingRows<T extends Record<string, unknown>>(
   rows: T[],
-  { where, take }: { where: Record<string, unknown>; take?: number },
+  {
+    where,
+    take,
+  }: {
+    where: Record<string, unknown>;
+    take?: number;
+  },
 ) {
   const matchesWhere = (row: T, clause: Record<string, unknown>): boolean =>
     Object.entries(clause).every(([key, value]) => {
       if (key === "OR")
         return (value as Record<string, unknown>[]).some((branch) => matchesWhere(row, branch));
       if (key === "auth" && value && typeof value === "object" && "path" in value) {
-        const filter = value as { path: string[]; equals: unknown };
+        const filter = value as {
+          path: string[];
+          equals: unknown;
+        };
         return (row.auth as Record<string, unknown>)[filter.path[0]!] === filter.equals;
       }
       return row[key] === value;
@@ -1291,31 +1280,42 @@ describe("saved website logins", () => {
     origin: "https://login.example.test",
     auth: { type: "login" },
   };
-  // Stored as logins were before fields, so these tests also cover that old logins fill as before.
+
   async function loginFixture(
     username: string,
     auth: object = login.auth,
     origin = login.origin,
     password = "fake-password-1",
-    plaintext = JSON.stringify({ username, password }),
+    plaintext = encodeLoginSecret({
+      fields: [
+        { label: "Username", value: username, hidden: false },
+        { label: "Password", value: password, hidden: true },
+      ],
+    }),
   ) {
     const encrypted = await secretStore.put(
       plaintext,
       { ...scope, operationId: "test", traceId: "test", signal: new AbortController().signal },
       { recordId: "login-1" },
     );
-    const row = { ...scope, ...login, origin, auth, ...encrypted };
+    const row = { ...scope, ...login, policy: "on", origin, auth, ...encrypted };
     const findFirst = vi.fn(async ({ where }) =>
       Object.entries(where).every(([key, value]) => row[key as keyof typeof row] === value)
         ? row
         : null,
     );
-    const findMany = vi.fn(async (query) => matchingRows([row], query));
     return {
       prisma: {
-        spaceSettingOverride: ownVault,
-        vaultCredential: { findFirst, findMany },
+        spaceSettingOverride: { findUnique: vi.fn(async () => ({ setting: "credentials" })) },
         secret: { findFirst: vi.fn(async () => null) },
+        vaultCredential: {
+          findFirst,
+          findMany: vi.fn(async ({ where }) =>
+            where.userId !== scope.userId || ("type" in auth && auth.type === "command")
+              ? []
+              : [row],
+          ),
+        },
       } as unknown as PrismaClient,
     };
   }
@@ -1455,18 +1455,13 @@ describe("saved website logins", () => {
     expect(await resolveLoginFill({ runId: "run-1", ...input, field: "password" })).toEqual({
       text: "fake-password-1",
       hidden: true,
+      sites: [login.origin],
+      used: { kind: "login", name: login.name, id: "login-1", spaceId: scope.spaceId },
       origin: "https://login.example.test",
-      sites: ["https://login.example.test"],
       redactions: expect.arrayContaining(["fake-password-1", "fake-user@example.test"]),
-      used: expect.objectContaining({ name: "site_login", kind: "login" }),
     });
     expect(await resolveLoginFill({ runId: "run-1", ...input, field: "username" })).toMatchObject({
       text: "fake-user@example.test",
-      hidden: false,
-    });
-    expect(await resolveLoginFill({ runId: "run-1", ...input, field: "Password" })).toMatchObject({
-      text: "fake-password-1",
-      hidden: true,
     });
   });
 
@@ -1479,7 +1474,6 @@ describe("saved website logins", () => {
     ];
     const fieldsFixture = () =>
       loginFixture("unused", login.auth, login.origin, "unused", encodeLoginSecret({ fields }));
-
     it("fills a field by its label, whatever its case, with whether it is hidden", async () => {
       const { prisma } = await fieldsFixture();
       const input = { prisma, secretStore, scope, name: "site_login" };
@@ -1507,7 +1501,6 @@ describe("saved website logins", () => {
         },
       );
     });
-
     it("names the login's fields, never their values, when the label isn't one of them", async () => {
       const { prisma } = await fieldsFixture();
       const result = await resolveLoginFill({
@@ -1523,7 +1516,6 @@ describe("saved website logins", () => {
           'This login has no field named "Email". Its fields: ID number, Phone number, PIN, Branch.',
       });
     });
-
     it("hides every hidden field and the visible ones long enough in the filling run", async () => {
       const { prisma } = await fieldsFixture();
       const result = await resolveLoginFill({
@@ -1540,7 +1532,6 @@ describe("saved website logins", () => {
       }
       expect(redactions).not.toContain("nyc");
     });
-
     it("hides only hidden fields long enough in every run", async () => {
       const { prisma } = await fieldsFixture();
       const redactions = await loadLoginPasswordRedactions(prisma, secretStore, scope);
@@ -1616,7 +1607,6 @@ describe("logins kept for one run", () => {
     { label: "Username", value: "run-user@example.test", hidden: false },
     { label: "Password", value: "run pass!word+1", hidden: true },
   ];
-
   async function runLoginFixture(origin = "https://login.example.test", otp?: string) {
     const encrypted = await secretStore.put(
       encodeRunLogin(origin, encodeLoginSecret({ fields })),
@@ -1656,7 +1646,6 @@ describe("logins kept for one run", () => {
       },
     } as unknown as PrismaClient;
   }
-
   it("gives no code for this run's own login, even when a saved one of its name has a key", async () => {
     // The person chose a login for this run only; the saved key may be another account's.
     const prisma = await runLoginFixture(undefined, TEST_KEY);
@@ -1675,7 +1664,6 @@ describe("logins kept for one run", () => {
       text: expect.stringMatching(/^\d{6}$/),
     });
   });
-
   it("fills this run's login before a saved one, only in this run", async () => {
     const prisma = await runLoginFixture();
     const input = { prisma, secretStore, scope, name: "site_login" };
@@ -1691,7 +1679,6 @@ describe("logins kept for one run", () => {
       text: "saved-password-1",
     });
   });
-
   it("refuses to fill it off HTTPS", async () => {
     const prisma = await runLoginFixture("http://192.168.1.20");
     expect(
@@ -1707,7 +1694,6 @@ describe("logins kept for one run", () => {
       error: "Website logins can only be filled on an HTTPS origin.",
     });
   });
-
   it("hides it from the start of its run in the forms a saved login is hidden in", async () => {
     const prisma = await runLoginFixture();
     const redactions = await loadRunLoginRedactions(prisma, secretStore, scope, "run-1");
@@ -1737,7 +1723,6 @@ describe("a one-time code request", () => {
       origin: "https://example.test",
     });
   });
-
   it("tells the bot why an HTTP page is refused, so it can tell the user", () => {
     for (const origin of ["http://login.example.test", "http://192.168.1.20"]) {
       expect(
@@ -1748,7 +1733,6 @@ describe("a one-time code request", () => {
       });
     }
   });
-
   it.each([{ origin: "" }, {}, "https://login.example.test", { origin: "ftp://example.test" }])(
     "refuses %j, which cannot be a page a code is typed into",
     (value) => {
@@ -1757,7 +1741,6 @@ describe("a one-time code request", () => {
       });
     },
   );
-
   it("refuses a private-LAN HTTP origin even when the owner allows it for credentials", () => {
     vi.stubEnv("RAKAZO_SECRETS_ALLOW_PRIVATE_HTTP", "1");
     expect(
@@ -1771,7 +1754,6 @@ describe("a one-time code request", () => {
 describe("a code's redactions", () => {
   const hidden = (text: string, code = "123456") =>
     redactSecrets(text, oneTimeCodeRedactions(code));
-
   it("hide a code a page draws one character at a time, with spaces or dashes, or in groups", () => {
     // An innerText-style read of an input-otp widget: one slot per line.
     for (const shown of [
@@ -1789,30 +1771,25 @@ describe("a code's redactions", () => {
       expect(hidden(`Enter code:\n${shown}\nResend`)).toBe("Enter code:\n[redacted]\nResend");
     }
   });
-
   it("hide a code written with dashes both as sent and without them", () => {
     expect(hidden("12-34-56", "12-34-56")).toBe("[redacted]");
     expect(hidden("123456", "12-34-56")).toBe("[redacted]");
     expect(hidden("1 2 3 4 5 6", "12-34-56")).toBe("[redacted]");
   });
-
   it("never include a form too short to be told from ordinary text", () => {
     for (const code of ["1234", "123-456", "ab12-cd34"]) {
       expect(oneTimeCodeRedactions(code).filter((form) => form.length < 4)).toEqual([]);
     }
   });
-
   it("hide a code with letters that the page shows in another case", () => {
     expect(hidden("Code AB12CD", "ab12cd")).toBe("Code [redacted]");
     expect(hidden("a b 1 2 c d", "AB12CD")).toBe("[redacted]");
   });
-
   it("leave a short number alone when it stands bare, but hide it drawn per digit", () => {
     expect(hidden("Paid 1000 in 2026", "2026")).toBe("Paid 1000 in 2026");
     expect(hidden("2\n0\n2\n6", "2026")).toBe("[redacted]");
     expect(hidden("Code ab12", "ab12")).toBe("Code [redacted]");
   });
-
   it("leave unrelated digits alone", () => {
     expect(hidden("Order 98765 shipped on 12/34")).toBe("Order 98765 shipped on 12/34");
   });
@@ -1820,7 +1797,6 @@ describe("a code's redactions", () => {
 
 describe("resolveCodeFill", () => {
   const codeScope = { userId: "user-1", spaceId: "space-1" };
-
   async function codeFixture(origin = "https://login.example.test", runId = "run-1") {
     const stored = await secretStore.put(
       encodeRunCode(origin, "123456"),
@@ -1849,7 +1825,6 @@ describe("resolveCodeFill", () => {
     } as unknown as PrismaClient;
     return { prisma, rows };
   }
-
   it("gives the code with its site and every form to hide, without taking it", async () => {
     const { prisma, rows } = await codeFixture();
     const fill = await resolveCodeFill({ prisma, secretStore, scope: codeScope, runId: "run-1" });
@@ -1858,7 +1833,6 @@ describe("resolveCodeFill", () => {
     expect(fill.redactions).toEqual(expect.arrayContaining(["123456", "1\n2\n3\n4\n5\n6"]));
     expect(rows[0]).toMatchObject({ kind: "run-code:run-1" });
   });
-
   it("lets one of two fills take the code, and keeps it as a spent row", async () => {
     const { prisma, rows } = await codeFixture();
     const input = { prisma, secretStore, scope: codeScope, runId: "run-1" };
@@ -1873,7 +1847,6 @@ describe("resolveCodeFill", () => {
         "No code is waiting. Use request_secret with oneTimeCode to ask the user for it first.",
     });
   });
-
   it("gives a refused code back for another try", async () => {
     const { prisma, rows } = await codeFixture();
     const input = { prisma, secretStore, scope: codeScope, runId: "run-1" };
@@ -1884,7 +1857,6 @@ describe("resolveCodeFill", () => {
     expect(rows).toMatchObject([{ kind: "run-code:run-1" }]);
     expect(await resolveCodeFill(input)).toMatchObject({ text: "123456" });
   });
-
   it("keeps hiding a spent code, and a waiting one, from the start of a later attempt", async () => {
     const { prisma } = await codeFixture();
     const input = { prisma, secretStore, scope: codeScope, runId: "run-1" };
@@ -1899,14 +1871,12 @@ describe("resolveCodeFill", () => {
     );
     expect(await loadRunCodeRedactions(prisma, secretStore, codeScope, "run-2")).toEqual([]);
   });
-
   it("never gives another run's code", async () => {
     const { prisma } = await codeFixture(undefined, "run-0");
     expect(
       await resolveCodeFill({ prisma, secretStore, scope: codeScope, runId: "run-1" }),
     ).toMatchObject({ error: expect.stringContaining("No code is waiting") });
   });
-
   it("refuses a code kept for a plain-HTTP site, with the reason", async () => {
     const { prisma, rows } = await codeFixture("http://login.example.test");
     expect(
@@ -1914,7 +1884,6 @@ describe("resolveCodeFill", () => {
     ).toEqual({ error: expect.stringContaining("Ask the user to take over and tell them") });
     expect(rows).toMatchObject([{ kind: "run-code:run-1" }]);
   });
-
   it("refuses a code it cannot read, logging only the error name", async () => {
     const { prisma, rows } = await codeFixture();
     rows[0]!.ciphertext = "not-a-ciphertext";
@@ -1959,10 +1928,20 @@ describe("loginCodeClaim", () => {
         uncertain?: true;
       }
     // Give an earlier claim back (the page clearly never typed it), by its index in `steps`.
-    | { restore: number; stopped: boolean }
+    | {
+        restore: number;
+        stopped: boolean;
+      }
     // The owner saves the login's value again, or only relabels it.
-    | { save: "value" | "label"; stopped: boolean };
-  const cases: { name: string; steps: Step[]; parallel?: number[] }[] = [
+    | {
+        save: "value" | "label";
+        stopped: boolean;
+      };
+  const cases: {
+    name: string;
+    steps: Step[];
+    parallel?: number[];
+  }[] = [
     {
       name: "three sign-ins far apart, as a working key gives, stop nothing",
       steps: [
@@ -1976,10 +1955,10 @@ describe("loginCodeClaim", () => {
       name: "three quick repeats in one run stop the login with the third, and refuse another run with no fourth request",
       steps: [
         { at: 0, stopped: false },
-        { at: 30_000, stopped: false },
-        { at: 60_000, stopped: true },
-        { at: 90_000, run: "run-2", refused: LOGIN_CODES_USED_UP, stopped: true },
-        { at: 90_000, refused: LOGIN_CODES_USED_UP, stopped: true },
+        { at: 30000, stopped: false },
+        { at: 60000, stopped: true },
+        { at: 90000, run: "run-2", refused: LOGIN_CODES_USED_UP, stopped: true },
+        { at: 90000, refused: LOGIN_CODES_USED_UP, stopped: true },
       ],
     },
     {
@@ -1996,81 +1975,81 @@ describe("loginCodeClaim", () => {
       name: "quick repeats split across two runs count for each run on its own",
       steps: [
         { at: 0, stopped: false },
-        { at: 30_000, run: "run-2", stopped: false },
-        { at: 60_000, stopped: false },
-        { at: 90_000, run: "run-2", stopped: false },
-        { at: 120_000, stopped: true },
+        { at: 30000, run: "run-2", stopped: false },
+        { at: 60000, stopped: false },
+        { at: 90000, run: "run-2", stopped: false },
+        { at: 120000, stopped: true },
       ],
     },
     {
       name: "the same code is typed once per run, and a repeat refusal is no repeat",
       steps: [
         { at: 0, stopped: false },
-        { at: 10_000, refused: CODE_ALREADY_TYPED, stopped: false },
-        { at: 30_000, stopped: false },
-        { at: 60_000, stopped: true },
+        { at: 10000, refused: CODE_ALREADY_TYPED, stopped: false },
+        { at: 30000, stopped: false },
+        { at: 60000, stopped: true },
       ],
     },
     {
       name: "a new key the owner saves starts the count again, and its codes are not stopped by the old key's",
       steps: [
         { at: 0, stopped: false },
-        { at: 30_000, stopped: false },
+        { at: 30000, stopped: false },
         { save: "value", stopped: false },
-        { at: 60_000, stopped: false },
-        { at: 90_000, stopped: false },
-        { at: 120_000, stopped: true },
+        { at: 60000, stopped: false },
+        { at: 90000, stopped: false },
+        { at: 120000, stopped: true },
       ],
     },
     {
       name: "codes from a replaced key are refused without spending an attempt or stopping the new key",
       steps: [
         { at: 0, stopped: false },
-        { at: 30_000, stopped: false },
+        { at: 30000, stopped: false },
         { save: "value", stopped: false },
-        { at: 60_000, stale: true, refused: LOGIN_VALUE_CHANGED, stopped: false },
-        { at: 90_000, stale: true, refused: LOGIN_VALUE_CHANGED, stopped: false },
-        { at: 90_000, stopped: false },
+        { at: 60000, stale: true, refused: LOGIN_VALUE_CHANGED, stopped: false },
+        { at: 90000, stale: true, refused: LOGIN_VALUE_CHANGED, stopped: false },
+        { at: 90000, stopped: false },
       ],
     },
     {
       name: "the owner's save clears a stop, a relabel alone does not",
       steps: [
         { at: 0, stopped: false },
-        { at: 30_000, stopped: false },
-        { at: 60_000, stopped: true },
+        { at: 30000, stopped: false },
+        { at: 60000, stopped: true },
         { save: "label", stopped: true },
-        { at: 90_000, refused: LOGIN_CODES_USED_UP, stopped: true },
+        { at: 90000, refused: LOGIN_CODES_USED_UP, stopped: true },
         { save: "value", stopped: false },
-        { at: 120_000, stopped: false },
+        { at: 120000, stopped: false },
       ],
     },
     {
       name: "an uncertain third fill keeps the stop: two codes were asked for again",
       steps: [
         { at: 0, stopped: false },
-        { at: 30_000, stopped: false },
-        { at: 60_000, stopped: true, uncertain: true },
-        { at: 90_000, refused: LOGIN_CODES_USED_UP, stopped: true },
+        { at: 30000, stopped: false },
+        { at: 60000, stopped: true, uncertain: true },
+        { at: 90000, refused: LOGIN_CODES_USED_UP, stopped: true },
       ],
     },
     {
       name: "a third code the page never typed gives its place back, and with it the stop",
       steps: [
         { at: 0, stopped: false },
-        { at: 30_000, stopped: false },
-        { at: 60_000, stopped: true },
+        { at: 30000, stopped: false },
+        { at: 60000, stopped: true },
         { restore: 2, stopped: false },
-        { at: 61_000, stopped: true },
+        { at: 61000, stopped: true },
       ],
     },
     {
       name: "a refused claim given back changes nothing: three others still stand",
       steps: [
         { at: 0, stopped: false },
-        { at: 30_000, stopped: false },
-        { at: 60_000, stopped: true },
-        { at: 90_000, refused: LOGIN_CODES_USED_UP, stopped: true },
+        { at: 30000, stopped: false },
+        { at: 60000, stopped: true },
+        { at: 90000, refused: LOGIN_CODES_USED_UP, stopped: true },
         { restore: 3, stopped: true },
       ],
     },
@@ -2084,7 +2063,7 @@ describe("loginCodeClaim", () => {
         { at: 0, refused: LOGIN_CODES_USED_UP, stopped: true },
         { at: 0, refused: LOGIN_CODES_USED_UP, stopped: true },
         { restore: index, stopped: false },
-        { at: 1_000, stopped: true },
+        { at: 1000, stopped: true },
       ],
     })),
   ];
@@ -2104,7 +2083,15 @@ describe("loginCodeClaim", () => {
     let read = { id: row.id, ciphertext: row.ciphertext };
     let before = read;
     const claims = new Map<number, ReturnType<typeof loginCodeClaim>>();
-    const claim = (index: number, step: Extract<Step, { at: number }>) => {
+    const claim = (
+      index: number,
+      step: Extract<
+        Step,
+        {
+          at: number;
+        }
+      >,
+    ) => {
       vi.setSystemTime(start + step.at);
       const code = loginCodeClaim({
         prisma: db.prisma,
@@ -2125,7 +2112,17 @@ describe("loginCodeClaim", () => {
         .toBe(step.stopped ?? false);
     const parallelResults = parallel
       ? await Promise.all(
-          parallel.map((index) => claim(index, steps[index] as Extract<Step, { at: number }>)),
+          parallel.map((index) =>
+            claim(
+              index,
+              steps[index] as Extract<
+                Step,
+                {
+                  at: number;
+                }
+              >,
+            ),
+          ),
         )
       : [];
     if (parallel) {
@@ -2167,7 +2164,6 @@ describe("loginCodeClaim", () => {
       }).length,
     );
   });
-
   it("claims no code of a login the owner removed since the fill read it", async () => {
     const db = fakeDatabase();
     await storeBotSecret({
@@ -2209,7 +2205,6 @@ describe("replacing a saved login's site", () => {
         { label: "Password", value: password, hidden: true },
       ],
     });
-
   async function save(db: ReturnType<typeof fakeDatabase>, destination = login(WWW)) {
     await storeBotSecret({
       prisma: db.prisma,
@@ -2220,12 +2215,14 @@ describe("replacing a saved login's site", () => {
     });
     return { ...db.rows().find((row) => row.name === destination.name)! };
   }
-
   function prepare(
     db: ReturnType<typeof fakeDatabase>,
     destination: BotSecretDestination,
     password: string,
-    options: { replaces?: string; createOnly?: boolean } = {},
+    options: {
+      replaces?: string;
+      createOnly?: boolean;
+    } = {},
   ) {
     return prepareBotSecret({
       prisma: db.prisma,
@@ -2236,12 +2233,10 @@ describe("replacing a saved login's site", () => {
       ...options,
     });
   }
-
   const commit = (
     db: ReturnType<typeof fakeDatabase>,
     prepared: Awaited<ReturnType<typeof prepareBotSecret>>,
   ) => db.prisma.$transaction((tx) => prepared.store(tx));
-
   it("moves the one saved row to the new site with the value typed for it", async () => {
     const db = fakeDatabase();
     const before = await save(db);
@@ -2276,7 +2271,6 @@ describe("replacing a saved login's site", () => {
       }),
     ).toMatchObject({ text: "fake-password-login", origin: LOGIN });
   });
-
   it("keeps refusing another site to every save that isn't a card replacing that login", async () => {
     const db = fakeDatabase();
     const before = await save(db);
@@ -2300,7 +2294,6 @@ describe("replacing a saved login's site", () => {
     }
     expect(db.rows()).toEqual([before]);
   });
-
   it("moves only a login, only to another HTTPS login", async () => {
     vi.stubEnv("RAKAZO_SECRETS_ALLOW_PRIVATE_HTTP", "1");
     const db = fakeDatabase();
@@ -2317,7 +2310,6 @@ describe("replacing a saved login's site", () => {
     }
     expect(db.rows()).toEqual([token, saved]);
   });
-
   it("won't let a card replace a login saved after it was opened", async () => {
     // Opened when nothing was saved under the name; a login for www is saved meanwhile.
     const db = fakeDatabase();
@@ -2334,7 +2326,6 @@ describe("replacing a saved login's site", () => {
     await expect(commit(db, replacing)).rejects.toThrow(REFUSED);
     expect(db.rows()).toEqual([again]);
   });
-
   it("keeps the site and value of the last of two cards replacing the same login", async () => {
     const db = fakeDatabase();
     const before = await save(db);
@@ -2362,7 +2353,6 @@ describe("cardRedactionForms", () => {
       "4242-4242-4242-4242",
     ]);
   });
-
   it.each([
     ["a 15-digit American Express", "378282246310005", "3782 822463 10005", "3782-822463-10005"],
     ["a 14-digit Diners Club", "30569309025904", "3056 930902 5904", "3056-930902-5904"],

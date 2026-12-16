@@ -120,6 +120,7 @@ function asLabel(labels: unknown, key: string): string {
 
 export const elevenlabsVoice: VoiceProviderDefinition = {
   catalog: {
+    logo: "elevenlabs",
     name: "ElevenLabs",
     description: "Highest quality and cloning. Flash v2.5 for conversational calls.",
     transcribe: true,

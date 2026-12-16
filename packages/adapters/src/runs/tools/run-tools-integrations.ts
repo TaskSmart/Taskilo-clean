@@ -52,7 +52,7 @@ export async function connectorTool(ctx: RunContext, call: ToolCall) {
       { ...context, askPerson: toolAskFor(ctx) },
     )) {
       if (event.type === "app") {
-        await showConnectorApp(ctx, call, event.app, result);
+        if (withApp) await showConnectorApp(ctx, call, event.app, result);
         continue;
       }
       if (event.type === "result") {

@@ -1,12 +1,16 @@
 import type { DesktopUpdateState } from "@rakazo/contracts";
+
 import { t } from "../i18n.js";
+
 import { reportDesktopError } from "../system/monitoring.js";
+
 import { SignatureUnreachableError } from "./linux-update-signature.js";
 
 /** Long enough that a cold launch is never competing with the update feed for bandwidth. */
-export const LAUNCH_CHECK_DELAY_MS = 8_000;
+export const LAUNCH_CHECK_DELAY_MS = 8000;
+
 /** A connected server drives the renderer, so a manual check cannot become a request loop. */
-export const MIN_CHECK_INTERVAL_MS = 60_000;
+export const MIN_CHECK_INTERVAL_MS = 60000;
 
 export interface UpdaterEnvironment {
   packaged: boolean;
@@ -21,9 +25,12 @@ export interface UpdaterEnvironment {
 }
 
 /** Long enough for Squirrel.Mac to stage a local download, short enough that quitting never hangs. */
-export const INSTALL_BEFORE_QUIT_TIMEOUT_MS = 30_000;
+export const INSTALL_BEFORE_QUIT_TIMEOUT_MS = 30000;
 
-export function updaterSupport(env: UpdaterEnvironment): { supported: boolean; reason: string } {
+export function updaterSupport(env: UpdaterEnvironment): {
+  supported: boolean;
+  reason: string;
+} {
   if (env.disabled === true) {
     return { supported: false, reason: t("Automatic updates are turned off for this install.") };
   }
@@ -46,12 +53,30 @@ export function initialUpdateState(env: UpdaterEnvironment): DesktopUpdateState 
 }
 
 export type UpdaterFailure =
-  | { kind: "no-releases"; message: string }
-  | { kind: "offline"; message: null }
-  | { kind: "read-only"; message: string }
-  | { kind: "disk-full"; message: string }
-  | { kind: "signature"; message: string }
-  | { kind: "other"; message: string };
+  | {
+      kind: "no-releases";
+      message: string;
+    }
+  | {
+      kind: "offline";
+      message: null;
+    }
+  | {
+      kind: "read-only";
+      message: string;
+    }
+  | {
+      kind: "disk-full";
+      message: string;
+    }
+  | {
+      kind: "signature";
+      message: string;
+    }
+  | {
+      kind: "other";
+      message: string;
+    };
 
 const NO_RELEASES = [
   "404 not found",
@@ -60,6 +85,7 @@ const NO_RELEASES = [
   "cannot find latest-mac.yml",
   "unable to find latest version",
 ];
+
 const OFFLINE = [
   "enotfound",
   "econnrefused",
@@ -72,8 +98,10 @@ const OFFLINE = [
   // GitHub's release CDN refusing a signed download link that lapsed in transit.
   "jwt:expired",
 ];
+
 // Squirrel.Mac refuses to replace an app run from a disk image or a translocated download.
 const READ_ONLY = ["read-only volume"];
+
 // ShipIt's ditto prints the POSIX text; macOS localizes the same failure's description.
 const DISK_FULL = [
   "no space left on device",
@@ -81,6 +109,7 @@ const DISK_FULL = [
   "设备上无剩余空间",
   "no queda espacio en el dispositivo",
 ];
+
 const SIGNATURE = ["code sign", "signature", "not signed", "notariz"];
 
 /** Error text can contain local paths or URLs, so renderer-visible messages stay generic. */
@@ -103,7 +132,7 @@ export function classifyUpdaterFailure(error: unknown): UpdaterFailure {
     return { kind: "offline", message: null };
   }
   if (READ_ONLY.some((needle) => text.includes(needle))) {
-    return { kind: "read-only", message: t("Move Rakazo to Applications to install updates.") };
+    return { kind: "read-only", message: t("Move Taskilo to Applications to install updates.") };
   }
   // Ahead of signatures: a full disk also leaves ditto unable to read the archive's signature.
   if (DISK_FULL.some((needle) => text.includes(needle))) {
@@ -112,7 +141,7 @@ export function classifyUpdaterFailure(error: unknown): UpdaterFailure {
   if (SIGNATURE.some((needle) => text.includes(needle))) {
     return {
       kind: "signature",
-      message: t("This update could not be verified. Reinstall Rakazo from a trusted download."),
+      message: t("This update could not be verified. Reinstall Taskilo from a trusted download."),
     };
   }
   return {
@@ -128,13 +157,33 @@ function transientHttpStatus(error: unknown): boolean {
 }
 
 export type UpdaterEvent =
-  | { type: "check-start" }
-  | { type: "available"; version: string }
-  | { type: "not-available" }
-  | { type: "download-start" }
-  | { type: "progress"; percent: number }
-  | { type: "downloaded"; version: string }
-  | { type: "failed"; error: unknown; userInitiated: boolean; installFailed?: boolean };
+  | {
+      type: "check-start";
+    }
+  | {
+      type: "available";
+      version: string;
+    }
+  | {
+      type: "not-available";
+    }
+  | {
+      type: "download-start";
+    }
+  | {
+      type: "progress";
+      percent: number;
+    }
+  | {
+      type: "downloaded";
+      version: string;
+    }
+  | {
+      type: "failed";
+      error: unknown;
+      userInitiated: boolean;
+      installFailed?: boolean;
+    };
 
 export function reduceUpdateState(
   state: DesktopUpdateState,
@@ -265,14 +314,23 @@ export function shouldCheck(
 
 export interface ElectronAutoUpdater {
   autoDownload: boolean;
+
   autoInstallOnAppQuit: boolean;
+
   autoRunAppAfterInstall: boolean;
+
   allowDowngrade: boolean;
+
   allowPrerelease: boolean;
+
   disableWebInstaller: boolean;
+
   on: (event: string, listener: (payload: unknown) => void) => unknown;
+
   checkForUpdates: () => Promise<unknown>;
+
   downloadUpdate: () => Promise<unknown>;
+
   quitAndInstall: (isSilent?: boolean, isForceRunAfter?: boolean) => void;
 }
 
@@ -320,19 +378,32 @@ function percentFrom(payload: unknown): number | null {
 /** Owns updater configuration and serializes renderer and launch-time operations. */
 export class DesktopUpdateController {
   private current: DesktopUpdateState;
+
   private lastCheck = 0;
+
   private lastCheckWasOffline = false;
+
   private updaterPromise: Promise<ElectronAutoUpdater | null> | null = null;
+
   private loadedUpdater: ElectronAutoUpdater | null = null;
+
   private verification: Promise<void> | null = null;
+
   /** Bumped by each download and updater error, so only the latest verification can finish. */
   private verificationAttempt = 0;
+
   private checkPromise: Promise<DesktopUpdateState> | null = null;
+
   private emittedCheckErrors: Set<unknown> | null = null;
+
   private downloadPromise: Promise<DesktopUpdateState> | null = null;
+
   private checkWasRequested = false;
+
   private installStarted = false;
+
   private quitInstallSettled: (() => void) | null = null;
+
   private readonly listeners = new Set<(state: DesktopUpdateState) => void>();
 
   constructor(
@@ -365,6 +436,8 @@ export class DesktopUpdateController {
 
   private push(event: UpdaterEvent) {
     if (event.type === "failed") {
+      // A late verifier must never make a failed download installable.
+      this.verificationAttempt++;
       const failure = classifyUpdaterFailure(event.error);
       this.lastCheckWasOffline = failure.kind === "offline";
       if (failure.kind === "signature" || failure.kind === "other")
@@ -386,7 +459,6 @@ export class DesktopUpdateController {
   private async updater(): Promise<ElectronAutoUpdater | null> {
     if (!updaterSupport(this.environment).supported) return null;
     if (this.updaterPromise !== null) return this.updaterPromise;
-
     const loading = this.loadUpdater()
       .then((updater) => {
         updater.autoDownload = false;
@@ -468,6 +540,7 @@ export class DesktopUpdateController {
       if (userInitiated) this.checkWasRequested = true;
       return this.checkPromise;
     }
+    this.checkWasRequested = userInitiated;
     const checking = this.runCheck(userInitiated).finally(() => {
       if (this.checkPromise === checking) this.checkPromise = null;
     });
@@ -549,7 +622,6 @@ export class DesktopUpdateController {
   }
 
   private fail(error: unknown) {
-    this.verificationAttempt++;
     const installFailed = this.installStarted;
     if (installFailed) this.installStarted = false;
     this.push({

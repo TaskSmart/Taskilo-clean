@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunDocker, RunDockerResult } from "./docker-cli.js";
 import type { PinnedDownload, ResolveRuntimeDeps } from "./mac-runtime.js";
 import {
@@ -167,6 +167,21 @@ describe("downloadVerified", () => {
 });
 
 describe("installers", () => {
+  it("never unpacks a packaged archive whose checksum does not match its descriptor", async () => {
+    const run = vi.fn<RunDocker>(async () => ok());
+    const { deps } = runtimeDeps(run);
+    const { sha256, size } = pinnedFor(new TextEncoder().encode("expected"));
+    await writeFile(
+      path.join(dir, "server-bundle.json"),
+      JSON.stringify({ version: "1.0.0", url: null, sha256, size }),
+    );
+    await writeFile(path.join(dir, "server-bundle.tar.xz"), "tampered");
+    const bundle = await readServerBundle({ resourcesPath: dir, packaged: true });
+    if (!bundle) throw new Error("Expected a packaged server bundle");
+    await expect(installServerBundle(deps, bundle)).rejects.toThrow("pinned checksum");
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("never unpacks a download whose checksum does not match", async () => {
     const calls: string[][] = [];
     const run: RunDocker = async (binary, args) => {

@@ -1,13 +1,23 @@
 import { useLingui } from "@lingui/react/macro";
+
 import type { PageVisibility } from "@rakazo/contracts";
+
 import { pageReviewPath } from "@rakazo/contracts";
+
 import { Button } from "@rakazo/ui-web";
+
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+
 import { MessageSquare } from "lucide-react";
+
 import { useCallback, useEffect, useState } from "react";
+
 import { useNavigate, useSearchParams } from "react-router-dom";
+
 import { usePageStateSaver } from "../../lib/pages/page-state";
+
 import type { PageSession } from "../../lib/pages/pages";
+
 import {
   PAGE_PARAM,
   useMedia,
@@ -15,21 +25,27 @@ import {
   usePageSession,
   useReviewedPageContent,
 } from "../../lib/pages/pages";
+
 import { useSave, useSpaceQueries } from "../../lib/query/query";
+
 import { errorCode } from "../../lib/query/user-error";
+import { CoachReportEntries } from "../../pages/shell/coach/coach-report-entries";
 import { PageNotice } from "./PageNotice";
 import { PagePeople } from "./PagePeople";
 import { PageView } from "./PageView";
+
 import { SharePopover } from "./SharePopover";
 
 const COARSE = "(pointer: coarse)";
+
 /** A tablet: the page is a sheet over the chat, with the chat's composer docked over it. */
 const SHEET = "(pointer: coarse) and (min-width: 900px)";
+
 /** The docked composer's height plus its gap to the screen edge and to what scrolls above it. */
 const DOCK_CLEARANCE = 72;
 
 /** The page named in the URL, full screen over the chat with the chat's composer docked. */
-export function PageViewHost() {
+export function PageViewHost({ reply = true }: { reply?: boolean }) {
   const [searchParams] = useSearchParams();
   const pageId = searchParams.get(PAGE_PARAM);
   const session = usePageSession();
@@ -43,7 +59,13 @@ export function PageViewHost() {
     });
   }
   return view.shownId && session ? (
-    <OpenPage key={view.opening} pageId={pageId} shownId={view.shownId} session={session} />
+    <OpenPage
+      reply={reply}
+      key={view.opening}
+      pageId={pageId}
+      shownId={view.shownId}
+      session={session}
+    />
   ) : null;
 }
 
@@ -51,7 +73,9 @@ function OpenPage({
   pageId,
   shownId,
   session,
+  reply = true,
 }: {
+  reply?: boolean;
   pageId: string | null;
   shownId: string;
   session: PageSession;
@@ -83,7 +107,6 @@ function OpenPage({
     ...queries.pages.get.queryOptions({ input: { pageId: shownId, link: true } }),
     enabled: pageId !== null && shareOpen,
   });
-
   function close() {
     session.askShare(null);
     setShareOpen(false);
@@ -93,12 +116,10 @@ function OpenPage({
       return next;
     });
   }
-
   // A page that is gone or not yours says so, rather than closing under the user.
   const failed = page.isError && page.data === undefined;
   const code = errorCode(page.error);
   const gone = failed && (code === "NOT_FOUND" || code === "FORBIDDEN");
-
   // This partial key matches all reads for the page, including the share popover’s link input.
   const reads = [
     queries.pages.get.queryKey({ input: { pageId: shownId } }),
@@ -126,7 +147,6 @@ function OpenPage({
   // who can view it is unknown, and either choice is sent, so the link can always be turned off.
   const shownVisibility =
     visibility.error && (page.isError || page.isFetching) ? null : (page.data?.visibility ?? null);
-
   // Share asked for with this page opens once it has loaded; any other request is dropped.
   const loaded = page.data !== undefined;
   useEffect(() => {
@@ -190,7 +210,7 @@ function OpenPage({
       onReply={session.offerReply}
       onSaveState={savedState ? readerState.save : undefined}
       share={
-        data ? (
+        data && !data.ownerOnly ? (
           <>
             <SharePopover
               compact={compact}
@@ -237,6 +257,8 @@ function OpenPage({
               <MessageSquare />
             </Button>
           </>
+        ) : data ? (
+          <CoachReportEntries sources={data.sources} />
         ) : null
       }
     />

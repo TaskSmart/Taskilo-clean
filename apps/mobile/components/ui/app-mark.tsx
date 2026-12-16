@@ -1,5 +1,7 @@
 import { Image, StyleSheet } from "react-native";
-import appMark from "../../assets/app-mark.png";
+
+import appMark from "../../assets/taskilo-mark.png";
+
 import { native, useThemedStyles } from "../../lib/native/native";
 
 const MARK = 60;
@@ -13,6 +15,7 @@ export function AppMark() {
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       source={appMark}
+      resizeMode="contain"
       style={styles.icon}
     />
   );

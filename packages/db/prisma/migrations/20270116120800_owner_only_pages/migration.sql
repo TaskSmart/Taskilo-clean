@@ -1,0 +1,1 @@
+ALTER TABLE "pages" ADD COLUMN "ownerOnly" BOOLEAN NOT NULL DEFAULT false;

@@ -204,6 +204,17 @@ const approvals: Scenario = {
   id: "approvals",
   label: "Approvals",
   messages: [
+    bot([
+      {
+        kind: "ask",
+        text: "Allow inbox search?",
+        approvalEffectId: "inbox-search-effect",
+        approvalReviewUnavailable: true,
+        detail: "Query: in:inbox\nMax results: 20",
+        status: "pending",
+        actions: approvalActions,
+      },
+    ]),
     bot(
       [
         {

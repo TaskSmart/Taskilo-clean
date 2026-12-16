@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
+
 import { createRoot } from "react-dom/client";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
+
 import type { RakazoDesktop } from "../../lib/platform/desktop";
+
 import type { ShellShortcut, ShortcutHost } from "./shell-shortcuts";
+
 import {
   cycleBotId,
   findPanelAction,
@@ -15,7 +20,9 @@ import {
 
 function keyEvent(
   partial: Partial<Omit<KeyboardEvent, "target">> &
-    Pick<KeyboardEvent, "key"> & { target?: EventTarget | null },
+    Pick<KeyboardEvent, "key"> & {
+      target?: EventTarget | null;
+    },
 ): KeyboardEvent {
   return {
     altKey: false,
@@ -30,9 +37,13 @@ function keyEvent(
 }
 
 const macApp: ShortcutHost = { desktop: true, apple: true };
+
 const windowsApp: ShortcutHost = { desktop: true, apple: false };
+
 const macBrowser: ShortcutHost = { desktop: false, apple: true };
+
 const windowsBrowser: ShortcutHost = { desktop: false, apple: false };
+
 const textarea = document.createElement("textarea");
 
 describe("shellShortcut", () => {
@@ -64,7 +75,6 @@ describe("shellShortcut", () => {
       ).toBeNull();
     }
   });
-
   it("writes the pill hint for each host", () => {
     expect(quoteShortcutLabel(macApp)).toBe("⌘L");
     expect(quoteShortcutLabel(windowsApp)).toBe("Ctrl+L");
@@ -86,7 +96,6 @@ describe("shellShortcut", () => {
     expect(shellShortcut(keyEvent({ key: "k", metaKey: true, altKey: true }), macApp)).toBeNull();
     expect(shellShortcut(keyEvent({ key: "k", metaKey: true, repeat: true }), macApp)).toBeNull();
   });
-
   it("toggles the sidebar with Cmd on Apple keyboards and Ctrl elsewhere", () => {
     expect(shellShortcut(keyEvent({ key: "b", metaKey: true }), macBrowser)).toEqual({
       type: "toggle-sidebar",
@@ -98,7 +107,6 @@ describe("shellShortcut", () => {
     expect(shellShortcut(keyEvent({ key: "b", ctrlKey: true }), macApp)).toBeNull();
     expect(shellShortcut(keyEvent({ key: "b", metaKey: true }), windowsApp)).toBeNull();
   });
-
   it("focuses the composer, switches model and thinking, and toggles chat details with the primary key", () => {
     for (const [host, primary] of [
       [macBrowser, "metaKey"],
@@ -122,7 +130,6 @@ describe("shellShortcut", () => {
     expect(shellShortcut(keyEvent({ key: ",", code: "Comma", metaKey: true }), macApp)).toBeNull();
     expect(shellShortcut(keyEvent({ key: "m", metaKey: true }), macApp)).toBeNull();
   });
-
   it("connects apps with Cmd/Ctrl+Shift+A only in the desktop app, since Chrome keeps it for tab search", () => {
     expect(shellShortcut(keyEvent({ key: "A", metaKey: true, shiftKey: true }), macApp)).toEqual({
       type: "integrations",
@@ -137,7 +144,6 @@ describe("shellShortcut", () => {
       shellShortcut(keyEvent({ key: "A", ctrlKey: true, shiftKey: true }), windowsBrowser),
     ).toBeNull();
   });
-
   it("lists the shortcuts with Cmd/Ctrl+/ on any layout", () => {
     expect(shellShortcut(keyEvent({ key: "/", metaKey: true }), macBrowser)).toEqual({
       type: "shortcuts",
@@ -148,7 +154,6 @@ describe("shellShortcut", () => {
     expect(shellShortcut(keyEvent({ key: "/", ctrlKey: true }), macBrowser)).toBeNull();
     expect(shellShortcut(keyEvent({ key: "/", metaKey: true, altKey: true }), macApp)).toBeNull();
   });
-
   it("starts a group chat with Cmd/Ctrl+Shift+N in the desktop app", () => {
     expect(shellShortcut(keyEvent({ key: "N", metaKey: true, shiftKey: true }), macApp)).toEqual({
       type: "new-group",
@@ -160,7 +165,6 @@ describe("shellShortcut", () => {
       shellShortcut(keyEvent({ key: "N", metaKey: true, shiftKey: true }), macBrowser),
     ).toBeNull();
   });
-
   it("leaves Find, Cmd+1–9 and history chords to the browser", () => {
     for (const [host, primary] of [
       [macBrowser, "metaKey"],
@@ -172,7 +176,6 @@ describe("shellShortcut", () => {
     }
     expect(shellShortcut(keyEvent({ key: "ArrowLeft", altKey: true }), windowsBrowser)).toBeNull();
   });
-
   it("finds in the chat, searches bots and jumps to the first nine in the desktop app", () => {
     expect(shellShortcut(keyEvent({ key: "f", metaKey: true }), macApp)).toEqual({
       type: "find",
@@ -201,7 +204,6 @@ describe("shellShortcut", () => {
     expect(shellShortcut(keyEvent({ key: "0", metaKey: true }), macApp)).toBeNull();
     expect(shellShortcut(keyEvent({ key: "1", metaKey: true, shiftKey: true }), macApp)).toBeNull();
   });
-
   it("goes back and forward with each platform's own chord", () => {
     expect(shellShortcut(keyEvent({ key: "[", metaKey: true }), macApp)).toEqual({ type: "back" });
     expect(shellShortcut(keyEvent({ key: "]", metaKey: true }), macApp)).toEqual({
@@ -217,7 +219,6 @@ describe("shellShortcut", () => {
     expect(shellShortcut(keyEvent({ key: "ArrowLeft", altKey: true }), macApp)).toBeNull();
     expect(shellShortcut(keyEvent({ key: "[", ctrlKey: true }), windowsApp)).toBeNull();
   });
-
   it("switches bots with Ctrl-Tab, even while typing", () => {
     expect(
       shellShortcut(keyEvent({ key: "Tab", ctrlKey: true, target: textarea }), macApp),
@@ -228,7 +229,6 @@ describe("shellShortcut", () => {
     expect(shellShortcut(keyEvent({ key: "Tab", metaKey: true }), macApp)).toBeNull();
     expect(shellShortcut(keyEvent({ key: "Tab", ctrlKey: true, repeat: true }), macApp)).toBeNull();
   });
-
   it.each([
     ["ArrowDown", "next-bot"],
     ["ArrowUp", "previous-bot"],
@@ -259,7 +259,6 @@ describe("startsTyping", () => {
     expect(startsTyping(keyEvent({ key: "H", shiftKey: true }))).toBe(true);
     expect(startsTyping(keyEvent({ key: "é" }))).toBe(true);
   });
-
   it("leaves chords, Space, named keys, composition and text fields alone", () => {
     expect(startsTyping(keyEvent({ key: "h", metaKey: true }))).toBe(false);
     expect(startsTyping(keyEvent({ key: "h", ctrlKey: true }))).toBe(false);
@@ -267,20 +266,19 @@ describe("startsTyping", () => {
     expect(startsTyping(keyEvent({ key: " " }))).toBe(false);
     expect(startsTyping(keyEvent({ key: "Enter" }))).toBe(false);
     expect(startsTyping(keyEvent({ key: "h", isComposing: true }))).toBe(false);
+    expect(startsTyping(keyEvent({ key: "h", keyCode: 229 }))).toBe(false);
     expect(startsTyping(keyEvent({ key: "h", target: textarea }))).toBe(false);
   });
 });
 
 describe("cycleBotId", () => {
   const bots = [{ id: "a" }, { id: "b" }, { id: "c" }];
-
   it("wraps around at both ends", () => {
     expect(cycleBotId(bots, "a", 1)).toBe("b");
     expect(cycleBotId(bots, "c", 1)).toBe("a");
     expect(cycleBotId(bots, "a", -1)).toBe("c");
     expect(cycleBotId(bots, "b", -1)).toBe("a");
   });
-
   it("starts at an end when the active bot is not in the roster", () => {
     expect(cycleBotId(bots, undefined, 1)).toBe("a");
     expect(cycleBotId(bots, "missing", -1)).toBe("c");
@@ -316,7 +314,6 @@ describe("useShellShortcuts", () => {
     vi.unstubAllGlobals();
     delete window.rakazoDesktop;
   });
-
   async function mount(run: (shortcut: ShellShortcut) => boolean, onTyping = () => {}) {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const root = createRoot(document.createElement("div"));
@@ -327,7 +324,6 @@ describe("useShellShortcuts", () => {
     await act(async () => root.render(createElement(Probe)));
     return () => act(async () => root.unmount());
   }
-
   it("stops a key only when its shortcut applied", async () => {
     const applies = vi.fn(() => true);
     const unmount = await mount(applies);
@@ -336,14 +332,12 @@ describe("useShellShortcuts", () => {
     expect(applies).toHaveBeenCalledWith({ type: "command-menu" });
     expect(press.defaultPrevented).toBe(true);
     await unmount();
-
     const unmountIgnored = await mount(() => false);
     const ignored = new KeyboardEvent("keydown", { key: "k", ctrlKey: true, cancelable: true });
     window.dispatchEvent(ignored);
     expect(ignored.defaultPrevented).toBe(false);
     await unmountIgnored();
   });
-
   it.each(["isComposing", "keyCode"] as const)(
     "leaves %s composition keydowns to the input method",
     async (marker) => {
@@ -370,7 +364,6 @@ describe("useShellShortcuts", () => {
         expect(press("h", true)).toBe(false);
         expect(run).not.toHaveBeenCalled();
         expect(onTyping).not.toHaveBeenCalled();
-
         expect(press("b", false, true)).toBe(true);
         expect(press("k", false, true)).toBe(true);
         expect(press("h", false)).toBe(false);
@@ -382,7 +375,6 @@ describe("useShellShortcuts", () => {
       }
     },
   );
-
   it("hands printable keys to onTyping without stopping them", async () => {
     const run = vi.fn(() => true);
     const onTyping = vi.fn();
@@ -394,7 +386,6 @@ describe("useShellShortcuts", () => {
     expect(press.defaultPrevented).toBe(false);
     await unmount();
   });
-
   it("runs known desktop menu commands and ignores the rest", async () => {
     let send: ((command: string) => void) | undefined;
     const stop = vi.fn();
@@ -417,20 +408,32 @@ describe("useShellShortcuts", () => {
   });
 });
 
+it("leaves composing keyboard events to the IME", () => {
+  expect(
+    shellShortcut(keyEvent({ key: "k", metaKey: true, isComposing: true }), {
+      desktop: true,
+      apple: true,
+    }),
+  ).toBeNull();
+  expect(
+    shellShortcut(keyEvent({ key: "f", ctrlKey: true, keyCode: 229 }), {
+      desktop: true,
+      apple: false,
+    }),
+  ).toBeNull();
+});
+
 describe("findPanelAction", () => {
   it("closes a details panel that floats over the chat", () => {
     expect(findPanelAction(true, true, true)).toBe("close-panel");
   });
-
   it("keeps a panel that sits beside the chat", () => {
     expect(findPanelAction(false, true, true)).toBe("open");
     expect(findPanelAction(false, true, false)).toBe("open");
   });
-
   it("waits while a covering panel holds a form", () => {
     expect(findPanelAction(true, true, false)).toBe("refuse");
   });
-
   it("opens when no panel is open", () => {
     expect(findPanelAction(true, false, false)).toBe("open");
   });

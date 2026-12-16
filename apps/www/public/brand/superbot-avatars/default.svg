@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- SuperBot cloud avatar, copyright (c) 2026 David Ondrej. MIT, see LICENSE.txt.
+       Source https://github.com/davidondrej/superbot/blob/652e100fc3412239fd5a07ca7bb8566213c5b6fa/web/app.js -->
+  <g id="bot-body">
+    <rect x="24.7" y="6" width="2.6" height="8" rx="1.3" fill="#4fb5a5"/>
+    <circle cx="26" cy="6" r="3" fill="#4fb5a5"/>
+    <circle cx="15" cy="27" r="10" fill="#4fb5a5"/>
+    <circle cx="26" cy="22" r="12" fill="#4fb5a5"/>
+    <circle cx="35" cy="29" r="9" fill="#4fb5a5"/>
+    <rect x="5" y="27" width="38" height="15" rx="7.5" fill="#4fb5a5"/>
+    <rect x="13" y="24.5" width="22" height="11" rx="5.5" fill="#141414"/>
+  </g>
+  <g id="bot-eyes">
+    <rect x="17.785" y="27.3417" width="2.75" height="5.31667" rx="1.375" fill="#4fb5a5"/>
+    <rect x="27.465" y="27.3417" width="2.75" height="5.31667" rx="1.375" fill="#4fb5a5"/>
+  </g>
+</svg>

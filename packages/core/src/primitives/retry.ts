@@ -56,6 +56,8 @@ function retryWaitMs(options: RetryOptions, attempt: number, error: unknown): nu
 }
 
 export interface PollOptions {
+  /** Optional cap on requests, even when individual looks settle immediately. */
+  maxAttempts?: number;
   /** Wait between looks: fixed, or from how many looks have found nothing (1 after the first). */
   intervalMs: number | ((looks: number) => number);
   /** Read after each look that found nothing, so the last look can start one wait past it. */
@@ -88,7 +90,10 @@ export async function pollUntil<T, R>(
   for (let looks = 1; ; looks += 1) {
     const value = await check();
     if (value !== false && value !== null && value !== undefined) return value as Found<T>;
-    if (Date.now() >= deadline) {
+    if (
+      Date.now() >= deadline ||
+      (options.maxAttempts !== undefined && looks >= options.maxAttempts)
+    ) {
       if (onTimeout) return onTimeout();
       throw new Error(`Timed out after ${timeoutMs} ms waiting for ${options.waitingFor}`);
     }

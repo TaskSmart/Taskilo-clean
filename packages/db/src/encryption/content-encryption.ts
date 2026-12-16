@@ -1,10 +1,17 @@
 import { isRecord } from "@rakazo/core";
+
 import { bestEffort } from "@rakazo/logging";
+
 import { createRowId } from "../database/row-id.js";
+
 import type { PrismaClient } from "../generated/prisma/client.js";
+
 import { Prisma } from "../generated/prisma/client.js";
+
 import { historySearchText } from "../history/history-text.js";
+
 import type { ContentLocation, DataKey, SearchTokenDomain } from "./content-crypto.js";
+
 import {
   ContentDecryptionError,
   ciphertextKeyId,
@@ -16,7 +23,9 @@ import {
   sealJson,
   searchTokens,
 } from "./content-crypto.js";
+
 import type { ContentKeyRing, RowContext, SpaceSource } from "./content-keys.js";
+
 import { ROW_OWNER } from "./content-keys.js";
 
 /**
@@ -25,6 +34,7 @@ import { ROW_OWNER } from "./content-keys.js";
  * including these values, is only authoritative inside the sealed copy.
  */
 const MESSAGE_BLOCK_PLAIN_KEYS = new Set(["kind", "status", "channelId", "serverId", "artifactId"]);
+
 /** Event payload keys that event queries filter on. */
 const EVENT_PAYLOAD_PLAIN_KEYS = new Set([
   "messageId",
@@ -50,14 +60,34 @@ interface ModelSpec {
   table: SpaceSource;
   fields: Record<string, FieldSpec>;
   /** Where the owning space comes from: a column on the row, or a parent row. */
-  space: { column: "spaceId" } | { parent: SpaceSource };
+  space:
+    | {
+        column: "spaceId";
+      }
+    | {
+        parent: SpaceSource;
+      };
   /** Relation field for the owner column (ROW_OWNER), for `connect` writes. */
   ownerRelation: string;
   searchTokens?: "prefix" | "han-pairs";
+  alwaysEncrypt?: boolean;
 }
 
 /** Further content columns (external messages, steering, skills, …) add an entry here. */
 export const ENCRYPTED_MODELS: Record<string, ModelSpec> = {
+  CoachRecord: {
+    table: "coach_records",
+    fields: { content: { plainKeys: NO_PLAINTEXT_KEYS } },
+    space: { column: "spaceId" },
+    ownerRelation: "user",
+    alwaysEncrypt: true,
+  },
+  Run: {
+    table: "runs",
+    fields: { turnCheckpoint: { hidden: true } },
+    space: { column: "spaceId" },
+    ownerRelation: "user",
+  },
   Message: {
     table: "messages",
     fields: { blocks: { plainKeys: MESSAGE_BLOCK_PLAIN_KEYS }, toolHistory: { hidden: true } },
@@ -112,6 +142,12 @@ export const ENCRYPTED_MODELS: Record<string, ModelSpec> = {
     space: { column: "spaceId" },
     ownerRelation: "thread",
   },
+  PageVersion: {
+    table: "page_versions",
+    fields: { source: {}, code: {} },
+    space: { parent: "pages" },
+    ownerRelation: "page",
+  },
   PageReaderState: {
     table: "page_reader_states",
     fields: { values: { plainKeys: NO_PLAINTEXT_KEYS } },
@@ -132,12 +168,23 @@ export const ENCRYPTED_MODELS: Record<string, ModelSpec> = {
 const PARENT_SOURCES: Record<string, SpaceSource> = {
   Thread: "threads",
   MemoryDocument: "memory_documents",
+  Page: "pages",
   Event: "events",
 };
 
 type RecordValue = Record<string, unknown>;
+
 type RuntimeDataModel = {
-  models: Record<string, { fields: Array<{ name: string; kind: string; type: string }> }>;
+  models: Record<
+    string,
+    {
+      fields: Array<{
+        name: string;
+        kind: string;
+        type: string;
+      }>;
+    }
+  >;
 };
 
 /** Nulls (SQL or JSON) are stored as nulls: there is nothing to encrypt. */
@@ -171,6 +218,7 @@ function contextColumns(spec: ModelSpec): string[] {
  * mean the blocks are searched as plaintext.
  */
 export const INDEXED_MESSAGE = Prisma.sql`COALESCE(cardinality(m."searchTokens"), 0) > 0`;
+
 export const UNINDEXED_MESSAGE = Prisma.sql`COALESCE(cardinality(m."searchTokens"), 0) = 0`;
 
 export interface ContentEncryption {
@@ -179,12 +227,20 @@ export interface ContentEncryption {
    * Decrypts rows read with raw SQL. Rows must include `id` and the owner column
    * (`threadId` for messages and events, `documentId` for revisions, `userId` otherwise).
    */
-  openRows<T extends { id: string }>(model: keyof typeof ENCRYPTED_MODELS, rows: T[]): Promise<T[]>;
+  openRows<
+    T extends {
+      id: string;
+    },
+  >(model: keyof typeof ENCRYPTED_MODELS, rows: T[]): Promise<T[]>;
   /**
    * Seals a row for a raw SQL insert, as `create` would. The row needs its final `id`
    * and the columns that name its owner and space.
    */
-  sealRow<T extends { id: string }>(model: keyof typeof ENCRYPTED_MODELS, row: T): Promise<T>;
+  sealRow<
+    T extends {
+      id: string;
+    },
+  >(model: keyof typeof ENCRYPTED_MODELS, row: T): Promise<T>;
   /**
    * One token list per key version of the space; a match must contain every token
    * of one list. Empty when the space has no keys, so it has no encrypted rows.
@@ -198,13 +254,16 @@ export interface ContentEncryption {
 
 /** Undefined for clients built without content encryption (fakes and temp-table tests). */
 export function contentEncryptionOf(prisma: unknown): ContentEncryption | undefined {
-  const accessor = (prisma as { $contentEncryption?: () => ContentEncryption } | null)
-    ?.$contentEncryption;
+  const accessor = (
+    prisma as {
+      $contentEncryption?: () => ContentEncryption;
+    } | null
+  )?.$contentEncryption;
   return typeof accessor === "function" ? accessor.call(prisma) : undefined;
 }
 
 /** Longer than the longest of these transactions, lock wait included, may stay open. */
-const KEYS_OUTLAST_TRANSACTION_MS = 30_000;
+const KEYS_OUTLAST_TRANSACTION_MS = 30000;
 
 /**
  * Loads a Space's content keys before a transaction seals its rows, so the transaction does not
@@ -238,6 +297,7 @@ interface Plan {
 }
 
 const NESTED_WRITES = ["create", "createMany", "connectOrCreate", "upsert", "update", "updateMany"];
+
 const NO_ROWS = new Set([
   "count",
   "aggregate",
@@ -257,8 +317,11 @@ const NO_ROWS = new Set([
  * bypass: callers that read these columns with `$queryRaw` use `openRows`.
  */
 export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing): PrismaClient {
-  const dataModel = (prisma as unknown as { _runtimeDataModel?: RuntimeDataModel })
-    ._runtimeDataModel;
+  const dataModel = (
+    prisma as unknown as {
+      _runtimeDataModel?: RuntimeDataModel;
+    }
+  )._runtimeDataModel;
   if (!dataModel?.models) throw new Error("Prisma runtime data model is unavailable");
   const relations = new Map<string, Map<string, string>>();
   for (const [model, { fields }] of Object.entries(dataModel.models))
@@ -269,8 +332,13 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
       ),
     );
   const relationTarget = (model: string, field: string) => relations.get(model)?.get(field);
-
-  function plan(model: string, args: RecordValue | undefined): { args: RecordValue; plan?: Plan } {
+  function plan(
+    model: string,
+    args: RecordValue | undefined,
+  ): {
+    args: RecordValue;
+    plan?: Plan;
+  } {
     const spec = ENCRYPTED_MODELS[model];
     const next: RecordValue = { ...args };
     const result: Plan = { model, strip: [], relations: new Map() };
@@ -325,9 +393,17 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
     const relevant = Boolean(spec) || model in PARENT_SOURCES || result.relations.size > 0;
     return { args: next, plan: relevant ? result : undefined };
   }
-
-  type Pending = { row: RecordValue; spec: ModelSpec };
-  type Collected = { pending: Pending[]; strip: Array<{ row: RecordValue; columns: string[] }> };
+  type Pending = {
+    row: RecordValue;
+    spec: ModelSpec;
+  };
+  type Collected = {
+    pending: Pending[];
+    strip: Array<{
+      row: RecordValue;
+      columns: string[];
+    }>;
+  };
   function collect(value: unknown, node: Plan, out: Collected) {
     if (Array.isArray(value)) {
       for (const item of value) collect(item, node, out);
@@ -348,7 +424,6 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
     for (const [field, child] of node.relations) collect(value[field], child, out);
     if (node.strip.length) out.strip.push({ row: value, columns: node.strip });
   }
-
   async function openAll(value: unknown, node: Plan) {
     const collected: Collected = { pending: [], strip: [] };
     collect(value, node, collected);
@@ -356,7 +431,6 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
     for (const { row, columns } of collected.strip)
       for (const column of columns) delete row[column];
   }
-
   function keyIdsOf(pending: Pending): string[] {
     return Object.entries(pending.spec.fields).flatMap(([field, spec]) => {
       const value = pending.row[field];
@@ -365,7 +439,6 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
       return id ? [id] : [];
     });
   }
-
   /** The space the row belongs to now: its own column, or its parent's. */
   function rowSpace(spec: ModelSpec, row: RecordValue, owner: string): Promise<string> | string {
     if ("parent" in spec.space) return ring.spaceOf(spec.space.parent, owner);
@@ -374,7 +447,6 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
       throw new ContentDecryptionError(`Encrypted ${spec.table} rows need their space`);
     return spaceId;
   }
-
   async function open(pending: Pending[]) {
     const encrypted = pending.filter((entry) => keyIdsOf(entry).length);
     const ids = [...new Set(encrypted.flatMap(keyIdsOf))];
@@ -409,7 +481,6 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
       ring.remember(spec.table, rowId, { spaceId: keys.get(rowKeyIds[0]!)!.spaceId, owner });
     }
   }
-
   async function seal(spec: ModelSpec, data: RecordValue, rowId: string, context: RowContext) {
     const fields = Object.keys(spec.fields).filter((field) => writable(data[field]));
     if (!fields.length) return data;
@@ -452,15 +523,19 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
     ring.remember(spec.table, rowId, context);
     return next;
   }
-
-  function touches(spec: ModelSpec, data: unknown, options: { indexedOnly?: boolean } = {}) {
+  function touches(
+    spec: ModelSpec,
+    data: unknown,
+    options: {
+      indexedOnly?: boolean;
+    } = {},
+  ) {
     const rows = Array.isArray(data) ? data : [data];
     const fields = Object.entries(spec.fields)
       .filter(([, field]) => !options.indexedOnly || !field.hidden)
       .map(([name]) => name);
     return rows.some((row) => isRecord(row) && fields.some((field) => writable(row[field])));
   }
-
   function assertNoNestedEncryptedWrites(model: string, data: unknown) {
     for (const item of Array.isArray(data) ? data : [data]) {
       if (!isRecord(item)) continue;
@@ -482,14 +557,12 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
       }
     }
   }
-
   function connected(data: RecordValue, column: string, relation: string): unknown {
     const value = data[relation];
     return (
       data[column] ?? (isRecord(value) && isRecord(value.connect) ? value.connect.id : undefined)
     );
   }
-
   async function createContext(spec: ModelSpec, data: RecordValue): Promise<RowContext> {
     const owner = connected(data, ownerOf(spec), spec.ownerRelation);
     if (typeof owner !== "string")
@@ -501,13 +574,11 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
       throw new Error(`Encrypted ${spec.table} writes must name their ${spec.space.column}`);
     return { spaceId, owner };
   }
-
   async function sealCreate(spec: ModelSpec, data: unknown): Promise<unknown> {
     if (!isRecord(data) || !touches(spec, data)) return data;
     const row = { ...data, id: typeof data.id === "string" ? data.id : createRowId() };
     return seal(spec, row, row.id, await createContext(spec, row));
   }
-
   /**
    * Encryption off: content is stored as given. A message rewritten in plaintext
    * drops its blind-index tokens (an empty list, since Prisma cannot write NULL to
@@ -523,7 +594,6 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
       return { ...args, data: { ...(args.data as RecordValue), searchTokens: { set: [] } } };
     return args;
   }
-
   /**
    * Encryption off: text that merely looks like ciphertext (an email subject, say) would
    * later be read as a value under a key that does not exist and fail every read of its
@@ -541,7 +611,6 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
     const data = Array.isArray(args.data) ? args.data.map(inert) : inert(args.data);
     return data === args.data ? args : { ...args, data };
   }
-
   async function sealWrites(
     model: string,
     operation: string,
@@ -571,7 +640,7 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
         throw new Error(`Upserts of encrypted ${model} content are not supported`);
       return args;
     }
-    if (!ring.encryptWrites) return plainWrite(spec, operation, args);
+    if (!ring.encryptWrites && !spec.alwaysEncrypt) return plainWrite(spec, operation, args);
     if (operation === "create") return { ...args, data: await sealCreate(spec, args.data) };
     if (operation === "createMany" || operation === "createManyAndReturn") {
       const data = Array.isArray(args.data)
@@ -591,7 +660,6 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
     }
     return args;
   }
-
   const handle: ContentEncryption = {
     ring,
     async openRows(model, rows) {
@@ -599,15 +667,15 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
       return rows;
     },
     async sealRow(model, row) {
-      if (!ring.encryptWrites) return row;
-      return (await sealCreate(ENCRYPTED_MODELS[model]!, row)) as typeof row;
+      const spec = ENCRYPTED_MODELS[model]!;
+      if (!ring.encryptWrites && !spec.alwaysEncrypt) return row;
+      return (await sealCreate(spec, row)) as typeof row;
     },
     async messageSearchTokens(spaceId, query, domain) {
       const keys = await ring.allFresh(spaceId);
       return keys.map((key) => querySearchTokens(key, query, domain));
     },
   };
-
   return prisma.$extends({
     client: {
       $contentEncryption: () => handle,

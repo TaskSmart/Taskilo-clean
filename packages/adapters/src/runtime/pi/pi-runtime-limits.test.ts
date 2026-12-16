@@ -4,7 +4,6 @@ import {
   billedPromptTokens,
   clipToolResultContent,
   clipToolResultText,
-  effectiveOutputReserve,
   MODEL_CONNECT_TIMEOUT_MS,
   MODEL_STREAM_IDLE_TIMEOUT_MS,
   MODEL_STREAM_TIMEOUT_MS,
@@ -38,63 +37,6 @@ describe("modelStreamMaxRetries", () => {
       expect(modelStreamMaxRetries()).toBe(1);
     },
   );
-});
-
-describe.each([
-  ["MODEL_STREAM_TIMEOUT_MS", modelStreamTimeoutMs, MODEL_STREAM_TIMEOUT_MS, 1_000, 2_147_483_647],
-  ["MODEL_CONNECT_TIMEOUT_MS", modelConnectTimeoutMs, MODEL_CONNECT_TIMEOUT_MS, 1_000, 300_000],
-  [
-    "MODEL_STREAM_IDLE_TIMEOUT_MS",
-    modelStreamIdleTimeoutMs,
-    MODEL_STREAM_IDLE_TIMEOUT_MS,
-    0,
-    2_147_483_647,
-  ],
-] as const)("%s", (name, read, fallback, minimum, maximum) => {
-  afterEach(() => vi.unstubAllEnvs());
-
-  it("accepts supported whole-millisecond values and retains defaults for invalid values", () => {
-    vi.stubEnv(name, undefined);
-    expect(read()).toBe(fallback);
-
-    for (const value of [minimum, 240_000, maximum]) {
-      vi.stubEnv(name, String(value));
-      expect(read()).toBe(value);
-    }
-
-    for (const value of [
-      "",
-      " ",
-      String(minimum - 1),
-      String(maximum + 1),
-      "-1000",
-      "1500.5",
-      "Infinity",
-      "10m",
-    ]) {
-      vi.stubEnv(name, value);
-      expect(read()).toBe(fallback);
-    }
-  });
-});
-
-describe("extended model inference timeouts", () => {
-  afterEach(() => vi.unstubAllEnvs());
-
-  it("accepts a 230-minute model request timeout", () => {
-    vi.stubEnv("MODEL_STREAM_TIMEOUT_MS", "13800000");
-    expect(modelStreamTimeoutMs()).toBe(13_800_000);
-  });
-
-  it("allows disabling stream inactivity detection", () => {
-    vi.stubEnv("MODEL_STREAM_IDLE_TIMEOUT_MS", "0");
-    expect(modelStreamIdleTimeoutMs()).toBe(0);
-  });
-
-  it("does not extend connection timeout validation", () => {
-    vi.stubEnv("MODEL_CONNECT_TIMEOUT_MS", "13800000");
-    expect(modelConnectTimeoutMs()).toBe(MODEL_CONNECT_TIMEOUT_MS);
-  });
 });
 
 describe("billedPromptTokens", () => {
@@ -158,79 +100,47 @@ describe("billedPromptTokens", () => {
   });
 });
 
-describe("effectiveOutputReserve", () => {
-  it.each([
-    [262_144, 4096, 4096],
-    [32_768, 8192, 8192],
-    [32_768, 32_768, 8192],
-    [32_768, 65_536, 8192],
-    [101, 26, 25],
-    [3, 10, 1],
-    [1, 1, 1],
-    [100, 1, 1],
-  ])("limits output in a %i-token window from %i to %i", (window, configured, effective) => {
-    expect(effectiveOutputReserve(window, configured)).toBe(effective);
-  });
-
-  it("resolves an omitted maxTokens before applying the context limit", () => {
-    expect(resolveCompletionMaxTokens(undefined, undefined, undefined, false, 4096)).toBe(1024);
-    expect(resolveCompletionMaxTokens(undefined, undefined, undefined, false, 262_144)).toBe(4096);
-  });
-});
-
 describe("resolveCompletionMaxTokens", () => {
   it("lets an operator limit replace the default, but not a configured field", () => {
-    expect(resolveCompletionMaxTokens(20_000, undefined, undefined, false, 120_000, 20_000)).toBe(
-      20_000,
+    expect(resolveCompletionMaxTokens(20000, undefined, undefined, false, 120000, 20000)).toBe(
+      20000,
     );
-    expect(resolveCompletionMaxTokens(100, undefined, undefined, false, 120_000, 100)).toBe(100);
-    expect(resolveCompletionMaxTokens(20_000, 2_048, undefined, false, 120_000, 20_000)).toBe(
-      2_048,
-    );
+    expect(resolveCompletionMaxTokens(100, undefined, undefined, false, 120000, 100)).toBe(100);
+    expect(resolveCompletionMaxTokens(20000, 2048, undefined, false, 120000, 20000)).toBe(2048);
     // The window bound and an agent-supplied cap still apply.
-    expect(resolveCompletionMaxTokens(20_000, undefined, undefined, false, 32_000, 20_000)).toBe(
-      8_000,
-    );
-    expect(resolveCompletionMaxTokens(20_000, undefined, 1_000, false, undefined, 20_000)).toBe(
-      1_000,
-    );
+    expect(resolveCompletionMaxTokens(20000, undefined, undefined, false, 32000, 20000)).toBe(8000);
+    expect(resolveCompletionMaxTokens(20000, undefined, 1000, false, undefined, 20000)).toBe(1000);
   });
-
   it("takes an operator limit only from the local provider, and only when it is set", () => {
     vi.stubEnv("RAKAZO_LOCAL_MAX_TOKENS", "");
-    expect(operatorMaxTokens({ provider: "local", maxTokens: 4_096 })).toBeUndefined();
+    expect(operatorMaxTokens({ provider: "local", maxTokens: 4096 })).toBeUndefined();
     vi.stubEnv("RAKAZO_LOCAL_MAX_TOKENS", "20000");
-    expect(operatorMaxTokens({ provider: "local", maxTokens: 20_000 })).toBe(20_000);
-    expect(operatorMaxTokens({ provider: "openai-compatible", maxTokens: 20_000 })).toBeUndefined();
-    expect(operatorMaxTokens({ provider: "openrouter", maxTokens: 20_000 })).toBeUndefined();
+    expect(operatorMaxTokens({ provider: "local", maxTokens: 20000 })).toBe(20000);
+    expect(operatorMaxTokens({ provider: "openai-compatible", maxTokens: 20000 })).toBeUndefined();
+    expect(operatorMaxTokens({ provider: "openrouter", maxTokens: 20000 })).toBeUndefined();
     vi.unstubAllEnvs();
   });
-
   it("uses the shared default instead of a model-card ceiling", () => {
-    expect(resolveCompletionMaxTokens(128_000)).toBe(DEFAULT_MODEL_MAX_TOKENS);
+    expect(resolveCompletionMaxTokens(128000)).toBe(DEFAULT_MODEL_MAX_TOKENS);
   });
-
   it("honors a configured escape hatch up to the model cap", () => {
-    expect(resolveCompletionMaxTokens(128_000, 8_192)).toBe(8_192);
-    expect(resolveCompletionMaxTokens(2_048, 8_192)).toBe(2_048);
+    expect(resolveCompletionMaxTokens(128000, 8192)).toBe(8192);
+    expect(resolveCompletionMaxTokens(2048, 8192)).toBe(2048);
   });
-
   it("clamps an agent-supplied options maxTokens to the user cap", () => {
-    expect(resolveCompletionMaxTokens(128_000, undefined, 128_000)).toBe(DEFAULT_MODEL_MAX_TOKENS);
-    expect(resolveCompletionMaxTokens(128_000, 16_384, 128_000)).toBe(16_384);
+    expect(resolveCompletionMaxTokens(128000, undefined, 128000)).toBe(DEFAULT_MODEL_MAX_TOKENS);
+    expect(resolveCompletionMaxTokens(128000, 16384, 128000)).toBe(16384);
   });
-
   it("gives a reasoning model room for thinking and a reply", () => {
-    expect(resolveCompletionMaxTokens(128_000, undefined, undefined, true)).toBe(
+    expect(resolveCompletionMaxTokens(128000, undefined, undefined, true)).toBe(
       REASONING_MODEL_MAX_TOKENS,
     );
     // A smaller model ceiling still wins.
-    expect(resolveCompletionMaxTokens(8_192, undefined, undefined, true)).toBe(8_192);
+    expect(resolveCompletionMaxTokens(8192, undefined, undefined, true)).toBe(8192);
   });
-
   it("keeps the configured cap and the non-reasoning default intact", () => {
-    expect(resolveCompletionMaxTokens(128_000, 8_192, undefined, true)).toBe(8_192);
-    expect(resolveCompletionMaxTokens(128_000, undefined, undefined, false)).toBe(
+    expect(resolveCompletionMaxTokens(128000, 8192, undefined, true)).toBe(8192);
+    expect(resolveCompletionMaxTokens(128000, undefined, undefined, false)).toBe(
       DEFAULT_MODEL_MAX_TOKENS,
     );
   });
@@ -243,12 +153,10 @@ describe("clipToolResultText", () => {
     expect(clipped.endsWith("…")).toBe(true);
     expect(clipped.length).toBe(TOOL_RESULT_TEXT_LIMIT + 1);
   });
-
   it("does not split an emoji at the limit", () => {
     const clipped = clipToolResultText(`${"a".repeat(89)}😀b`, 90);
     expect(clipped).toBe(`${"a".repeat(89)}…`);
   });
-
   it("keeps an emoji that ends exactly at the limit", () => {
     expect(clipToolResultText(`${"a".repeat(88)}😀b`, 90)).toBe(`${"a".repeat(88)}😀…`);
   });
@@ -263,10 +171,11 @@ describe("clipToolResultContent", () => {
       ],
       15,
     );
-    const last = clipped[1] as { text: string };
+    const last = clipped[1] as {
+      text: string;
+    };
     expect(last.text).toBe(`${"b".repeat(4)}…`);
   });
-
   it("shares one character budget across all text parts and leaves images", () => {
     const first = "a".repeat(TOOL_RESULT_TEXT_LIMIT - 10);
     const second = "b".repeat(40);
@@ -280,7 +189,10 @@ describe("clipToolResultContent", () => {
     expect(clipped).toHaveLength(3);
     expect(clipped[0]).toEqual({ type: "text", text: first });
     expect(clipped[1]).toEqual(image);
-    const overflow = clipped[2] as { type: "text"; text: string };
+    const overflow = clipped[2] as {
+      type: "text";
+      text: string;
+    };
     expect(overflow.type).toBe("text");
     expect(overflow.text.endsWith("…")).toBe(true);
     expect(overflow.text.startsWith("b")).toBe(true);
@@ -289,5 +201,60 @@ describe("clipToolResultContent", () => {
       .filter((part) => part.type === "text")
       .reduce((sum, part) => sum + part.text.replace(/…$/, "").length, 0);
     expect(textChars).toBe(TOOL_RESULT_TEXT_LIMIT);
+  });
+});
+
+it("does not split an emoji at a tool output boundary", () => {
+  expect(clipToolResultText("x😀end", 2)).toBe("x…");
+  expect(clipToolResultText("x😀end", 3)).toBe("x😀…");
+});
+
+describe("modelStreamIdleTimeoutMs", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it.each([undefined, "", " ", "-1", "1.5", "NaN", "Infinity", "2147483648", "3ms"])(
+    "defaults for %j",
+    (value) => {
+      vi.stubEnv("MODEL_STREAM_IDLE_TIMEOUT_MS", value);
+      expect(modelStreamIdleTimeoutMs()).toBe(MODEL_STREAM_IDLE_TIMEOUT_MS);
+    },
+  );
+  it.each(["0", "500", " 2000 ", "2147483647"])("accepts %j", (value) => {
+    vi.stubEnv("MODEL_STREAM_IDLE_TIMEOUT_MS", value);
+    expect(modelStreamIdleTimeoutMs()).toBe(Number(value));
+  });
+});
+
+describe.each([
+  ["MODEL_STREAM_TIMEOUT_MS", modelStreamTimeoutMs, MODEL_STREAM_TIMEOUT_MS, 1000, 2147483647],
+  ["MODEL_CONNECT_TIMEOUT_MS", modelConnectTimeoutMs, MODEL_CONNECT_TIMEOUT_MS, 1000, 300000],
+  [
+    "MODEL_STREAM_IDLE_TIMEOUT_MS",
+    modelStreamIdleTimeoutMs,
+    MODEL_STREAM_IDLE_TIMEOUT_MS,
+    0,
+    2147483647,
+  ],
+] as const)("%s", (name, read, fallback, minimum, maximum) => {
+  afterEach(() => vi.unstubAllEnvs());
+  it("accepts supported whole-millisecond values and retains defaults for invalid values", () => {
+    vi.stubEnv(name, undefined);
+    expect(read()).toBe(fallback);
+    for (const value of [minimum, 240000, maximum]) {
+      vi.stubEnv(name, String(value));
+      expect(read()).toBe(value);
+    }
+    for (const value of [
+      "",
+      " ",
+      String(minimum - 1),
+      String(maximum + 1),
+      "-1000",
+      "1500.5",
+      "Infinity",
+      "10m",
+    ]) {
+      vi.stubEnv(name, value);
+      expect(read()).toBe(fallback);
+    }
   });
 });

@@ -1,6 +1,9 @@
 import { ConnectionSetupError } from "@rakazo/contracts";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
+
 import { PRIVATE_MODEL_ENDPOINT_MESSAGE } from "../../../models/endpoints/openai-compatible-url.js";
+
 import {
   DEFAULT_COMPATIBLE_STT_MODEL,
   DEFAULT_COMPATIBLE_TTS_MODEL,
@@ -28,6 +31,7 @@ const ctx = {
 };
 
 const keyless = serializeAsOwner({ baseUrl: "http://100.64.0.10:8810" });
+
 const keyed = serializeAsOwner({
   baseUrl: "http://192.168.1.20:8880/v1",
   apiKey: "local-test-key",
@@ -84,7 +88,9 @@ describe("serializeOpenAiCompatibleVoiceSecret", () => {
 
   it("refuses a private speech server unless private endpoints are allowed", async () => {
     expect(() =>
-      serializeOpenAiCompatibleVoiceSecret({ baseUrl: "http://192.168.1.20:8880" }),
+      serializeOpenAiCompatibleVoiceSecret({
+        baseUrl: "http://192.168.1.20:8880",
+      }),
     ).toThrow(PRIVATE_MODEL_ENDPOINT_MESSAGE);
     const fetchMock = vi.fn();
     const denied = new OpenAiCompatibleVoiceProvider({
@@ -103,6 +109,7 @@ describe("serializeOpenAiCompatibleVoiceSecret", () => {
       ttsModel: DEFAULT_COMPATIBLE_TTS_MODEL,
       sttModel: DEFAULT_COMPATIBLE_STT_MODEL,
     });
+
     expect(openAiCompatibleVoiceServer(keyed)).toEqual({
       endpoint: "http://192.168.1.20:8880/v1",
       sttEndpoint: "",
@@ -182,7 +189,6 @@ describe("serializeOpenAiCompatibleVoiceSecret", () => {
     const saved = serializeAsOwner({ ...connection, transcriptionVocabulary: " Acme, Xyla " });
     const savedHint = (value: string) =>
       openAiCompatibleVoiceServer(value)?.transcriptionVocabulary;
-
     expect(savedHint(saved)).toBe("Acme, Xyla");
     expect(savedHint(serializeAsOwner(connection, saved))).toBe("Acme, Xyla");
     expect(
@@ -277,9 +283,7 @@ describe("serializeOpenAiCompatibleVoiceSecret", () => {
         baseUrl: "http://192.168.1.20:8880",
         sttBaseUrl: "http://192.168.1.30:9000",
       }),
-    ).toThrow(
-      "Private model endpoints need MCP_ALLOW_PRIVATE_ENDPOINT=true on the API and worker.",
-    );
+    ).toThrow(PRIVATE_MODEL_ENDPOINT_MESSAGE);
     expect(() =>
       serializeAsOwner({ baseUrl: "http://127.0.0.1:8810", sttBaseUrl: "http://169.254.169.254" }),
     ).toThrow(/blocked/);
@@ -321,9 +325,11 @@ describe("parseCompatibleVoiceList", () => {
     expect(parseCompatibleVoiceList({ data: [{ id: "bf_emma", name: "bf_emma" }] })).toEqual([
       { id: "bf_emma", label: "Emma", description: "British English, female" },
     ]);
-    expect(parseCompatibleVoiceList({ voices: [{ id: "am_adam", name: "am_adam" }] })[0]?.id).toBe(
-      "am_adam",
-    );
+    expect(
+      parseCompatibleVoiceList({
+        voices: [{ id: "am_adam", name: "am_adam" }],
+      })[0]?.id,
+    ).toBe("am_adam");
     expect(parseCompatibleVoiceList({ voices: ["zf_xiaobei"] })[0]).toEqual({
       id: "zf_xiaobei",
       label: "Xiaobei",
@@ -333,15 +339,16 @@ describe("parseCompatibleVoiceList", () => {
       { id: "custom", label: "My Voice" },
     ]);
   });
-
   it("keeps a server's voice list short: capped count and single-line names", () => {
-    const many = Array.from({ length: 800 }, (_, index) => ({ id: `v${index}`, name: "x" }));
+    const many = Array.from({ length: 800 }, (_, index) => ({
+      id: `v${index}`,
+      name: "x",
+    }));
     expect(parseCompatibleVoiceList({ data: many })).toHaveLength(500);
     const [voice] = parseCompatibleVoiceList([{ id: "long", name: `a\nb${"c".repeat(300)}` }]);
     expect(voice?.label).toHaveLength(120);
     expect(voice?.label.startsWith("a b")).toBe(true);
   });
-
   it("puts af_heart first so it becomes the default voice, and drops junk", () => {
     const voices = parseCompatibleVoiceList({
       data: [{ id: "af_alloy" }, { id: 7 }, { id: "" }, { id: "af_heart" }, { id: "af_alloy" }],
@@ -361,7 +368,6 @@ describe("suggestedVoices", () => {
       }),
     ).toEqual(["Vivian", "Serena", "Ono_Anna", "Sohee", "Uncle_Fu"]);
   });
-
   it("keeps the list short and drops anything that is not a voice id", () => {
     const many = Array.from({ length: 20 }, (_, index) => `voice${index}`).join(", ");
     expect(suggestedVoices({ detail: `valid voices: ${many}` })).toHaveLength(8);
@@ -369,7 +375,6 @@ describe("suggestedVoices", () => {
     // Brackets a server wraps an id in are not part of it.
     expect(suggestedVoices({ detail: "Supported voices: <tara>" })).toEqual(["tara"]);
   });
-
   it("keeps a dotted id whole", () => {
     expect(suggestedVoices({ detail: "valid voices: voice.v1, Serena." })).toEqual([
       "voice.v1",
@@ -377,11 +382,9 @@ describe("suggestedVoices", () => {
     ]);
     expect(suggestedVoices({ detail: "valid voices: voice.v1." })).toEqual(["voice.v1"]);
   });
-
   it("does not read an explicitly unsupported list as alternatives", () => {
     expect(suggestedVoices({ detail: "unsupported voices: evil, bad" })).toEqual([]);
   });
-
   it("finds nothing in a body that names no list", () => {
     expect(suggestedVoices({ detail: 'Voice "alloy" is not supported by model "x"' })).toEqual([]);
     expect(suggestedVoices({ detail: "supported voices are these" })).toEqual([]);
@@ -401,7 +404,9 @@ describe("kokoroLangCode", () => {
 describe("OpenAiCompatibleVoiceProvider", () => {
   it("verifies against /models without an auth header when there is no key", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{"data":[]}'));
-    await expect(provider(fetchMock).verify(keyless, ctx)).resolves.toEqual({ ok: true });
+    await expect(provider(fetchMock).verify(keyless, ctx)).resolves.toEqual({
+      ok: true,
+    });
     expect(calledInit(fetchMock).redirect).toBe("error");
     expect(calledUrl(fetchMock)).toBe("http://100.64.0.10:8810/v1/models");
     expect(new Headers(calledInit(fetchMock).headers).has("authorization")).toBe(false);
@@ -412,7 +417,9 @@ describe("OpenAiCompatibleVoiceProvider", () => {
       .fn()
       .mockResolvedValueOnce(new Response("Not Found", { status: 404 }))
       .mockResolvedValueOnce(new Response('{"voices":[]}'));
-    await expect(provider(fetchMock).verify(keyed, ctx)).resolves.toEqual({ ok: true });
+    await expect(provider(fetchMock).verify(keyed, ctx)).resolves.toEqual({
+      ok: true,
+    });
     expect(calledUrl(fetchMock, 1)).toBe("http://192.168.1.20:8880/v1/audio/voices?model=kokoro");
     expect(new Headers(calledInit(fetchMock, 1).headers).get("authorization")).toBe(
       "Bearer local-test-key",
@@ -433,13 +440,16 @@ describe("OpenAiCompatibleVoiceProvider", () => {
   });
 
   it("reports only the status when the check fails, never the server's body", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ detail: "internal admin token abc" }), { status: 500 }),
-      );
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ detail: "internal admin token abc" }), {
+        status: 500,
+      }),
+    );
     const result = await provider(fetchMock).verify(keyless, ctx);
-    expect(result).toEqual({ ok: false, message: "Checking the speech server failed (500)" });
+    expect(result).toEqual({
+      ok: false,
+      message: "Checking the speech server failed (500)",
+    });
   });
 
   it("lists the server's voices and falls back to Kokoro voices without a list", async () => {
@@ -447,7 +457,11 @@ describe("OpenAiCompatibleVoiceProvider", () => {
       .fn()
       .mockResolvedValue(new Response('{"data":[{"id":"am_michael","name":"am_michael"}]}'));
     expect(await provider(listed).listVoices(keyless, ctx)).toEqual([
-      { id: "am_michael", label: "Michael", description: "American English, male" },
+      {
+        id: "am_michael",
+        label: "Michael",
+        description: "American English, male",
+      },
     ]);
     expect(calledInit(listed).redirect).toBe("error");
     expect(calledUrl(listed)).toBe(
@@ -463,6 +477,7 @@ describe("OpenAiCompatibleVoiceProvider", () => {
   });
 
   it("falls back to the standard OpenAI voices when the speech model is not Kokoro", async () => {
+    vi.stubEnv("RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC", "1");
     const hosted = serializeAsOwner({
       baseUrl: "https://speech.example.test/api/v1",
       apiKey: "test-key-123",
@@ -475,16 +490,19 @@ describe("OpenAiCompatibleVoiceProvider", () => {
   });
 
   it("speaks MP3 with the saved model and the voice's Kokoro language", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "audio/mpeg" } }),
-      );
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(new Uint8Array([1, 2, 3]), {
+        headers: { "content-type": "audio/mpeg" },
+      }),
+    );
     const clip = await provider(fetchMock).synthesize(
       { text: "Hola", voiceId: "ef_dora", apiKey: keyed },
       ctx,
     );
-    expect(clip).toEqual({ bytes: new Uint8Array([1, 2, 3]), mimeType: "audio/mpeg" });
+    expect(clip).toEqual({
+      bytes: new Uint8Array([1, 2, 3]),
+      mimeType: "audio/mpeg",
+    });
     expect(calledInit(fetchMock).redirect).toBe("error");
     expect(calledUrl(fetchMock)).toBe("http://192.168.1.20:8880/v1/audio/speech");
     expect(JSON.parse(String(calledInit(fetchMock).body))).toEqual({
@@ -520,30 +538,30 @@ describe("OpenAiCompatibleVoiceProvider", () => {
   });
 
   it("refuses a speech reply that is not MP3 audio", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        new Response("<html>login</html>", { headers: { "content-type": "text/html" } }),
-      );
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response("<html>login</html>", {
+        headers: { "content-type": "text/html" },
+      }),
+    );
     await expect(
       provider(fetchMock).synthesize({ text: "Hi", voiceId: "af_heart", apiKey: keyless }, ctx),
     ).rejects.toThrow("The speech server did not return MP3 audio.");
-    const mp3 = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(new Uint8Array([1]), { headers: { "content-type": "audio/mp3" } }),
-      );
+    const mp3 = vi.fn().mockResolvedValue(
+      new Response(new Uint8Array([1]), {
+        headers: { "content-type": "audio/mp3" },
+      }),
+    );
     await expect(
       provider(mp3).synthesize({ text: "Hi", voiceId: "af_heart", apiKey: keyless }, ctx),
     ).resolves.toMatchObject({ mimeType: "audio/mpeg" });
   });
 
   it("omits lang_code for voices that are not Kokoro ids", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(new Uint8Array([1]), { headers: { "content-type": "audio/mpeg" } }),
-      );
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(new Uint8Array([1]), {
+        headers: { "content-type": "audio/mpeg" },
+      }),
+    );
     await provider(fetchMock).synthesize({ text: "Hi", voiceId: "alloy", apiKey: keyless }, ctx);
     expect(JSON.parse(String(calledInit(fetchMock).body))).not.toHaveProperty("lang_code");
   });
@@ -713,15 +731,53 @@ describe("OpenAiCompatibleVoiceProvider", () => {
   });
 
   it("surfaces the server's error detail when speaking fails", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ detail: "Model not found" }), { status: 400 }),
-      );
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ detail: "Model not found" }), {
+        status: 400,
+      }),
+    );
     await expect(
       provider(fetchMock).synthesize({ text: "Hi", voiceId: "af_heart", apiKey: keyless }, ctx),
     ).rejects.toThrow("speaking failed: Model not found");
   });
+
+  it.each(["speaking", "transcribing"])(
+    "surfaces and sanitizes a nested server error when %s fails",
+    async (operation) => {
+      const detail = `Model fake-tts was not found\nlocal-test-key ${"x".repeat(200)}`;
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: { message: detail } }), {
+          status: 404,
+        }),
+      );
+      const voice = provider(fetchMock);
+      const result =
+        operation === "speaking"
+          ? voice.synthesize({ text: "Hi", voiceId: "alloy", apiKey: keyed }, ctx)
+          : voice.transcribe(
+              {
+                audio: new Uint8Array([1]),
+                mimeType: "audio/webm",
+                apiKey: keyed,
+              },
+              ctx,
+            );
+      const error = await result.catch((caught: Error) => caught);
+      expect((error as Error).message).toBe(
+        `${operation} failed: ${`Model fake-tts was not found [redacted] ${"x".repeat(200)}`.slice(0, 160)}`,
+      );
+    },
+  );
+
+  it.each(["not JSON", "null", '{"error":{"message":42}}'])(
+    "falls back to the status for an invalid error body: %s",
+    async (body) => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(body, { status: 404 }));
+      await expect(
+        provider(fetchMock).synthesize({ text: "Hi", voiceId: "alloy", apiKey: keyless }, ctx),
+      ).rejects.toThrow("speaking failed (404)");
+    },
+  );
 
   it.each(["speaking", "transcribing"])(
     "surfaces and sanitizes a nested server error when %s fails",
@@ -758,14 +814,14 @@ describe("OpenAiCompatibleVoiceProvider", () => {
   );
 
   it("reads an insufficient_quota 429 as spent credit", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(
-          JSON.stringify({ error: { message: "No credits", code: "insufficient_quota" } }),
-          { status: 429 },
-        ),
-      );
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: { message: "No credits", code: "insufficient_quota" },
+        }),
+        { status: 429 },
+      ),
+    );
     await expect(
       provider(fetchMock).synthesize({ text: "Hi", voiceId: "af_heart", apiKey: keyless }, ctx),
     ).rejects.toMatchObject({ code: "VOICE_OUT_OF_CREDIT" });
@@ -773,18 +829,41 @@ describe("OpenAiCompatibleVoiceProvider", () => {
 
   it("asks for OpenAI JSON transcripts and names iPhone recordings as m4a", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{"text":" hello there "}'));
+
     const result = await provider(fetchMock).transcribe(
-      { audio: new Uint8Array([1]), mimeType: "audio/mp4", language: "en-US", apiKey: keyless },
+      {
+        audio: new Uint8Array([1]),
+        mimeType: "audio/mp4",
+        language: "en-US",
+        apiKey: keyless,
+      },
       ctx,
     );
+
     expect(result).toEqual({ text: "hello there" });
+
     expect(calledInit(fetchMock).redirect).toBe("error");
+
     expect(calledUrl(fetchMock)).toBe("http://100.64.0.10:8810/v1/audio/transcriptions");
+
     const form = calledInit(fetchMock).body as FormData;
+
     expect(form.get("model")).toBe(DEFAULT_COMPATIBLE_STT_MODEL);
+
     expect(form.get("response_format")).toBe("json");
-    expect(form.has("prompt")).toBe(false);
+
     expect(form.get("language")).toBe("en");
+
+    expect((form.get("file") as File).name).toBe("speech.m4a");
+
+    expect(form.get("model")).toBe(DEFAULT_COMPATIBLE_STT_MODEL);
+
+    expect(form.get("response_format")).toBe("json");
+
+    expect(form.has("prompt")).toBe(false);
+
+    expect(form.get("language")).toBe("en");
+
     expect((form.get("file") as File).name).toBe("speech.m4a");
   });
 
@@ -865,6 +944,25 @@ describe("OpenAiCompatibleVoiceProvider", () => {
         .mockResolvedValue(new Response(spoken, { headers: { "content-type": "text/plain" } }));
       await expect(
         provider(fetchMock).transcribe(
+          {
+            audio: new Uint8Array([1]),
+            mimeType: "audio/webm",
+            apiKey: keyless,
+          },
+          ctx,
+        ),
+      ).resolves.toEqual({ text: spoken });
+    },
+  );
+
+  it.each(["1234", "true", "null", '"quoted"'])(
+    "keeps a text/plain transcript that looks like JSON: %s",
+    async (spoken) => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(new Response(spoken, { headers: { "content-type": "text/plain" } }));
+      await expect(
+        provider(fetchMock).transcribe(
           { audio: new Uint8Array([1]), mimeType: "audio/webm", apiKey: keyless },
           ctx,
         ),
@@ -873,11 +971,11 @@ describe("OpenAiCompatibleVoiceProvider", () => {
   );
 
   it("refuses a non-text, non-JSON transcription reply", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        new Response("<html>login</html>", { headers: { "content-type": "text/html" } }),
-      );
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response("<html>login</html>", {
+        headers: { "content-type": "text/html" },
+      }),
+    );
     await expect(
       provider(fetchMock).transcribe(
         { audio: new Uint8Array([1]), mimeType: "audio/webm", apiKey: keyless },
@@ -902,6 +1000,20 @@ describe("OpenAiCompatibleVoiceProvider", () => {
 it.each(["text/html", "audio/wav", "", `text/${"x".repeat(500)}`])(
   "rejects speech content type %s without echoing server headers",
   async (type) => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(new Uint8Array([1]), {
+        headers: type ? { "content-type": type } : {},
+      }),
+    );
+    await expect(
+      provider(fetchMock).synthesize({ text: "Hi", voiceId: "alloy", apiKey: keyless }, ctx),
+    ).rejects.toThrow("The speech server did not return MP3 audio.");
+  },
+);
+
+it.each(["text/html", "audio/wav", "", `text/${"x".repeat(500)}`])(
+  "rejects speech content type %s without echoing server headers",
+  async (type) => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(
@@ -914,11 +1026,11 @@ it.each(["text/html", "audio/wav", "", `text/${"x".repeat(500)}`])(
 );
 
 it("does not echo a key reflected in a server error", async () => {
-  const fetchMock = vi
-    .fn()
-    .mockResolvedValue(
-      new Response(JSON.stringify({ detail: "Invalid local-test-key" }), { status: 400 }),
-    );
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(JSON.stringify({ detail: "Invalid local-test-key" }), {
+      status: 400,
+    }),
+  );
   const error = await provider(fetchMock)
     .synthesize({ text: "Hi", voiceId: "alloy", apiKey: keyed }, ctx)
     .catch((error: Error) => error);

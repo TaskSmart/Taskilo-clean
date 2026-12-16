@@ -3,10 +3,13 @@ import { useLingui } from "@lingui/react/macro";
 import { GROUP_MEMBER_MAX, GROUP_MEMBER_MIN } from "@rakazo/contracts";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import type { MobileBot } from "../../lib/api/mobile-types";
+import type { MobileBot } from "../../lib/api/api";
 import { native, useMobileTokens } from "../../lib/native/native";
+
 import { NativeActionButton } from "../native/native-action-button";
+
 import { NativeSwitch } from "../native/native-switch";
+
 import { BotAvatar } from "./bot-avatar";
 
 export function BotMemberPicker({
@@ -37,7 +40,6 @@ export function BotMemberPicker({
     ? bots
     : bots.filter((bot) => everPicked.has(bot.id) || selected.includes(bot.id));
   const visible = needle ? base.filter((bot) => bot.name.toLowerCase().includes(needle)) : base;
-
   return (
     <View style={{ marginTop: 20 }}>
       <View style={styles.header}>

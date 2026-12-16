@@ -44,6 +44,7 @@ import {
   routineTestTarget,
 } from "../routines/routines.js";
 import { exportChat } from "../threads/chat-export.js";
+import { createSpawnedBotWelcome } from "../threads/spawned-bot-welcome.js";
 import { purgeClearedThreadMemory } from "../threads/thread-memory.js";
 import {
   isBackgroundRun,
@@ -53,21 +54,19 @@ import {
   shouldForwardPeerThreadEvent,
 } from "../threads/thread-message-pages.js";
 import { reactToThreadMessage } from "../threads/thread-reactions.js";
-import {
-  markThreadRead,
-  markThreadUnreadFrom,
-  setThreadSnooze,
-  setThreadUnreadState,
-} from "../threads/thread-read-state.js";
+import { setThreadSnooze } from "../threads/thread-read-state.js";
 import { retryThreadRun } from "../threads/thread-retry.js";
 import { threadSnapshot } from "../threads/thread-snapshot.js";
 import { isStopMessage, stopThreadRuns } from "../threads/thread-stop.js";
 import type { ThreadTarget } from "../threads/thread-target.js";
 import {
+  markThreadRead,
+  markThreadUnreadFrom,
   replyParentBotId,
   resolveThreadTarget,
   sendTargetBotIds,
   sendThreadMessage,
+  setThreadUnreadState,
   threadHead,
 } from "../threads/thread-target.js";
 import type { RouterContext } from "./context.js";
@@ -372,7 +371,7 @@ export function threadsRoutes(ctx: RouterContext) {
       }),
       stop: authed.threads.stop.handler(async ({ context, input }) => {
         const target = await resolveThreadTarget(deps.prisma, context.actor, input);
-        await stopThreadRuns(deps, context.actor, target);
+        await stopThreadRuns(deps, context.actor, target, input.helperMessageId);
         return { ok: true as const };
       }),
       retry: authed.threads.retry.handler(async ({ context, input }) => {
@@ -705,6 +704,10 @@ export function threadsRoutes(ctx: RouterContext) {
       }),
       markRead: authed.threads.markRead.handler(async ({ context, input }) => {
         const target = await resolveThreadTarget(deps.prisma, context.actor, input);
+        if (input.opened) {
+          const seq = await createSpawnedBotWelcome(deps.prisma, context.actor, target);
+          if (seq !== null) await deps.events.notify(target.threadId, seq);
+        }
         const unreadAfterSeq = await markThreadRead(deps.prisma, context.actor, target);
         return { ok: true as const, unreadAfterSeq };
       }),

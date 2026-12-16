@@ -108,6 +108,7 @@ function baseProps(messages: readonly ThreadMessage[]): ComponentProps<typeof Tr
     dismissableAskIds: new Set<string>(),
     running: true,
     workingBots: [{ botId: "bot", color: "orange", status: "running" }],
+    composingBots: "",
     onLoadOlder: vi.fn(),
     onOpenBot: vi.fn(),
     onAnswer: vi.fn(),
@@ -628,6 +629,38 @@ it("holds the new reply, not older history that loads after the send", () => {
 function liveRegion() {
   return container.querySelector('[data-testid="reply-announcement"]')?.textContent ?? "";
 }
+
+it("shows writing activity when live reply text is hidden and clears it when the reply arrives", () => {
+  const sent = [textMessage("sent", "user", "What is seven times eight?")];
+  render(baseProps(sent));
+  expect(container.textContent).toContain("Thinking…");
+
+  render({ ...baseProps(sent), composingBots: "bot" });
+  expect(container.textContent).toContain("Writing…");
+  expect(container.textContent).not.toContain("Thinking…");
+
+  render({ ...baseProps([...sent, textMessage("reply", "bot", "56")]), running: false });
+  expect(container.textContent).toContain("56");
+  expect(container.textContent).not.toContain("Writing…");
+});
+
+it("keeps the writing avatar beside its streamed reply while another bot works", () => {
+  const progress = { ...liveMessage("The answer is"), botId: "bot" };
+  render({
+    ...baseProps([progress]),
+    artifactTarget: { groupId: "group" },
+    workingBots: [
+      { botId: "bot", color: "orange", avatarSet: "rakazo", status: "running" },
+      { botId: "other", color: "blue", status: "running" },
+    ],
+    composingBots: "bot",
+  });
+
+  const row = container.querySelector('[data-message-id="progress:run"]');
+  expect(row?.querySelector('[data-activity="writing"]')).not.toBeNull();
+  expect(container.textContent).toContain("Thinking…");
+  expect(container.querySelectorAll(".rakazo-group-avatar")).toHaveLength(1);
+});
 
 it("announces a finished bot reply once, not streaming, history, first load or your own messages", () => {
   const initial = history();

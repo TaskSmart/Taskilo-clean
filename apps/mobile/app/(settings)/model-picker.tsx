@@ -1,16 +1,30 @@
 import { useLingui } from "@lingui/react/macro";
+
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useState } from "react";
+
+import { useEffect, useSyncExternalStore } from "react";
+
 import { ModelPickerList } from "../../components/models/model-picker-list";
 import { SettingsFooter } from "../../components/settings/settings-group";
-import { modelPickerRequest, selectPickerModel } from "../../lib/models/model-picker-selection";
+import { mobileRequestOwner, subscribeMobileRequestOwner } from "../../lib/api-request-owner";
+
+import {
+  closeModelPicker,
+  modelPickerRequest,
+  selectPickerModel,
+} from "../../lib/models/model-picker-selection";
+
 import { useScreenHeader } from "../../lib/navigation/screen-header";
 
 export default function SettingsModelPickerScreen() {
-  const { requestId = "" } = useLocalSearchParams<{ requestId?: string }>();
+  const { requestId = "" } = useLocalSearchParams<{
+    requestId?: string;
+  }>();
   const router = useRouter();
   const { t } = useLingui();
-  const [request] = useState(() => modelPickerRequest(requestId));
+  useSyncExternalStore(subscribeMobileRequestOwner, mobileRequestOwner, mobileRequestOwner);
+  const request = modelPickerRequest(requestId);
+  useEffect(() => () => closeModelPicker(requestId), [requestId]);
   useScreenHeader({ title: request?.title ?? t`Model` });
   return (
     <ModelPickerList

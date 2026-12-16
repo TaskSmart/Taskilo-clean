@@ -68,7 +68,8 @@ describe("focus-or-launch desktop helper", () => {
                 .split("\n")
                 .map((line) => line.trim())
                 .filter(Boolean);
-              expect(actual).toEqual(expected);
+              // Detached launch and window activation can append in either order.
+              expect(actual.sort()).toEqual([...expected].sort());
             },
             { timeout: 5_000, interval: 20 },
           );
@@ -113,6 +114,10 @@ describe("focus-or-launch desktop helper", () => {
           ["rakazo-browser https://example.test", "wmctrl -ia 0x01800003"],
         );
         expect(Date.now() - started).toBeLessThan(5_000);
+        await vi.waitFor(() => expect(readFileSync(pids, "utf8").trim()).toMatch(/^\d+$/), {
+          timeout: 5_000,
+          interval: 20,
+        });
         for (const pid of readFileSync(pids, "utf8").split("\n")) {
           if (!pid.trim()) continue;
           try {

@@ -1,60 +1,56 @@
-import { spawnSync } from "node:child_process";
-import { mkdir, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// The macOS dictation helper ships as an extra resource, outside asar, so it can run. It is
-// one universal binary: the universal app build keeps a file that is already universal as is.
-// Other platforms have no helper; a Mac without Swift builds the app and dictation falls back.
-
+// Match Taskilo's existing native computer helper minimum; never launch a recognizer at build time.
+if (process.platform !== "darwin") process.exit(0);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const source = path.join(root, "native", "speech");
 const out = path.join(root, "build", "speech");
-const helper = path.join(out, "rakazo-speech");
-// Electron 45's own minimum.
-const MACOS_TARGET = "12";
-
-if (process.platform !== "darwin") process.exit(0);
-
+const helper = path.join(out, "taskilo-speech");
 await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
-
+const cache = await mkdtemp(path.join(tmpdir(), "taskilo-speech-swift-"));
 const slices = [];
-for (const arch of ["arm64", "x86_64"]) {
-  const slice = path.join(out, `rakazo-speech-${arch}`);
-  const result = spawnSync(
-    "xcrun",
-    [
-      "swiftc",
-      "-O",
-      "-swift-version",
-      "5",
-      "-target",
-      `${arch}-apple-macos${MACOS_TARGET}`,
-      path.join(source, "main.swift"),
-      "-Xlinker",
-      "-sectcreate",
-      "-Xlinker",
-      "__TEXT",
-      "-Xlinker",
-      "__info_plist",
-      "-Xlinker",
-      path.join(source, "Info.plist"),
-      "-o",
-      slice,
-    ],
-    { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" },
-  );
-  if (result.status === 0) slices.push(slice);
-  // Command Line Tools alone cannot link x86_64 for macOS 12; release builds verify both slices.
-  else
-    console.warn(`Skipped the ${arch} dictation helper: ${result.stderr?.trim() || result.error}`);
+try {
+  for (const arch of ["arm64", "x86_64"]) {
+    const slice = path.join(out, `taskilo-speech-${arch}`);
+    slices.push(slice);
+    execFileSync(
+      "xcrun",
+      [
+        "swiftc",
+        "-O",
+        "-module-cache-path",
+        cache,
+        "-swift-version",
+        "5",
+        "-target",
+        `${arch}-apple-macos14`,
+        path.join(source, "main.swift"),
+        "-Xlinker",
+        "-sectcreate",
+        "-Xlinker",
+        "__TEXT",
+        "-Xlinker",
+        "__info_plist",
+        "-Xlinker",
+        path.join(source, "Info.plist"),
+        "-o",
+        slice,
+      ],
+      { stdio: "inherit" },
+    );
+  }
+  execFileSync("xcrun", ["lipo", "-create", "-output", helper, ...slices], { stdio: "inherit" });
+  for (const arch of ["arm64", "x86_64"])
+    execFileSync("xcrun", ["lipo", helper, "-verify_arch", arch], { stdio: "inherit" });
+} catch (error) {
+  await rm(helper, { force: true });
+  throw error;
+} finally {
+  await Promise.all(slices.map((slice) => rm(slice, { force: true })));
+  await rm(cache, { recursive: true, force: true });
 }
-
-if (slices.length > 0) {
-  const lipo = spawnSync("xcrun", ["lipo", "-create", "-output", helper, ...slices], {
-    stdio: "inherit",
-  });
-  if (lipo.status !== 0) process.exit(lipo.status ?? 1);
-}
-await Promise.all(slices.map((slice) => rm(slice, { force: true })));

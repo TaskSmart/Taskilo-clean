@@ -1,4 +1,5 @@
 import { Readability } from "@mozilla/readability";
+
 import type {
   AdapterContext,
   WebFetchRequest,
@@ -7,15 +8,20 @@ import type {
   WebSearchHit,
   WebSearchRequest,
 } from "@rakazo/adapter-kit";
+
 import { JSDOM } from "jsdom";
+
 import { isToolImage } from "../../../media/tool-result-image.js";
+
 import {
   clampMaxChars,
   clampMaxResults,
   clampOffset,
   pageWindow,
 } from "../../../web/web-limits.js";
+
 import type { ResolveHostname } from "../../../web/web-ssrf.js";
+
 import { decodeWebText, fetchSafeWebBytes, fetchSafeWebText } from "../../../web/web-ssrf.js";
 
 export {
@@ -53,25 +59,35 @@ export const duckDuckGoHtmlSearchBackend: KeylessHtmlSearchBackend = {
   parse: parseDuckDuckGoResults,
 };
 
-/** No API key, no sandbox, no JS execution. */
+/**
+ * Keyless HTTP web search + page fetch. No API key, no sandbox, no JS execution.
+ * Search uses a pluggable HTML backend (default: DuckDuckGo HTML). Fetch uses
+ * Mozilla Readability with a lightweight HTML-strip fallback.
+ */
 export class KeylessHttpWebProvider implements WebProvider {
   private readonly fetchImpl?: typeof globalThis.fetch;
+
   private readonly resolveHostname?: ResolveHostname;
+
   private readonly searchBackend: KeylessHtmlSearchBackend;
+
   private readonly searchTimeoutMs: number;
+
   private readonly fetchTimeoutMs: number;
+
   private readonly maxBufferBytes: number;
+
   private readonly userAgent: string;
 
   constructor(options: KeylessHttpWebOptions = {}) {
     this.fetchImpl = options.fetch;
     this.resolveHostname = options.resolveHostname;
     this.searchBackend = options.searchBackend ?? duckDuckGoHtmlSearchBackend;
-    this.searchTimeoutMs = options.searchTimeoutMs ?? 15_000;
-    this.fetchTimeoutMs = options.fetchTimeoutMs ?? 15_000;
+    this.searchTimeoutMs = options.searchTimeoutMs ?? 15000;
+    this.fetchTimeoutMs = options.fetchTimeoutMs ?? 15000;
     this.maxBufferBytes = options.maxBufferBytes ?? 5 * 1024 * 1024;
     this.userAgent =
-      options.userAgent ?? "Rakazo/0.1 (+https://github.com/elie222/rakazo; web tools)";
+      options.userAgent ?? "Taskilo/0.1 (+https://github.com/TaskSmart/Taskilo; web tools)";
   }
 
   describe() {
@@ -145,7 +161,6 @@ export function parseDuckDuckGoResults(html: string, maxResults: number): WebSea
   const dom = new JSDOM(html, { url: DEFAULT_SEARCH_ENDPOINT });
   const document = dom.window.document;
   const results: WebSearchHit[] = [];
-
   for (const node of Array.from(document.querySelectorAll(".result"))) {
     const link = node.querySelector("a.result__a");
     if (!link) continue;
@@ -177,7 +192,13 @@ function unwrapDuckDuckGoUrl(rawUrl: string): string {
   }
 }
 
-export function extractReadableText(html: string, url: string): { title: string; text: string } {
+export function extractReadableText(
+  html: string,
+  url: string,
+): {
+  title: string;
+  text: string;
+} {
   const readable = extractWithReadability(html, url);
   if (readable) return readable;
   return stripHtmlFallback(html);
@@ -185,9 +206,15 @@ export function extractReadableText(html: string, url: string): { title: string;
 
 // Readability runs synchronously and slows sharply on element-heavy pages (tens of seconds past
 // tens of thousands of elements), freezing the server. Bigger pages take the linear fallback.
-const MAX_READABILITY_ELEMENTS = 10_000;
+const MAX_READABILITY_ELEMENTS = 10000;
 
-function extractWithReadability(html: string, url: string): { title: string; text: string } | null {
+function extractWithReadability(
+  html: string,
+  url: string,
+): {
+  title: string;
+  text: string;
+} | null {
   try {
     const dom = new JSDOM(html, { url });
     const article = new Readability(dom.window.document, {
@@ -209,7 +236,10 @@ function extractWithReadability(html: string, url: string): { title: string; tex
 export function htmlTextWithOmissions(
   html: string,
   omitSelector: string,
-): { text: string; filteredText: string } {
+): {
+  text: string;
+  filteredText: string;
+} {
   // JSDOM runs no scripts and loads nothing unless asked to.
   const { document } = new JSDOM(html).window;
   for (const element of document.querySelectorAll("head, script, style, template")) {
@@ -228,7 +258,10 @@ export function htmlTextWithOmissions(
 
 // These scans give the same result as the obvious regexes (/<title[^>]*>([\s\S]*?)<\/title>/i,
 // /<script[^>]*>[\s\S]*?<\/script>/gi, /<[^>]+>/g), which backtrack quadratically on unclosed tags.
-function stripHtmlFallback(html: string): { title: string; text: string } {
+function stripHtmlFallback(html: string): {
+  title: string;
+  text: string;
+} {
   const titleOpen = forwardSearch(html, "<title")(0);
   const titleEnd = titleOpen === -1 ? -1 : html.indexOf(">", titleOpen);
   const titleClose = titleEnd === -1 ? -1 : forwardSearch(html, "</title>")(titleEnd + 1);

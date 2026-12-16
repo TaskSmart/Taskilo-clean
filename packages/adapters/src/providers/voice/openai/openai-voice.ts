@@ -10,7 +10,9 @@ import type {
   VoiceUsage,
   VoiceVerifyResult,
 } from "@rakazo/adapter-kit";
+
 import { deadlineSignal } from "@rakazo/core";
+
 import {
   readVoiceAudio,
   readVoiceJson,
@@ -20,21 +22,22 @@ import {
   voiceLanguageHint,
   voiceRequestError,
 } from "../../../voice/voice-http.js";
+
 import type { VoiceProviderDefinition } from "../../../voice/voice-provider-descriptor.js";
 
 const API = "https://api.openai.com/v1";
+
 const TTS_MODEL = "gpt-4o-mini-tts";
+
 const STT_MODEL = "gpt-4o-mini-transcribe";
 
 export const OPENAI_VOICES: VoiceInfo[] = [
   { id: "alloy", label: "Alloy", description: "Neutral" },
   { id: "ash", label: "Ash", description: "Clear" },
   { id: "ballad", label: "Ballad", description: "Warm" },
-  { id: "cedar", label: "Cedar" },
   { id: "coral", label: "Coral", description: "Bright" },
   { id: "echo", label: "Echo", description: "Even" },
   { id: "fable", label: "Fable", description: "Narrative" },
-  { id: "marin", label: "Marin" },
   { id: "onyx", label: "Onyx", description: "Deep" },
   { id: "nova", label: "Nova", description: "Energetic" },
   { id: "sage", label: "Sage", description: "Calm" },
@@ -66,7 +69,7 @@ export class OpenAIVoiceProvider implements VoiceProvider {
   }
 
   async synthesize(request: VoiceSynthesizeRequest, context: AdapterContext): Promise<SpeechClip> {
-    const signal = deadlineSignal(60_000, request.signal ?? context.signal);
+    const signal = deadlineSignal(60000, request.signal ?? context.signal);
     const res = await fetch(`${API}/audio/speech`, {
       method: "POST",
       headers: {
@@ -94,7 +97,11 @@ export class OpenAIVoiceProvider implements VoiceProvider {
   async transcribe(
     request: VoiceTranscribeRequest,
     context: AdapterContext,
-  ): Promise<{ text: string; usage?: VoiceUsage; providerRequestId?: string }> {
+  ): Promise<{
+    text: string;
+    usage?: VoiceUsage;
+    providerRequestId?: string;
+  }> {
     const form = new FormData();
     const model = request.model || STT_MODEL;
     form.set("model", model);
@@ -110,7 +117,7 @@ export class OpenAIVoiceProvider implements VoiceProvider {
       method: "POST",
       headers: { authorization: `Bearer ${request.apiKey}` },
       body: form,
-      signal: deadlineSignal(60_000, request.signal ?? context.signal),
+      signal: deadlineSignal(60000, request.signal ?? context.signal),
     });
     const body = await readVoiceJson(res, { requireValid: res.ok });
     if (!res.ok) throw voiceRequestError(res.status, "OpenAI", "transcribing", body);
@@ -123,7 +130,10 @@ export class OpenAIVoiceProvider implements VoiceProvider {
         seconds?: number;
         input_tokens?: number;
         output_tokens?: number;
-        input_token_details?: { audio_tokens?: number; text_tokens?: number };
+        input_token_details?: {
+          audio_tokens?: number;
+          text_tokens?: number;
+        };
       };
     } | null;
     const usage = result?.usage;
@@ -156,8 +166,16 @@ export class OpenAIVoiceProvider implements VoiceProvider {
 }
 
 export const openaiVoice: VoiceProviderDefinition = {
+  live: {
+    capability: { label: "OpenAI Live", channel: "oai-events" },
+    async start(...args) {
+      const { startOpenAiLive } = await import("./openai-live.js");
+      return startOpenAiLive(...args);
+    },
+  },
   transcriptionUsageUnit: (model) => (model === "whisper-1" ? "seconds" : undefined),
   catalog: {
+    logo: "openai",
     name: "OpenAI",
     description: "Simple TTS plus Whisper-class transcription. Reuse an OpenAI key.",
     transcribe: true,

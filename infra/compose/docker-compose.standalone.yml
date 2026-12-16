@@ -36,7 +36,7 @@ services:
       secrets:
         condition: service_completed_successfully
   computer:
-    image: ${RAKAZO_COMPUTER_IMAGE:-ghcr.io/elie222/rakazo/computer}:${RAKAZO_COMPUTER_IMAGE_TAG:-latest}
+    image: ${RAKAZO_COMPUTER_IMAGE:-ghcr.io/tasksmart/taskilo/computer}:${RAKAZO_COMPUTER_IMAGE_TAG:-latest}
     pull_policy: missing
     command:
       - "true"
@@ -65,7 +65,7 @@ services:
     volumes:
       - appdata:/data
   supervisor:
-    image: ${RAKAZO_IMAGE:-ghcr.io/elie222/rakazo/app}:${RAKAZO_IMAGE_TAG:-latest}
+    image: ${RAKAZO_IMAGE:-ghcr.io/tasksmart/taskilo/app}:${RAKAZO_IMAGE_TAG:-latest}
     restart: unless-stopped
     command:
       - pnpm
@@ -85,7 +85,7 @@ services:
       SUPERVISOR_HOST: 0.0.0.0
       SUPERVISOR_PORT: "7091"
       DOCKER_SOCKET: /var/run/docker.sock
-      RAKAZO_COMPUTER_IMAGE: ${RAKAZO_COMPUTER_IMAGE:-ghcr.io/elie222/rakazo/computer}:${RAKAZO_COMPUTER_IMAGE_TAG:-latest}
+      RAKAZO_COMPUTER_IMAGE: ${RAKAZO_COMPUTER_IMAGE:-ghcr.io/tasksmart/taskilo/computer}:${RAKAZO_COMPUTER_IMAGE_TAG:-latest}
       RAKAZO_COMPUTER_MEMORY: ${RAKAZO_COMPUTER_MEMORY:-2g}
       RAKAZO_COMPUTER_CPUS: ${RAKAZO_COMPUTER_CPUS:-2}
       RAKAZO_COMPUTER_PIDS_LIMIT: ${RAKAZO_COMPUTER_PIDS_LIMIT:-2048}
@@ -94,7 +94,7 @@ services:
       SANDBOX_MAX_COMPUTERS_PER_SPACE: ${SANDBOX_MAX_COMPUTERS_PER_SPACE:-0}
       SANDBOX_SUPERVISOR_TOKEN: ${SANDBOX_SUPERVISOR_TOKEN:-}
       SANDBOX_SCREEN_NETWORK: isolated
-      SANDBOX_COMPUTER_EGRESS: ${SANDBOX_COMPUTER_EGRESS:-auto}
+      SANDBOX_COMPUTER_EGRESS: ${SANDBOX_COMPUTER_EGRESS:-restricted}
       SANDBOX_COMPUTER_DNS: ${SANDBOX_COMPUTER_DNS:-}
       SANDBOX_COMPUTER_MOUNTS: ${SANDBOX_COMPUTER_MOUNTS:-}
       SANDBOX_COMPUTER_GPU: ${SANDBOX_COMPUTER_GPU:-}
@@ -136,7 +136,7 @@ services:
       - /run/rakazo-secrets/start
       - docker-entrypoint.sh
   migrate:
-    image: ${RAKAZO_IMAGE:-ghcr.io/elie222/rakazo/app}:${RAKAZO_IMAGE_TAG:-latest}
+    image: ${RAKAZO_IMAGE:-ghcr.io/tasksmart/taskilo/app}:${RAKAZO_IMAGE_TAG:-latest}
     working_dir: /app/apps/api
     command:
       - pnpm
@@ -165,7 +165,7 @@ services:
     volumes:
       - secrets-migrate:/run/rakazo-secrets:ro
   api:
-    image: ${RAKAZO_IMAGE:-ghcr.io/elie222/rakazo/app}:${RAKAZO_IMAGE_TAG:-latest}
+    image: ${RAKAZO_IMAGE:-ghcr.io/tasksmart/taskilo/app}:${RAKAZO_IMAGE_TAG:-latest}
     restart: unless-stopped
     working_dir: /app/apps/api
     command:
@@ -186,6 +186,7 @@ services:
       DATABASE_URL: postgres://rakazo_app:${POSTGRES_APP_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-rakazo}
       REALTIME_DATABASE_URL:
       DB_POOL_MAX:
+      LOCAL_AGENT_ENABLED:
       DATA_DIR: /data
       ENCRYPTION_KEY:
       ENCRYPTION_MASTER_KEYS:
@@ -290,7 +291,7 @@ services:
       RAKAZO_LOCAL_MODELS:
       RAKAZO_LOCAL_MODELS_URL:
       RAKAZO_LOCAL_MODELS_API_KEY:
-      RAKAZO_LOOPBACK_HOST: host.docker.internal
+      RAKAZO_LOOPBACK_HOST: ${RAKAZO_LOOPBACK_HOST-host.docker.internal}
       RAKAZO_LOCAL_VISION_MODELS:
       RAKAZO_LOCAL_REASONING_MODELS:
       RAKAZO_LOCAL_CONTEXT_WINDOW:
@@ -301,6 +302,7 @@ services:
       RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC:
       RAKAZO_OPENAI_COMPAT_PRIVATE_HOSTS:
       RAKAZO_MODEL_PROVIDER_ALLOWLIST:
+      RAKAZO_AUTO_REVIEW:
       RAKAZO_AUTO_REVIEW_PROVIDER:
       RAKAZO_AUTO_REVIEW_MODEL:
       RAKAZO_AUTO_REVIEW_MIN_CONFIDENCE:
@@ -401,6 +403,7 @@ services:
       SANDBOX_HOST_TOKEN: ${SANDBOX_HOST_TOKEN:-}
       SANDBOX_COMMAND_TIMEOUT_MS:
       SANDBOX_IDLE_MS:
+      COMPUTER_ALLOWANCE_MODE:
       SANDBOX_MAX_COMPUTERS_PER_USER:
       COMPUTER_DEFAULT_MODE:
       COMPUTER_MAX_ACTIVE_MS:
@@ -449,6 +452,8 @@ services:
       PAYMENT_WALLET_CLIENT_ID: ${PAYMENT_WALLET_CLIENT_ID:-}
       CURSOR_API_KEY: ${CURSOR_API_KEY:-}
       WEB_PROVIDER:
+      WEB_SEARCH_API_KEY:
+      WEB_SEARCH_URL:
       KEENABLE_API_KEY:
       PARALLEL_API_KEY:
       COMPOSIO_API_KEY:
@@ -500,6 +505,7 @@ services:
       PHOTON_WEBHOOK_SECRET:
       HTTP_PROXY: ${HTTP_PROXY:-${http_proxy:-}}
       HTTPS_PROXY: ${HTTPS_PROXY:-${https_proxy:-}}
+      NODE_USE_ENV_PROXY: ${NODE_USE_ENV_PROXY:-0}
       NO_PROXY: ${NO_PROXY:-${no_proxy:-}}
       http_proxy: ${http_proxy:-${HTTP_PROXY:-}}
       https_proxy: ${https_proxy:-${HTTPS_PROXY:-}}
@@ -556,8 +562,21 @@ services:
       RAKAZO_MIN_CLIENT_BUILD:
       RAKAZO_NAV_LINKS:
       RAKAZO_ADMIN_EMAILS:
+      ADMIN_DASHBOARD_EMAIL:
+      ADMIN_DASHBOARD_ORIGIN:
+      ADMIN_DASHBOARD_PROXY_TOKEN:
+      BETA_ACCESS_ENABLED:
+      BOT_CHALLENGE_SECRET:
+      PAYPAL_SANDBOX_CLIENT_ID:
+      PAYPAL_SANDBOX_CLIENT_SECRET:
+      PAYPAL_SANDBOX_PLAN_ID:
+      TASKILO_ANDROID_BETA_URL:
+      TASKILO_IOS_BETA_URL:
+      USER_DEVICE_INTERNAL_URL:
+      USER_MODEL_CREDENTIALS_ENABLED:
       CREDIT_CODES:
       DEPLOYMENT_VOICE:
+      DEPLOYMENT_LIVE_VOICE:
       VOICE_SUMMARY_MIN_CHARS:
     ports:
       - 127.0.0.1:${RAKAZO_API_PORT:-3100}:3100
@@ -593,7 +612,7 @@ services:
       - /run/rakazo-secrets/start
       - docker-entrypoint.sh
   worker:
-    image: ${RAKAZO_IMAGE:-ghcr.io/elie222/rakazo/app}:${RAKAZO_IMAGE_TAG:-latest}
+    image: ${RAKAZO_IMAGE:-ghcr.io/tasksmart/taskilo/app}:${RAKAZO_IMAGE_TAG:-latest}
     restart: unless-stopped
     working_dir: /app/apps/worker
     command:
@@ -625,6 +644,7 @@ services:
       DATABASE_URL: postgres://rakazo_app:${POSTGRES_APP_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-rakazo}
       REALTIME_DATABASE_URL:
       DB_POOL_MAX:
+      LOCAL_AGENT_ENABLED:
       DATA_DIR: /data
       ENCRYPTION_KEY:
       ENCRYPTION_MASTER_KEYS:
@@ -729,7 +749,7 @@ services:
       RAKAZO_LOCAL_MODELS:
       RAKAZO_LOCAL_MODELS_URL:
       RAKAZO_LOCAL_MODELS_API_KEY:
-      RAKAZO_LOOPBACK_HOST: host.docker.internal
+      RAKAZO_LOOPBACK_HOST: ${RAKAZO_LOOPBACK_HOST-host.docker.internal}
       RAKAZO_LOCAL_VISION_MODELS:
       RAKAZO_LOCAL_REASONING_MODELS:
       RAKAZO_LOCAL_CONTEXT_WINDOW:
@@ -740,6 +760,7 @@ services:
       RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC:
       RAKAZO_OPENAI_COMPAT_PRIVATE_HOSTS:
       RAKAZO_MODEL_PROVIDER_ALLOWLIST:
+      RAKAZO_AUTO_REVIEW:
       RAKAZO_AUTO_REVIEW_PROVIDER:
       RAKAZO_AUTO_REVIEW_MODEL:
       RAKAZO_AUTO_REVIEW_MIN_CONFIDENCE:
@@ -840,6 +861,7 @@ services:
       SANDBOX_HOST_TOKEN: ${SANDBOX_HOST_TOKEN:-}
       SANDBOX_COMMAND_TIMEOUT_MS:
       SANDBOX_IDLE_MS:
+      COMPUTER_ALLOWANCE_MODE:
       SANDBOX_MAX_COMPUTERS_PER_USER:
       COMPUTER_DEFAULT_MODE:
       COMPUTER_MAX_ACTIVE_MS:
@@ -888,6 +910,8 @@ services:
       PAYMENT_WALLET_CLIENT_ID: ${PAYMENT_WALLET_CLIENT_ID:-}
       CURSOR_API_KEY: ${CURSOR_API_KEY:-}
       WEB_PROVIDER:
+      WEB_SEARCH_API_KEY:
+      WEB_SEARCH_URL:
       KEENABLE_API_KEY:
       PARALLEL_API_KEY:
       COMPOSIO_API_KEY:
@@ -939,6 +963,7 @@ services:
       PHOTON_WEBHOOK_SECRET:
       HTTP_PROXY: ${HTTP_PROXY:-${http_proxy:-}}
       HTTPS_PROXY: ${HTTPS_PROXY:-${https_proxy:-}}
+      NODE_USE_ENV_PROXY: ${NODE_USE_ENV_PROXY:-0}
       NO_PROXY: ${NO_PROXY:-${no_proxy:-}}
       http_proxy: ${http_proxy:-${HTTP_PROXY:-}}
       https_proxy: ${https_proxy:-${HTTPS_PROXY:-}}
@@ -969,7 +994,7 @@ services:
       - /run/rakazo-secrets/start
       - docker-entrypoint.sh
   web:
-    image: ${RAKAZO_IMAGE:-ghcr.io/elie222/rakazo/app}:${RAKAZO_IMAGE_TAG:-latest}
+    image: ${RAKAZO_IMAGE:-ghcr.io/tasksmart/taskilo/app}:${RAKAZO_IMAGE_TAG:-latest}
     restart: unless-stopped
     working_dir: /app/apps/web
     command:
@@ -1002,6 +1027,7 @@ services:
       RAKAZO_CSP_CONNECT_SRC: ${RAKAZO_CSP_CONNECT_SRC:-}
       RAKAZO_THEME: ${RAKAZO_THEME:-}
       CRISP_WEBSITE_ID:
+      TASKILO_HOST: ${TASKILO_HOST:-${RAKAZO_HOST:-localhost}}
       RAKAZO_PUBLIC_URL: ${RAKAZO_PUBLIC_URL:-}
     ports:
       - ${RAKAZO_WEB_BIND:-127.0.0.1}:${RAKAZO_WEB_PORT:-5173}:5173

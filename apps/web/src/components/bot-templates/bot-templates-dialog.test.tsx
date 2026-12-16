@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { setupI18n } from "@lingui/core";
+import { I18nProvider } from "@lingui/react";
 import type { Bot, BotTemplateListing } from "@rakazo/contracts";
 import { BOT_TEMPLATE_CHANGED } from "@rakazo/contracts";
 import { deferred } from "@rakazo/core/test-async";
@@ -39,6 +41,7 @@ vi.mock("@rakazo/ui-web", () => {
     }: ComponentProps<"button"> & { variant?: string; size?: string }) => (
       <button type="button" {...props} />
     ),
+    Input: (props: ComponentProps<"input">) => <input {...props} />,
     Dialog: Box,
     DialogClose: () => null,
     DialogContent: Box,
@@ -80,11 +83,14 @@ let root: Root;
 async function render(listed: BotTemplateListing = template) {
   bots.templates.mockResolvedValue([listed]);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const i18n = setupI18n({ locale: "en", messages: { en: {} } });
   const tree = (open: boolean) => (
-    <QueryClientProvider client={client}>
-      <Roster />
-      {open ? <BotTemplatesDialog onClose={() => undefined} onOpenBot={onOpenBot} /> : null}
-    </QueryClientProvider>
+    <I18nProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <Roster />
+        {open ? <BotTemplatesDialog onClose={() => undefined} onOpenBot={onOpenBot} /> : null}
+      </QueryClientProvider>
+    </I18nProvider>
   );
   await act(async () => root.render(tree(true)));
   await vi.waitFor(() =>

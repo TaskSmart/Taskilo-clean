@@ -3,6 +3,7 @@ import {
   ATTACHMENT_IMAGE_QUALITY,
   ATTACHMENT_MAX_BYTES,
   ATTACHMENT_MAX_COUNT,
+  attachmentSizeLabel,
 } from "@rakazo/contracts";
 import {
   attachmentExtensionForMimeType,
@@ -18,13 +19,7 @@ import { requireOptionalNativeModule } from "expo-modules-core";
 import type { DroppedFile } from "./file-drop";
 import { releaseDroppedFile } from "./file-drop";
 import type { PickedAttachment, PickSkip } from "./pick-attachments-filter.js";
-import {
-  attachmentCountSkipReason,
-  attachmentSizeSkipReason,
-  attachmentSkipReason,
-  filterPickedAttachments,
-  pickedAttachment,
-} from "./pick-attachments-filter.js";
+import { attachmentCountSkipReason, filterPickedAttachments } from "./pick-attachments-filter.js";
 
 export type { PickedAttachment, PickSkip } from "./pick-attachments-filter.js";
 
@@ -278,77 +273,100 @@ export async function pickDocuments(
   return { attachments, skipped };
 }
 
+/** Read native-owned copies, release every source, and preserve animation/resize policy. */
 export async function readDroppedFiles(
   files: DroppedFile[],
   existingCount = 0,
   maxBytes = ATTACHMENT_MAX_BYTES,
   notCopied: readonly string[] = [],
   maxCount = ATTACHMENT_MAX_COUNT,
-): Promise<{
-  attachments: PickedAttachment[];
-  skipped: PickSkip[];
-}> {
+): Promise<{ attachments: PickedAttachment[]; skipped: PickSkip[] }> {
+  const attachments: PickedAttachment[] = [];
   const skipped: PickSkip[] = notCopied.map((name) => ({
     name,
-    reason: attachmentCountSkipReason(maxCount),
+    reason: `max ${maxCount} attachments`,
   }));
-  const attachments: PickedAttachment[] = [];
-  // Resized copies live outside the dropped-file cache, so they are deleted here.
   const resized: string[] = [];
   try {
     for (const file of files) {
       let { uri, name, size } = file;
       let mimeType = inferAttachmentMimeType(name, file.mimeType || undefined);
-      const full = existingCount + attachments.length >= maxCount;
-      if (!full && uri && file.width && file.height && mimeType?.startsWith("image/")) {
-        const prepared = await prepareImage(uri, name, mimeType, file.width, file.height);
-        if (prepared.uri !== uri) {
-          resized.push(prepared.uri);
-          let resizedSize: number | undefined;
-          try {
-            resizedSize = new File(prepared.uri).info().size;
-          } catch {
-            // Keeps the original when the resized copy cannot be measured.
-          }
-          if (resizedSize !== undefined) {
-            ({ uri, name } = prepared);
-            mimeType = inferAttachmentMimeType(name, prepared.mimeType ?? undefined);
-            size = resizedSize;
-          }
-        }
-      }
-      const reason = attachmentSkipReason(
-        { name, size: size ?? 0, mimeType },
-        existingCount,
-        attachments.length,
+      const metadata = filterPickedAttachments(
+        existingCount + attachments.length,
+        [{ name, mimeType, size: 0, contentBase64: "" }],
         maxBytes,
         maxCount,
       );
-      if (reason) {
-        skipped.push({ name, reason });
+      if (metadata.skipped.length) {
+        skipped.push(...metadata.skipped);
         continue;
       }
-      if (!uri) {
-        // A file the native side could not copy is reported like one that cannot be read.
+      if (!Number.isFinite(size) || size < 0) {
         skipped.push({ name, reason: "permission denied" });
+        continue;
+      }
+      if (!uri?.startsWith("file:///")) {
+        const refused = filterPickedAttachments(
+          existingCount + attachments.length,
+          [{ name, mimeType, size, contentBase64: "" }],
+          maxBytes,
+          maxCount,
+        );
+        skipped.push(
+          ...(refused.skipped.length ? refused.skipped : [{ name, reason: "permission denied" }]),
+        );
+        continue;
+      }
+      if (file.width && file.height && mimeType?.startsWith("image/")) {
+        const prepared = await prepareImage(uri, name, mimeType, file.width, file.height);
+        if (prepared.uri !== uri) {
+          resized.push(prepared.uri);
+          const measured = (() => {
+            try {
+              return new File(prepared.uri).info().size;
+            } catch {
+              return undefined;
+            }
+          })();
+          if (measured !== undefined) {
+            ({ uri, name } = prepared);
+            mimeType = inferAttachmentMimeType(name, prepared.mimeType ?? undefined);
+            size = measured;
+          }
+        }
+      }
+      const beforeRead = filterPickedAttachments(
+        existingCount + attachments.length,
+        [{ name, mimeType, size, contentBase64: "" }],
+        maxBytes,
+        maxCount,
+      );
+      if (beforeRead.skipped.length) {
+        skipped.push(...beforeRead.skipped);
         continue;
       }
       const read = await readUriAsBase64(uri, maxBytes).catch(() => null);
       if (!read) {
-        // A copy that vanished or cannot be read costs that file only.
         skipped.push({ name, reason: "permission denied" });
         continue;
       }
-      const { contentBase64 } = read;
-      size = read.size;
-      if (size > maxBytes) {
-        skipped.push({ name, reason: attachmentSizeSkipReason(maxBytes) });
-        continue;
-      }
-      const previewUri = mimeType?.startsWith("image/")
-        ? `data:${mimeType};base64,${contentBase64}`
-        : undefined;
-      attachments.push(pickedAttachment({ name, mimeType, size, contentBase64, previewUri }));
+      const filtered = filterPickedAttachments(
+        existingCount + attachments.length,
+        [
+          {
+            name,
+            mimeType,
+            ...read,
+            previewUri: mimeType?.startsWith("image/")
+              ? `data:${mimeType};base64,${read.contentBase64}`
+              : undefined,
+          },
+        ],
+        maxBytes,
+        maxCount,
+      );
+      attachments.push(...filtered.attachments);
+      skipped.push(...filtered.skipped);
     }
   } finally {
     await Promise.allSettled([
@@ -374,7 +392,7 @@ export async function readSharedFiles(
   const sources: string[] = [];
   for (const file of files) {
     if (existingCount + attachments.length >= maxCount) {
-      skipped.push({ name: file.name, reason: attachmentCountSkipReason(maxCount) });
+      skipped.push({ name: file.name, reason: `max ${maxCount} attachments` });
       continue;
     }
     try {
@@ -393,7 +411,7 @@ export async function readSharedFiles(
         );
       });
       if (!result) {
-        skipped.push({ name: file.name, reason: attachmentSizeSkipReason(maxBytes) });
+        skipped.push({ name: file.name, reason: `over ${attachmentSizeLabel(maxBytes)}` });
         continue;
       }
       attachments.push(...result.attachments);

@@ -1,5 +1,6 @@
 import { BOT_COLORS } from "@rakazo/contracts";
 import {
+  botLookWithTaskiloType,
   newClientId,
   ORGANIC_AVATAR_HEART_FAMILY,
   organicAvatarFamily,
@@ -63,6 +64,11 @@ describePostgres("new bot avatars (PostgreSQL)", () => {
   it("gives each new bot a shape and colour the user's other bots use least", async () => {
     const repos = createRepos(prisma);
     const system = asSystem(prisma);
+    // The starter now wears Taskilo. Give it an Original look to exercise shape balancing.
+    await system.bot.updateMany({
+      where: { spaceId: owner.spaceId, userId: owner.userId },
+      data: { avatarSet: "organic", color: BOT_COLORS[0] },
+    });
     const before = await system.bot.findMany({
       where: { spaceId: owner.spaceId, userId: owner.userId },
       select: { id: true, color: true },
@@ -107,13 +113,13 @@ describePostgres("new bot avatars (PostgreSQL)", () => {
     expect(after).toEqual(expect.arrayContaining(before));
   });
 
-  it("defaults new creation to Original and reloads explicit sets without altering photos or shapes", async () => {
+  it("defaults new accounts to Taskilo and reloads explicit sets without altering photos or shapes", async () => {
     const repos = createRepos(prisma);
     const created = await runAsTenant(owner, () =>
-      repos.createBot(actor(), botInput("Original default")),
+      repos.createBot(actor(), botInput("Taskilo default")),
     );
-    expect(created.avatarSet).toBe("organic");
-    expect(BOT_COLORS).toContain(created.color);
+    expect(created.avatarSet).toBe("rakazo");
+    expect(created.color).toBe(botLookWithTaskiloType(seededLogoAvatarColor(created.id)));
     for (const color of ["#8B5CF6", "#8B5CF6::shape_3", "data:image/png;base64,aGVsbG8="]) {
       const original = await runAsTenant(owner, () =>
         repos.createBot(actor(), { ...botInput("Original look"), avatarSet: "organic", color }),
@@ -139,7 +145,10 @@ describePostgres("new bot avatars (PostgreSQL)", () => {
       const [first, retry] = await runAsTenant(owner, () =>
         Promise.all([repos.createBot(actor(), input), repos.createBot(actor(), input)]),
       );
-      expect(first).toMatchObject({ id, color: explicit ?? seededLogoAvatarColor(id) });
+      expect(first).toMatchObject({
+        id,
+        color: explicit ?? botLookWithTaskiloType(seededLogoAvatarColor(id)),
+      });
       expect(retry).toMatchObject({ id: first.id, color: first.color, threadId: first.threadId });
       expect(await runAsTenant(owner, () => repos.getBot(actor(), id))).toMatchObject({
         id,

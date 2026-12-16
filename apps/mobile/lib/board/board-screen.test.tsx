@@ -10,19 +10,25 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import BoardScreen from "../../app/board";
 import { queryClient } from "../query/query";
 
-const state = vi.hoisted(() => ({ rpc: vi.fn(), foreground: true }));
+const state = vi.hoisted(() => ({
+  rpc: vi.fn(),
+  foreground: true,
+  base: "http://api.test",
+  session: 1,
+  space: "space-1",
+}));
 const { rpc } = state;
 vi.mock("../api/api", () => ({
   rpc: state.rpc,
-  currentApiBase: () => "http://api.test",
-  selectedSpaceId: () => "space-1",
-  captureApiRequestContext: async (spaceId: string | null = "space-1") => ({
-    apiBase: "http://api.test",
-    sessionGeneration: 1,
+  currentApiBase: () => state.base,
+  selectedSpaceId: () => state.space,
+  captureApiRequestContext: async (spaceId: string | null = state.space) => ({
+    apiBase: state.base,
+    sessionGeneration: state.session,
     headers: spaceId ? { "x-rakazo-space-id": spaceId } : {},
   }),
 }));
-vi.mock("../api/session", () => ({ currentSessionGeneration: () => 1 }));
+vi.mock("../api/session", () => ({ currentSessionGeneration: () => state.session }));
 vi.mock("../platform/app-foreground", () => ({ useAppForeground: () => state.foreground }));
 vi.mock("../settings/back-to-settings", () => ({ useBackToSettings: () => undefined }));
 vi.mock("expo-router", () => ({
@@ -102,6 +108,7 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  Object.assign(state, { base: "http://api.test", session: 1, space: "space-1" });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   state.foreground = true;
   rpc.mockReset();
@@ -298,4 +305,35 @@ it("offers no other move while one is saving", async () => {
   expect(button("Move")?.disabled).toBe(true);
   await act(async () => first.resolve({ ...ticket, status: "done" }));
   await vi.waitFor(() => expect(button("Move")?.disabled).toBe(false));
+});
+
+for (const scope of ["space", "session", "base"] as const) {
+  it(`keeps a late board load out of a new ${scope}`, async () => {
+    const old = deferred<{ tickets: Ticket[] }>();
+    rpc.mockReturnValueOnce(old.promise).mockResolvedValue({ tickets: [] });
+    await render();
+    await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+    if (scope === "space") state.space = "space-2";
+    if (scope === "session") state.session = 2;
+    if (scope === "base") state.base = "http://other-api.test";
+    await render();
+    await vi.waitFor(() => expect(host.textContent).toContain("No tickets yet."));
+    await act(async () => old.resolve({ tickets: [ticket] }));
+    expect(host.textContent).not.toContain("Example ticket");
+  });
+}
+
+it("keeps a move's late answer out of another Space", async () => {
+  const old = deferred<Ticket>();
+  rpc.mockImplementation(async (proc: string) =>
+    proc === "tickets/move" ? old.promise : { tickets: state.space === "space-1" ? [ticket] : [] },
+  );
+  await render();
+  await vi.waitFor(() => expect(button("Move")).toBeDefined());
+  await act(async () => button("Move")?.click());
+  state.space = "space-2";
+  await render();
+  await vi.waitFor(() => expect(host.textContent).toContain("No tickets yet."));
+  await act(async () => old.resolve({ ...ticket, status: "done" }));
+  expect(host.textContent).not.toContain("Example ticket");
 });

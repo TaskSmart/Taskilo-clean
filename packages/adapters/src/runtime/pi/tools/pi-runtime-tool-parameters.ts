@@ -113,6 +113,7 @@ function builtinParameters(tool: ConnectorTool) {
   }
   if (tool.name === "update_bot") {
     return Type.Object({
+      title: Type.Optional(Type.String()),
       name: Type.Optional(Type.String()),
       description: Type.Optional(Type.String()),
       instructions: Type.Optional(Type.String()),
@@ -465,6 +466,7 @@ export function prepareFleetArguments(
   for (const key of FLEET_FLAG_ARGS) {
     if (argumentGiven(raw[key])) out[key] = raw[key];
   }
+  if (toolName === "update_bot" && argumentGiven(raw.title)) out.title = String(raw.title);
   if (argumentGiven(raw.dailyCheckIns)) out.dailyCheckIns = raw.dailyCheckIns;
   const notify = raw.notifyOnFinish ?? raw.notify_on_finish;
   if (argumentGiven(notify)) out.notifyOnFinish = notify;

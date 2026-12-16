@@ -1,5 +1,6 @@
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type {
+  ModelApiProtocol,
   ModelConnectInput,
   ModelCredential,
   ModelSettings,
@@ -35,8 +36,11 @@ import {
 import { modelProviderDefinition } from "./model-provider-registry.js";
 import type { StoredModelSecret } from "./model-secret.js";
 import { parseModelSecret, serializeModelSecret } from "./model-secret.js";
+
 import { enabledOpenAiCompatibleModelIds } from "./model-selection.js";
+
 import { connectionModelSettings } from "./model-settings.js";
+
 import {
   catalogKnowsModel,
   modelIdSupportsImages,
@@ -51,6 +55,26 @@ export type BuildModelConnectOptions = {
   /** What the server's model list says now; left out to keep what it said before. */
   listedModels?: Record<string, ListedModelDetails>;
 };
+
+/** Saved keys and headers belong to exactly one normalized endpoint. */
+export function storedOpenAiCompatibleProbeAuth(
+  baseUrl: string,
+  plaintext?: string,
+): {
+  apiKey?: string;
+  headers?: Record<string, string>;
+  apiProtocol?: ModelApiProtocol;
+} {
+  const saved = tryParseModelSecret(plaintext);
+  return saved?.kind === "openai_compatible" &&
+    saved.baseUrl === normalizeOpenAiCompatibleBaseUrl(baseUrl)
+    ? {
+        apiKey: saved.apiKey,
+        headers: saved.headers,
+        ...(saved.apiProtocol !== undefined ? { apiProtocol: saved.apiProtocol } : {}),
+      }
+    : {};
+}
 
 /** Reuse saved probe headers only for the endpoint they were saved for. */
 export function storedOpenAiCompatibleProbeHeaders(
@@ -245,7 +269,9 @@ export function buildModelConnectPlaintext(
 function keptCompatibleModels(
   models: Record<string, ModelSettings> | undefined,
   enabledModelIds: readonly string[],
-): { models?: Record<string, ModelSettings> } {
+): {
+  models?: Record<string, ModelSettings>;
+} {
   if (!models) return {};
   const kept = Object.fromEntries(
     Object.entries(models).filter(([modelId]) => enabledModelIds.includes(modelId)),
@@ -267,13 +293,22 @@ function tryParseModelSecret(plaintext?: string): StoredModelSecret | undefined 
 }
 
 /**
+ * Cloudflare AI Gateway routing is part of the saved key. Omitted fields keep
+ * the previous connection's ids; a blank or unsafe value is rejected.
+ */
+/**
  * Cloudflare routing is part of the saved key. Omitted fields keep
  * the previous connection's ids; a blank or unsafe value is rejected.
  */
 function cloudflareRoutingForConnect(
   input: ModelConnectInput,
   previous: ReturnType<typeof tryParseModelSecret>,
-): { accountId: string; gatewayId?: string } | undefined {
+):
+  | {
+      accountId: string;
+      gatewayId?: string;
+    }
+  | undefined {
   if (!isCloudflareModelProvider(input.provider)) return undefined;
   const accountId =
     input.accountId !== undefined
@@ -318,16 +353,29 @@ function connectMaxTokens(
 function listedEnabledModels(
   listed: Record<string, ListedModelDetails> | undefined,
   enabledModelIds: readonly string[],
-): { listedModels?: Record<string, ListedModelDetails> } {
+): {
+  listedModels?: Record<string, ListedModelDetails>;
+} {
   const kept = enabledModelIds.flatMap((id) => (listed?.[id] ? [[id, listed[id]] as const] : []));
   return kept.length > 0 ? { listedModels: Object.fromEntries(kept) } : {};
 }
 
 /** What each compatible model runs with, for the apps to show where its own settings are empty. */
 function compatibleModelDefaultsDto(
-  secret: Extract<StoredModelSecret, { kind: "openai_compatible" }>,
-  row: { provider: string; defaultModel?: string | null; supportsImages?: boolean },
-): { modelDefaults?: Record<string, ModelSettings> } {
+  secret: Extract<
+    StoredModelSecret,
+    {
+      kind: "openai_compatible";
+    }
+  >,
+  row: {
+    provider: string;
+    defaultModel?: string | null;
+    supportsImages?: boolean;
+  },
+): {
+  modelDefaults?: Record<string, ModelSettings>;
+} {
   const entries = enabledOpenAiCompatibleModelIds(secret, row.defaultModel)
     .filter((id) => !catalogKnowsModel(row.provider, id))
     .map((id) => [id, connectionModelSettings(secret, row.provider, id, row)] as const)
@@ -335,16 +383,26 @@ function compatibleModelDefaultsDto(
   return entries.length > 0 ? { modelDefaults: Object.fromEntries(entries) } : {};
 }
 
-function endpointName(baseUrl: string): { endpointName?: string } {
+function endpointName(baseUrl: string): {
+  endpointName?: string;
+} {
   const preset = compatibleEndpointPreset(baseUrl);
   return preset ? { endpointName: preset.name } : {};
 }
 
 /** The efforts an OpenAI-compatible model offers: its endpoint's, once it is set to think. */
 export function compatibleModelThinkingLevels(
-  secret: Extract<StoredModelSecret, { kind: "openai_compatible" }>,
+  secret: Extract<
+    StoredModelSecret,
+    {
+      kind: "openai_compatible";
+    }
+  >,
   modelId: string,
-  row?: { supportsImages?: boolean; defaultModel?: string | null },
+  row?: {
+    supportsImages?: boolean;
+    defaultModel?: string | null;
+  },
 ): ThinkingLevel[] {
   return getSupportedThinkingLevels(
     openAiCompatibleModel(

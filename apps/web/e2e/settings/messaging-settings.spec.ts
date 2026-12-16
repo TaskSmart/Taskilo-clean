@@ -304,7 +304,13 @@ test("Slack setup has one Connect action that opens workspace authorization", as
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByTestId("settings-nav-messaging").click();
   const settings = page.getByTestId("messaging-settings");
-  await expect(settings.getByText("Slack", { exact: true })).toBeVisible();
+  const slack = settings.getByText("Slack", { exact: true });
+  await expect(slack).toBeVisible();
+  const logo = slack.locator("xpath=../..").locator('img[alt=""]');
+  await expect(logo).toBeVisible();
+  await expect
+    .poll(() => logo.evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
   const connect = settings.getByRole("button", { name: "Connect Slack", exact: true });
   await expect(connect).toBeEnabled();
   await expect(

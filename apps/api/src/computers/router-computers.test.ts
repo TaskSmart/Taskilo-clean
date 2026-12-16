@@ -13,6 +13,7 @@ import {
 } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
 import { openScreenCapability } from "@rakazo/core/node/screen-capability";
+import { deferred } from "@rakazo/core/test-async";
 import type { PrismaClient } from "@rakazo/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RouterDeps } from "../router.js";
@@ -309,6 +310,30 @@ describe("computer terminal and file transfer", () => {
     return { sandbox, prisma, deps, call };
   }
 
+  it("refuses queued input when computer control changes during the teaching lookup", async () => {
+    const held = { ...controlled, controlUserId: "user-1" };
+    const { prisma, sandbox, call } = setup(held);
+    const lookup = deferred<null>();
+    const teachingLookup: () => Promise<unknown> = prisma.taughtSkill.findFirst;
+    vi.mocked(teachingLookup).mockReturnValueOnce(lookup.promise);
+    vi.mocked(prisma.computer.findUnique).mockResolvedValue({
+      id: "computer-1",
+      state: "running",
+      providerRef: "sandbox-ref-1",
+      ...held,
+      controlLeaseId: "lease-2",
+    } as never);
+    const pending = call("input", {
+      kind: "key",
+      payload: { key: "a" },
+      controlLeaseId: "lease-1",
+    });
+    await vi.waitFor(() => expect(prisma.taughtSkill.findFirst).toHaveBeenCalledOnce());
+    lookup.resolve(null);
+    await expect(pending).resolves.toMatchObject({ status: 403 });
+    expect(sandbox.execute).not.toHaveBeenCalled();
+  });
+
   it("prepares an unused bot's folders before listing a running Team Computer", async () => {
     const { sandbox, call } = setup();
     let prepared = false;
@@ -505,13 +530,19 @@ describe("computer terminal and file transfer", () => {
     });
     const findUniqueOrThrow = vi.fn().mockRejectedValue(new ComputerBusyError());
     prisma.computer.findUniqueOrThrow = findUniqueOrThrow;
+    Object.assign(prisma, {
+      $transaction: vi.fn(async (callback: (tx: PrismaClient) => unknown) => callback(prisma)),
+    });
 
     await expect(call("boot", {})).resolves.toMatchObject({ status: 409 });
     expect(prisma.computer.updateMany).toHaveBeenCalledWith({
       where: { id: "computer-1", providerRef: "sandbox-ref-1" },
       data: { state: "stopped", providerRef: null },
     });
-    expect(findUniqueOrThrow).toHaveBeenCalledWith({ where: { id: "computer-1" } });
+    expect(findUniqueOrThrow).toHaveBeenCalledWith({
+      where: { id: "computer-1" },
+      select: { updatedAt: true },
+    });
   });
 
   it("does not discard a live sandbox when folder preparation fails", async () => {

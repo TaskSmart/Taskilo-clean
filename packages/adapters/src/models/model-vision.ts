@@ -2,30 +2,39 @@ import type { Models } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { canonicalPiProviderId } from "@rakazo/contracts";
 import { agentCli, agentCliModel } from "../cli-models/agent-clis.js";
+import { USER_COMPUTER_SCREEN_TOOLS } from "../computers/host/user-computer-tools.js";
 import {
   CLAUDE_CODE_PROVIDER_ID,
   claudeCodeModel,
 } from "../providers/cli-model/claude-code/provider.js";
 import type { AcpAgentDescriptor } from "../runtime/acp/acp-agent.js";
 import { liveModelSibling, withLiveImageInput } from "../runtime/pi/models/pi-live-model.js";
+
 import { registerLocalProvider } from "../runtime/pi/models/pi-local-provider.js";
+
 import { applyPiModelCompatibility } from "../runtime/pi/models/pi-model-compat.js";
+
 import { CHATGPT_OAUTH_PROVIDER } from "../runtime/pi/models/pi-oauth.js";
+
 import {
   OPENAI_COMPATIBLE_PROVIDER_ID,
   registerOpenAiCompatibleCatalog,
 } from "../runtime/pi/models/pi-openai-compatible-provider.js";
+
 import { resolveRuntimeModel } from "../runtime/pi/pi-runtime-models.js";
+
 import { DEFAULT_OPENROUTER_MODEL_ID } from "./deployment-model.js";
 
 /** Computer tools whose results include screenshots for the model. */
 export const IMAGE_RETURNING_COMPUTER_TOOLS = new Set([
+  ...USER_COMPUTER_SCREEN_TOOLS,
   "computer_observe",
   "computer_act",
   "open_path",
   "launch_app",
 ]);
 
+/** Return whether a model id is explicitly enabled for image input on a connection. */
 export function modelIdSupportsImages(
   modelIds: readonly string[] | undefined,
   modelId: string | null | undefined,
@@ -38,8 +47,13 @@ export function modelIdSupportsImages(
 
 /** Whether a compatible connection lists the model as seeing images. */
 export function compatibleModelSeesImages(
-  credential: { supportsImages?: boolean | null; defaultModel?: string | null },
-  secret: { visionModelIds?: readonly string[] },
+  credential: {
+    supportsImages?: boolean | null;
+    defaultModel?: string | null;
+  },
+  secret: {
+    visionModelIds?: readonly string[];
+  },
   modelId: string,
 ): boolean {
   return (
@@ -105,10 +119,17 @@ export function agentCliModelSeesImages(cli: AcpAgentDescriptor, id: string): bo
  * Mirror Pi's scripted placeholder resolution so vision checks use the same
  * model the runtime will actually call.
  */
+/**
+ * Mirror Pi's scripted placeholder resolution so vision checks use the same
+ * model the runtime will actually call.
+ */
 export function resolveModelRefForVisionCheck(
   provider: string,
   modelId: string,
-): { provider: string; id: string } {
+): {
+  provider: string;
+  id: string;
+} {
   const normalizedProvider = canonicalPiProviderId(provider.trim());
   const normalizedId = modelId.trim();
   if (normalizedProvider === "scripted" || normalizedId === "scripted") {
@@ -161,12 +182,17 @@ export function modelAcceptsImageInput(
   return Boolean(model?.input.includes("image"));
 }
 
-export function filterImageReturningComputerTools<T extends { name: string }>(
-  tools: T[],
-  acceptsImages: boolean,
-): T[] {
+export function filterImageReturningComputerTools<
+  T extends {
+    name: string;
+  },
+>(tools: T[], acceptsImages: boolean, pairedScreenAllowed = false): T[] {
   if (acceptsImages) return tools;
-  return tools.filter((tool) => !IMAGE_RETURNING_COMPUTER_TOOLS.has(tool.name));
+  return tools.filter(
+    (tool) =>
+      !IMAGE_RETURNING_COMPUTER_TOOLS.has(tool.name) ||
+      (pairedScreenAllowed && USER_COMPUTER_SCREEN_TOOLS.has(tool.name)),
+  );
 }
 
 /** Attachment admission needs proof, unlike conservative screenshot tool gating. */

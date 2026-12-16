@@ -35,6 +35,7 @@ import {
   ModelRoleViewSchema,
 } from "./model-roles.js";
 import {
+  LiveVoiceAnswerSchema,
   MAX_TRANSCRIPTION_VOCABULARY_LENGTH,
   VoiceCatalogEntrySchema,
   VoiceCredentialSchema,
@@ -120,7 +121,8 @@ export const modelsRpc = {
       .input(
         z.object({
           baseUrl: z.string(),
-          credentialId: z.string().optional(),
+          // null starts a new connection. Omitted by older clients that rely on endpoint matching.
+          credentialId: z.string().trim().min(1).nullish(),
           headers: ModelHeadersSchema.optional(),
           apiKey: z.string().optional(),
           apiProtocol: ModelApiProtocolSchema.optional(),
@@ -199,6 +201,9 @@ export const modelsRpc = {
   voice: {
     catalog: oc.output(z.array(VoiceCatalogEntrySchema)),
     status: oc.input(settingsScopeInput.optional()).output(VoiceStatusSchema),
+    startLive: oc
+      .input(z.object({ botId: Id, callId: Id, sdp: z.string().min(1).max(32_768) }))
+      .output(LiveVoiceAnswerSchema),
     credentials: oc.input(settingsScopeInput.optional()).output(z.array(VoiceCredentialSchema)),
     connect: oc
       .input(

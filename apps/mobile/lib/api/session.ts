@@ -141,6 +141,12 @@ export async function saveVerifiedScope(
 /** In-memory gate so a failed SecureStore wipe cannot keep sending the old bearer. */
 let sessionInvalidated = false;
 let sessionFallback: string | undefined;
+/** Never assume a stored bearer belongs to the default server after a failed read. */
+export function holdSessionForUnknownServer() {
+  sessionInvalidated = true;
+  sessionFallback = undefined;
+  scopeInvalidated = true;
+}
 /** Bumped by every session change, so a late response can tell it no longer owns the session. */
 let sessionGeneration = 0;
 

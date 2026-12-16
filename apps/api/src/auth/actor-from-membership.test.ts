@@ -21,7 +21,7 @@ function prisma(options: { membership: boolean; failure?: Error }) {
     },
     deploymentSettings: {
       findUnique: vi.fn(async () => {
-        throw new Error("Authorization must not read deployment owner settings");
+        return { ownerUserId: null };
       }),
     },
   } as unknown as PrismaClient;
@@ -34,12 +34,15 @@ describe("actorFromMembership", () => {
     ).resolves.toBeNull();
   });
 
-  it("returns the actor for a real membership without reading deployment owner settings", async () => {
+  it("returns the actor for a real membership with no stored deployment owner", async () => {
     const db = prisma({ membership: true });
     await expect(
-      actorFromMembership(requireMembership(db, user, "space-support")),
+      actorFromMembership(requireMembership(db, user, "space-support", undefined, user.email)),
     ).resolves.toEqual(actor);
-    expect(db.deploymentSettings.findUnique).not.toHaveBeenCalled();
+    expect(db.deploymentSettings.findUnique).toHaveBeenCalledWith({
+      where: { id: "default" },
+      select: { ownerUserId: true },
+    });
   });
 
   it("lets a membership query failure surface instead of looking signed out", async () => {
@@ -55,6 +58,14 @@ describe("actorFromMembership", () => {
           "space-support",
         ),
       ),
+    ).rejects.toBe(failure);
+  });
+  it("lets an owner lookup failure surface instead of looking signed out", async () => {
+    const db = prisma({ membership: true });
+    const failure = new Error("database unavailable");
+    vi.mocked(db.deploymentSettings.findUnique).mockRejectedValue(failure);
+    await expect(
+      actorFromMembership(requireMembership(db, user, "space-support", undefined, user.email)),
     ).rejects.toBe(failure);
   });
 });

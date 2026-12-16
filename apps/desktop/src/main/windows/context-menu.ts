@@ -1,5 +1,7 @@
 import type { ContextMenuParams, MenuItemConstructorOptions } from "electron";
+
 import { clipboard } from "electron";
+
 import { t } from "../i18n.js";
 
 export function contextMenuTemplate(

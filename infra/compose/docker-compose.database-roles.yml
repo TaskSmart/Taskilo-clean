@@ -1,0 +1,11 @@
+# Opt in after choosing runtime and owner URLs that use the container database host.
+services:
+  api:
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL to the restricted runtime login}
+      DATABASE_MIGRATION_URL: ${DATABASE_MIGRATION_URL:?Set DATABASE_MIGRATION_URL to the owner login}
+  worker:
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL to the restricted runtime login}
+      # env_file is inherited from the base stack; workers never run owner migrations.
+      DATABASE_MIGRATION_URL: ""

@@ -1,10 +1,9 @@
 {
   "expo": {
-    "name": "Rakazo",
-    "slug": "rakazo",
-    "owner": "inbox-zero",
-    "scheme": "rakazo",
-    "version": "1.0.21",
+    "name": "Taskilo",
+    "slug": "taskilo",
+    "scheme": "taskilo",
+    "version": "1.0.5",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
@@ -23,32 +22,42 @@
       "expo-router",
       "expo-secure-store",
       [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Taskilo uses your location to record a route when you start a run in Coach.",
+          "locationAlwaysAndWhenInUsePermission": false,
+          "locationAlwaysPermission": false,
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
+        }
+      ],
+      [
         "expo-audio",
         {
           "enableBackgroundPlayback": false,
-          "microphonePermission": "Rakazo uses the microphone for voice calls with your bots."
+          "microphonePermission": "Taskilo uses the microphone for voice calls with your bots."
         }
       ],
       [
         "expo-speech-recognition",
         {
-          "speechRecognitionPermission": "Rakazo turns your speech into messages during voice calls.",
-          "microphonePermission": "Rakazo uses the microphone for voice calls with your bots."
+          "speechRecognitionPermission": "Taskilo turns your speech into messages during voice calls.",
+          "microphonePermission": "Taskilo uses the microphone for voice calls with your bots."
         }
       ],
       "expo-localization",
       [
         "expo-media-library",
         {
-          "savePhotosPermission": "Rakazo saves photos and videos you download from Artifacts to your photo library.",
+          "savePhotosPermission": "Taskilo saves photos and videos you download from Artifacts to your photo library.",
           "granularPermissions": []
         }
       ],
       [
         "expo-calendar",
         {
-          "calendarPermission": "Allow Rakazo to read and add events in calendars you choose for your bots.",
-          "remindersPermission": "Allow Rakazo to create and complete reminders in lists you choose for your bots."
+          "calendarPermission": "Allow Taskilo to read and add events in calendars you choose for your bots.",
+          "remindersPermission": "Allow Taskilo to create and complete reminders in lists you choose for your bots."
         }
       ],
       "@react-native-vector-icons/ionicons",
@@ -62,9 +71,18 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Rakazo uses your photo library so you can attach images to a bot message.",
-          "cameraPermission": "Rakazo uses the camera so you can attach photos to a bot message.",
-          "microphonePermission": "Rakazo uses the microphone for voice calls with your bots."
+          "photosPermission": "Taskilo uses your photo library so you can attach images to a bot message.",
+          "cameraPermission": "Taskilo uses the camera to attach photos, photograph meals and scan food barcodes.",
+          "microphonePermission": "Taskilo uses the microphone for voice calls with your bots."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Taskilo uses the camera to attach photos, photograph meals and scan food barcodes.",
+          "microphonePermission": "Taskilo uses the microphone for voice calls with your bots.",
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
         }
       ],
       "./plugins/with-share-extension",
@@ -73,7 +91,7 @@
         {
           "ios": {
             "enabled": true,
-            "appGroupId": "group.com.rakazo.app",
+            "appGroupId": "group.ai.taskilo.app",
             "activationRule": {
               "supportsText": true,
               "supportsWebUrlWithMaxCount": 1,
@@ -106,6 +124,7 @@
       "./plugins/with-worklets-headers",
       "./plugins/with-lan-cleartext",
       "./plugins/with-android-no-gwp-asan",
+      "./plugins/with-coach-health",
       "./plugins/with-agent-notifications",
       "./plugins/with-app-intents",
       "./plugins/with-alternate-app-icons",
@@ -113,6 +132,7 @@
       "expo-apple-authentication"
     ],
     "locales": {
+      "am": "./locales/am.json",
       "de": "./locales/de.json",
       "es": "./locales/es.json",
       "fr": "./locales/fr.json",
@@ -130,20 +150,17 @@
       "zh-Hant": "./locales/zh-Hant.json"
     },
     "ios": {
-      "bundleIdentifier": "com.rakazo.app",
-      "buildNumber": "1",
+      "bundleIdentifier": "ai.taskilo.app",
+      "buildNumber": "6",
       "supportsTablet": true,
-      "icon": "../../packages/ui-tokens/assets/Rakazo.icon",
+      "icon": "../../packages/ui-tokens/assets/Taskilo.icon",
       "config": {
         "usesNonExemptEncryption": false
       },
       "infoPlist": {
-        "NSCameraUsageDescription": "Rakazo uses the camera so you can attach photos to a bot message.",
-        "NSPhotoLibraryUsageDescription": "Rakazo uses your photo library so you can attach images to a bot message.",
-        "NSLocalNetworkUsageDescription": "Rakazo connects to a self-hosted Rakazo server on your local network.",
-        "NSAppTransportSecurity": {
-          "NSAllowsLocalNetworking": true
-        },
+        "NSCameraUsageDescription": "Taskilo uses the camera to attach photos, photograph meals and scan food barcodes.",
+        "NSPhotoLibraryUsageDescription": "Taskilo uses your photo library so you can attach images to a bot message.",
+        "NSLocalNetworkUsageDescription": "Taskilo connects to a self-hosted Taskilo server on your local network.",
         "UIBackgroundModes": ["voip", "audio", "remote-notification"],
         "NSUserActivityTypes": ["INSendMessageIntent"]
       },
@@ -154,7 +171,7 @@
     },
     "android": {
       "blockedPermissions": ["android.permission.READ_MEDIA_VISUAL_USER_SELECTED"],
-      "package": "com.rakazo.app",
+      "package": "ai.taskilo.app",
       "versionCode": 10,
       "softwareKeyboardLayoutMode": "resize",
       "icon": "./assets/icon.png",
@@ -170,40 +187,40 @@
     "extra": {
       "router": {},
       "supportsRTL": true,
+      "iosAppGroup": "group.ai.taskilo.app",
       "eas": {
-        "projectId": "07f7eb04-45e3-47fe-9374-99a2f991131e",
         "build": {
           "experimental": {
             "ios": {
               "appExtensions": [
                 {
                   "targetName": "RakazoWatch",
-                  "bundleIdentifier": "com.rakazo.app.watchkitapp",
+                  "bundleIdentifier": "ai.taskilo.app.watchkitapp",
                   "entitlements": {
-                    "com.apple.security.application-groups": ["group.com.rakazo.app"]
+                    "com.apple.security.application-groups": ["group.ai.taskilo.app"]
                   }
                 },
                 {
                   "targetName": "RakazoWatchComplications",
-                  "bundleIdentifier": "com.rakazo.app.watchkitapp.complications",
+                  "bundleIdentifier": "ai.taskilo.app.watchkitapp.complications",
                   "entitlements": {
-                    "com.apple.security.application-groups": ["group.com.rakazo.app"]
+                    "com.apple.security.application-groups": ["group.ai.taskilo.app"]
                   }
                 },
                 {
                   "targetName": "RakazoWidgets",
-                  "bundleIdentifier": "com.rakazo.app.widgets"
+                  "bundleIdentifier": "ai.taskilo.app.widgets"
                 },
                 {
                   "targetName": "expo-sharing-extension",
-                  "bundleIdentifier": "com.rakazo.app.expo-sharing-extension",
+                  "bundleIdentifier": "ai.taskilo.app.expo-sharing-extension",
                   "entitlements": {
-                    "com.apple.security.application-groups": ["group.com.rakazo.app"]
+                    "com.apple.security.application-groups": ["group.ai.taskilo.app"]
                   }
                 },
                 {
                   "targetName": "AgentNotifications",
-                  "bundleIdentifier": "com.rakazo.app.notifications",
+                  "bundleIdentifier": "ai.taskilo.app.notifications",
                   "entitlements": {
                     "com.apple.developer.usernotifications.communication": true
                   }
@@ -216,9 +233,6 @@
     },
     "runtimeVersion": {
       "policy": "appVersion"
-    },
-    "updates": {
-      "url": "https://u.expo.dev/07f7eb04-45e3-47fe-9374-99a2f991131e"
     }
   }
 }

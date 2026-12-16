@@ -1,5 +1,6 @@
 import { hasThinkingActivityMarker, parseBotAvatarValue } from "@rakazo/contracts";
 import { isBackgroundRunTrigger, isRunWaitingOnUser, isRunWorking } from "../runs/run-state.js";
+import { botCompanionId } from "./companions.js";
 
 /** Minimal public stream fields used by web and native activity projections. */
 export interface LogoAvatarEvent {
@@ -32,8 +33,11 @@ export function botAvatarActivity(
 }
 
 export function usesLogoAvatar(bot: { avatarSet?: string; color: string }): boolean {
-  const parsed = parseBotAvatarValue(bot.color);
-  return bot.avatarSet === "rakazo" && parsed.kind !== "image" && parsed.kind !== "shape";
+  const { avatarSet, color } = bot;
+  const parsed = parseBotAvatarValue(color);
+  if (parsed.kind === "taskilo") return true;
+  if (avatarSet !== "organic" && avatarSet !== "rakazo") return false;
+  return parsed.kind !== "image" && !botCompanionId(color, avatarSet);
 }
 
 export function logoAvatarNeedsAttention(activity: LogoAvatarActivity): boolean {

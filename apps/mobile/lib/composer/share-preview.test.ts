@@ -91,3 +91,12 @@ describe("share preview", () => {
     expect(preview.fileName).toBeNull();
   });
 });
+
+it("does not render remote image URLs before the user chooses a target", () => {
+  const preview = sharePreview({
+    ...base,
+    files: [{ uri: "https://example.test/image.png", name: "image.png", mimeType: "image/png" }],
+  });
+  expect(preview.images).toEqual([]);
+  expect(preview.fileName).toBe("image.png");
+});

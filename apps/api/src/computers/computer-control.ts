@@ -153,6 +153,7 @@ export async function answerComputerRequest(
   botId: string,
   reason: "done" | "skipped",
   runId?: string,
+  expectedLeaseId?: string,
 ): Promise<string | null> {
   // Only an answer this person may give ends control; any other reply, or a refused one, leaves
   // it alone.
@@ -164,7 +165,12 @@ export async function answerComputerRequest(
   }
   // Hand back before answering, so a failed hand back leaves the request for a retry.
   const bot = await createRepos(deps.prisma).getBot(actor, botId);
-  if (bot.computer) await releaseComputerControl(deps, actor, bot.computer, botId, reason);
+  const released =
+    bot.computer &&
+    (await releaseComputerControl(deps, actor, bot.computer, botId, reason, expectedLeaseId));
+  if (expectedLeaseId !== undefined && !released) {
+    throw new ORPCError("CONFLICT", { message: "Computer control has changed" });
+  }
   const answered = await deps.events.answerTakeoverRequest({
     spaceId: actor.spaceId,
     botId,
@@ -227,11 +233,17 @@ export async function runComputerReplace(
       message: "Computer update is not available on this device",
     });
   }
+  await expireStaleComputerControl(deps, bot.computer);
+  const handBack =
+    bot.computer.controlLeaseId && holdsComputerControl(bot.computer, bot.id, context.actor)
+      ? { userId: context.actor.userId, leaseId: bot.computer.controlLeaseId }
+      : undefined;
   const manualRunId = `${mode}:${randomUUID()}`;
   const lease = await acquireComputerExecutionLease(deps.prisma, {
     computerId: bot.computer.id,
     runId: manualRunId,
     botId: bot.id,
+    handBack,
   });
   try {
     await replaceComputer(
@@ -244,7 +256,7 @@ export async function runComputerReplace(
       },
       "none",
       undefined,
-      { handBackIdleTakeover: true },
+      { handBackLeaseId: handBack?.leaseId },
     );
     scheduleComputerSleep(deps.jobs, bot.computer.id);
   } finally {

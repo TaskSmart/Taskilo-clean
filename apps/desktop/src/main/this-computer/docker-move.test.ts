@@ -194,6 +194,7 @@ describe("moveDockerStack", () => {
       "compose docker-compose.images.yml --project-name rakazo-desktop stop",
     ]);
     expect(calls[3]?.input).toContain("CREATE ROLE rakazo_app NOLOGIN NOSUPERUSER NOBYPASSRLS");
+    expect(calls[3]?.input).toContain("CREATE ROLE taskilo_app NOLOGIN NOSUPERUSER NOBYPASSRLS");
     const [from, to] = piped[0]!;
     expect(from.command).toBe("/usr/local/bin/docker");
     expect(from.args.slice(-6)).toEqual([

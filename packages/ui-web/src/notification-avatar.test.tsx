@@ -19,7 +19,7 @@ function tags(svg: string, name: string): Attributes[] {
 it.each<[string, { color: string; avatarSet?: "rakazo" }]>([
   ["organic", { color: "#14b8a6" }],
   ["shipped shape", { color: "#8B5CF6::shape_3" }],
-  ["rakazo", { color: "#14b8a6", avatarSet: "rakazo" }],
+  ["Taskilo robot", { color: "#14b8a6::shape_11", avatarSet: "rakazo" }],
 ])("draws the %s notification portrait from the chat avatar's geometry", (_, avatar) => {
   const bot = { id: "agent-1", ...avatar };
   const source = notificationAvatarSource(bot);
@@ -28,12 +28,14 @@ it.each<[string, { color: string; avatarSet?: "rakazo" }]>([
     <BotAvatar color={bot.color} identity={bot.id} avatarSet={bot.avatarSet} activity="idle" />,
   );
 
+  if (bot.avatarSet === "rakazo") {
+    expect(tags(chat, "image")).toContainEqual(expect.objectContaining({ href: source }));
+    return;
+  }
   const [svg] = tags(portrait, "svg");
   expect(tags(chat, "svg")).toContainEqual(expect.objectContaining({ viewBox: svg!.viewBox }));
   const [body] = tags(portrait, "path");
-  const bodyGeometry = bot.avatarSet === "rakazo" ? { d: body!.d } : body!;
-  expect(tags(chat, "path")).toContainEqual(expect.objectContaining(bodyGeometry));
-  if (bot.avatarSet === "rakazo") expect(chat).toContain(`data-color="${body!.fill}"`);
+  expect(tags(chat, "path")).toContainEqual(expect.objectContaining(body!));
   for (const transform of tags(portrait, "g").flatMap((group) => group.transform ?? [])) {
     expect(chat).toContain(`transform="${transform}"`);
   }

@@ -1,15 +1,18 @@
 import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
+import { useBotAvatarPreview } from "@rakazo/chat-ui/hooks";
 import type { BotAvatarSet } from "@rakazo/contracts";
-import { resolveBotAvatarSet } from "@rakazo/contracts";
+import { BOT_COLOR_LIST, resolveBotAvatarSet } from "@rakazo/contracts";
 import {
   botLookState,
   botLookWithColor,
   botLookWithShape,
-  SHIPPED_BOT_AVATAR_SHAPE_KEYS,
+  botLookWithTaskiloType,
+  SUPERBOT_AVATAR_SHAPE_KEYS,
+  TASKILO_BOT_COLOR_LIST,
 } from "@rakazo/core";
+import { avatarChoices } from "@rakazo/i18n/avatar";
 import {
-  BOT_COLORS,
   BotAvatar,
   BotShapePreview,
   Dialog,
@@ -25,101 +28,147 @@ import {
   TabsTrigger,
 } from "@rakazo/ui-web";
 import { Button } from "@rakazo/ui-web/components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "@rakazo/ui-web/components/ui/toggle-group";
 import { Check, Pencil, Upload, X } from "lucide-react";
 import type { ClipboardEvent, DragEvent } from "react";
 import { useRef, useState } from "react";
 
-/**
- * The shape grid and color row for a bot's look. With `organicIdentities`, the grid also offers
- * the organic body each identity draws (for a bot that has no id yet); without them, "Default"
- * restores the bot's own organic body.
- */
 export function BotLookPicker({
   value,
-  identity,
-  organicIdentities,
   avatarSet = "organic",
   onAvatarSetChange,
   onChange,
 }: {
   value: string;
-  identity?: string;
-  organicIdentities?: readonly string[];
   avatarSet?: BotAvatarSet;
   onAvatarSetChange?: (set: BotAvatarSet, value: string) => void;
-  onChange: (value: string, identity?: string) => void;
+  onChange: (value: string) => void;
 }) {
   const {
     photo,
     shapeIndex,
+    taskiloType,
     color: currentColor,
     defaultLook: isDefaultLook,
-  } = botLookState(value);
+  } = botLookState(value, avatarSet);
+  const taskilo = avatarSet === "rakazo";
+  const options = avatarChoices(taskiloType);
+  const { echo, styles, accessories, personalities } = options;
+  const choose = (choices: typeof styles | typeof personalities, key?: string) => {
+    const next = choices.find((item) => item.key === key);
+    if (next) onChange(botLookWithTaskiloType(currentColor, next.type));
+  };
+  const colors = taskilo ? TASKILO_BOT_COLOR_LIST : BOT_COLOR_LIST;
 
   return (
     <div className="space-y-4">
-      {/* Only one bot's own editor overrides the account's set; a new bot takes the default. */}
       {onAvatarSetChange ? (
         <Tabs
           value={avatarSet}
-          onValueChange={(next) =>
-            onAvatarSetChange(resolveBotAvatarSet(next), defaultBotAvatarValue(value))
-          }
+          onValueChange={(next) => {
+            const set = resolveBotAvatarSet(next);
+            const color = defaultBotAvatarValue(value);
+            onAvatarSetChange(set, set === "rakazo" ? botLookWithTaskiloType(color) : color);
+          }}
         >
           <TabsList className="w-full" aria-label={t`Icon set`}>
             <TabsTrigger value="organic" className="flex-1">
               <Trans>Original</Trans>
             </TabsTrigger>
             <TabsTrigger value="rakazo" className="flex-1">
-              <Trans>Rakazo</Trans>
+              <Trans>Taskilo</Trans>
             </TabsTrigger>
           </TabsList>
         </Tabs>
       ) : null}
-      {avatarSet === "organic" ? (
-        <div>
-          {organicIdentities ? null : (
-            <div className="mb-2 flex items-center justify-between">
-              <div className="text-caption font-medium tracking-wider text-muted-foreground uppercase">
-                <Trans>Shape</Trans>
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                type="button"
-                data-testid="avatar-studio-default"
-                aria-pressed={isDefaultLook}
-                onClick={() => {
-                  const next = defaultBotAvatarValue(value);
-                  if (next !== value) onChange(next);
-                }}
-                className={`px-3 py-1 text-label font-medium transition-colors ${
-                  isDefaultLook
-                    ? "bg-secondary text-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <Trans>Default</Trans>
-              </Button>
+      {taskilo && (
+        <ToggleGroup
+          aria-label={t`Style`}
+          variant="segmented"
+          size="sm"
+          spacing={1}
+          className="grid w-full grid-cols-2"
+          value={echo ? [echo.style] : []}
+          onValueChange={(values) => choose(styles, values[0])}
+        >
+          {styles.map(({ key, label }) => (
+            <ToggleGroupItem key={key} value={key}>
+              {label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      )}
+      {taskilo ? (
+        <>
+          <fieldset>
+            <legend className="mb-2 text-caption font-medium tracking-wider text-muted-foreground uppercase">
+              <Trans>Accessories</Trans>
+            </legend>
+            <div className="grid grid-cols-6 place-items-center gap-y-2 max-[335px]:grid-cols-4">
+              {accessories.map(({ key, label, type }) => (
+                <BotShapePreview
+                  key={key}
+                  taskiloType={type}
+                  label={label}
+                  color={currentColor}
+                  selected={type === taskiloType}
+                  onClick={() => onChange(botLookWithTaskiloType(currentColor, type))}
+                />
+              ))}
             </div>
-          )}
-          <div
-            className={`grid place-items-center gap-2 ${organicIdentities ? "grid-cols-4 sm:grid-cols-8 sm:gap-1" : "grid-cols-4"}`}
-          >
-            {organicIdentities?.map((organicIdentity, index) => (
-              <BotShapePreview
-                key={organicIdentity}
-                identity={organicIdentity}
-                label={t`Shape ${index + 1}`}
-                color={currentColor}
-                selected={isDefaultLook && identity === organicIdentity}
-                onClick={() => onChange(currentColor, organicIdentity)}
-              />
-            ))}
-            {SHIPPED_BOT_AVATAR_SHAPE_KEYS.map((key, index) => (
+          </fieldset>
+          <fieldset>
+            <legend className="mb-2 text-caption font-medium tracking-wider text-muted-foreground uppercase">
+              <Trans>Personality</Trans>
+            </legend>
+            <ToggleGroup
+              aria-label={t`Personality`}
+              variant="segmented"
+              size="sm"
+              spacing={1}
+              className="grid w-full grid-cols-3"
+              value={echo ? [echo.personality] : []}
+              onValueChange={(values) => choose(personalities, values[0])}
+            >
+              {personalities.map(({ key, label }) => (
+                <ToggleGroupItem key={key} value={key}>
+                  {label}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          </fieldset>
+        </>
+      ) : (
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <div className="text-caption font-medium tracking-wider text-muted-foreground uppercase">
+              <Trans>Shape</Trans>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              type="button"
+              data-testid="avatar-studio-default"
+              aria-pressed={isDefaultLook}
+              onClick={() => {
+                if (!isDefaultLook) onChange(currentColor);
+              }}
+              className={`px-3 py-1 text-label font-medium transition-colors ${
+                isDefaultLook
+                  ? "bg-secondary text-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Trans>Default</Trans>
+            </Button>
+          </div>
+          <div className="grid grid-cols-4 place-items-center gap-2">
+            {SUPERBOT_AVATAR_SHAPE_KEYS.map((key, index) => (
               <BotShapePreview
                 key={key}
+                avatarSet={avatarSet}
                 shapeIndex={index}
+                label={t`Shape ${index + 1}`}
                 color={currentColor}
                 selected={shapeIndex === index}
                 onClick={() => onChange(botLookWithShape(currentColor, index))}
@@ -127,35 +176,35 @@ export function BotLookPicker({
             ))}
           </div>
         </div>
-      ) : null}
-
-      <div>
-        {organicIdentities ? null : (
-          <div className="mb-2 text-caption font-medium tracking-wider text-muted-foreground uppercase">
-            <Trans>Color</Trans>
-          </div>
-        )}
+      )}
+      <fieldset>
+        <legend className="mb-2 text-caption font-medium tracking-wider text-muted-foreground uppercase">
+          <Trans>Color</Trans>
+        </legend>
         <div className="grid grid-cols-6 place-items-center gap-2">
-          {BOT_COLORS.map((color) => {
-            const selected = currentColor.toLowerCase() === color.toLowerCase() && !photo;
+          {colors.map(({ hex, name }) => {
+            const selected =
+              currentColor.toLowerCase() === hex.toLowerCase() &&
+              !photo &&
+              (!taskilo || !!taskiloType);
             return (
               <button
-                key={color}
+                key={hex}
                 type="button"
-                onClick={() => onChange(botLookWithColor(value, color))}
-                aria-label={t`Color ${color}`}
+                onClick={() => onChange(botLookWithColor(value, hex, avatarSet))}
+                aria-label={taskilo ? name : t`Color ${hex}`}
                 aria-pressed={selected}
                 className={`size-6 rounded-full border transition-transform hover:scale-110 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                   selected
                     ? "scale-105 border-transparent ring-2 ring-foreground ring-offset-2 ring-offset-popover"
                     : "border-border"
                 }`}
-                style={{ backgroundColor: color }}
+                style={{ backgroundColor: hex }}
               />
             );
           })}
         </div>
-      </div>
+      </fieldset>
     </div>
   );
 }
@@ -183,10 +232,17 @@ export function AvatarStudioPopover({
   const [activeTab, setActiveTab] = useState<"bot" | "upload">("bot");
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const preview = useBotAvatarPreview();
+
+  function chooseLook(next: string, set?: BotAvatarSet) {
+    onChange(next, set);
+    preview.play(next);
+  }
 
   function restoreDefaultAvatar() {
-    const next = defaultBotAvatarValue(value);
-    if (next !== value) onChange(next);
+    const color = defaultBotAvatarValue(value);
+    const next = avatarSet === "rakazo" ? botLookWithTaskiloType(color) : color;
+    if (next !== value) chooseLook(next);
   }
 
   function processImageFile(file: File) {
@@ -267,7 +323,7 @@ export function AvatarStudioPopover({
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
           showCloseButton={false}
-          className="w-[360px] max-w-full gap-4 rounded-3xl p-5 sm:max-w-[360px]"
+          className="max-h-[94dvh] w-[calc(100%_-_1.5rem)] max-w-sm gap-3 overflow-y-auto rounded-2xl p-5 sm:max-w-sm [@media(max-height:750px)]:gap-2"
           data-testid="avatar-studio"
         >
           <DialogHeader className="flex-row items-center justify-between space-y-0">
@@ -289,13 +345,14 @@ export function AvatarStudioPopover({
             </Button>
           </DialogHeader>
 
-          <div className="flex flex-col items-center justify-center py-2">
+          <div className="flex flex-col items-center justify-center py-2 [@media(max-height:750px)]:py-0">
             <BotAvatar
               color={value}
               identity={identity}
-              size={78}
-              status={status}
+              size={88}
+              activity="idle"
               avatarSet={avatarSet}
+              previewReplyBeat={preview.beat}
             />
           </div>
 
@@ -328,10 +385,9 @@ export function AvatarStudioPopover({
             <TabsContent value="bot" className="pt-1" data-testid="avatar-studio-bot-tab">
               <BotLookPicker
                 value={value}
-                identity={identity}
                 avatarSet={avatarSet}
-                onChange={(next) => onChange(next)}
-                onAvatarSetChange={(set, next) => onChange(next, set)}
+                onChange={chooseLook}
+                onAvatarSetChange={(set, next) => chooseLook(next, set)}
               />
             </TabsContent>
             <TabsContent value="upload">
@@ -375,7 +431,7 @@ export function AvatarStudioPopover({
             </TabsContent>
           </Tabs>
 
-          <DialogFooter className="border-border sm:justify-end">
+          <DialogFooter className="-mx-5 -mb-5 border-border sm:justify-end">
             <Button variant="secondary" size="sm" type="button" onClick={() => setOpen(false)}>
               <Check size={14} />
               <Trans>Done</Trans>

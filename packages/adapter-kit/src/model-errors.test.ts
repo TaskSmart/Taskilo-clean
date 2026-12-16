@@ -5,9 +5,65 @@ import {
   isRetryableProviderUnavailable,
   isSignInRetryRequest,
   isTransientModelError,
+  ModelAccountError,
+  ModelOutputError,
+  TransientModelError,
 } from "./model-errors.js";
 
 describe("transient model errors", () => {
+  it.each([
+    [
+      "in-stream overload",
+      "Codex error: Our servers are currently overloaded. Please try again later.",
+    ],
+    ["overloaded status", "529 overloaded_error: Overloaded"],
+    [
+      "rate limit",
+      "429 rate_limit_error: Number of request tokens has exceeded your per-minute rate limit",
+    ],
+    [
+      "per-minute quota",
+      { status: 429, message: "Quota exceeded for quota metric 'requests' per minute" },
+    ],
+    ["service unavailable", { status: 503, message: "service unavailable" }],
+    ["bad gateway", new Error("502 Bad Gateway")],
+    ["unfinished model stream", new Error("Example stream ended without a finish reason")],
+    ["missing finish marker", new Error("Stream ended without finish_reason")],
+    ["missing stop event", new Error("Anthropic stream ended before message_stop")],
+    ["SSE error", new Error("JSON error injected into SSE stream")],
+    ["incomplete JSON", new Error("Incomplete JSON segment at the end")],
+    ["dropped fetch body", new TypeError("terminated")],
+    ["fetch failure", new TypeError("fetch failed")],
+    ["connection reset", new Error("read ECONNRESET")],
+    ["socket hang up", new Error("socket hang up")],
+    ["closed websocket", "WebSocket closed 1006"],
+    ["idle stream", "Codex stream idle timeout"],
+  ])("treats %s as transient", (_label, error) => {
+    expect(isTransientModelError(error)).toBe(true);
+  });
+
+  it.each([
+    ["usage limit", "You have hit your ChatGPT usage limit (plus plan). Try again in ~158 min."],
+    [
+      "exhausted quota",
+      {
+        status: 429,
+        message: "You exceeded your current quota, please check your plan and billing details.",
+        code: "insufficient_quota",
+      },
+    ],
+    ["billing", { status: 402, message: "provider quota exhausted" }],
+    ["credit balance", "Your credit balance is too low to access the API."],
+    ["invalid key", { status: 401, message: "invalid_api_key: Incorrect API key provided" }],
+    ["forbidden", "403 Forbidden"],
+    ["context overflow", "context_length_exceeded: maximum context length is 128000 tokens"],
+    ["bad request", { status: 400, message: "Unsupported parameter: temperature" }],
+    ["cancellation", new Error("Request was aborted")],
+    ["unknown", new Error("Model stream ended without a terminal event")],
+  ])("treats %s as permanent", (_label, error) => {
+    expect(isTransientModelError(error)).toBe(false);
+  });
+
   it.each([
     [
       "in-stream overload",
@@ -144,6 +200,13 @@ describe("transient model errors", () => {
     expect(isTransientModelError({ status: 403, type: "permission_error", message })).toBe(false);
   });
 
+  it("names its error class", () => {
+    const error = new TransientModelError("overloaded");
+    expect(error).toBeInstanceOf(Error);
+    expect(error.name).toBe("TransientModelError");
+    expect(error.message).toBe("overloaded");
+  });
+
   it("moves to a backup without retrying a quota that resets hours from now", () => {
     const daily = (reset: number) =>
       `429 ${JSON.stringify({
@@ -155,14 +218,26 @@ describe("transient model errors", () => {
           },
         },
       })}`;
-    const exhausted = { errorMessage: daily(Date.now() + 10 * 60 * 60_000) };
+    const exhausted = { errorMessage: daily(Date.now() + 10 * 60 * 60000) };
     expect(isTransientModelError(exhausted)).toBe(false);
     expect(isRetryableProviderUnavailable(exhausted)).toBe(true);
-    expect(isTransientModelError({ errorMessage: daily(Date.now() + 30_000) })).toBe(true);
+    expect(isTransientModelError({ errorMessage: daily(Date.now() + 30000) })).toBe(true);
   });
 });
 
 describe("provider availability classification", () => {
+  it.each(["Connection error.", "Stream ended without finish_reason"])(
+    "retries dropped provider responses while preserving terminal guards: %s",
+    (message) => {
+      expect(isRetryableProviderUnavailable(new Error(message))).toBe(true);
+      expect(isRetryableProviderUnavailable({ status: 401, message })).toBe(false);
+      expect(isRetryableProviderUnavailable({ status: 400, message })).toBe(false);
+      expect(isRetryableProviderUnavailable(new Error(`Request was aborted: ${message}`))).toBe(
+        false,
+      );
+      expect(isRetryableProviderUnavailable(new Error(`invalid api key: ${message}`))).toBe(false);
+    },
+  );
   it.each([
     ["dropped fetch body", new TypeError("terminated"), true],
     [
@@ -444,12 +519,20 @@ describe("provider availability classification", () => {
   });
 });
 
+it.each([ModelAccountError, ModelOutputError])(
+  "does not retry a typed permanent failure that quotes transient words",
+  (Failure) => {
+    const error = new Failure("503 timeout in provider rejected content");
+    expect(isRetryableProviderUnavailable(error)).toBe(false);
+    expect(isTransientModelError(error)).toBe(false);
+  },
+);
+
 describe("OpenAI prepaid credit exhaustion", () => {
   const noCredits = [
     "You have no credits remaining. Add credits to continue using the API at",
     "https://example.test/credits.",
   ].join(" ");
-
   it.each([
     ["statusless no-credits message", new Error(noCredits)],
     [
@@ -462,7 +545,6 @@ describe("OpenAI prepaid credit exhaustion", () => {
     expect(isRetryableProviderUnavailable(error)).toBe(true);
     expect(isTransientModelError(error)).toBe(false);
   });
-
   it.each([`401 invalid_api_key: ${noCredits}`, `${noCredits} invalid api key`])(
     "does not treat a credit message with an auth marker as fallback-eligible: %s",
     (error) => {
@@ -483,7 +565,6 @@ describe("rejected model credentials", () => {
     expect(isModelCredentialRejected(new Error(message))).toBe(true);
     expect(isTransientModelError(new Error(message))).toBe(false);
   });
-
   it.each([
     "503 overloaded",
     "429 rate limit",
@@ -503,7 +584,6 @@ describe("message-only API status wrappers", () => {
     expect(isRetryableProviderUnavailable(error)).toBe(true);
     expect(isTransientModelError(error)).toBe(false);
   });
-
   it.each([
     "API error (403): Permission denied: out of credits",
     "API error (401): You have run out of credits",
@@ -545,7 +625,6 @@ describe("sign-in retry requests", () => {
     expect(isSignInRetryRequest(error)).toBe(true);
     expect(isTransientModelError(error)).toBe(false);
   });
-
   it("recognises a sign-in error that carries the OAuth code itself", () => {
     const error = Object.assign(new Error("Device sign-in failed (status 400)."), {
       code: "request_failed",
@@ -558,11 +637,10 @@ describe("status codes in long messages", () => {
   it("reads a status after spacing and a separator", () => {
     expect(isModelCredentialRejected("status code =  401 invalid api key")).toBe(true);
   });
-
   it("stays fast on long runs of spacing after a status word", () => {
     expectLinearTime(() => {
-      isTransientModelError(`status${"\t".repeat(200_000)}x`);
-      isModelCredentialRejected(`http status${"\t".repeat(200_000)}x`);
+      isTransientModelError(`status${"\t".repeat(200000)}x`);
+      isModelCredentialRejected(`http status${"\t".repeat(200000)}x`);
     });
   });
 });

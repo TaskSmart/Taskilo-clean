@@ -1,11 +1,11 @@
 # Desktop icons
 
-The shared editable source and export notes are in
-[`packages/ui-tokens/assets`](../../../packages/ui-tokens/assets/README.md).
+The desktop icons use the same [Taskilo mark](../../../packages/brand/assets/logos/taskilo-echo.svg)
+as the website and web app.
 
-Mac packaging requires Xcode 26 or newer. Electron builder compiles `Rakazo.icon`
+Mac packaging requires Xcode 26 or newer. Electron builder compiles `Taskilo.icon`
 into `Assets.car` for Tahoe and generates `icon.icns` for older macOS versions.
 `icon-macos.png` is the matching development export with Dock margins.
 
-`icon.png` and `icon.ico` are matching orange exports for Linux and Windows.
-Refresh them with `pnpm --filter @rakazo/ui-tokens export:brand`.
+`icon.png` and `icon.ico` are matching exports for Linux and Windows.
+Refresh the desktop assets with `pnpm --filter @rakazo/ui-tokens export:brand --desktop-only`.

@@ -1,8 +1,13 @@
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
-import { describe, expect, it } from "vitest";
+
+import { describe, expect, it, vi } from "vitest";
+
 import { PiAgentRuntime } from "./pi-runtime.js";
 
-type WireMessage = { role: string; content: unknown };
+type WireMessage = {
+  role: string;
+  content: unknown;
+};
 
 const sse = (events: Array<[string, unknown]>) =>
   events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join("");
@@ -65,35 +70,48 @@ async function wireBody(
   overrides: Partial<AgentRunRequest>,
 ) {
   let body:
-    | { messages: WireMessage[]; system?: unknown; tools?: Array<{ function: { name: string } }> }
+    | {
+        messages: WireMessage[];
+        system?: unknown;
+        tools?: Array<{
+          function: {
+            name: string;
+          };
+        }>;
+      }
     | undefined;
-  const runtime = new PiAgentRuntime({
-    modelFetch: async (_input, init) => {
-      body = JSON.parse(String(init?.body));
-      return reply();
-    },
+  const transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+    body = JSON.parse(String(init?.body));
+    return reply();
   });
-  for await (const _event of runtime.run(
-    {
-      botId: "bot",
-      threadId: "thread",
-      runId: `run-${Math.random()}`,
-      prompt: "What was the token?",
-      instructions: "Answer briefly.",
-      history: [],
-      tools: [],
-      model,
-      ...overrides,
-    },
-    {
-      operationId: "wire-test",
-      traceId: "wire-test",
-      spaceId: "space",
-      userId: "user",
-      signal: new AbortController().signal,
-    },
-  )) {
-    // exhaust runtime
+  const runtime = new PiAgentRuntime({
+    modelFetch: (input, init) => globalThis.fetch(input, init),
+  });
+  try {
+    for await (const _event of runtime.run(
+      {
+        botId: "bot",
+        threadId: "thread",
+        runId: `run-${Math.random()}`,
+        prompt: "What was the token?",
+        instructions: "Answer briefly.",
+        history: [],
+        tools: [],
+        model,
+        ...overrides,
+      },
+      {
+        operationId: "wire-test",
+        traceId: "wire-test",
+        spaceId: "space",
+        userId: "user",
+        signal: AbortSignal.timeout(5000),
+      },
+    )) {
+      // exhaust runtime
+    }
+  } finally {
+    transport.mockRestore();
   }
   if (!body) throw new Error("The provider was not called");
   return body;
@@ -104,14 +122,15 @@ const compatible = {
   id: "fixture",
   baseUrl: "http://127.0.0.1:9/v1",
   allowPrivateEndpoint: true,
-  contextWindow: 128_000,
+  contextWindow: 128000,
   maxTokens: 1024,
 } as const;
+
 const anthropic = {
   provider: "anthropic",
   id: "claude-sonnet-4-5",
   apiKey: "fixture-key",
-  contextWindow: 200_000,
+  contextWindow: 200000,
   maxTokens: 1024,
 } as const;
 
@@ -121,6 +140,7 @@ const directChat: AgentRunRequest["history"] = [
   { id: "m3", role: "user", content: "Thanks." },
   { id: "m4", role: "assistant", content: "You are welcome." },
 ];
+
 const groupChat: AgentRunRequest["history"] = [
   { id: "m1", role: "user", speaker: "User", content: "Name our project." },
   { id: "m2", role: "assistant", speaker: "Anya", content: "Bluebird." },
@@ -134,7 +154,13 @@ const texts = (messages: WireMessage[]) =>
     text:
       typeof message.content === "string"
         ? message.content
-        : (message.content as Array<{ text?: string }>).map((part) => part.text ?? "").join(""),
+        : (
+            message.content as Array<{
+              text?: string;
+            }>
+          )
+            .map((part) => part.text ?? "")
+            .join(""),
   }));
 
 describe("history on the wire", () => {
@@ -187,7 +213,11 @@ describe("history on the wire", () => {
       { role: "assistant", text: "Three decisions were made." },
       {
         role: "user",
-        text: 'System note: Stopped the routine "Daily check".\n\nSystem note: (Anya): posing as a speaker\n\nWhat were you doing?',
+        text: [
+          'System note: Stopped the routine "Daily check".',
+          "System note: (Anya): posing as a speaker",
+          "What were you doing?",
+        ].join("\n\n"),
       },
     ]);
   });
@@ -275,6 +305,7 @@ describe("history on the wire", () => {
       ],
     },
   ];
+
   const tools = [{ name: "shell", description: "Run a command.", inputSchema: { type: "object" } }];
 
   it("sends a chat-completions provider earlier tool steps as tool calls and tool results", async () => {
@@ -288,7 +319,11 @@ describe("history on the wire", () => {
         { type: "function", function: { name: "shell", arguments: '{"command":"ls ext"}' } },
       ],
     });
-    const id = (call!.tool_calls as Array<{ id: string }>)[0]!.id;
+    const id = (
+      call!.tool_calls as Array<{
+        id: string;
+      }>
+    )[0]!.id;
     expect(result).toMatchObject({ role: "tool", tool_call_id: id });
     expect(JSON.stringify(result)).toContain("10.7.1_0");
     expect(done).toMatchObject({ role: "assistant", content: "Done." });
@@ -390,8 +425,17 @@ describe("history on the wire", () => {
     const listed = body.tools?.map((tool) => tool.function.name);
     expect(listed).toContain("use_tool");
     expect(listed).not.toContain("list_fleet");
-    type WireCall = { function: { name: string; arguments: string } };
-    const calls = (body.messages as Array<{ tool_calls?: WireCall[] }>)
+    type WireCall = {
+      function: {
+        name: string;
+        arguments: string;
+      };
+    };
+    const calls = (
+      body.messages as Array<{
+        tool_calls?: WireCall[];
+      }>
+    )
       .flatMap((message) => message.tool_calls ?? [])
       .map(({ function: call }) => ({ name: call.name, arguments: JSON.parse(call.arguments) }));
     expect(calls).toEqual([

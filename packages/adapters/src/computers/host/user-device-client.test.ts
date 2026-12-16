@@ -14,7 +14,7 @@ import { WebSocketServer } from "ws";
 import type { UserDeviceClient } from "./user-device-client.js";
 import { startUserDeviceClient, USER_DEVICE_MAX_MESSAGE_BYTES } from "./user-device-client.js";
 
-const token = "device-token";
+const token = "a".repeat(64);
 const nodeEnv: Record<string, string> = process.versions.electron
   ? { ELECTRON_RUN_AS_NODE: "1" }
   : {};
@@ -52,7 +52,7 @@ describe("user device client", () => {
         request.url !== USER_DEVICE_CONNECT_PATH ||
         request.headers.authorization !== `Bearer ${token}`
       ) {
-        const why = refusedBecause ? `x-rakazo-device-revoked: ${refusedBecause}\r\n` : "";
+        const why = refusedBecause ? `x-taskilo-device-revoked: ${refusedBecause}\r\n` : "";
         socket.end(`HTTP/1.1 401 Unauthorized\r\n${why}Content-Length: 0\r\n\r\n`);
         return;
       }
@@ -133,6 +133,46 @@ describe("user device client", () => {
       .map((frame) => frame.frame.value);
     expect(values).toContainEqual({ type: "stdout", data: "hi" });
     expect(values.at(-1)).toMatchObject({ type: "exit", code: 0 });
+  });
+
+  it("does not execute a completed request id again on the same connection", async () => {
+    const authorize = vi.fn(async () => true);
+    start(authorize);
+    const ws = await connection();
+    const received = frames(ws);
+    const request = {
+      type: "request",
+      id: "once",
+      request: { method: "environment", botId: "bot" },
+    };
+    ws.send(JSON.stringify(request));
+    await until(() => received.some(({ id, frame }) => id === "once" && "done" in frame));
+    ws.send(JSON.stringify(request));
+    ws.send(JSON.stringify({ ...request, id: "barrier" }));
+    await until(() => received.some(({ id, frame }) => id === "barrier" && "done" in frame));
+    expect(authorize).toHaveBeenCalledTimes(2);
+    expect(received.filter(({ id, frame }) => id === "once" && "done" in frame)).toHaveLength(1);
+  });
+
+  it("bounds pending consent without making another authorization prompt", async () => {
+    const consent = deferred<boolean>();
+    const authorize = vi.fn(() => consent.promise);
+    start(authorize);
+    const ws = await connection();
+    const received = frames(ws);
+    for (let index = 0; index < 5; index++) {
+      ws.send(
+        JSON.stringify({
+          type: "request",
+          id: `pending-${index}`,
+          request: { method: "environment", botId: "bot" },
+        }),
+      );
+    }
+    await until(() => received.some(({ id, frame }) => id === "pending-4" && "error" in frame));
+    expect(authorize).toHaveBeenCalledTimes(4);
+    consent.resolve(false);
+    await until(() => received.filter(({ frame }) => "error" in frame).length === 5);
   });
 
   it("stops a cancelled command without answering for it, and keeps serving", async () => {

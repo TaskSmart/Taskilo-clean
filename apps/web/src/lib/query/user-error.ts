@@ -1,7 +1,9 @@
 import { errorHelpUrl } from "@rakazo/core";
+
 import { errorText } from "@rakazo/i18n/user-error";
 
 export { errorCode } from "@rakazo/core";
+
 export {
   authErrorText,
   credentialIssueText,
@@ -11,7 +13,10 @@ export {
 
 /** Keep the documented error code's help link when turning a failure into UI copy. */
 export function errorDetails(error: unknown, fallback?: string) {
-  return { message: errorText(error, fallback), helpUrl: errorHelpUrl(error) };
+  return {
+    message: errorText(error, fallback),
+    helpUrl: errorHelpUrl(error, globalThis.location?.origin),
+  };
 }
 
 export type ErrorDetails = ReturnType<typeof errorDetails>;

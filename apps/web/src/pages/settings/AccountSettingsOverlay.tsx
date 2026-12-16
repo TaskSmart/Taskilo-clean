@@ -4,10 +4,12 @@ import type {
   AccountSecurity,
   BotAvatarSet,
   SignInProvider,
+  Space,
 } from "@rakazo/contracts";
+import { BotAvatarSetSchema } from "@rakazo/contracts";
 import {
-  APP_LOCALE_LABELS,
   accountDisplay,
+  BOT_STYLE_PREVIEWS,
   displayName,
   localTimezone,
   MAX_PASSWORD_LENGTH,
@@ -15,6 +17,7 @@ import {
   sameTimeZone,
 } from "@rakazo/core";
 import {
+  BotAvatar,
   Button,
   Field,
   FieldLabel,
@@ -26,6 +29,8 @@ import {
   ToggleGroupItem,
 } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronDown, Globe } from "lucide-react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { AccountAccess, LinkSsoRow } from "../../components/account/AccountAccess";
 import { PasskeySettings } from "../../components/account/PasskeySettings";
@@ -49,7 +54,7 @@ import { getActiveUiLocale, setUiLocale } from "../../lib/locale/i18n";
 import { keepTimezone } from "../../lib/locale/kept-timezone";
 import { timezoneOptions } from "../../lib/locale/local-timezone";
 import type { UiLocale } from "../../lib/locale/ui-locale";
-import { UI_LOCALES } from "../../lib/locale/ui-locale";
+import { UI_LOCALE_LABELS, UI_LOCALES } from "../../lib/locale/ui-locale";
 import { desktopBridge } from "../../lib/platform/desktop";
 import type { BotsSidebarDensity } from "../../lib/preferences/bots-sidebar-density-pref";
 import { botsSidebarDensityPreference } from "../../lib/preferences/bots-sidebar-density-pref";
@@ -64,6 +69,7 @@ import { getUiAppearancePreference, setUiAppearance } from "../../lib/preference
 import { useQueryUserId, useSave, useSpaceQueries } from "../../lib/query/query";
 import type { RpcClient } from "../../lib/query/rpc";
 import { authErrorText } from "../../lib/query/user-error";
+import { useEventListener } from "../../lib/use-event-listener";
 import { AppIconPicker } from "./AppIconPicker";
 
 export type SettingsGeneralProps = {
@@ -73,10 +79,7 @@ export type SettingsGeneralProps = {
   /** The user's saved IANA timezone, or null before one is set. */
   timezone?: string | null;
   onTimezoneChange?: (timezone: string, client: RpcClient) => Promise<void>;
-  /** The icon set new and unpinned bots wear; absent from servers that predate it. */
-  botAvatarSet?: BotAvatarSet;
-  onBotAvatarSetChange?: (set: BotAvatarSet) => Promise<void>;
-  onAccountImported?: () => Promise<void>;
+  onAccountImported?: (spaces: Space[]) => void;
   onImportAgent?: () => void;
 };
 
@@ -86,8 +89,6 @@ export function GeneralSettingsPanels({
   onNameSaved,
   timezone = null,
   onTimezoneChange,
-  botAvatarSet,
-  onBotAvatarSetChange,
   onAccountImported,
   onImportAgent,
 }: SettingsGeneralProps) {
@@ -112,7 +113,6 @@ export function GeneralSettingsPanels({
   const namePending = nameSave.pending;
   const nameId = useId();
   const shownNameError = nameSave.error?.message ?? nameError;
-
   function saveName() {
     const nextName = nameDraft.trim();
     if (namePending || !nextName || nextName.length > 80) return;
@@ -129,7 +129,6 @@ export function GeneralSettingsPanels({
     }
     nameSave.run(nextName);
   }
-
   const [accountSecurity, setAccountSecurity] = useState<AccountSecurity | null>(null);
   const [locale, setLocale] = useState<UiLocale>(() => getActiveUiLocale());
   const localeRequestRef = useRef(0);
@@ -139,7 +138,6 @@ export function GeneralSettingsPanels({
   const sidebarDensity = botsSidebarDensityPreference.use();
   const sidebarDensityLabelId = useId();
   const botStyleLabelId = useId();
-  const [botStyleError, setBotStyleError] = useState<string | null>(null);
   const streamRepliesId = useId();
   const showToolActivity = toolActivityPreference.use();
   const showToolActivityId = useId();
@@ -178,6 +176,17 @@ export function GeneralSettingsPanels({
   const queryClient = useQueryClient();
   const meRead = chatPreferencesQuery(queries, queryUserId);
   const { data: me, isLoading: loadingAccount } = useQuery(meRead);
+  const botStyle = useSave({
+    save: async (botAvatarSet: BotAvatarSet, client) => {
+      const saved = await client.preferences.update({ botAvatarSet });
+      queryClient.setQueryData(
+        meRead.queryKey,
+        (current) => current && { ...current, botAvatarSet: saved.botAvatarSet },
+      );
+    },
+    stale: [meRead.queryKey],
+  });
+  const botAvatarSet = botStyle.pending ? botStyle.input : me?.botAvatarSet;
   const chat = useChatPreferences(me?.chatPreferences);
   const chatSave = useSave({
     save: async (chatPreferences: AccountChatPreferencesPatch, client) => {
@@ -190,12 +199,10 @@ export function GeneralSettingsPanels({
     stale: [meRead.queryKey],
   });
   const chatSaveDisabled = chatSave.pending || loadingAccount;
-
   function changeChatPreference(key: keyof typeof deviceChatPreferences, value: boolean) {
     if (me?.chatPreferences) chatSave.run({ [key]: value });
     else deviceChatPreferences[key].set(value);
   }
-
   const deviceTimezone = localTimezone();
   const timezoneSave = useSave({
     save: async (next: string, client) => {
@@ -211,7 +218,6 @@ export function GeneralSettingsPanels({
   });
   const timezonePending = timezoneSave.pending;
   const selectedTimezone = timezone ?? deviceTimezone;
-
   function chooseLocale(next: UiLocale) {
     if (next === locale) return;
     const requestId = ++localeRequestRef.current;
@@ -221,14 +227,23 @@ export function GeneralSettingsPanels({
       setLocale(activated);
     });
   }
-
   function chooseTimezone(next: string) {
     if (!onTimezoneChange || timezonePending || next === timezone) return;
     timezoneSave.run(next);
   }
-
   return (
     <div className="space-y-8">
+      <SettingsGroup>
+        <SettingsRow
+          label={
+            <span className="flex items-center gap-2">
+              <Globe aria-hidden="true" className="size-4 text-muted-foreground" />
+              <Trans>Language</Trans>
+            </span>
+          }
+          control={<UiLocalePicker value={locale} onChange={chooseLocale} />}
+        />
+      </SettingsGroup>
       <SettingsGroup title={<Trans>Account</Trans>} data-testid="account-card">
         {editingName ? (
           <form
@@ -323,25 +338,34 @@ export function GeneralSettingsPanels({
             />
           }
         />
-        {onBotAvatarSetChange ? (
-          <SettingsRow
-            label={
-              <span id={botStyleLabelId}>
-                <Trans>Bot style</Trans>
-              </span>
-            }
-            control={
-              <div className="space-y-1">
+        <SettingsRow
+          label={
+            <span id={botStyleLabelId}>
+              <Trans>Bot style</Trans>
+            </span>
+          }
+          control={
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+                {botAvatarSet ? (
+                  <div
+                    aria-hidden="true"
+                    className="flex items-center gap-1"
+                    data-testid="bot-style-preview"
+                  >
+                    {BOT_STYLE_PREVIEWS[botAvatarSet].map((color) => (
+                      <BotAvatar key={color} color={color} avatarSet={botAvatarSet} size={28} />
+                    ))}
+                  </div>
+                ) : null}
                 <ToggleGroup
                   aria-labelledby={botStyleLabelId}
                   data-testid="bot-style-select"
+                  disabled={loadingAccount || botStyle.pending}
                   value={botAvatarSet ? [botAvatarSet] : []}
                   onValueChange={([next]) => {
-                    if (!next || next === botAvatarSet) return;
-                    setBotStyleError(null);
-                    onBotAvatarSetChange(next as BotAvatarSet).catch(() =>
-                      setBotStyleError(t`Couldn't update bot style`),
-                    );
+                    const set = BotAvatarSetSchema.safeParse(next);
+                    if (set.success && set.data !== botAvatarSet) botStyle.run(set.data);
                   }}
                   spacing={1}
                   variant="segmented"
@@ -351,18 +375,18 @@ export function GeneralSettingsPanels({
                     <Trans>Original</Trans>
                   </ToggleGroupItem>
                   <ToggleGroupItem value="rakazo">
-                    <Trans>Rakazo</Trans>
+                    <Trans>Taskilo</Trans>
                   </ToggleGroupItem>
                 </ToggleGroup>
-                {botStyleError ? (
-                  <p role="alert" className="text-body-sm text-destructive">
-                    {botStyleError}
-                  </p>
-                ) : null}
               </div>
-            }
-          />
-        ) : null}
+              {botStyle.error ? (
+                <p role="alert" className="text-body-sm text-destructive">
+                  {t`Couldn't update bot style`}
+                </p>
+              ) : null}
+            </div>
+          }
+        />
         <AppIconPicker />
         <SettingsRow
           label={
@@ -390,10 +414,6 @@ export function GeneralSettingsPanels({
               </ToggleGroupItem>
             </ToggleGroup>
           }
-        />
-        <SettingsRow
-          label={<Trans>Language</Trans>}
-          control={<UiLocalePicker value={locale} onChange={chooseLocale} />}
         />
         {onTimezoneChange ? (
           <div data-testid="timezone-settings">
@@ -657,7 +677,6 @@ function ChangePasswordRow({ email }: { email?: string | null }) {
   });
   const pending = change.pending;
   const error = change.error?.message ?? (mismatch ? t`Passwords do not match` : null);
-
   function changePassword() {
     if (pending) return;
     change.reset();
@@ -669,7 +688,6 @@ function ChangePasswordRow({ email }: { email?: string | null }) {
     setSaved(false);
     change.run({ currentPassword, newPassword });
   }
-
   function close() {
     setOpen(false);
     setCurrentPassword("");
@@ -678,7 +696,6 @@ function ChangePasswordRow({ email }: { email?: string | null }) {
     setMismatch(false);
     change.reset();
   }
-
   return (
     <SettingsRow
       label={<Trans>Password</Trans>}
@@ -803,12 +820,14 @@ function AppearancePicker({
   onChange: (next: AppearancePreference) => void;
 }) {
   const { t } = useLingui();
-  const options: { value: AppearancePreference; label: string }[] = [
+  const options: {
+    value: AppearancePreference;
+    label: string;
+  }[] = [
     { value: "system", label: t`System` },
     { value: "light", label: t`Light` },
     { value: "dark", label: t`Dark` },
   ];
-
   return (
     <ToggleGroup
       aria-label={t`Appearance`}
@@ -842,17 +861,121 @@ function UiLocalePicker({
   onChange: (locale: UiLocale) => void;
 }) {
   const { t } = useLingui();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const listboxId = useId();
+  const selectedIndex = Math.max(0, UI_LOCALES.indexOf(value));
+  const [open, setOpen] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(selectedIndex);
+  useEffect(() => {
+    setHighlightedIndex(selectedIndex);
+    setOpen(false);
+  }, [selectedIndex, value]);
+  useEffect(() => {
+    if (!open) return;
+    optionRefs.current[highlightedIndex]?.focus();
+  }, [highlightedIndex, open]);
+  useEventListener(open ? document : null, "pointerdown", (event) => {
+    if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+  });
+  function choose(index: number) {
+    const next = UI_LOCALES[index];
+    if (!next) return;
+    onChange(next);
+    setOpen(false);
+    triggerRef.current?.focus();
+  }
+  function moveHighlight(index: number) {
+    setHighlightedIndex((index + UI_LOCALES.length) % UI_LOCALES.length);
+  }
+  function onTriggerKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
+    if (event.key === "Escape" && open) {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      setOpen(true);
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setOpen(true);
+      setHighlightedIndex(UI_LOCALES.length - 1);
+    }
+  }
+  function onOptionKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, index: number) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      moveHighlight(index + 1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      moveHighlight(index - 1);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setHighlightedIndex(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setHighlightedIndex(UI_LOCALES.length - 1);
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      choose(index);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      triggerRef.current?.focus();
+    }
+  }
   return (
-    <OptionSelect
-      className="w-56 max-w-full"
-      data-testid="ui-locale-select"
-      aria-label={t`Language`}
-      options={UI_LOCALES.map((code) => ({
-        value: code,
-        label: APP_LOCALE_LABELS[code],
-      }))}
-      value={value}
-      onValueChange={onChange}
-    />
+    <div ref={rootRef} className="relative w-56 max-w-full">
+      <button
+        ref={triggerRef}
+        type="button"
+        role="combobox"
+        data-testid="ui-locale-select"
+        aria-label={t`Language`}
+        aria-controls={listboxId}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        className="flex h-9 w-full items-center justify-between rounded-lg border border-input bg-transparent px-3 text-start text-body text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50"
+        onClick={() => setOpen((current) => !current)}
+        onKeyDown={onTriggerKeyDown}
+      >
+        <span className="min-w-0 truncate">{UI_LOCALE_LABELS[value]}</span>
+        <span className="ml-3 shrink-0 text-muted-foreground" aria-hidden="true">
+          <ChevronDown size={16} strokeWidth={1.8} />
+        </span>
+      </button>
+      {open ? (
+        <div
+          id={listboxId}
+          role="listbox"
+          aria-label={t`Language`}
+          className="rk-scroll absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10"
+        >
+          {UI_LOCALES.map((code, index) => (
+            <button
+              key={code}
+              ref={(element) => {
+                optionRefs.current[index] = element;
+              }}
+              type="button"
+              role="option"
+              aria-selected={code === value}
+              tabIndex={index === highlightedIndex ? 0 : -1}
+              className={`w-full rounded-md px-2 py-1.5 text-start text-body outline-none hover:bg-accent focus-visible:bg-accent ${code === value ? "bg-accent" : ""}`}
+              onClick={() => choose(index)}
+              onKeyDown={(event) => onOptionKeyDown(event, index)}
+            >
+              {UI_LOCALE_LABELS[code]}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }

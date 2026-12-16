@@ -1,7 +1,7 @@
 import { plural } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import type { CapabilityInstall } from "@rakazo/contracts";
-import { pluginSite } from "@rakazo/core";
+import { pluginSite, pluginSkillCount, skillPacks } from "@rakazo/core";
 import { useQuery } from "@tanstack/react-query";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
@@ -25,8 +25,6 @@ import {
   gitImportParams,
   installedPluginParams,
   pluginParams,
-  pluginSkillCount,
-  skillPacks,
 } from "../../lib/integrations/plugin-marketplace";
 import { useSideInsets } from "../../lib/layout/side-insets";
 import { native, useThemedStyles } from "../../lib/native/native";
@@ -85,7 +83,7 @@ export default function SkillsScreen() {
 
   const installed = new Set(installs.map((row) => row.source));
   const packs = skillPacks(entries, query);
-  const skillSets = installs.filter((install) => pluginSkillCount(install) > 0);
+  const skillSets = installs.filter((install) => pluginSkillCount(install) !== 0);
   const openSkills = (params: PluginParams) =>
     router.push({ pathname: "/plugin", params: { ...params, skillsOnly: "1" } });
   function setParams(install: CapabilityInstall): PluginParams {
@@ -175,6 +173,11 @@ export default function SkillsScreen() {
             {skillSets.map((install) => {
               const params = setParams(install);
               const count = pluginSkillCount(install);
+              const subtitle = install.organization
+                ? t`Organization`
+                : count === null
+                  ? null
+                  : t`${plural(count, { one: "# skill", other: "# skills" })}`;
               return (
                 <Pressable
                   key={install.id}
@@ -194,11 +197,11 @@ export default function SkillsScreen() {
                     <Text numberOfLines={1} style={styles.title}>
                       {params.name}
                     </Text>
-                    <Text numberOfLines={1} style={styles.secondary}>
-                      {install.organization
-                        ? t`Organization`
-                        : t`${plural(count, { one: "# skill", other: "# skills" })}`}
-                    </Text>
+                    {subtitle ? (
+                      <Text numberOfLines={1} style={styles.secondary}>
+                        {subtitle}
+                      </Text>
+                    ) : null}
                   </View>
                   <Chevron />
                 </Pressable>

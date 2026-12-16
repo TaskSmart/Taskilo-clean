@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
-
 import type { CSSProperties, ReactNode } from "react";
+
 import { act } from "react";
+
 import type { Root } from "react-dom/client";
+
 import { createRoot } from "react-dom/client";
+
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const platform = vi.hoisted(() => ({ OS: "ios" }));
@@ -45,14 +48,21 @@ vi.mock("react-native", () => {
     StyleSheet: { create: <T,>(styles: T) => styles },
   };
 });
+
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
+
+vi.mock("../../lib/i18n/i18n", () => ({ useI18n: () => ({ t: (text: string) => text }) }));
+
 vi.mock("../../lib/appearance/appearance", () => ({ mobileTokens: () => ({}) }));
+
 vi.mock("../../lib/native/native", () => ({
   useThemedStyles: (factory: () => unknown) => factory(),
 }));
+
 vi.mock("../native/sheet-bar", () => import("../native/sheet-bar.test-support"));
+
 vi.mock("../native/native-action-button", () => ({
   NativeActionButton: ({ label, onPress }: { label: string; onPress: () => void }) => (
     <button type="button" onClick={onPress}>
@@ -64,12 +74,19 @@ vi.mock("../native/native-action-button", () => ({
 import { SelectTextSheet } from "./select-text-sheet";
 
 const message = "First line of a reply.\n\nשלום, a second paragraph with مرحبا in it.";
+
 const onClose = vi.fn();
+
 let root: Root;
+
 let container: HTMLDivElement;
 
 beforeEach(() => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  (
+    globalThis as {
+      IS_REACT_ACT_ENVIRONMENT?: boolean;
+    }
+  ).IS_REACT_ACT_ENVIRONMENT = true;
   platform.OS = "ios";
   onClose.mockReset();
   container = document.createElement("div");
@@ -88,7 +105,6 @@ function render(text: string | null) {
 
 it("shows the whole message in a read-only text view on iOS so any range can be selected", () => {
   render(message);
-
   const view = container.querySelector("textarea");
   expect(view?.value).toBe(message);
   expect(view?.readOnly).toBe(true);
@@ -98,7 +114,6 @@ it("shows the whole message in a read-only text view on iOS so any range can be 
 
 it("removes the iOS text view's default vertical padding", () => {
   render(message);
-
   const view = container.querySelector("textarea");
   expect(view?.style.paddingTop).toBe("0px");
   expect(view?.style.paddingBottom).toBe("0px");
@@ -106,7 +121,6 @@ it("removes the iOS text view's default vertical padding", () => {
 
 it("scrolls the sheet rather than the text view, so it opens at the start of the message", () => {
   render(message);
-
   // A scrolling text view opens scrolled toward its caret at the end of the text.
   const view = container.querySelector("[data-scroll-view] textarea");
   expect(view).not.toBeNull();
@@ -116,7 +130,6 @@ it("scrolls the sheet rather than the text view, so it opens at the start of the
 it("keeps selectable text on Android, where it already selects ranges", () => {
   platform.OS = "android";
   render(message);
-
   expect(container.querySelector("textarea")).toBeNull();
   const text = container.querySelector("span");
   expect(text?.textContent).toBe(message);
@@ -125,7 +138,12 @@ it("keeps selectable text on Android, where it already selects ranges", () => {
 
 it("closes from Done", () => {
   render(message);
-
   act(() => container.querySelector("button")?.click());
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("removes the selectable content when closed", () => {
+  render(message);
+  render(null);
+  expect(container.querySelector("textarea, span")).toBeNull();
 });

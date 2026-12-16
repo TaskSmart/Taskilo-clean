@@ -7,32 +7,53 @@ import type {
   NotificationMessage,
   NotificationProvider,
 } from "@rakazo/adapter-kit";
+
 import { pushReceiptJob } from "@rakazo/adapter-kit";
+
 import { chatAlertNeedsAttention } from "@rakazo/contracts";
+
 import { ResponseTooLargeError, readResponseWithin } from "@rakazo/core";
+
 import { bestEffort, getLogger } from "@rakazo/logging";
+
 import type { IncomingCallPush, VoipPushProvider } from "../calls/apns-voip.js";
+
 import { combineSignals } from "../integrations/connector-safety.js";
+
 import { credentialDigest } from "../secrets/credential-digest.js";
+
 import type { PushRecord, PushTokenStore } from "./push-token-store.js";
 
 const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
+
 const EXPO_RECEIPTS_URL = "https://exp.host/--/api/v2/push/getReceipts";
-const EXPO_PUSH_TIMEOUT_MS = 15_000;
+
+const EXPO_PUSH_TIMEOUT_MS = 15000;
+
 /** Expo asks for exponential backoff on 429, 5xx and `MessageRateExceeded`. */
-const EXPO_PUSH_RETRY_DELAYS_MS = [1_000, 2_000];
+const EXPO_PUSH_RETRY_DELAYS_MS = [1000, 2000];
+
 /** Expo suggests reading receipts 15 minutes after a send and clears them after a day. */
-const EXPO_RECEIPT_DELAY_MS = 15 * 60_000;
+const EXPO_RECEIPT_DELAY_MS = 15 * 60000;
+
 /** APNs or FCM turned down one device, or it got too many pushes; the deployment is fine. */
 const EXPECTED_RECEIPT_ERRORS = new Set(["ProviderError", "MessageRateExceeded"]);
+
 /** Keeps a push well inside Expo's 4096-byte payload limit. */
 const MAX_PUSH_TITLE_CHARS = 100;
+
 const MAX_PUSH_BODY_CHARS = 180;
+
 /** APNs and FCM cap the whole payload at 4096 bytes; multibyte text and the sender thumbnail count. */
 const MAX_PUSH_PAYLOAD_BYTES = 3300;
+
 export const MAX_EXPO_PUSH_RESPONSE_BYTES = 64 * 1024;
+
 const RESPONSE_TOO_LARGE = "Expo push response is too large.";
 
+/** Data a notification tap uses to open the bot or group thread in its space.
+ * `deliveryId` distinguishes this send from another push for the same thread:
+ * the Expo request identifier stays the thread id. */
 /** Data a notification tap uses to open the bot or group thread in its space.
  * `deliveryId` distinguishes this send from another push for the same thread:
  * the Expo request identifier stays the thread id. The sender carries one avatar:
@@ -92,6 +113,7 @@ function incomingCallPayload(token: string, call: IncomingCallPush, dataOnly = f
   };
 }
 
+/** Expiry of the session that registered a token, or null when that session is gone. */
 /** Expiry stored for a registration's session; null while a replacement is pending. */
 export type PushSessionExpiresAt = (sessionId: string) => Promise<Date | null>;
 
@@ -99,12 +121,18 @@ export type ExpoPushTicket = {
   status?: string;
   id?: string;
   message?: string;
-  details?: { error?: string };
+  details?: {
+    error?: string;
+  };
 };
 
 export function expoPushTickets(body: unknown): ExpoPushTicket[] {
   if (!body || typeof body !== "object") return [];
-  const data = (body as { data?: unknown }).data;
+  const data = (
+    body as {
+      data?: unknown;
+    }
+  ).data;
   if (Array.isArray(data)) {
     return data.filter((item): item is ExpoPushTicket => Boolean(item) && typeof item === "object");
   }
@@ -122,11 +150,18 @@ export function expoPushErrorMessage(body: unknown, status: number): string | un
   return expoRequestError(body, status);
 }
 
-type ExpoRequestError = { code?: string; message?: string };
+type ExpoRequestError = {
+  code?: string;
+  message?: string;
+};
 
 function expoRequestErrorList(body: unknown): ExpoRequestError[] {
   if (!body || typeof body !== "object" || !("errors" in body)) return [];
-  const errors = (body as { errors?: unknown }).errors;
+  const errors = (
+    body as {
+      errors?: unknown;
+    }
+  ).errors;
   return Array.isArray(errors) ? (errors as ExpoRequestError[]) : [];
 }
 
@@ -164,7 +199,14 @@ function expoRequestError(body: unknown, status: number, accessToken?: string): 
 }
 
 function expoPushReceipts(body: unknown): Record<string, ExpoPushTicket | undefined> {
-  const data = body && typeof body === "object" ? (body as { data?: unknown }).data : undefined;
+  const data =
+    body && typeof body === "object"
+      ? (
+          body as {
+            data?: unknown;
+          }
+        ).data
+      : undefined;
   return data && typeof data === "object" && !Array.isArray(data)
     ? (data as Record<string, ExpoPushTicket>)
     : {};
@@ -183,10 +225,15 @@ export type ExpoPushOptions = {
 
 export class ExpoPushProvider implements NotificationProvider {
   private readonly voip?: VoipPushProvider;
+
   private readonly sessionExpiresAt?: PushSessionExpiresAt;
+
   private readonly notificationSounds?: ExpoPushOptions["notificationSounds"];
+
   private readonly jobs?: JobPublisher;
+
   private readonly accessToken?: string;
+
   private readonly retryDelaysMs: readonly number[];
 
   constructor(
@@ -534,7 +581,10 @@ async function postToExpo(
   payload: unknown,
   accessToken: string | undefined,
   signal?: AbortSignal,
-): Promise<{ status: number; body: unknown }> {
+): Promise<{
+  status: number;
+  body: unknown;
+}> {
   const attempt = combineSignals(signal, AbortSignal.timeout(EXPO_PUSH_TIMEOUT_MS));
   try {
     const response = await fetch(url, {

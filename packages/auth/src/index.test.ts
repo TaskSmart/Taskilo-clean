@@ -6,6 +6,7 @@ import {
   createAuth,
   isBlockedAuthPath,
   passwordResetEmail,
+  resolveSignupPolicy,
   signInCodeEmail,
 } from "./index.js";
 
@@ -50,6 +51,7 @@ describe("auth policy", () => {
     const log = vi.fn();
     const auth = createAuth(
       {
+        signupPolicy: { findUnique: vi.fn().mockRejectedValue(error) },
         user: {
           findFirst: vi.fn().mockRejectedValue(error),
           findMany: vi.fn().mockRejectedValue(error),
@@ -219,7 +221,7 @@ describe("passwordResetEmail", () => {
 
     expect(message).toMatchObject({
       to: "ada@example.test",
-      subject: "Reset your Rakazo password",
+      subject: "Reset your Taskilo password",
     });
     expect(message.text).toContain("https://rakazo.test/reset-password?token=secret&next=1");
     expect(message.html).toContain("&lt;Ada &amp; &quot;team&quot;&gt;");
@@ -231,7 +233,7 @@ describe("passwordResetEmail", () => {
 describe("signInCodeEmail", () => {
   it("puts the code in plain text and HTML without links", async () => {
     const message = await signInCodeEmail("ada@example.test", "042517");
-    expect(message).toMatchObject({ to: "ada@example.test", subject: "Your Rakazo sign-in code" });
+    expect(message).toMatchObject({ to: "ada@example.test", subject: "Your Taskilo sign-in code" });
     expect(message.text).toContain("042517");
     expect(message.html).toContain("042517");
     expect(message.text).not.toMatch(/https?:/);
@@ -331,5 +333,58 @@ describe("bearer sessions", () => {
     const { auth, lookups } = authWithSessionLookups();
     await auth.api.getSession({ headers: new Headers({ authorization: `Bearer ${bearer}` }) });
     expect(JSON.stringify(lookups)).toContain(token);
+  });
+});
+
+describe("resolveSignupPolicy", () => {
+  it("uses environment defaults before deployment settings exist", async () => {
+    const prisma = {
+      signupPolicy: { findUnique: vi.fn().mockResolvedValue(null) },
+    };
+    await expect(
+      resolveSignupPolicy(prisma as never, {
+        signupsEnabled: "false",
+        signupAllowlist: "you@example.com,@company.test",
+      }),
+    ).resolves.toEqual({
+      enabled: false,
+      allowlist: ["you@example.com", "@company.test"],
+    });
+  });
+
+  it("keeps using the environment policy for a pre-upgrade uninitialized row", async () => {
+    const prisma = {
+      signupPolicy: {
+        findUnique: vi.fn().mockResolvedValue({
+          signupsEnabled: true,
+          signupAllowlist: "",
+          signupPolicyInitialized: false,
+        }),
+      },
+    };
+    await expect(
+      resolveSignupPolicy(prisma as never, {
+        signupsEnabled: "false",
+        signupAllowlist: "existing-policy@example.com",
+      }),
+    ).resolves.toEqual({ enabled: false, allowlist: ["existing-policy@example.com"] });
+  });
+
+  it("uses live deployment settings as the effective policy after initial seeding", async () => {
+    const prisma = {
+      signupPolicy: {
+        findUnique: vi.fn().mockResolvedValue({
+          signupsEnabled: false,
+          signupAllowlist: "approved@example.com",
+          signupPolicyInitialized: true,
+        }),
+      },
+    };
+    await expect(
+      resolveSignupPolicy(prisma as never, {
+        signupsEnabled: "false",
+        signupAllowlist: "environment-only@example.com",
+      }),
+    ).resolves.toEqual({ enabled: false, allowlist: ["approved@example.com"] });
   });
 });

@@ -1,8 +1,8 @@
 @import "tailwindcss";
 @import "@rakazo/ui-web/styles.css";
 
-@source "../../packages/ui-web/src/**/*.{ts,tsx}";
-@source "./src/**/*.{ts,tsx}";
+@source "../../../packages/ui-web/src/**/*.{ts,tsx}";
+@source "./**/*.{ts,tsx}";
 /* Unused, and its breakpoints would flip this sheet's media queries at common desktop widths,
    which restyles every element on the page mid-resize. */
 @source not inline("container");

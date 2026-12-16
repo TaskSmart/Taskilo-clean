@@ -15,13 +15,13 @@ import {
 } from "@rakazo/contracts";
 import type { AccountExportSource, PrismaClient } from "@rakazo/db";
 import {
-  accountDeactivated,
+  Prisma,
   parseComputerMode,
   readAccountExport,
   runAsTenant,
   runGeneratorAsTenant,
 } from "@rakazo/db";
-import { getLogger } from "@rakazo/logging";
+import { bestEffort, getLogger } from "@rakazo/logging";
 import { Zip, ZipDeflate } from "fflate";
 import type { Hono } from "hono";
 
@@ -65,11 +65,15 @@ export function zipStream(
     }
   };
   async function* steps(): AsyncGenerator<void> {
+    options.signal?.throwIfAborted();
     for await (const file of files) {
       const entry = new ZipDeflate(file.path, { level: 6 });
       zip.add(entry);
+      if (failure) throw failure;
       for await (const chunk of file.data) {
+        options.signal?.throwIfAborted();
         for (let offset = 0; offset < chunk.length; offset += FILE_SLICE_BYTES) {
+          options.signal?.throwIfAborted();
           entry.push(chunk.subarray(offset, offset + FILE_SLICE_BYTES));
           yield;
         }
@@ -94,6 +98,7 @@ export function zipStream(
           }
           if (failure) throw failure;
         } catch (error) {
+          await bestEffort("account export return", producer.return(undefined));
           if (error === failure || (!cancelled && !options.signal?.aborted)) {
             // An outage was already logged as a warning where the store failed.
             if (!(error instanceof ObjectStorageUnavailableError))
@@ -154,8 +159,22 @@ export async function* accountArchiveFiles(
       ...(botId ? { botId } : {}),
       signal: options.signal ?? new AbortController().signal,
     });
-    yield { path: accountExportPaths.records(space.id), data: jsonLines(space.records()) };
+    const guarded = async function* (chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>) {
+      for await (const chunk of chunks) {
+        options.signal?.throwIfAborted();
+        await space.assertAccess();
+        for (let offset = 0; offset < chunk.length; offset += FILE_SLICE_BYTES) {
+          options.signal?.throwIfAborted();
+          await space.assertAccess();
+          yield chunk.subarray(offset, offset + FILE_SLICE_BYTES);
+        }
+        if (!chunk.length) yield chunk;
+      }
+    };
+    await space.assertAccess();
+    yield { path: accountExportPaths.records(space.id), data: guarded(jsonLines(space.records())) };
     for await (const artifact of space.artifacts()) {
+      await space.assertAccess();
       let bytes: Uint8Array;
       try {
         bytes = await runAsTenant(tenant, () =>
@@ -163,6 +182,7 @@ export async function* accountArchiveFiles(
         );
       } catch (error) {
         options.signal?.throwIfAborted();
+        await space.assertAccess();
         // One unreadable file should not cost the user the rest of their export.
         getLogger().warn("account.export.artifact_unreadable", {
           "artifact.id": artifact.id,
@@ -171,7 +191,7 @@ export async function* accountArchiveFiles(
         });
         continue;
       }
-      yield { path: accountExportPaths.artifact(space.id, artifact.id), data: [bytes] };
+      yield { path: accountExportPaths.artifact(space.id, artifact.id), data: guarded([bytes]) };
     }
     const executables: AccountExportExecutables = [];
     for (const home of await space.homes()) {
@@ -184,7 +204,15 @@ export async function* accountArchiveFiles(
         directory,
         skipHidden: true,
       });
-      for await (const file of runGeneratorAsTenant(tenant, iterate(files))) {
+      for await (const file of runGeneratorAsTenant(tenant, iterate(files), space.assertAccess)) {
+        await space.assertAccess();
+        if (
+          !file.path ||
+          file.path.includes("\\") ||
+          file.path.includes("\0") ||
+          file.path.split("/").some((part) => !part || part === "." || part === "..")
+        )
+          throw new Error("Invalid workspace export path");
         if (file.content.length > ACCOUNT_EXPORT_MAX_HOME_FILE_BYTES) {
           getLogger().warn("account.export.home_file_too_large", {
             "bot.id": home.botId,
@@ -196,14 +224,14 @@ export async function* accountArchiveFiles(
         if (file.executable) executables.push({ botId: home.botId, path: file.path });
         yield {
           path: accountExportPaths.homeFile(space.id, home.botId, file.path),
-          data: [file.content],
+          data: guarded([file.content]),
         };
       }
     }
     if (executables.length)
       yield {
         path: accountExportPaths.executables(space.id),
-        data: [encoder.encode(JSON.stringify(executables))],
+        data: guarded([encoder.encode(JSON.stringify(executables))]),
       };
   }
 }
@@ -213,7 +241,7 @@ async function* iterate<T>(items: AsyncIterable<T>): AsyncGenerator<T> {
 }
 
 export function accountExportFilename(now = new Date()): string {
-  return `rakazo-export-${now.toISOString().slice(0, 10)}.zip`;
+  return `taskilo-export-${now.toISOString().slice(0, 10)}.zip`;
 }
 
 /**
@@ -229,11 +257,16 @@ export function mountAccountExportRoute(
 ): void {
   app.get("/api/account/export", async (c) => {
     const userId = await deps.auth.consumeAccountExportToken(c.req.query("token") ?? "");
-    // A link issued just before the account was deactivated no longer downloads it.
-    if (!userId || (await accountDeactivated(deps.prisma, userId)))
-      return c.text("Export link expired", 410, { "cache-control": "no-store" });
+    if (!userId) return c.text("Export link expired", 410, { "cache-control": "no-store" });
     const now = new Date();
-    const source = await readAccountExport(deps.prisma, userId);
+    let source: AccountExportSource;
+    try {
+      source = await readAccountExport(deps.prisma, userId);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025")
+        return c.text("Export link expired", 410, { "cache-control": "no-store" });
+      throw error;
+    }
     const signal = c.req.raw.signal;
     const body = zipStream(accountArchiveFiles(source, deps, { signal, now }), { signal });
     return new Response(body, {

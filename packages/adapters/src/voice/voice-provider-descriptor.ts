@@ -1,9 +1,24 @@
 import type { VoiceProvider, VoiceUsage } from "@rakazo/adapter-kit";
-import type { VoiceCatalogEntry } from "@rakazo/contracts";
+import type { LiveVoiceAnswer, VoiceCatalogEntry, VoiceStatus } from "@rakazo/contracts";
 
 export interface VoiceProviderOptions {
   /** The caller's decision that this connection may reach a private address. */
   allowPrivateEndpoint?: boolean;
+}
+
+export interface LiveVoiceConnection {
+  apiKey: string;
+  model: string;
+  voiceId: string;
+}
+
+export interface LiveVoiceProvider {
+  capability: NonNullable<VoiceStatus["live"]>;
+  start(
+    connection: LiveVoiceConnection,
+    sdp: string,
+    signal?: AbortSignal,
+  ): Promise<LiveVoiceAnswer>;
 }
 
 /** Shared connection fields accepted by deployment speech and provider validation. */
@@ -34,5 +49,6 @@ export interface VoiceProviderDefinition {
   transcriptionModel?: string;
   /** The unit this transcription model reliably reports and a deployment policy can price. */
   transcriptionUsageUnit?(model: string): VoiceUsage["unit"] | undefined;
+  live?: LiveVoiceProvider;
   create(options: VoiceProviderOptions): VoiceProvider;
 }

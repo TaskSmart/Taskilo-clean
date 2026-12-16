@@ -88,14 +88,20 @@ describe("Stripe own-key plan payments", () => {
       ],
       "/v1/charges": [
         { id: "ch_1", payment_intent: "pi_refunded", disputed: false, refunded: true },
-        { id: "ch_2", payment_intent: "pi_disputed", disputed: true, refunded: false },
+        {
+          id: "ch_2",
+          payment_intent: "pi_disputed",
+          amount: 1500,
+          disputed: true,
+          refunded: false,
+        },
         { id: "ch_3", payment_intent: "pi_kept", disputed: false, refunded: false },
         { id: "ch_4", payment_intent: "pi_partly_refunded", disputed: false, refunded: true },
         { id: "ch_5", payment_intent: "pi_partly_kept", disputed: false, refunded: false },
         { id: "ch_6", payment_intent: "pi_won", disputed: true, refunded: false },
         { id: "ch_7", payment_intent: "pi_open", disputed: true, refunded: false },
       ],
-      "/v1/disputes?pi_disputed": [{ id: "dp_1", status: "lost" }],
+      "/v1/disputes?pi_disputed": [{ id: "dp_1", status: "lost", amount: 500 }],
       "/v1/disputes?pi_won": [{ id: "dp_2", status: "won" }],
       "/v1/disputes?pi_open": [{ id: "dp_3", status: "under_review" }],
       "/v1/invoice_payments?in_dispute_won": [
@@ -117,6 +123,11 @@ describe("Stripe own-key plan payments", () => {
       ],
     });
     const payments = await stripe.listPlanPayments("cus_fixture", since);
+    expect(
+      payments
+        .filter((payment) => payment.reconciliationRequired)
+        .map((payment) => payment.invoiceId),
+    ).toEqual(["in_disputed", "in_partly"]);
     expect(payments.map(({ invoiceId, reversed }) => [invoiceId, reversed])).toEqual([
       ["in_refunded", true],
       ["in_disputed", true],
@@ -126,4 +137,26 @@ describe("Stripe own-key plan payments", () => {
       ["in_dispute_open", false],
     ]);
   });
+});
+
+it("links partial charge refunds to the affected invoice without counting a full reversal", async () => {
+  const { stripe } = provider({
+    "/v1/invoices": ["refund", "kept"].map((id) => ({
+      id,
+      currency: "usd",
+      amount_paid: 1500,
+      created: 1_799_000_000,
+      parent: plan,
+    })),
+    "/v1/charges": [
+      { id: "ch", payment_intent: "pi", disputed: false, refunded: false, amount_refunded: 500 },
+    ],
+    "/v1/invoice_payments?refund": [{ id: "ip1", payment: { payment_intent: "pi" } }],
+    "/v1/invoice_payments?kept": [{ id: "ip2", payment: { payment_intent: "pi2" } }],
+  });
+  const payments = await stripe.listPlanPayments("cus_fixture", since);
+  expect(payments.map((p) => [p.reversed, !!p.reconciliationRequired])).toEqual([
+    [false, true],
+    [false, false],
+  ]);
 });

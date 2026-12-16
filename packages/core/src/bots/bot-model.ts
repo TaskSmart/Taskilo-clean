@@ -32,11 +32,12 @@ export function botModelState({
   const selectedModel = stored
     ? {
         provider: stored.provider,
+        credentialId: stored.credentialId,
         modelId: resolveSelectableModelId(catalog, stored.provider, stored.modelId),
       }
     : null;
   const selectedModelKey = selectedModel
-    ? modelOptionKey(selectedModel.provider, selectedModel.modelId)
+    ? modelOptionKey(selectedModel.provider, selectedModel.modelId, selectedModel.credentialId)
     : "";
   const defaultEntry = me?.defaultModel
     ? catalogEntry(catalog, me.defaultProvider, me.defaultModel)
@@ -50,7 +51,7 @@ export function botModelState({
       : "";
   // The model in effect: the bot's, or the Space default's while it follows it.
   const shownKey = selectedModelKey || defaultModelKey;
-  const connected = connectedModelChoices(credentials, catalog);
+  const connected = connectedModelChoices(credentials, catalog, { selected: stored?.credentialId });
   // The Space default's model is always listed, so a pinned bot can go back to following it.
   const choices = chatModelChoices(connected, defaultModelKey, {
     label: shortModelName(defaultEntry?.label),
@@ -88,7 +89,7 @@ export function botModelState({
             resolveSelectableModelId(catalog, item.provider, item.id) === modelId,
         )
       : undefined;
-  const credential = credentialForModel(credentials, provider, modelId);
+  const credential = credentialForModel(credentials, provider, modelId, stored?.credentialId);
   const onLevels = modelThinkingLevels(credential, entry, modelId).filter(
     (level) => level !== "off",
   );
@@ -139,6 +140,7 @@ export function botModelPick(key: string) {
   return {
     modelProvider: model?.provider ?? null,
     modelId: model?.modelId ?? null,
+    ...(model?.credentialId ? { modelCredentialId: model.credentialId } : {}),
     thinkingLevel: null,
   };
 }

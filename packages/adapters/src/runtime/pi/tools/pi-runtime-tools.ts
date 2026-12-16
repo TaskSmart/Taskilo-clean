@@ -454,6 +454,7 @@ function toAgentTool(
       if (tool.name === "run_subagent") {
         return {
           name: String(raw.name ?? "helper"),
+          ...(raw.background === true ? { background: true } : {}),
           task: String(raw.task ?? ""),
           instructions: raw.instructions ? String(raw.instructions) : "",
           model_provider: String(raw.model_provider ?? ""),
@@ -633,6 +634,14 @@ function toAgentTool(
                   content: [{ type: "text", text: JSON.stringify(result) }],
                   details: result,
                 };
+              }
+              if (
+                tool.name === "run_subagent" &&
+                args.background === true &&
+                host.request.backgroundHelpersAllowed !== true
+              ) {
+                const error = "Background helpers are unavailable for this run.";
+                return { content: [{ type: "text", text: error }], details: { error } };
               }
               if (host.request.executeTool) {
                 const result = await host.request.executeTool(

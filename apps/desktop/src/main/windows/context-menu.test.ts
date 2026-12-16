@@ -1,13 +1,18 @@
 import type { ContextMenuParams } from "electron";
+
 import { afterEach, expect, it, vi } from "vitest";
+
 import { contextMenuTemplate } from "./context-menu.js";
 
 const state = vi.hoisted(() => ({
   translate: (message: string) => message,
   clipboard: { writeText: vi.fn() },
 }));
+
 vi.mock("electron", () => ({ clipboard: state.clipboard }));
+
 vi.mock("../i18n.js", () => ({ t: (message: string) => state.translate(message) }));
+
 afterEach(() => {
   state.clipboard.writeText.mockClear();
   state.translate = (message) => message;

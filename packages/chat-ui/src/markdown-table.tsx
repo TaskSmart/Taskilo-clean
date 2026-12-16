@@ -6,7 +6,9 @@ import {
   DialogTitle,
   useCopyText,
 } from "@rakazo/ui-web";
+
 import type { ComponentPropsWithoutRef, ReactElement, ReactNode } from "react";
+
 import {
   Children,
   createContext,
@@ -18,9 +20,13 @@ import {
   useRef,
   useState,
 } from "react";
+
 import { CheckIcon, CopyIcon } from "./icons";
+
 import { useMarkdownCopy } from "./markdown-copy";
+
 import type { ExtractedTable, HastNode, TableAlign, TableSortDirection } from "./table-utils";
+
 import {
   columnSortLabel,
   extractTable,
@@ -35,6 +41,12 @@ import {
     unchanged table reuse its extraction by content instead of node identity. */
 export const MarkdownTableSourceContext = createContext("");
 
+/**
+ * Renders a GFM markdown table as an interactive data card. Extracted plain
+ * text drives sorting and export while sanitized React children preserve
+ * inline markup in headers and cells. Invalid tables fall back to the default
+ * <table>.
+ */
 /**
  * Extracted plain text drives sorting and export while sanitized React children preserve
  * inline markup. Invalid tables fall back to the default <table>.
@@ -65,7 +77,10 @@ export const MarkdownTable = memo(function MarkdownTable({
   );
 });
 
-type SortState = { column: number; direction: TableSortDirection } | null;
+type SortState = {
+  column: number;
+  direction: TableSortDirection;
+} | null;
 
 export const TableCard = memo(function TableCard({
   table,
@@ -90,9 +105,7 @@ export const TableCard = memo(function TableCard({
   const expandButtonRef = useRef<HTMLButtonElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const dialogScrollRef = useRef<HTMLElement>(null);
-
   const copied = copiedNow && copiedSignature === dataSignature;
-
   const renderedRowsBySource = useMemo(
     () => new Map(rows.map((row, index) => [row, renderedRows?.[index]])),
     [renderedRows, rows],
@@ -101,14 +114,12 @@ export const TableCard = memo(function TableCard({
     () => (sort ? sortRows(rows, sort.column, sort.direction) : rows),
     [rows, sort],
   );
-
   const pageCount = Math.max(1, Math.ceil(sortedRows.length / TABLE_PAGE_SIZE));
   const showPagination = sortedRows.length > TABLE_PAGE_SIZE;
   const safePage = Math.min(page, pageCount - 1);
   const pageRows = showPagination
     ? sortedRows.slice(safePage * TABLE_PAGE_SIZE, (safePage + 1) * TABLE_PAGE_SIZE)
     : sortedRows;
-
   // Data and sort changes only clamp the page; an explicit sort click resets
   // to page 0 in the handler so the two coalesce into one commit.
   useEffect(() => setPage((p) => Math.min(p, pageCount - 1)), [pageCount]);
@@ -118,14 +129,12 @@ export const TableCard = memo(function TableCard({
     setExpanded(false);
   }, [schemaKey]);
   useEffect(() => () => window.clearTimeout(announceTimer.current), []);
-
   // Clear then restore so identical successive strings still fire a live-region update.
   const announce = (text: string) => {
     window.clearTimeout(announceTimer.current);
     setAnnouncement("");
     announceTimer.current = window.setTimeout(() => setAnnouncement(text), 0);
   };
-
   const toggleSort = (column: number) => {
     const next = nextSort(sort, column);
     setSort(next);
@@ -136,7 +145,6 @@ export const TableCard = memo(function TableCard({
         : copy.sortCleared,
     );
   };
-
   const copyRows = () => {
     const signature = dataSignature;
     void copyText(tableToTsv(columns, sortedRows)).then((ok) => {
@@ -145,7 +153,6 @@ export const TableCard = memo(function TableCard({
       announce(copy.copied);
     });
   };
-
   const downloadCsv = () => {
     // BOM so spreadsheet apps decode UTF-8 correctly.
     const blob = new Blob([`\uFEFF${tableToCsv(columns, sortedRows)}`], {
@@ -156,9 +163,8 @@ export const TableCard = memo(function TableCard({
     anchor.href = url;
     anchor.download = "table.csv";
     anchor.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-
   const tableView = (mode: "card" | "dialog") => (
     <TableView
       columns={columns}
@@ -175,13 +181,11 @@ export const TableCard = memo(function TableCard({
       onToggleSort={toggleSort}
     />
   );
-
   const goToPage = (next: number) => {
     setPage(next);
     if (expanded && dialogScrollRef.current) dialogScrollRef.current.scrollTop = 0;
     announce(copy.pageOf(next + 1, pageCount));
   };
-
   const pager = showPagination ? (
     <TablePager
       range={copy.rowRange(
@@ -198,7 +202,6 @@ export const TableCard = memo(function TableCard({
       <span className="rk-table-range">{copy.rowCount(sortedRows.length)}</span>
     </div>
   );
-
   const tools = (mode: "card" | "dialog") => (
     <div className="rk-table-head">
       <button
@@ -238,13 +241,11 @@ export const TableCard = memo(function TableCard({
       )}
     </div>
   );
-
   const status = (
     <div role="status" className="rk-sr-only">
       {announcement}
     </div>
   );
-
   return (
     <Dialog open={expanded} onOpenChange={setExpanded}>
       <CopyTextFallback
@@ -488,7 +489,9 @@ function isPlainText(node: ReactNode): boolean {
   );
 }
 
-type ElementWithChildren = ReactElement<{ children?: ReactNode }>;
+type ElementWithChildren = ReactElement<{
+  children?: ReactNode;
+}>;
 
 function extractRenderedCells(children: ReactNode): {
   headers?: ReactNode[];
@@ -497,13 +500,17 @@ function extractRenderedCells(children: ReactNode): {
   const rows: ElementWithChildren[] = [];
   const collect = (node: ReactNode) => {
     for (const child of Children.toArray(node)) {
-      if (!isValidElement<{ children?: ReactNode }>(child)) continue;
+      if (
+        !isValidElement<{
+          children?: ReactNode;
+        }>(child)
+      )
+        continue;
       if (child.type === "tr") rows.push(child);
       else collect(child.props.children);
     }
   };
   collect(children);
-
   const [headerRow, ...bodyRows] = rows;
   const headerTh = headerRow ? cellChildren(headerRow, "th") : [];
   const headerCells =
@@ -522,7 +529,9 @@ function cellChildren(row: ElementWithChildren, type: "th" | "td"): ReactNode[] 
   return Children.toArray(row.props.children)
     .filter(
       (cell): cell is ElementWithChildren =>
-        isValidElement<{ children?: ReactNode }>(cell) && cell.type === type,
+        isValidElement<{
+          children?: ReactNode;
+        }>(cell) && cell.type === type,
     )
     .map((cell) => cell.props.children);
 }

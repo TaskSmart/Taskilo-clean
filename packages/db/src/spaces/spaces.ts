@@ -1,33 +1,41 @@
+import {
+  fallbackSpaceForMember,
+  normalizeSpaceName,
+  SpaceDeletionInProgressError,
+} from "./space-creation.js";
+
+export {
+  createOwnSpace,
+  createSpaceForMember,
+  fallbackSpaceForMember,
+  homeOrganizationId,
+  InvalidSpaceNameError,
+  lockOrganizationSpaces,
+  lockSpaceForContentCreation,
+  MAX_SPACES_PER_MEMBER,
+  normalizeSpaceName,
+  SpaceDeletionInProgressError,
+  SpaceLimitError,
+  spaceTakesWork,
+} from "./space-creation.js";
+
 import { randomUUID } from "node:crypto";
-import { ClientError, displayName } from "@rakazo/core";
+import { ClientError } from "@rakazo/core";
 import type { PageShareSecret } from "../artifacts/page-shares.js";
 import { deletePageShareSecrets } from "../artifacts/page-shares.js";
-import { GUEST_ROLE, isOwnerRole, ownedOrganizationId } from "../billing/billing.js";
+import { GUEST_ROLE } from "../billing/billing.js";
 import { releasePendingSpacePayments } from "../billing/spending.js";
 import type { PrismaClient } from "../database/client.js";
 import { Prisma } from "../database/client.js";
 import type { HeldLease } from "../database/leases.js";
 import { assertLeaseHeld } from "../database/leases.js";
+import { runAsSystem } from "../database/row-security.js";
+
 import { IsolationError } from "../database/scope.js";
+
 import { withTransactionRetry } from "../database/transaction-retry.js";
+
 import { pageImageStorageKeys } from "../pages/page-images.js";
-
-/** Per member, per organization: one person cannot fan out unbounded boundaries. */
-export const MAX_SPACES_PER_MEMBER = 32;
-
-export class SpaceLimitError extends ClientError {
-  constructor() {
-    super("BAD_REQUEST", "Space limit reached");
-    this.name = "SpaceLimitError";
-  }
-}
-
-export class InvalidSpaceNameError extends ClientError {
-  constructor() {
-    super("BAD_REQUEST", "Space name must be readable and between 1 and 60 characters");
-    this.name = "InvalidSpaceNameError";
-  }
-}
 
 export class SpaceNotFoundError extends ClientError {
   constructor() {
@@ -64,249 +72,13 @@ export class CannotRenameSpaceAsNonOwnerError extends ClientError {
   }
 }
 
-export class SpaceDeletionInProgressError extends ClientError {
-  constructor() {
-    super("CONFLICT", "Space deletion is already in progress");
-    this.name = "SpaceDeletionInProgressError";
-  }
-}
-
 export const SPACE_DELETION_CLAIM_TIMEOUT_MS = 5 * 60_000;
-
-type SpaceClient = Pick<
-  PrismaClient,
-  "space" | "spaceMember" | "memoryDocument" | "notificationPreference" | "bot" | "chatGroup"
->;
-
-interface CreateSpaceInput {
-  spaceId: string;
-  spaceMembershipId: string;
-  organizationId: string;
-  userId: string;
-  name: string;
-  createdAt: Date;
-}
-
-async function createSpace(prisma: SpaceClient, input: CreateSpaceInput): Promise<void> {
-  await prisma.space.create({
-    data: {
-      id: input.spaceId,
-      organizationId: input.organizationId,
-      name: input.name,
-      createdByUserId: input.userId,
-      createdAt: input.createdAt,
-    },
-  });
-  await prisma.spaceMember.create({
-    data: {
-      id: input.spaceMembershipId,
-      spaceId: input.spaceId,
-      organizationId: input.organizationId,
-      userId: input.userId,
-      role: "owner",
-      createdAt: input.createdAt,
-    },
-  });
-}
-
-async function createSpaceDefaults(
-  prisma: SpaceClient,
-  input: { spaceId: string; userId: string; memoryContent: string },
-): Promise<void> {
-  await prisma.memoryDocument.create({
-    data: {
-      spaceId: input.spaceId,
-      userId: input.userId,
-      scope: "user",
-      path: "MEMORY.md",
-      content: input.memoryContent,
-    },
-  });
-  await prisma.notificationPreference.create({
-    data: {
-      spaceId: input.spaceId,
-      userId: input.userId,
-    },
-  });
-}
-
-/** A new Space only `userId` belongs to, in an organization they are a member of. */
-export async function createOwnSpace(
-  tx: Prisma.TransactionClient,
-  input: { organizationId: string; userId: string; name: string },
-): Promise<string> {
-  const spaceId = randomUUID();
-  await createSpace(tx, {
-    ...input,
-    spaceId,
-    spaceMembershipId: randomUUID(),
-    createdAt: new Date(),
-  });
-  await createSpaceDefaults(tx, {
-    spaceId,
-    userId: input.userId,
-    memoryContent: "# Space memory\n\n",
-  });
-  return spaceId;
-}
-
-export function normalizeSpaceName(name: string): string {
-  const trimmed = name.trim();
-  if (!displayName(trimmed, "") || trimmed.length > 60) throw new InvalidSpaceNameError();
-  return trimmed;
-}
-
-/** Create a sibling privacy boundary in the active organization, or the member's own one from a shared Space. */
-export async function createSpaceForMember(
-  prisma: PrismaClient,
-  input: {
-    currentSpaceId: string;
-    userId: string;
-    name: string;
-  },
-): Promise<{ id: string; name: string }> {
-  const name = normalizeSpaceName(input.name);
-  const spaceId = randomUUID();
-  const spaceMembershipId = randomUUID();
-  const createdAt = new Date();
-
-  await withTransactionRetry(() =>
-    prisma.$transaction(
-      async (tx) => {
-        // From a Space someone shared, a new Space goes in the person's own organization.
-        const organizationId = await homeOrganizationId(tx, {
-          userId: input.userId,
-          spaceId: input.currentSpaceId,
-        });
-        await lockOrganizationSpaces(tx, organizationId);
-        const deleting = await tx.space.count({
-          where: {
-            organizationId,
-            isDefault: true,
-            deletingAt: { not: null },
-          },
-        });
-        if (deleting > 0) throw new SpaceDeletionInProgressError();
-        const count = await tx.spaceMember.count({
-          where: { userId: input.userId, organizationId },
-        });
-        if (count >= MAX_SPACES_PER_MEMBER) throw new SpaceLimitError();
-        await createSpace(tx, {
-          spaceId,
-          spaceMembershipId,
-          organizationId,
-          userId: input.userId,
-          name,
-          createdAt,
-        });
-        await createSpaceDefaults(tx, {
-          spaceId,
-          userId: input.userId,
-          memoryContent: "# Space memory\n\n",
-        });
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-    ),
-  );
-
-  return { id: spaceId, name };
-}
-
-/**
- * The organization whose Spaces a person sees around this one: its own, unless they are a guest
- * there, in which case their oldest own organization.
- */
-export async function homeOrganizationId(
-  db: Pick<PrismaClient, "spaceMember" | "member">,
-  actor: { userId: string; spaceId: string },
-): Promise<string> {
-  const membership = await db.spaceMember.findUnique({
-    where: { spaceId_userId: { spaceId: actor.spaceId, userId: actor.userId } },
-    select: { organizationId: true, member: { select: { role: true } } },
-  });
-  if (!membership) throw new IsolationError();
-  return membership.member.role === GUEST_ROLE
-    ? ownedOrganizationId(db, actor.userId)
-    : membership.organizationId;
-}
-
-/**
- * The Space a member lands in after leaving or deleting one: their own default
- * Space first, then the oldest they own, then the oldest they belong to.
- */
-export async function fallbackSpaceForMember(
-  db: Pick<PrismaClient, "spaceMember">,
-  userId: string,
-  exceptSpaceId?: string,
-): Promise<string | null> {
-  const memberships = await db.spaceMember.findMany({
-    where: {
-      userId,
-      space: { deletingAt: null },
-      ...(exceptSpaceId ? { spaceId: { not: exceptSpaceId } } : {}),
-    },
-    select: { spaceId: true, role: true, space: { select: { isDefault: true } } },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-  });
-  const owned = memberships.filter((membership) => isOwnerRole(membership.role));
-  const fallback =
-    owned.find((membership) => membership.space.isDefault) ?? owned[0] ?? memberships[0];
-  return fallback?.spaceId ?? null;
-}
 
 type SpaceMemberTargetInput = {
   currentSpaceId: string;
   userId: string;
   spaceId: string;
 };
-
-/** Serialize content creation with the empty-space deletion claim. */
-export async function lockSpaceForContentCreation(
-  tx: Prisma.TransactionClient,
-  input: { spaceId: string; userId: string },
-): Promise<{ organizationId: string }> {
-  await tx.$queryRaw(Prisma.sql`
-    SELECT pg_advisory_xact_lock(hashtextextended(${input.spaceId}, 0))::text AS "lock"
-  `);
-  const membership = await tx.spaceMember.findUnique({
-    where: { spaceId_userId: { spaceId: input.spaceId, userId: input.userId } },
-    select: {
-      organizationId: true,
-      space: { select: { deletingAt: true } },
-    },
-  });
-  if (!membership) throw new IsolationError();
-  if (membership.space.deletingAt) throw new SpaceDeletionInProgressError();
-  return { organizationId: membership.organizationId };
-}
-
-/**
- * Whether a Space takes new work: a run, a retry, maintenance. One being deleted takes none; its
- * work resumes if the deletion is called off. Holds the Space's lock shared until the transaction
- * ends, so a deletion claim, which takes it exclusively, either committed first and is seen here
- * or waits for this work. Call it in a read-committed transaction before locking thread, run or
- * computer rows, which deleting the Space locks after this lock.
- */
-export async function spaceTakesWork(
-  tx: Prisma.TransactionClient,
-  spaceId: string,
-): Promise<boolean> {
-  await tx.$queryRaw(Prisma.sql`
-    SELECT pg_advisory_xact_lock_shared(hashtextextended(${spaceId}, 0))::text AS "lock"
-  `);
-  const space = await tx.space.findUnique({ where: { id: spaceId }, select: { deletingAt: true } });
-  return !space?.deletingAt;
-}
-
-/** Serializes creating a Space in an organization with claiming the organization for deletion. */
-export async function lockOrganizationSpaces(
-  tx: Prisma.TransactionClient,
-  organizationId: string,
-): Promise<void> {
-  await tx.$queryRaw(Prisma.sql`
-    SELECT pg_advisory_xact_lock(hashtextextended(${`organization-spaces:${organizationId}`}, 0))::text AS "lock"
-  `);
-}
 
 export async function lockSpaceDeletion(
   tx: Prisma.TransactionClient,
@@ -389,7 +161,7 @@ export async function claimSpaceDeletionForMember(
   prisma: PrismaClient,
   input: SpaceMemberTargetInput,
 ): Promise<{ claimId: string; recovered: boolean }> {
-  const claimId = randomUUID();
+  const claimId = PREFIX + randomUUID();
   return withTransactionRetry(() =>
     prisma.$transaction(
       async (tx) => {
@@ -397,8 +169,10 @@ export async function claimSpaceDeletionForMember(
         await assertSpaceDeletable(tx, input);
         const lifecycle = await tx.space.findUnique({
           where: { id: input.spaceId },
-          select: { deletingAt: true },
+          select: { deletingAt: true, deletionClaimId: true },
         });
+        if (lifecycle?.deletionClaimId?.startsWith("organization-deletion:"))
+          throw new SpaceDeletionInProgressError();
         const claimedBefore = new Date(Date.now() - SPACE_DELETION_CLAIM_TIMEOUT_MS);
         const claimed = await tx.space.updateMany({
           where: {
@@ -951,4 +725,218 @@ export async function renameSpaceForMember(
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     ),
   );
+}
+
+export class SpaceNotEmptyError extends Error {
+  constructor() {
+    super("Delete its bots, groups, and pages first");
+    this.name = "SpaceNotEmptyError";
+  }
+}
+
+type SpaceDeleteDb = Pick<PrismaClient, "spaceMember" | "bot" | "chatGroup" | "computer" | "page">;
+
+async function assertEmptySpaceDeletable(
+  db: SpaceDeleteDb,
+  input: SpaceMemberTargetInput,
+): Promise<{
+  organizationId: string;
+  memberships: Array<{
+    spaceId: string;
+    createdAt: Date;
+    space: {
+      isDefault: boolean;
+    };
+  }>;
+  computers: Array<{
+    homeKey: string;
+    kind: string;
+    providerRef: string;
+  }>;
+}> {
+  const owned = await loadActorSpace(db, input);
+  if (owned.role !== "owner") throw new CannotDeleteSpaceAsNonOwnerError();
+  if (owned.isDefault) throw new CannotDeleteDefaultSpaceError();
+  const memberships = await db.spaceMember.findMany({
+    where: {
+      userId: input.userId,
+      organizationId: owned.organizationId,
+    },
+    select: {
+      spaceId: true,
+      createdAt: true,
+      space: { select: { isDefault: true } },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+  if (memberships.length <= 1) throw new CannotDeleteLastSpaceError();
+  const [botCount, groupCount, pageCount, computers] = await Promise.all([
+    db.bot.count({ where: { spaceId: input.spaceId } }),
+    db.chatGroup.count({ where: { spaceId: input.spaceId } }),
+    db.page.count({ where: { spaceId: input.spaceId } }),
+    db.computer.findMany({
+      where: { spaceId: input.spaceId, providerRef: { not: null } },
+      select: { homeKey: true, kind: true, providerRef: true },
+    }),
+  ]);
+  if (botCount > 0 || groupCount > 0 || pageCount > 0) throw new SpaceNotEmptyError();
+  return {
+    organizationId: owned.organizationId,
+    memberships,
+    computers: computers.flatMap((computer) =>
+      computer.providerRef
+        ? [{ homeKey: computer.homeKey, kind: computer.kind, providerRef: computer.providerRef }]
+        : [],
+    ),
+  };
+}
+
+/** Claim an empty Space before external teardown.
+ *
+ * Content creation takes the same advisory lock and rejects a claimed Space,
+ * so no bot or group can appear after this emptiness check. A stale claim may
+ * be retried after five minutes if a process exits. Takeover is safe because
+ * provider destroy is idempotent (missing remotes succeed), every worker
+ * verifies its claim token before and after each destroy, provider-handle
+ * clearing is conditioned on the claim token, and no worker releases its
+ * claim after external teardown starts — so content can never be unblocked
+ * while an old destroy may still be in flight. */
+async function claimEmptySpaceDeletionForMemberInContext(
+  prisma: PrismaClient,
+  input: SpaceMemberTargetInput,
+): Promise<{
+  claimId: string;
+  recovered: boolean;
+  computers: Array<{
+    homeKey: string;
+    kind: string;
+    providerRef: string;
+  }>;
+}> {
+  const claimId = randomUUID();
+  return withTransactionRetry(() =>
+    prisma.$transaction(
+      async (tx) => {
+        await lockSpaceDeletion(tx, input.spaceId);
+        const planned = await assertEmptySpaceDeletable(tx, input);
+        const lifecycle = await tx.space.findUnique({
+          where: { id: input.spaceId },
+          select: { deletingAt: true },
+        });
+        const claimedBefore = new Date(Date.now() - SPACE_DELETION_CLAIM_TIMEOUT_MS);
+        const claimed = await tx.space.updateMany({
+          where: {
+            id: input.spaceId,
+            OR: [{ deletingAt: null }, { deletingAt: { lt: claimedBefore } }],
+          },
+          data: { deletingAt: new Date(), deletionClaimId: claimId },
+        });
+        if (claimed.count === 0) throw new SpaceDeletionInProgressError();
+        return {
+          claimId,
+          recovered: Boolean(lifecycle?.deletingAt),
+          computers: planned.computers,
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    ),
+  );
+}
+
+/** Delete an empty, non-default privacy boundary.
+ *
+ * Only the SpaceMember owner may delete, and only empty spaces: bots
+ * (including archived) and groups would otherwise orphan sandbox computers and
+ * files that `destroyBot` cleans up per bot. Callers must destroy any leftover
+ * team sandboxes and clear those providerRefs before invoking this so a failed
+ * `sandbox.destroy` cannot lose the only persisted handle, and a failed delete
+ * cannot leave a stale ref to a destroyed sandbox. Callers should surface
+ * `SpaceNotEmptyError` as "delete its bots, groups, and pages first" so an empty space
+ * is always deletable in two steps without an onboarding trap. Returns the
+ * space the client should switch to when the active space was deleted (the
+ * current space when deleting another; otherwise the default, else the oldest
+ * remaining). */
+async function deleteEmptySpaceForMemberInContext(
+  prisma: PrismaClient,
+  input: ClaimedSpaceDeleteInput,
+): Promise<{
+  id: string;
+}> {
+  return withTransactionRetry(() =>
+    prisma.$transaction(
+      async (tx) => {
+        await lockSpaceDeletion(tx, input.spaceId);
+        const claim = await tx.space.findFirst({
+          where: { id: input.spaceId, deletionClaimId: input.claimId },
+          select: { id: true },
+        });
+        if (!claim) throw new SpaceDeletionInProgressError();
+        const planned = await assertEmptySpaceDeletable(tx, input);
+        await tx.space.delete({ where: { id: input.spaceId } });
+        if (input.spaceId !== input.currentSpaceId) {
+          return { id: input.currentSpaceId };
+        }
+        const remaining = planned.memberships.filter(
+          (membership) => membership.spaceId !== input.spaceId,
+        );
+        const fallback = remaining.find((membership) => membership.space.isDefault) ?? remaining[0];
+        if (!fallback) throw new CannotDeleteLastSpaceError();
+        return { id: fallback.spaceId };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    ),
+  );
+}
+
+export const claimEmptySpaceDeletionForMember: typeof claimEmptySpaceDeletionForMemberInContext = (
+  ...args
+) =>
+  runAsSystem("manage a member-authorized Space", () =>
+    claimEmptySpaceDeletionForMemberInContext(...args),
+  );
+
+export const deleteEmptySpaceForMember: typeof deleteEmptySpaceForMemberInContext = (...args) =>
+  runAsSystem("manage a member-authorized Space", () =>
+    deleteEmptySpaceForMemberInContext(...args),
+  );
+
+const PREFIX = "space-content-deletion:";
+
+type Target = { currentSpaceId: string; userId: string; spaceId: string };
+
+/** Recovery targets only this workflow and uses a current owner and another live Space. */
+export function listStalledSpaceContentDeletions(prisma: PrismaClient) {
+  return runAsSystem("find expired owned Space content deletion claims for recovery", async () => {
+    const rows = await prisma.space.findMany({
+      where: {
+        deletionClaimId: { startsWith: PREFIX },
+        deletingAt: { lt: new Date(Date.now() - SPACE_DELETION_CLAIM_TIMEOUT_MS) },
+      },
+      orderBy: [{ deletingAt: "asc" }, { id: "asc" }],
+      take: 100,
+      select: {
+        id: true,
+        organizationId: true,
+        memberships: { where: { role: "owner" }, select: { userId: true } },
+      },
+    });
+    const targets: Array<Target> = [];
+    for (const row of rows) {
+      for (const owner of row.memberships) {
+        const landing = await prisma.spaceMember.findFirst({
+          where: {
+            userId: owner.userId,
+            organizationId: row.organizationId,
+            space: { deletingAt: null, deletionClaimId: null },
+          },
+          orderBy: [{ space: { isDefault: "desc" } }, { spaceId: "asc" }],
+          select: { spaceId: true },
+        });
+        if (!landing) continue;
+        targets.push({ spaceId: row.id, currentSpaceId: landing.spaceId, userId: owner.userId });
+        break;
+      }
+    }
+    return targets;
+  });
 }

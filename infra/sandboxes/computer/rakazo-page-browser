@@ -2,7 +2,7 @@
 """Serve the page-browser commands on the Chromium showing on this computer's DISPLAY.
 
 agent-browser (pinned in the image) attaches to that Chromium over CDP and browses. This wrapper
-keeps Rakazo's contract and policy on top: which tab, refs that must still name the element the
+keeps Taskilo's contract and policy on top: which tab, refs that must still name the element the
 bot saw, the snapshot's size, masked secrets, upload confinement, and the computer_act fallback.
 Saved logins, cards and pay tokens go through page_secrets instead.
 """
@@ -1235,7 +1235,8 @@ class PageBrowser:
         focus from box to box gets each key in its own box. Before each key the page must still be
         the same document, with focus in the field or a box next to it."""
         token = os.urandom(8).hex()
-        _, start = self.step([["focus", f"@{ref}"], ["eval", TYPE_START.replace("TOKEN", token)
+        _, _, start = self.step([["eval", WATCH_FOCUS.replace("TOKEN", token)],
+                                 ["focus", f"@{ref}"], ["eval", TYPE_START.replace("TOKEN", token)
                                                      .replace("WHOLE", json.dumps(len(text) > 1))]])
         info = start.get("result") or {}
         multiline = info.get("multiline") is True
@@ -1430,16 +1431,33 @@ CODE_BOXES = r"""
   };
 """
 
+# Catch a page redirecting focus before the first key, before clearing any field.
+WATCH_FOCUS = r"""(() => {
+  window.__rakazoFirstFocus?.stop();
+  const watch = { token: "TOKEN", stop: () => removeEventListener("focus", first, true) };
+  const first = event => { watch.target = event.composedPath()[0]; };
+  window.__rakazoFirstFocus = watch;
+  addEventListener("focus", first, { capture: true, once: true });
+  return true;
+})()"""
+
 TYPE_START = "(() => {" + CODE_BOXES + r"""
   const el = focused();
+  const watch = window.__rakazoFirstFocus;
+  watch?.stop();
+  delete window.__rakazoFirstFocus;
+  if (watch?.token !== "TOKEN" || (watch.target && watch.target !== el))
+    throw new Error("The field did not keep focus. Check the page before typing again.");
+  if (el instanceof HTMLSelectElement) throw new Error("Use fill to choose a dropdown option.");
   if (el instanceof HTMLIFrameElement || el instanceof HTMLFrameElement) return { frame: true };
   if (!el || el === document.body) throw new Error("The field did not take keyboard focus. Click it, then type again.");
   // A page that starts to leave keeps its document until the next one loads; no key goes to it then.
   // A page that asks to stay before leaving may stay, so only an unasked leave counts.
   let leaving = false;
-  addEventListener("beforeunload", (event) => {
+  window.__rakazoTyping?.stop();
+  const onLeave = event => {
     if (!event.defaultPrevented && !event.returnValue) leaving = true;
-  });
+  };
   const code = codeOf(el);
   let start = code ? code.at : 0;
   if (code && code.size > 1 && WHOLE) {
@@ -1464,7 +1482,9 @@ TYPE_START = "(() => {" + CODE_BOXES + r"""
   } else if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.value) {
     empty(el);
   }
-  window.__rakazoTyping = { token: "TOKEN", el, code, start, leaving: () => leaving };
+  addEventListener("beforeunload", onLeave);
+  window.__rakazoTyping = { token: "TOKEN", el, code, start, leaving: () => leaving,
+    stop: () => removeEventListener("beforeunload", onLeave) };
   return { multiline: !(el instanceof HTMLInputElement) };
 })()"""
 
@@ -1475,7 +1495,8 @@ TYPE_CHECK = "(() => {" + CODE_BOXES + r"""
   const active = focused();
   const { el, code } = typing;
   const holds = active === el || el.contains(active) || (code !== null && code.container.isConnected
-    && code.container.contains(active) && box(active) && named(active, code.container) === code.name);
+    && code.container.contains(active) && box(active)
+    && like(code.container, code.name).slice(code.from, code.from + code.size).includes(active));
   if (!holds) throw new Error("Typing stopped: focus");
   return true;
 })()"""
@@ -1483,12 +1504,14 @@ TYPE_CHECK = "(() => {" + CODE_BOXES + r"""
 TYPE_DONE = "(() => {" + CODE_BOXES + r"""
   const typing = window.__rakazoTyping;
   if (typing?.token !== "TOKEN") return { kept: true };
+  typing.stop();
+  delete window.__rakazoTyping;
   const { el, code, start } = typing;
   const letters = (value) => String(value).replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
   const wanted = letters(TEXT);
   if (code) {
     if (!code.container.isConnected) return { kept: true };
-    const shown = like(code.container, code.name).slice(start).map((field) => field.value).join("");
+    const shown = like(code.container, code.name).slice(start, code.from + code.size).map((field) => field.value).join("");
     return { kept: letters(shown).slice(0, wanted.length) === wanted };
   }
   if (!el.isConnected) return { kept: true };
@@ -2627,6 +2650,8 @@ def validate_actions(actions: Any) -> None:
         # A card detail is hidden and checked only on an origin-bound fill.
         if step.get("field") == "card" and not step.get("origin"):
             raise RuntimeError("A card fill needs its origin")
+        if step.get("field") in ("password", "code") and not step.get("origin"):
+            raise RuntimeError("A protected fill needs its origin")
         if step.get("origin") and not step.get("field"):
             raise RuntimeError("A saved login fill needs its field")
 
@@ -2797,6 +2822,8 @@ def run(argv: list[str]) -> int:
             downloads = None
         if note:
             result["note"] = " ".join(filter(None, [result.get("note"), note]))
+        if command == "snapshot" and result.get("ok") is True:
+            result["protectedLoginFields"] = True
         print(json.dumps({**result, **({"downloads": saved} if saved else {})}))
         return 0  # Structured failures preserve partial action progress.
     except Exception as exc:  # noqa: BLE001

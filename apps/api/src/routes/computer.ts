@@ -419,6 +419,7 @@ export function computerRoutes(ctx: RouterContext) {
           input.botId,
           input.reason ?? "done",
           input.runId,
+          input.leaseId,
         );
         if (answered) return { ok: true as const };
         // The card waits for its answer to land, so one that changed nothing must say so.
@@ -432,7 +433,11 @@ export function computerRoutes(ctx: RouterContext) {
       input: authed.computer.input.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
         const computer = bot.computer;
-        if (!computer || !holdsComputerControl(computer, bot.id, context.actor)) {
+        if (
+          !computer ||
+          !holdsComputerControl(computer, bot.id, context.actor) ||
+          (input.controlLeaseId !== undefined && input.controlLeaseId !== computer.controlLeaseId)
+        ) {
           await expireStaleComputerControl(deps, computer);
           throw new ORPCError("FORBIDDEN");
         }
@@ -471,12 +476,25 @@ export function computerRoutes(ctx: RouterContext) {
                   }),
           ...(skillId ? { skillId } : {}),
         };
-        const outcome = await taughtSkills.recordInput(context.actor, bot.id, mapped);
+        const outcome = await taughtSkills.recordInput(
+          context.actor,
+          bot.id,
+          mapped,
+          computer.controlLeaseId ?? undefined,
+        );
         if (outcome === "stale") return { ok: true as const };
         if (outcome !== "recorded") {
+          const current = await deps.prisma.computer.findUnique({ where: { id: computer.id } });
+          if (
+            !current ||
+            current.controlLeaseId !== computer.controlLeaseId ||
+            !holdsComputerControl(current, bot.id, context.actor)
+          ) {
+            throw new ClientError("FORBIDDEN", "Computer control has ended");
+          }
           await applyTeachingDesktopInput(
             deps,
-            computer,
+            current,
             mapped,
             computerContext(context.actor, bot.id, "input"),
           );

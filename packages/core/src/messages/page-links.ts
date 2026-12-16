@@ -210,5 +210,6 @@ export function pageReply(
   const target = pageReplyTargetId(messages, page.id);
   if (target) return { text, replyToMessageId: target };
   const title = page.title.replace(/[\\[\]]/g, "\\$&");
-  return { text: `[${title}](page:${page.id})\n${text}` };
+  const prefix = `[${title}](page:${page.id})\n`;
+  return { text: text.startsWith(prefix) ? text : `${prefix}${text}` };
 }

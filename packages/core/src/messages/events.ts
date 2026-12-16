@@ -5,12 +5,19 @@ import type {
   ToolHistory,
   ToolStepCall,
 } from "@rakazo/contracts";
+
 import { preserveIdentitySource } from "../bots/identity-source.js";
+
 import { cloudAgentBlockFromPayload } from "../integrations/cloud-agent.js";
+
 import { sliceWellFormed } from "../primitives/utf8.js";
+
 import { modelFallbackFailure, parseModelFallbackFailure } from "../runs/run-error.js";
+
 import { payloadAuthor } from "./message-replies.js";
+
 import type { SecretMatcher } from "./secret-matcher.js";
+
 import { createSecretMatcher } from "./secret-matcher.js";
 
 export function projectMessages(
@@ -402,6 +409,20 @@ export function liveMessageComposing(blocks: readonly MessageBlock[]): boolean {
     !tail.pendingToolNames?.length &&
     tail.text.trim().length > 0
   );
+}
+
+/** Read from the original snapshot, before a client hides live reply text. */
+export function liveComposingBotIds(
+  messages: readonly { id: string; botId?: string; blocks: readonly MessageBlock[] }[],
+  fallbackBotId?: string,
+): Set<string> {
+  const bots = new Set<string>();
+  for (const message of messages) {
+    if (!message.id.startsWith("progress:")) continue;
+    const botId = message.botId ?? fallbackBotId;
+    if (botId && liveMessageComposing(message.blocks)) bots.add(botId);
+  }
+  return bots;
 }
 
 /** The tool status line the newest live message is showing ("Searching the web: …"), if any. */

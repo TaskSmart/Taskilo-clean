@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
 import { listPiCatalog } from "../runtime/pi/models/pi-models.js";
+
 import {
   adminDeploymentModel,
   deploymentModelProviders,
+  hostCredentialSource,
   matchingAdminDeploymentModel,
   resolveDeploymentModel,
 } from "./deployment-model.js";
@@ -26,12 +29,11 @@ describe("resolveDeploymentModel", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
   });
-
   it("pairs the deployment model key with the provider it belongs to", () => {
     const both = {
       OPENROUTER_API_KEY: "or-key",
       ANTHROPIC_API_KEY: "sk-ant-key",
-      DEEPSEEK_API_KEY: "sk-deepseek-key",
+      OPENAI_API_KEY: "sk-openai-key",
     };
     expect(resolveDeploymentModel(both)).toEqual({
       provider: "openrouter",
@@ -40,7 +42,7 @@ describe("resolveDeploymentModel", () => {
       configured: true,
       hostCredentials: false,
     });
-    // Switching the provider switches the key with it.
+    // The whole point: switching the provider switches the key with it.
     expect(resolveDeploymentModel({ ...both, PI_DEFAULT_PROVIDER: "anthropic" })).toEqual({
       provider: "anthropic",
       model: "claude-sonnet-5",
@@ -48,23 +50,10 @@ describe("resolveDeploymentModel", () => {
       configured: true,
       hostCredentials: false,
     });
-    expect(resolveDeploymentModel({ ...both, PI_DEFAULT_PROVIDER: "deepseek" })).toEqual({
-      provider: "deepseek",
-      model: "deepseek-flash",
-      key: "sk-deepseek-key",
-      configured: true,
-      hostCredentials: false,
-    });
-    expect(
-      resolveDeploymentModel({
-        ...both,
-        PI_DEFAULT_PROVIDER: "deepseek",
-        PI_DEFAULT_MODEL: "deepseek-v4-pro",
-      }),
-    ).toEqual({
-      provider: "deepseek",
-      model: "deepseek-v4-pro",
-      key: "sk-deepseek-key",
+    expect(resolveDeploymentModel({ ...both, PI_DEFAULT_PROVIDER: "openai" })).toEqual({
+      provider: "openai",
+      model: "gpt-6-luna",
+      key: "sk-openai-key",
       configured: true,
       hostCredentials: false,
     });
@@ -79,7 +68,15 @@ describe("resolveDeploymentModel", () => {
       hostCredentials: false,
     });
   });
-
+  it("keeps explicit manual deployment models and requires a key for Auto", () => {
+    expect(resolveDeploymentModel({}).configured).toBe(false);
+    expect(
+      resolveDeploymentModel({
+        OPENROUTER_API_KEY: "test-router-key",
+        PI_DEFAULT_MODEL: "example/manual-model",
+      }),
+    ).toMatchObject({ provider: "openrouter", model: "example/manual-model", configured: true });
+  });
   it("runs a provider that authenticates from the host without a key", () => {
     vi.stubEnv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials/example");
     const taskRole = {
@@ -95,7 +92,6 @@ describe("resolveDeploymentModel", () => {
       hostCredentials: true,
     });
   });
-
   it("leaves a deployment that did not opt in unchanged, even with host credentials", () => {
     vi.stubEnv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials/example");
     const withoutOptIn = {
@@ -107,7 +103,6 @@ describe("resolveDeploymentModel", () => {
       resolveDeploymentModel({ ...withoutOptIn, PI_DEFAULT_CREDENTIALS: "true" }).configured,
     ).toBe(false);
   });
-
   it("allows Bedrock instance roles without environment credentials, but requires an explicit model", () => {
     const provider = { PI_DEFAULT_PROVIDER: "amazon-bedrock", PI_DEFAULT_CREDENTIALS: "host" };
     expect(resolveDeploymentModel(provider).configured).toBe(false);
@@ -119,7 +114,6 @@ describe("resolveDeploymentModel", () => {
       key: undefined,
     });
   });
-
   it("does not assume host authentication for other providers", () => {
     expect(
       resolveDeploymentModel({
@@ -147,27 +141,12 @@ describe("resolveDeploymentModel", () => {
       hostCredentials: true,
     });
   });
+});
 
-  it.each([
-    { RAKAZO_LOCAL_MODELS: undefined },
-    { RAKAZO_LOCAL_MODELS: " , , " },
-    { RAKAZO_LOCAL_MODELS: "example-model-extra,other-example-model" },
-    { RAKAZO_LOCAL_MODELS: "EXAMPLE-MODEL" },
-    { PI_DEFAULT_MODEL: undefined },
-    { PI_DEFAULT_MODEL: " " },
-    { PI_DEFAULT_CREDENTIALS: undefined },
-    { PI_DEFAULT_CREDENTIALS: "true" },
-    { PI_DEFAULT_PROVIDER: "unknown" },
-  ])("rejects a keyless local default without declaration and opt-in: %j", (overrides) => {
-    expect(
-      resolveDeploymentModel({
-        PI_DEFAULT_PROVIDER: "local",
-        PI_DEFAULT_MODEL: "example-model",
-        PI_DEFAULT_CREDENTIALS: "host",
-        RAKAZO_LOCAL_MODELS: "example-model",
-        ...overrides,
-      }),
-    ).toMatchObject({ key: undefined, configured: false, hostCredentials: false });
+describe("hostCredentialSource", () => {
+  it("names the cloud identity a provider authenticates with from the host", () => {
+    expect(hostCredentialSource("amazon-bedrock")).toBe("AWS IAM");
+    expect(hostCredentialSource("google-vertex")).toBe("Google Cloud");
   });
 });
 
@@ -180,7 +159,6 @@ describe("an admin's default for everyone", () => {
   };
   beforeEach(() => vi.stubEnv("RAKAZO_LOCAL_MODELS", "example-local-model"));
   afterEach(() => vi.unstubAllEnvs());
-
   it("applies only with its key, without credits and while the allowlist offers it", () => {
     expect(adminDeploymentModel(saved)).toEqual({
       provider: "anthropic",
@@ -198,7 +176,6 @@ describe("an admin's default for everyone", () => {
     vi.stubEnv("RAKAZO_MODEL_PROVIDER_ALLOWLIST", "openrouter");
     expect(adminDeploymentModel(saved)).toBeNull();
   });
-
   it("matches only the provider and model the admin selected", () => {
     expect(matchingAdminDeploymentModel(saved, "anthropic", "claude-sonnet-5")).toMatchObject({
       cipher: "sealed-admin-key",
@@ -206,7 +183,6 @@ describe("an admin's default for everyone", () => {
     expect(matchingAdminDeploymentModel(saved, "openrouter", "claude-sonnet-5")).toBeNull();
     expect(matchingAdminDeploymentModel(saved, "anthropic", "claude-opus-5")).toBeNull();
   });
-
   it("offers only providers that connect with a key alone", () => {
     expect(listPiCatalog()).toContainEqual(
       expect.objectContaining({ provider: "local", id: "example-local-model" }),

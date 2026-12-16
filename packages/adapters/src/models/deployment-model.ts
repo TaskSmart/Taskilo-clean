@@ -1,12 +1,19 @@
 import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
+
 import type { ModelUsageLookup, SecretStore } from "@rakazo/adapter-kit";
+
 import { canonicalPiProviderId } from "@rakazo/contracts";
+
 import { modelCreditOfferings } from "../model-credits/offerings.js";
+
 import { LOCAL_PROVIDER_ID, localModelIds } from "../runtime/pi/models/pi-local-provider-id.js";
+
 import type { PiCatalogEntry } from "../runtime/pi/models/pi-models.js";
+
 import { hiddenCatalogModel, listPiCatalog } from "../runtime/pi/models/pi-models.js";
 
 import { modelProviderDefinition, modelProviders } from "./model-provider-registry.js";
+
 import { parseModelSecret } from "./model-secret.js";
 
 export const DEFAULT_OPENROUTER_MODEL_ID = modelProviders.openrouter.deployment.defaultModel;
@@ -94,7 +101,11 @@ export type SavedDeploymentModel = {
 export function adminDeploymentModel(
   settings: SavedDeploymentModel | null | undefined,
   env: NodeJS.ProcessEnv = process.env,
-): { provider: string; modelId: string; cipher: string } | null {
+): {
+  provider: string;
+  modelId: string;
+  cipher: string;
+} | null {
   const provider = settings?.deploymentModelProvider?.trim();
   const modelId = settings?.deploymentModelId?.trim();
   const cipher = settings?.deploymentModelCredentialCipher;
@@ -139,11 +150,21 @@ export async function loadAdminDeploymentModelKey(
 export function deploymentModelProviders(): {
   id: string;
   name: string;
-  models: { id: string; label: string }[];
+  models: {
+    id: string;
+    label: string;
+  }[];
 }[] {
   const providers = new Map<
     string,
-    { id: string; name: string; models: { id: string; label: string }[] }
+    {
+      id: string;
+      name: string;
+      models: {
+        id: string;
+        label: string;
+      }[];
+    }
   >();
   for (const entry of listPiCatalog()) {
     if (!eligibleDeploymentModel(entry)) continue;

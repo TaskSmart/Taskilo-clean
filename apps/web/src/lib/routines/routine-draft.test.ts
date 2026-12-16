@@ -95,6 +95,7 @@ it("reads whether a routine runs in the chat", () => {
     notify: true,
     inChat: true,
     webhookEnabled: false,
+    builtIn: false,
     githubEnabled: false,
     messageProvider: null,
     emailSenders: null,

@@ -517,6 +517,7 @@ export async function recordTeachingInputEvent(
   actor: Actor,
   botId: string,
   mapped: TeachComputerInput,
+  expectedLeaseId?: string,
 ): Promise<"recorded" | "idle" | "stale"> {
   const skill = await getActiveTeachingSession(deps.prisma, actor.spaceId, botId, actor.userId);
   // Input names the recording it was queued for, so a later one cannot receive it.
@@ -567,6 +568,8 @@ export async function recordTeachingInputEvent(
     return "stale";
   }
   if (prepared.kind === "stale") return "stale";
+  if (expectedLeaseId !== undefined && prepared.computer?.controlLeaseId !== expectedLeaseId)
+    return "stale";
   if (prepared.computer?.providerRef) {
     // The row lock above does not cover sandbox IO, so protected input checks its recording
     // again before it is typed. Ordinary events skip this extra read: one that races a new

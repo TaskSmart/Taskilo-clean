@@ -1,8 +1,8 @@
 import { useLingui } from "@lingui/react/macro";
+import { useVoiceCatalog, voiceLanguages } from "@rakazo/chat-ui/hooks";
 import type {
   VoiceCatalogEntry,
   VoiceCredential,
-  VoiceInfo,
   VoiceModelInfo,
   VoiceStatus,
 } from "@rakazo/contracts";
@@ -42,12 +42,20 @@ import {
   saveWaitSoundEnabled,
 } from "../../lib/calls/call-sounds";
 import { useSideInsets } from "../../lib/layout/side-insets";
+import { modelLogoAsset } from "../../lib/models/model-logo";
 import { native, useThemedStyles } from "../../lib/native/native";
-import { queryClient, rpcQuery } from "../../lib/query/query";
-import type { SettingsTarget } from "../../lib/query/settings-target";
+import { queryClient } from "../../lib/query/query";
 import { settingsRpc, settingsTarget } from "../../lib/query/settings-target";
 import { loadDeviceVoiceEnabled, saveDeviceVoiceEnabled } from "../../lib/voice/device-voice";
 import { speakText } from "../../lib/voice/voice";
+import {
+  cachedVoiceSettings,
+  modelsRead,
+  pickProvider,
+  voiceReads,
+  voicesRead,
+} from "../../lib/voice/voice-settings-queries";
+
 import { createVoiceStyles } from "../../lib/voice/voice-settings-styles";
 
 const DEVICE_CHOICE = "device";
@@ -60,52 +68,17 @@ const CONNECTION_FIELDS = [
   "sttBaseUrl",
   "transcriptionVocabulary",
 ] as const;
+
 type VoiceField = "voiceId" | (typeof CONNECTION_FIELDS)[number];
-
-/** A Space's override is read from that Space even when another one is selected. */
-const targetSpace = (target: SettingsTarget) =>
-  target.scope === "space" ? target.spaceId : undefined;
-const voiceReads = (target: SettingsTarget) => {
-  const input = { scope: target.scope };
-  const spaceId = targetSpace(target);
-  return {
-    catalog: rpcQuery("voice/catalog", undefined, spaceId),
-    credentials: rpcQuery("voice/credentials", input, spaceId),
-    status: rpcQuery("voice/status", input, spaceId),
-  };
-};
-const voicesRead = (target: SettingsTarget, provider: string) =>
-  rpcQuery("voice/voices", { provider, scope: target.scope }, targetSpace(target));
-const modelsRead = (target: SettingsTarget, provider: string) =>
-  rpcQuery("voice/models", { provider, scope: target.scope }, targetSpace(target));
-
-function pickProvider(catalog: VoiceCatalogEntry[], status: VoiceStatus, preferred?: string) {
-  return (
-    [preferred, status.provider].find((id) => catalog.some((entry) => entry.id === id)) ??
-    catalog[0]?.id ??
-    ""
-  );
-}
-
-/** What this screen showed last in this space, so a revisit paints it before refreshing. */
-function cachedVoiceSettings(target: SettingsTarget) {
-  const reads = voiceReads(target);
-  const catalog = queryClient.getQueryData(reads.catalog.queryKey);
-  const credentials = queryClient.getQueryData(reads.credentials.queryKey);
-  const status = queryClient.getQueryData(reads.status.queryKey);
-  if (!catalog || !credentials || !status) return null;
-  const provider = pickProvider(catalog, status);
-  const credential = credentials.find((entry) => entry.provider === provider);
-  const voices = credential ? queryClient.getQueryData(voicesRead(target, provider).queryKey) : [];
-  return { catalog, credentials, status, provider, credential, voices: voices ?? [] };
-}
 
 /**
  * The voice that reads replies out loud. Opened with a Space, it edits that Space's override;
  * this device's voice and sounds stay with the device, so only the account's screen shows them.
  */
 export default function VoiceSettings() {
-  const params = useLocalSearchParams<{ spaceId?: string }>();
+  const params = useLocalSearchParams<{
+    spaceId?: string;
+  }>();
   const target = useMemo(() => settingsTarget(params.spaceId), [params.spaceId]);
   const rpc = useMemo(() => settingsRpc(target), [target]);
   const scope = target.scope;
@@ -117,8 +90,11 @@ export default function VoiceSettings() {
   const [catalog, setCatalog] = useState<VoiceCatalogEntry[]>(cached?.catalog ?? []);
   const [credentials, setCredentials] = useState<VoiceCredential[]>(cached?.credentials ?? []);
   const [status, setStatus] = useState<VoiceStatus | null>(cached?.status ?? null);
-  const [voices, setVoices] = useState<VoiceInfo[]>(cached?.voices ?? []);
-  const [modelList, setModelList] = useState<{ provider: string; models: VoiceModelInfo[] }>({
+
+  const [modelList, setModelList] = useState<{
+    provider: string;
+    models: VoiceModelInfo[];
+  }>({
     provider: "",
     models: [],
   });
@@ -160,6 +136,11 @@ export default function VoiceSettings() {
   const edited = useRef(new Set<VoiceField>());
   // The provider chosen last, ahead of the render that shows it, so a field still showing the
   // previous provider cannot type into the next one.
+  const { voices, options, language, filtering, clearVoices, readVoices } = useVoiceCatalog(
+    provider,
+    voiceId,
+    cached?.voices,
+  );
   const selectedProvider = useRef(provider);
   // Every load and action bumps this, so an older refresh never lands over a newer choice.
   const loadRevision = useRef(0);
@@ -182,7 +163,6 @@ export default function VoiceSettings() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const deviceVoiceRevision = useRef(0);
   const deviceVoiceSaveInFlight = useRef(false);
-
   /**
    * Opening keeps fields typed into meanwhile and may share a read already in flight; after a
    * change, fields take the server's value from a read sent afterwards, except those `keepForm`
@@ -220,21 +200,25 @@ export default function VoiceSettings() {
       for (const [field, set, value] of fields) if (!edited.current.has(field)) set(value ?? "");
       if (!edited.current.has("transcriptionVocabulary")) setTranscriptionVocabulary(undefined);
       if (cred) {
-        const nextVoices = await fetchFresh(queryClient, voicesRead(target, selected), fresh);
-        if (revision === loadRevision.current) setVoices(nextVoices);
+        await readVoices(
+          selected,
+          (language) =>
+            fetchFresh(queryClient, voicesRead(target, selected, language), {
+              reuse: reuse && !language,
+            }),
+          nextCatalog.find((entry) => entry.id === selected)?.languages ? undefined : "",
+        );
       } else {
-        setVoices([]);
+        clearVoices();
       }
     },
-    [target],
+    [target, readVoices, clearVoices],
   );
-
   const edit = (field: VoiceField, set: (value: string) => void) => (value: string) => {
     if (provider !== selectedProvider.current) return;
     edited.current.add(field);
     set(value);
   };
-
   const open = useCallback(() => {
     void load(undefined, { keepForm: true, reuse: true })
       .catch((err: unknown) => {
@@ -243,7 +227,6 @@ export default function VoiceSettings() {
       })
       .finally(() => setLoading(false));
   }, [load, t]);
-
   useFocusEffect(
     useCallback(() => {
       open();
@@ -283,7 +266,6 @@ export default function VoiceSettings() {
       });
     }, [deviceSettings, open, t]),
   );
-
   /** One call preference save at a time; a failed save rolls back only that switch. */
   async function saveCallPref(
     next: boolean,
@@ -306,24 +288,20 @@ export default function VoiceSettings() {
       callPrefsRevision.current += 1;
     }
   }
-
   async function toggleWaitSound(next: boolean) {
     if (waitSound === null) return;
     await saveCallPref(next, setWaitSound, saveWaitSoundEnabled);
   }
-
   async function toggleCallGreeting(next: boolean) {
     if (callGreeting === null) return;
     await saveCallPref(next, setCallGreeting, saveCallGreetingEnabled);
   }
-
   async function toggleCallSounds(next: boolean) {
     if (callSounds === null) return;
     const saved = await saveCallPref(next, setCallSounds, saveCallSoundsEnabled);
     // The preview is a courtesy: if it cannot play, the saved choice still stands.
     if (saved && next) await playCallCue("start").catch(() => undefined);
   }
-
   async function saveDeviceVoice(next: boolean): Promise<boolean> {
     deviceVoiceSaveInFlight.current = true;
     deviceVoiceRevision.current++;
@@ -340,7 +318,6 @@ export default function VoiceSettings() {
       deviceVoiceRevision.current++;
     }
   }
-
   async function toggleDeviceVoice() {
     if (pending !== null || !deviceVoiceReady) return;
     setPending("device-voice");
@@ -352,7 +329,6 @@ export default function VoiceSettings() {
       setPending(null);
     }
   }
-
   async function chooseProvider(nextProvider: string) {
     if (pending !== null || !deviceVoiceReady) return;
     const wasDeviceVoice = deviceVoice;
@@ -362,7 +338,7 @@ export default function VoiceSettings() {
     setError(null);
     if (status) setLoadError(null);
     try {
-      if (deviceSettings && !(await saveDeviceVoice(false))) return;
+      if (deviceSettings && wasDeviceVoice && !(await saveDeviceVoice(false))) return;
       selectedProvider.current = nextProvider;
       setProvider(nextProvider);
       const cred = credentials.find((entry) => entry.provider === nextProvider);
@@ -387,25 +363,23 @@ export default function VoiceSettings() {
       setSttApiKey("");
       setVoiceId(cred?.voiceId ?? "");
       setSpeechModel(cred?.speechModel ?? "");
-      setVoices([]);
+      clearVoices();
       try {
         await load(nextProvider);
       } catch (err) {
         // A refresh failure must not leave another provider's voices available.
-        setVoices([]);
+        clearVoices();
         setError(errorText(err, t`Could not load voice settings`));
       }
     } finally {
       setPending(null);
     }
   }
-
   const selected = catalog.find((entry) => entry.id === provider);
   const credential = credentials.find((entry) => entry.provider === provider);
   const hiddenSelfHosted =
     !catalog.some((entry) => entry.id === OPENAI_COMPATIBLE_PROVIDER_ID) &&
     credentials.some((entry) => entry.provider === OPENAI_COMPATIBLE_PROVIDER_ID);
-
   const selfHosted = selected?.id === OPENAI_COMPATIBLE_PROVIDER_ID;
   const listsSpeechModels = Boolean(selected?.speechModels && credential);
   const speechModelChoices = modelList.provider === provider ? modelList.models : [];
@@ -433,7 +407,6 @@ export default function VoiceSettings() {
   });
   const offersModelConnection = modelConnections.length > 0 || Boolean(modelSignIn);
   const showKeyForm = credential?.hasKey || !offersModelConnection || keyFormProvider === provider;
-
   /**
    * The sign-in already saved the model connection; when voice cannot connect through it, read
    * the catalog again so it shows as a connection to use instead of another sign-in.
@@ -442,7 +415,6 @@ export default function VoiceSettings() {
     if (await connect(credentialId)) return;
     await bestEffort("refresh voice after model sign-in", load(selected?.id, { keepForm: true }));
   }
-
   /** Connects with the typed key, or through one of the account's model connections. */
   async function connect(modelCredentialId?: string): Promise<boolean> {
     if (!selected || !(modelCredentialId || canConnect)) return false;
@@ -490,7 +462,7 @@ export default function VoiceSettings() {
       };
       setStatus(savedStatus);
       // A replacement server or model can have a different set of voices.
-      setVoices([]);
+      clearVoices();
       setCredentials(merge);
       setVoiceId(connected.voiceId ?? "");
       edited.current.delete("voiceId");
@@ -525,7 +497,6 @@ export default function VoiceSettings() {
       setPending(null);
     }
   }
-
   async function disconnect(providerId = credential?.provider) {
     if (!providerId) return;
     setPending("disconnect");
@@ -545,7 +516,7 @@ export default function VoiceSettings() {
       loadRevision.current += 1;
       setCredentials(drop);
       if (providerId === selectedProvider.current) {
-        setVoices([]);
+        clearVoices();
         setVoiceId("");
       }
       await writeSaved(queryClient, voiceReads(target).credentials.queryKey, drop);
@@ -556,7 +527,6 @@ export default function VoiceSettings() {
       setPending(null);
     }
   }
-
   async function saveSpeechModel(value = speechModel) {
     if (!credential || !selected?.speechModel || pending !== null) return;
     const next = value.trim();
@@ -592,7 +562,6 @@ export default function VoiceSettings() {
       setPending(null);
     }
   }
-
   async function chooseVoice(nextVoiceId: string) {
     if (pending !== null) return;
     loadRevision.current++;
@@ -627,7 +596,6 @@ export default function VoiceSettings() {
       setPending(null);
     }
   }
-
   async function testVoice() {
     setPending("test");
     setError(null);
@@ -645,14 +613,12 @@ export default function VoiceSettings() {
       setPending(null);
     }
   }
-
   const providerChoices = [
-    ...(deviceSettings ? [{ key: DEVICE_CHOICE, label: t`This device` }] : []),
-    ...catalog.map((entry) => ({ key: entry.id, label: entry.name })),
+    ...(deviceSettings ? [{ key: DEVICE_CHOICE, label: t`This device`, logo: null }] : []),
+    ...catalog.map((entry) => ({ key: entry.id, label: entry.name, logo: entry.logo ?? null })),
   ];
   const failure = error ?? loadError;
   const shownError = error ?? (status ? loadError : null);
-
   return (
     <SafeAreaView edges={["bottom"]} style={styles.screen}>
       <ScrollView
@@ -869,11 +835,15 @@ export default function VoiceSettings() {
                         { key: "", label: t`Default` },
                         ...(speechModel &&
                         !speechModelChoices.some((model) => model.id === speechModel)
-                          ? [{ key: speechModel, label: speechModel }]
+                          ? [{ key: speechModel, label: speechModel, logo: selected.logo ?? null }]
                           : []),
                         ...speechModelChoices.map((model) => ({
                           key: model.id,
                           label: model.label,
+                          logo:
+                            selected.logo ??
+                            modelLogoAsset({ modelId: model.id, modelLabel: model.label }) ??
+                            null,
                         })),
                       ]}
                       value={speechModel}
@@ -900,12 +870,35 @@ export default function VoiceSettings() {
                 )}
               </>
             ) : null}
-            {voices.length ? (
+            {credential && selected.languages ? (
+              <View style={styles.group}>
+                <MenuPicker
+                  label={t`Voice language`}
+                  disabled={pending !== null || filtering}
+                  value={language}
+                  choices={voiceLanguages(t`All languages`).map(({ value, label }) => ({
+                    key: value,
+                    label,
+                  }))}
+                  onChange={(next) => {
+                    setError(null);
+                    void readVoices(
+                      provider,
+                      (lang) => fetchFresh(queryClient, voicesRead(target, provider, lang)),
+                      next,
+                    ).catch((err: unknown) =>
+                      setError(errorText(err, t`Could not load voice settings`)),
+                    );
+                  }}
+                />
+              </View>
+            ) : null}
+            {voices.length || (language && options.length) ? (
               <View style={styles.group}>
                 <MenuPicker
                   label={t`Voice`}
-                  disabled={pending !== null}
-                  choices={voices.map((voice) => ({ key: voice.id, label: voice.label }))}
+                  disabled={pending !== null || filtering}
+                  choices={options.map((voice) => ({ key: voice.id, label: voice.label }))}
                   value={voiceId}
                   onChange={(key) => void chooseVoice(key)}
                 />

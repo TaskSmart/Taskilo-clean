@@ -37,6 +37,7 @@ function recordingDeps(skill: ReturnType<typeof skillRow>) {
   let current = structuredClone(skill);
   const tx = {
     $executeRaw: vi.fn(),
+    $rowSecurityBypassKey: () => "fixture",
     $queryRaw: vi.fn(async () => []),
     taughtSkill: {
       findUniqueOrThrow: vi.fn(async () => current),

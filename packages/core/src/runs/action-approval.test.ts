@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ActionApprovalRule, ApprovalMode } from "./action-approval.js";
+
 import {
   applyJudgeDecision,
   approvalCardExpires,
@@ -32,10 +33,52 @@ import {
   toolRequiresExplicitApproval,
   toolResultTaintsRun,
   unattendedApprovalExpireAfterMs,
+  unattendedTriggerToolRequiresApproval,
   watchToolRefusal,
 } from "./action-approval.js";
 
 describe("toolRequiresApproval", () => {
+  it("requires approval for consequential builtins and destination writes", () => {
+    expect(toolRequiresApproval("destination.write", false)).toBe(true);
+    expect(toolRequiresApproval("destination.write", true)).toBe(true);
+    expect(toolRequiresApproval("secret_request", false)).toBe(true);
+    expect(toolRequiresApproval("forget_secret", false)).toBe(true);
+    expect(toolRequiresApproval("forget_memory", false)).toBe(true);
+    expect(toolRequiresApproval("list_secrets", false)).toBe(false);
+    expect(toolRequiresApproval("delete_bot", false)).toBe(true);
+    expect(toolRequiresApproval("archive_bot", false)).toBe(true);
+    expect(toolRequiresApproval("cloud_agent_launch", false)).toBe(true);
+    expect(toolRequiresApproval("create_space", false)).toBe(true);
+    expect(toolRequiresExplicitApproval("create_space")).toBe(true);
+    expect(toolRequiresExplicitApproval("save_shared_memory")).toBe(false);
+    expect(toolRequiresExplicitApproval("archive_bot")).toBe(false);
+  });
+
+  it("does not gate read-only local work", () => {
+    for (const name of ["list_files", "computer_observe", "read_file", "run_subagent"]) {
+      expect(toolRequiresApproval(name, false)).toBe(false);
+    }
+  });
+
+  it("fails closed for local tools that can change data or operate the computer", () => {
+    for (const name of [
+      "browser_act",
+      "browser_navigate",
+      "computer_act",
+      "launch_app",
+      "open_path",
+      "remember",
+      "request_secret",
+      "schedule_cancel",
+      "schedule_create",
+      "shell",
+      "spawn_bot",
+      "write_file",
+    ]) {
+      expect(toolRequiresApproval(name, false)).toBe(true);
+    }
+  });
+
   it.each([
     { effect: "deny" as const, decision: "deny" },
     { effect: "require_approval" as const, decision: "ask" },
@@ -72,20 +115,20 @@ describe("toolRequiresApproval", () => {
     expect(toolRequiresApproval("list_secrets", false)).toBe(false);
     // A random value the bot cannot read exposes nothing, and never replaces a saved credential.
     expect(toolRequiresApproval("generate_secret", false)).toBe(false);
-    expect(toolRequiresApproval("delete_bot", false)).toBe(false);
+    expect(toolRequiresApproval("delete_bot", false)).toBe(true);
     expect(toolRequiresApproval("delete_bot", true, true)).toBe(true);
     expect(toolRequiresApproval("delete_bot", true, false)).toBe(true);
     expect(toolRequiresApproval("archive_bot", false)).toBe(true);
     expect(toolRequiresApproval("cloud_agent_launch", false)).toBe(true);
     expect(toolRequiresApproval("create_space", false)).toBe(true);
-    expect(toolRequiresExplicitApproval("create_space")).toBe(false);
+    expect(toolRequiresExplicitApproval("create_space")).toBe(true);
     // The wallet owner approves every purchase on the provider's side.
     expect(toolRequiresApproval("request_purchase", false)).toBe(false);
     expect(toolRequiresApproval("purchase_status", false)).toBe(false);
     expect(toolRequiresExplicitApproval("archive_bot")).toBe(false);
   });
 
-  it("does not gate read-only or local work", () => {
+  it("asks before local changes while keeping reads available", () => {
     for (const name of [
       "list_files",
       "computer_observe",
@@ -96,7 +139,9 @@ describe("toolRequiresApproval", () => {
       "spawn_bot",
       "run_subagent",
     ]) {
-      expect(toolRequiresApproval(name, false)).toBe(false);
+      expect(toolRequiresApproval(name, false)).toBe(
+        ["write_file", "shell", "remember", "spawn_bot"].includes(name),
+      );
     }
   });
 
@@ -105,24 +150,24 @@ describe("toolRequiresApproval", () => {
     expect(toolRequiresExplicitApproval("set_child_instructions")).toBe(true);
   });
 
-  it("treats a child bot's model as an ordinary approval", () => {
+  it("requires the owner to approve a child bot's model", () => {
     expect(toolRequiresApproval("set_child_bot_model", false)).toBe(true);
-    expect(toolRequiresExplicitApproval("set_child_bot_model")).toBe(false);
+    expect(toolRequiresExplicitApproval("set_child_bot_model")).toBe(true);
   });
 
-  it("does not ask before grouping or scheduling other bots, like spawning one", () => {
+  it("gates changes to bot groups, schedules and creation", () => {
     for (const name of ["create_group", "update_group", "create_child_routine", "spawn_bot"]) {
-      expect(toolRequiresApproval(name, false)).toBe(false);
+      expect(toolRequiresApproval(name, false)).toBe(true);
       expect(toolRequiresExplicitApproval(name)).toBe(false);
     }
   });
 
-  it("never asks before reading the bots it manages or organizing the sidebar", () => {
+  it("distinguishes sidebar organization from a connector action with the same name", () => {
     for (const name of ["list_fleet", "organize_bot", "update_bot"]) {
       expect(toolRequiresApproval(name, false)).toBe(false);
       expect(toolRequiresExplicitApproval(name)).toBe(false);
     }
-    expect(toolRequiresApproval("organize_bot", true)).toBe(false);
+    expect(toolRequiresApproval("organize_bot", true)).toBe(true);
   });
 
   it("gates connector executes except obvious reads", () => {
@@ -147,7 +192,6 @@ describe("connectorToolRequiresApproval", () => {
     expect(connectorToolRequiresApproval("list_items")).toBe(false);
     expect(connectorToolRequiresApproval("send_message")).toBe(true);
   });
-
   it("reads words separated by hyphens", () => {
     expect(connectorToolRequiresApproval("gmail-find-email", true)).toBe(false);
     expect(connectorToolRequiresApproval("google_calendar-list-events", true)).toBe(false);
@@ -155,20 +199,17 @@ describe("connectorToolRequiresApproval", () => {
     expect(connectorToolRequiresApproval("google_sheets-get-or-create-row", true)).toBe(true);
     expect(connectorToolRequiresApproval("hubspot-find-and-update-contact", true)).toBe(true);
   });
-
   it("requires approval for a declared write whatever its name says", () => {
     expect(connectorToolRequiresApproval("read_profile_card", false)).toBe(true);
     expect(connectorToolRequiresApproval("find_validator_record", false)).toBe(true);
     expect(connectorToolRequiresApproval("read_profile_card", true)).toBe(false);
     expect(connectorToolRequiresApproval("read_profile_card")).toBe(false);
   });
-
   it("never lets a declared read relax a mutating or ambiguous name", () => {
     expect(connectorToolRequiresApproval("delete_item", true)).toBe(true);
     expect(connectorToolRequiresApproval("get_or_create_contact", true)).toBe(true);
     expect(connectorToolRequiresApproval("profile_card", true)).toBe(true);
   });
-
   it("still requires approval for a declared read whose name says load", () => {
     expect(connectorToolRequiresApproval("warehouse-load-rows", true)).toBe(true);
   });
@@ -183,7 +224,6 @@ describe("resolveActionApprovalDetail", () => {
     expect(resolveActionApprovalDetail(base).decision).toBe("allow");
     expect(resolveActionApprovalDetail({ ...base, readOnly: false }).decision).toBe("ask");
   });
-
   it("pipedream-connector-rule", () => {
     const deny = (matchValue: string) => [
       { effect: "deny" as const, matchKind: "connector" as const, matchValue },
@@ -212,6 +252,48 @@ describe("resolveActionApprovalDetail", () => {
   });
 });
 
+describe("unattendedTriggerToolRequiresApproval", () => {
+  it("forces approval for webhook-triggered local side effects", () => {
+    for (const name of ["shell", "write_file", "browser_act", "computer_act"]) {
+      expect(unattendedTriggerToolRequiresApproval("webhook", name, false)).toBe(true);
+    }
+  });
+  it("allows webhook-triggered reads to stay unattended", () => {
+    for (const name of [
+      "computer_observe",
+      "read_file",
+      "web_search",
+      "browser_snapshot",
+      "request_takeover",
+      "run_subagent",
+    ]) {
+      expect(unattendedTriggerToolRequiresApproval("webhook", name, false)).toBe(false);
+    }
+    expect(unattendedTriggerToolRequiresApproval("webhook", "github_get_issue", true)).toBe(false);
+  });
+  it("forces approval for webhook-triggered connector writes regardless of normal rules", () => {
+    expect(unattendedTriggerToolRequiresApproval("webhook", "github_create_issue", true)).toBe(
+      true,
+    );
+    expect(unattendedTriggerToolRequiresApproval("user", "shell", false)).toBe(false);
+  });
+  it("forces approval for webhook-triggered declared writes with read-looking names", () => {
+    for (const name of ["read_profile_card", "find_validator_record", "get_status"]) {
+      expect(unattendedTriggerToolRequiresApproval("webhook", name, true, false)).toBe(true);
+      expect(toolRequiresApproval(name, true, false)).toBe(true);
+    }
+    expect(unattendedTriggerToolRequiresApproval("webhook", "read_profile_card", true, true)).toBe(
+      false,
+    );
+    expect(unattendedTriggerToolRequiresApproval("webhook", "delete_record", true, true)).toBe(
+      true,
+    );
+    expect(unattendedTriggerToolRequiresApproval("user", "read_profile_card", true, false)).toBe(
+      false,
+    );
+  });
+});
+
 describe("isOwnerStartedRun", () => {
   it.each([
     ["user", false, true],
@@ -229,7 +311,6 @@ describe("isOwnerStartedRun", () => {
   ])("treats %s (follow-up from user: %s) as owner-started: %s", (trigger, fromUser, expected) => {
     expect(isOwnerStartedRun(trigger, fromUser)).toBe(expected);
   });
-
   it("does not count a chat-app message from someone else", () => {
     expect(isOwnerStartedRun("messaging", false, true)).toBe(false);
   });
@@ -318,13 +399,11 @@ describe("connectorKindFromToolName", () => {
   it("uses the first underscore segment", () => {
     expect(connectorKindFromToolName("gmail_send_email")).toBe("gmail");
   });
-
   it("prefers the longest matching connected provider slug", () => {
     expect(
       connectorKindFromToolName("microsoft_outlook_send_email", ["microsoft", "microsoft_outlook"]),
     ).toBe("microsoft_outlook");
   });
-
   it("matches a known kind before a hyphen and keeps the longest slug", () => {
     const kinds = ["gmail", "google_calendar", "github"];
     expect(connectorKindFromToolName("gmail-find-email", kinds)).toBe("gmail");
@@ -339,7 +418,6 @@ describe("connectorKindFromToolName", () => {
       connectorKindFromToolName("microsoft_outlook_send_email", ["microsoft", "microsoft_outlook"]),
     ).toBe("microsoft_outlook");
   });
-
   it("reads a plain slug before the first hyphen when no kind is known", () => {
     expect(connectorKindFromToolName("gmail-find-email")).toBe("gmail");
     expect(connectorKindFromToolName("google_calendar-list-events")).toBe("google_calendar");
@@ -360,7 +438,6 @@ describe("resolveActionApproval", () => {
   const requireDestination: ActionApprovalRule[] = [
     { effect: "require_approval", matchKind: "tool", matchValue: "destination.write" },
   ];
-
   it("skips approval when always-allow matches", () => {
     expect(
       resolveActionApproval({
@@ -369,7 +446,6 @@ describe("resolveActionApproval", () => {
       }),
     ).toBe("allow");
   });
-
   it("requires approval for email even when always-allow would match another tool", () => {
     expect(
       resolveActionApproval({
@@ -378,7 +454,6 @@ describe("resolveActionApproval", () => {
       }),
     ).toBe("ask");
   });
-
   it("does not apply consequential categories to connector reads", () => {
     expect(
       resolveActionApproval({
@@ -387,7 +462,6 @@ describe("resolveActionApproval", () => {
       }),
     ).toBe("allow");
   });
-
   it("lets an explicit rule gate a tool that is exempt by default", () => {
     expect(
       resolveActionApproval({
@@ -396,7 +470,6 @@ describe("resolveActionApproval", () => {
       }),
     ).toBe("ask");
   });
-
   it("lets require_approval beat always-allow at the same specificity", () => {
     expect(
       resolveActionApproval({
@@ -405,7 +478,6 @@ describe("resolveActionApproval", () => {
       }),
     ).toBe("ask");
   });
-
   it("allows actions by default when no rules match", () => {
     expect(
       resolveActionApproval({
@@ -420,7 +492,6 @@ describe("resolveActionApproval", () => {
       }),
     ).toBe("allow");
   });
-
   it("lets a tool exception override a broader category rule", () => {
     expect(
       resolveActionApproval({
@@ -432,7 +503,6 @@ describe("resolveActionApproval", () => {
       }),
     ).toBe("allow");
   });
-
   it("labels always-allow vs default allow", () => {
     expect(
       resolveActionApprovalDetail({
@@ -450,30 +520,109 @@ describe("resolveActionApproval", () => {
 });
 
 describe("planActionGate", () => {
+  const consequential = true;
+
+  it("lets require_approval win without judging", () => {
+    expect(
+      planActionGate({
+        resolved: {
+          decision: "ask",
+          source: "require_approval",
+          matchingRules: [],
+          decisiveRules: [],
+        },
+        consequential,
+        mode: "auto",
+        checkerConfigured: true,
+      }),
+    ).toBe("ask");
+  });
+
+  it("lets always_allow skip the judge", () => {
+    expect(
+      planActionGate({
+        resolved: {
+          decision: "allow",
+          source: "always_allow",
+          matchingRules: [],
+          decisiveRules: [],
+        },
+        consequential,
+        mode: "auto",
+        checkerConfigured: true,
+      }),
+    ).toBe("allow");
+  });
+
+  it("judges consequential default actions when auto review is ready", () => {
+    expect(
+      planActionGate({
+        resolved: { decision: "allow", source: "default", matchingRules: [], decisiveRules: [] },
+        consequential,
+        mode: "auto",
+        checkerConfigured: true,
+      }),
+    ).toBe("judge");
+  });
+
+  it("asks when auto review is off or its checker is missing", () => {
+    expect(
+      planActionGate({
+        resolved: { decision: "allow", source: "default", matchingRules: [], decisiveRules: [] },
+        consequential,
+        mode: "ask",
+        checkerConfigured: true,
+      }),
+    ).toBe("ask");
+    expect(
+      planActionGate({
+        resolved: { decision: "allow", source: "default", matchingRules: [], decisiveRules: [] },
+        consequential,
+        mode: "auto",
+        checkerConfigured: false,
+      }),
+    ).toBe("ask");
+  });
+
+  it("does not judge non-consequential tools", () => {
+    expect(
+      planActionGate({
+        resolved: { decision: "allow", source: "default", matchingRules: [], decisiveRules: [] },
+        consequential: false,
+        mode: "auto",
+        checkerConfigured: true,
+      }),
+    ).toBe("allow");
+  });
+
   const unruled = {
     decision: "allow" as const,
     source: "default" as const,
     matchingRules: [],
     decisiveRules: [],
   };
+
   const allowed = {
     decision: "allow" as const,
     source: "always_allow" as const,
     matchingRules: [],
     decisiveRules: [],
   };
+
   const asked = {
     decision: "ask" as const,
     source: "require_approval" as const,
     matchingRules: [],
     decisiveRules: [],
   };
+
   const blocked = {
     decision: "deny" as const,
     source: "deny" as const,
     matchingRules: [],
     decisiveRules: [],
   };
+
   const gate = (
     mode: ApprovalMode,
     overrides: Partial<Parameters<typeof planActionGate>[0]> = {},
@@ -518,8 +667,8 @@ describe("planActionGate", () => {
     }
   });
 
-  it("runs a purchase in Never ask, where only a block or the spending limit stops it", () => {
-    expect(gate("never", { purchase: true, consequential: false })).toBe("allow");
+  it("requires confirmation for purchases even in Never ask and preserves a block", () => {
+    expect(gate("never", { purchase: true, consequential: false })).toBe("ask");
     expect(gate("never", { purchase: true, resolved: blocked })).toBe("deny");
   });
 
@@ -529,8 +678,8 @@ describe("planActionGate", () => {
     }
   });
 
-  it("keeps an older ask rule asking, except in Never ask, which never waits", () => {
-    expect(gate("never", { resolved: asked })).toBe("allow");
+  it("honors an explicit ask rule in every mode", () => {
+    expect(gate("never", { resolved: asked })).toBe("ask");
     expect(gate("auto", { resolved: asked })).toBe("ask");
     expect(gate("ask", { resolved: asked })).toBe("ask");
   });
@@ -540,8 +689,8 @@ describe("planActionGate", () => {
     expect(gate("ask", { mandatory: true, resolved: allowed })).toBe("ask");
   });
 
-  it("in Never ask runs it for the owner's own run and refuses it when outside text could steer it", () => {
-    expect(gate("never", { mandatory: true, steerable: false })).toBe("allow");
+  it("in Never ask preserves mandatory confirmation and rejects outside steering", () => {
+    expect(gate("never", { mandatory: true, steerable: false })).toBe("ask");
     expect(gate("never", { mandatory: true, steerable: true })).toBe("deny");
   });
 
@@ -577,7 +726,6 @@ describe("block rules", () => {
     matchKind: ActionApprovalRule["matchKind"],
     matchValue: string,
   ): ActionApprovalRule => ({ effect, matchKind, matchValue });
-
   it("wins over a narrower allow", () => {
     expect(
       resolveActionApprovalDetail({
@@ -590,7 +738,6 @@ describe("block rules", () => {
       }),
     ).toMatchObject({ decision: "deny", source: "deny" });
   });
-
   it("blocks Composio's code tools, which can call any action, unless it is for a site", () => {
     const resolve = (deny: ActionApprovalRule) =>
       resolveActionApprovalDetail({
@@ -606,7 +753,6 @@ describe("block rules", () => {
       }),
     ).toMatchObject({ decision: "allow", source: "default" });
   });
-
   it("refuses a blocked tool in a change watch", () => {
     expect(
       watchToolRefusal({
@@ -624,7 +770,6 @@ describe("decisiveActionApprovalRules", () => {
     matchKind: ActionApprovalRule["matchKind"],
     matchValue: string,
   ): ActionApprovalRule => ({ effect, matchKind, matchValue });
-
   it("reports only the most specific rule that asked", () => {
     const category = rule("require_approval", "category", "email");
     const tool = rule("require_approval", "tool", "gmail_send_email");
@@ -634,11 +779,9 @@ describe("decisiveActionApprovalRules", () => {
       connectorKind: "gmail",
       rules: [category, tool, connector],
     });
-
     expect(resolved).toMatchObject({ decision: "ask", source: "require_approval" });
     expect(decisiveActionApprovalRules(resolved)).toEqual([tool]);
   });
-
   it("reports the block rule even when a narrower allow also matched", () => {
     const block = rule("deny", "connector", "gmail");
     const allow = rule("always_allow", "tool", "gmail_send_email");
@@ -647,11 +790,9 @@ describe("decisiveActionApprovalRules", () => {
       connectorKind: "gmail",
       rules: [block, allow],
     });
-
     expect(resolved).toMatchObject({ decision: "deny", source: "deny" });
     expect(decisiveActionApprovalRules(resolved)).toEqual([block]);
   });
-
   it("reports nothing when no saved rule decided", () => {
     expect(
       decisiveActionApprovalRules(
@@ -678,7 +819,6 @@ const BATCH_TOOL = "COMPOSIO_MULTI_EXECUTE_TOOL";
 
 describe("batches", () => {
   const shape = { items: "tools", action: "tool_slug" };
-
   it("lists each action a batch runs, and flags an entry that names none", () => {
     expect(
       batchActions(shape, {
@@ -695,18 +835,15 @@ describe("batches", () => {
       complete: false,
     });
   });
-
   it("treats a batch that lists no actions as unreadable", () => {
     for (const args of [{ tools: [] }, {}, { tools: "GMAIL_SEND_EMAIL" }, null]) {
       expect(batchActions(shape, args)).toEqual({ actions: [], complete: false });
     }
   });
-
   const rules: ActionApprovalRule[] = [
     { effect: "always_allow", matchKind: "tool", matchValue: "GMAIL_SEND_EMAIL" },
     { effect: "deny", matchKind: "tool", matchValue: "HUBSPOT_DELETE_CONTACT" },
   ];
-
   it("allows a batch by rule only when every action is allowed", () => {
     expect(
       resolveActionApprovalForTools({ tools: [{ name: "GMAIL_SEND_EMAIL" }], rules }),
@@ -718,7 +855,6 @@ describe("batches", () => {
       }),
     ).toMatchObject({ decision: "allow", source: "default" });
   });
-
   it("blocks the whole batch when one action, the batch tool or its connector is blocked", () => {
     expect(
       resolveActionApprovalForTools({
@@ -734,7 +870,6 @@ describe("batches", () => {
       }).decision,
     ).toBe("deny");
   });
-
   it("does not carry an always-allowed archive over to a send in the same batch tool", () => {
     const archived: ActionApprovalRule[] = [
       { effect: "always_allow", matchKind: "tool", matchValue: "gmail_archive_thread" },
@@ -746,7 +881,6 @@ describe("batches", () => {
       resolveActionApprovalForTools({ tools: [{ name: "GMAIL_SEND_EMAIL" }], rules: archived }),
     ).toMatchObject({ decision: "allow", source: "default" });
   });
-
   it("lets the strictest action decide a mixed batch", () => {
     const mixed: ActionApprovalRule[] = [
       { effect: "always_allow", matchKind: "tool", matchValue: "GMAIL_ARCHIVE_THREAD" },
@@ -768,7 +902,6 @@ describe("batches", () => {
     });
     expect(resolve()).toMatchObject({ decision: "allow", source: "default" });
   });
-
   it("matches a tool or category rule on the action inside the batch", () => {
     const tool = (name: string) => ({ name, connectorKind: connectorKindFromToolName(name) });
     expect(
@@ -796,7 +929,6 @@ describe("batches", () => {
       }).decision,
     ).toBe("allow");
   });
-
   it("never lets an allow rule on the batch tool allow its actions", () => {
     expect(
       resolveActionApprovalForTools({
@@ -806,7 +938,6 @@ describe("batches", () => {
       }),
     ).toMatchObject({ decision: "allow", source: "default" });
   });
-
   it("attributes a batch ask only to the action whose rule required it", () => {
     const gmailAsk: ActionApprovalRule = {
       effect: "require_approval",
@@ -823,7 +954,6 @@ describe("batches", () => {
       matchKind: "category",
       matchValue: "purchase",
     };
-
     const resolved = resolveActionApprovalForTools({
       tools: [
         { name: "GMAIL_SEND_EMAIL", readOnly: false },
@@ -831,7 +961,6 @@ describe("batches", () => {
       ],
       rules: [gmailAsk, gmailAllow, purchaseAsk],
     });
-
     expect(resolved).toMatchObject({ decision: "ask", source: "require_approval" });
     expect(resolved.matchingRules).toEqual(expect.arrayContaining([gmailAsk, purchaseAsk]));
     expect(decisiveActionApprovalRules(resolved)).toEqual([purchaseAsk]);
@@ -843,21 +972,235 @@ describe("applyJudgeDecision", () => {
     expect(applyJudgeDecision({ decision: "pass", consequential: true })).toBe("allow");
     expect(applyJudgeDecision({ decision: "ask", consequential: true })).toBe("ask");
   });
-
   it("fails closed on consequential checker errors and open on exempt", () => {
     expect(applyJudgeDecision({ decision: "error", consequential: true })).toBe("ask");
     expect(applyJudgeDecision({ decision: "error", consequential: false })).toBe("allow");
   });
 });
 
+describe("blocking confirmation rules", () => {
+  it.each(["tool", "connector", "category"] as const)(
+    "blocks a matching %s even through a more specific allow",
+    (matchKind) => {
+      const blocked = {
+        effect: "deny" as const,
+        matchKind,
+        matchValue:
+          matchKind === "tool" ? "gmail_send_mail" : matchKind === "connector" ? "gmail" : "email",
+      };
+      const rules = [
+        blocked,
+        {
+          effect: "always_allow" as const,
+          matchKind: "tool" as const,
+          matchValue: "gmail_send_mail",
+        },
+      ];
+      const resolved = resolveActionApprovalDetail({ toolName: "gmail_send_mail", rules });
+      expect(resolved.decision).toBe("deny");
+      for (const enabled of [false, true])
+        expect(
+          planActionGate({
+            resolved,
+            consequential: true,
+            mode: enabled ? "auto" : "never",
+            checkerConfigured: true,
+          }),
+        ).toBe("deny");
+    },
+  );
+  it("blocks aliases used by resolved catalog and renamed direct tools", () => {
+    expect(
+      resolveActionApprovalDetail({
+        toolName: "renamed_send",
+        toolAliases: ["catalog_execute", "demo_send"],
+        rules: [{ effect: "deny", matchKind: "tool", matchValue: "CATALOG_EXECUTE" }],
+      }).decision,
+    ).toBe("deny");
+    expect(
+      resolveActionApprovalDetail({
+        toolName: "demo_get",
+        rules: [{ effect: "deny", matchKind: "connector", matchValue: "other" }],
+      }).decision,
+    ).toBe("allow");
+  });
+});
+
+describe("confirmation modes", () => {
+  it.each(["never", "auto", "ask"] as const)(
+    "round trips %s without enabling an unrelated preference",
+    (mode) => {
+      expect(approvalModeFromPreference(approvalPreferenceFromMode(mode))).toBe(mode);
+    },
+  );
+  it("requires explicit skipApprovals for Never ask", () => {
+    expect(approvalModeFromPreference({ enabled: false, skipApprovals: false })).toBe("ask");
+    expect(approvalModeFromPreference({ enabled: true, skipApprovals: true })).toBe("never");
+  });
+  it.each(["never", "auto", "ask"] as const)(
+    "preserves mandatory gates and saved rules in %s mode",
+    (mode) => {
+      const resolved = {
+        decision: "allow" as const,
+        source: "always_allow" as const,
+        matchingRules: [],
+        decisiveRules: [],
+      };
+      expect(
+        planActionGate({
+          resolved,
+          mode,
+          mandatory: true,
+          consequential: true,
+          checkerConfigured: true,
+        }),
+      ).toBe("ask");
+      expect(
+        planActionGate({
+          resolved: { ...resolved, decision: "deny", source: "deny" },
+          mode,
+          consequential: true,
+          checkerConfigured: true,
+        }),
+      ).toBe("deny");
+      expect(
+        planActionGate({
+          resolved: { ...resolved, decision: "ask", source: "require_approval" },
+          mode,
+          consequential: true,
+          checkerConfigured: true,
+        }),
+      ).toBe("ask");
+    },
+  );
+  it("allows default consequential tools only after explicitly choosing Never ask", () => {
+    expect(
+      planActionGate({
+        resolved: { decision: "allow", source: "default", matchingRules: [], decisiveRules: [] },
+        mode: "never",
+        consequential: true,
+        checkerConfigured: false,
+      }),
+    ).toBe("allow");
+  });
+});
+
+describe("hyphenated connector rules", () => {
+  it("recognizes a connection slug without treating a compound read/write as read-only", () => {
+    expect(connectorKindFromToolName("google_drive-send-email")).toBe("google_drive");
+    expect(connectorKindFromToolName("many_part_slug-send-email", ["many_part_slug"])).toBe(
+      "many_part_slug",
+    );
+    expect(connectorToolRequiresApproval("demo-get-and-delete", true)).toBe(true);
+    expect(connectorToolRequiresApproval("demo-get-item", true)).toBe(false);
+    expect(
+      resolveActionApproval({
+        toolName: "google_drive-send-email",
+        rules: [{ effect: "deny", matchKind: "connector", matchValue: "google_drive" }],
+      }),
+    ).toBe("deny");
+  });
+});
+
+describe("individual rule choices", () => {
+  it("offers all three effects for ordinary tools and connections", () => {
+    for (const matchKind of ["tool", "connector"] as const) {
+      expect(approvalRuleEffectChoices({ matchKind, matchValue: "shell", effect: "deny" })).toEqual(
+        ["always_allow", "require_approval", "deny"],
+      );
+    }
+  });
+  it("leaves legacy category rules remove-only and mandatory tool gates intact", () => {
+    expect(
+      approvalRuleEffectChoices({
+        matchKind: "category",
+        matchValue: "purchase",
+        effect: "require_approval",
+      }),
+    ).toEqual([]);
+    for (const matchValue of ["create_space", "propose_instructions_update"]) {
+      expect(approvalRuleEffectChoices({ matchKind: "tool", matchValue, effect: "deny" })).toEqual([
+        "require_approval",
+        "deny",
+      ]);
+    }
+  });
+});
+
+describe("destination rule precedence", () => {
+  it("requires review for a new site despite a tool-wide allow", () => {
+    const resolved = resolveActionApprovalDetail({
+      toolName: "web_fetch",
+      rules: [{ effect: "always_allow", matchKind: "tool", matchValue: "web_fetch" }],
+    });
+    expect(
+      planActionGate({
+        resolved,
+        mode: "ask",
+        consequential: true,
+        checkerConfigured: false,
+        newDestination: true,
+      }),
+    ).toBe("ask");
+  });
+  it("matches a site rule and preserves blocks above more specific allows", () => {
+    expect(
+      resolveActionApprovalDetail({
+        toolName: "web_fetch",
+        site: "example.com",
+        rules: [
+          { effect: "always_allow", matchKind: "site", matchValue: "example.com" },
+          { effect: "deny", matchKind: "tool", matchValue: "web_fetch" },
+        ],
+      }).decision,
+    ).toBe("deny");
+    expect(
+      resolveActionApprovalDetail({
+        toolName: "web_fetch",
+        site: "example.org",
+        rules: [{ effect: "always_allow", matchKind: "site", matchValue: "example.com" }],
+      }).source,
+    ).toBe("default");
+  });
+  it("reviews tainted reads only in Auto and keeps mandatory boundaries in Never ask", () => {
+    const resolved = resolveActionApprovalDetail({ toolName: "demo_get", rules: [] });
+    expect(
+      planActionGate({
+        resolved,
+        mode: "auto",
+        consequential: false,
+        checkerConfigured: true,
+        reviewOnly: true,
+      }),
+    ).toBe("judge");
+    expect(
+      planActionGate({
+        resolved,
+        mode: "ask",
+        consequential: false,
+        checkerConfigured: false,
+        reviewOnly: true,
+      }),
+    ).toBe("allow");
+    expect(
+      planActionGate({
+        resolved,
+        mode: "never",
+        consequential: true,
+        checkerConfigured: true,
+        mandatory: true,
+        newDestination: true,
+      }),
+    ).toBe("ask");
+  });
+});
+
 describe("watchToolRefusal", () => {
   const rule = (matchKind: string, matchValue: string, effect = "require_approval") =>
     ({ effect, matchKind, matchValue }) as Parameters<typeof watchToolRefusal>[0]["rules"][number];
-
   it("allows only explicitly declared reads", () => {
     expect(watchToolRefusal({ toolName: "drive_files", readOnly: true, rules: [] })).toBeNull();
   });
-
   it.each(["brain_changed", "gmail_search_threads", "clickbot_tasks", "send_email"])(
     "refuses missing metadata even for %s",
     (toolName) => {
@@ -865,7 +1208,6 @@ describe("watchToolRefusal", () => {
       expect(watchToolRefusal({ toolName, readOnly: false, rules: [] })).toMatch(/can change data/);
     },
   );
-
   it("refuses a read the space's rules would ask about", () => {
     expect(
       watchToolRefusal({
@@ -890,11 +1232,9 @@ describe("outboundSiteGate", () => {
     matchKind: "site",
     matchValue: "example.com",
   };
-
   it("lets a run reach sites it was given", () => {
     expect(outboundSiteGate({ site: "example.com", trusted: true, rules: [] })).toBe("allow");
   });
-
   it("marks any other site new, even with a rule for the whole tool", () => {
     expect(outboundSiteGate({ site: "attacker.test", trusted: false, rules: [] })).toBe("new");
     expect(
@@ -905,7 +1245,6 @@ describe("outboundSiteGate", () => {
       }),
     ).toBe("new");
   });
-
   it("allows a site the owner always allowed, and only that site", () => {
     expect(outboundSiteGate({ site: "example.com", trusted: false, rules: [siteRule] })).toBe(
       "allow",
@@ -926,7 +1265,6 @@ describe("outboundSiteGate", () => {
       }),
     ).toBe("allow");
   });
-
   it("matches site rules ahead of tool rules", () => {
     expect(
       resolveActionApprovalDetail({
@@ -949,11 +1287,9 @@ describe("connectorReadRequiresApproval", () => {
   it("keeps reads free until outside content enters the run", () => {
     expect(connectorReadRequiresApproval({ tainted: false, connectorTrusted: false })).toBe(false);
   });
-
   it("keeps reads free on a connector the run already used or was approved for", () => {
     expect(connectorReadRequiresApproval({ tainted: true, connectorTrusted: true })).toBe(false);
   });
-
   it("asks before a read on a new connector once the run is tainted", () => {
     expect(connectorReadRequiresApproval({ tainted: true, connectorTrusted: false })).toBe(true);
   });
@@ -977,7 +1313,6 @@ describe("lastingWriteKind", () => {
       "instructions",
     );
   });
-
   it("leaves pauses, new times, other settings and other paths to their own rubric", () => {
     expect(lastingWriteKind({ toolName: "schedule_update", args: { active: false } })).toBe(
       undefined,
@@ -1024,7 +1359,6 @@ describe("lastingWriteKind", () => {
 describe("savedContextWriteNeedsReview", () => {
   const readOutside = async () => true;
   const readNothing = async () => false;
-
   it.each(["remember", "save_memory", "skill_create", "skill_update"])(
     "reviews %s only once outside content entered the run",
     async (name) => {
@@ -1032,7 +1366,6 @@ describe("savedContextWriteNeedsReview", () => {
       await expect(savedContextWriteNeedsReview(name, readNothing)).resolves.toBe(false);
     },
   );
-
   it("leaves other tools alone and does not check the run for them", async () => {
     let checked = false;
     const check = async () => {
@@ -1058,7 +1391,6 @@ describe("ownComputerActionNeedsReview", () => {
   const no = async () => false;
   const review = (name: string, args: Record<string, unknown>, tainted = yes, pageSiteGiven = no) =>
     ownComputerActionNeedsReview(name, args, { tainted, pageSiteGiven });
-
   it.each([
     ["shell", { command: "ls" }],
     [
@@ -1087,7 +1419,6 @@ describe("ownComputerActionNeedsReview", () => {
       await expect(review(name, args, no)).resolves.toBe(false);
     },
   );
-
   it.each([
     ["browser_act", { actions: [{ kind: "fill", ref: "e2", text: "Porto" }] }],
     ["browser_navigate", { url: "https://shop.example.com/orders" }],
@@ -1095,7 +1426,6 @@ describe("ownComputerActionNeedsReview", () => {
   ])("leaves %s on a site the run was given alone", async (name, args) => {
     await expect(review(name, args, yes, yes)).resolves.toBe(false);
   });
-
   it("leaves calls that send nothing the bot chose alone, without checking the run", async () => {
     let checked = false;
     const check = async () => {
@@ -1155,7 +1485,6 @@ describe("toolResultTaintsRun", () => {
       expect(toolResultTaintsRun(tool)).toBe(true);
     }
   });
-
   it("does not taint on the bot's own writes and saved state", () => {
     // A skill write confirms the bot's own arguments, so a second save in a clean run stays clean.
     for (const tool of [
@@ -1175,7 +1504,7 @@ describe("toolResultTaintsRun", () => {
 
 it("classifies schedule_update like schedule_create", () => {
   for (const name of ["schedule_create", "schedule_update"]) {
-    expect(toolRequiresApproval(name, false)).toBe(false);
+    expect(toolRequiresApproval(name, false)).toBe(true);
     expect(toolRequiresExplicitApproval(name)).toBe(false);
     expect(toolResultTaintsRun(name)).toBe(false);
   }
@@ -1189,7 +1518,6 @@ it("requires human confirmation to approve an agent connection", () => {
 describe("repeatsDeniedAction", () => {
   const WRAPPER = "COMPOSIO_MULTI_EXECUTE_TOOL";
   const sent = { tools: [{ tool_slug: "GMAIL_SEND_EMAIL" }] };
-
   it("matches a plain tool whatever its arguments", () => {
     expect(
       repeatsDeniedAction({
@@ -1200,7 +1528,6 @@ describe("repeatsDeniedAction", () => {
     ).toBe(true);
     expect(repeatsDeniedAction({ toolName: "shell", args: {}, denied: [] })).toBe(false);
   });
-
   it("matches a multi-execute on any shared slug, ignoring case", () => {
     const args = (...slugs: string[]) => ({ tools: slugs.map((tool_slug) => ({ tool_slug })) });
     expect(
@@ -1280,11 +1607,10 @@ describe("approvalRuleEffectChoices", () => {
 
 describe("unattendedApprovalExpireAfterMs", () => {
   it("uses the deployment's span when it is a usable one", () => {
-    expect(unattendedApprovalExpireAfterMs("7200000")).toBe(7_200_000);
-    expect(unattendedApprovalExpireAfterMs(" 60000 ")).toBe(60_000);
-    expect(unattendedApprovalExpireAfterMs("2592000000")).toBe(2_592_000_000);
+    expect(unattendedApprovalExpireAfterMs("7200000")).toBe(7200000);
+    expect(unattendedApprovalExpireAfterMs(" 60000 ")).toBe(60000);
+    expect(unattendedApprovalExpireAfterMs("2592000000")).toBe(2592000000);
   });
-
   it("keeps 30 minutes for a blank, unreadable or out-of-range value", () => {
     for (const raw of [undefined, "", "   ", "soon", "0", "-1000", "59999", "2592000001"]) {
       expect(unattendedApprovalExpireAfterMs(raw), String(raw)).toBe(30 * 60 * 1000);

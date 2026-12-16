@@ -9,7 +9,9 @@ import { isCurrentOidcAccount, oidcAccountSubject, oidcEmailVerified } from "./o
 import { encryptStoredOAuthTokens, openIdToken, sealIdToken } from "./token-storage.js";
 
 const state = vi.hoisted(() => ({ db: {} as Record<string, Record<string, unknown>[]> }));
+
 vi.mock("better-auth/adapters/prisma", () => ({ prismaAdapter: () => memoryAdapter(state.db) }));
+
 vi.mock("@rakazo/db", async (original) => ({
   ...(await original<typeof Db>()),
   bootstrapUserSpace: vi.fn(),
@@ -17,34 +19,57 @@ vi.mock("@rakazo/db", async (original) => ({
 }));
 
 const issuer = "https://identity.example.test";
+
 const origin = "https://rakazo.example.test";
+
 const secret = "offline-test-secret-with-at-least-32-characters";
+
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+
 const jwk = { ...publicKey.export({ format: "jwk" }), kid: "test-key", alg: "RS256", use: "sig" };
+
 let auth: Auth;
+
 let discoveryDown: boolean;
+
 let activeIssuer = issuer;
+
 let sequence: number;
+
 let cookies: string;
+
 let sentCodes: string[];
+
 let corruptSignature = false;
+
 let omitIdToken = false;
+
 let replayedIdToken: string | undefined;
+
 let userInfoClaims: Record<string, unknown>;
+
 /** Directory-made accounts by user id: the profile source the directory manages, or null when adopted. */
-let directorySubjects: Map<string, string | null>;
+let directorySubjects = new Map<string, string | null>();
+
 /** Users the directory currently provisions. */
-let provisionedUsers: Set<string>;
+let provisionedUsers = new Set<string>();
+
 /** Users who have a workspace, which every first sign-in creates. */
-let signedInUsers: Set<string>;
+let signedInUsers = new Set<string>();
+
 const codes = new Map<
   string,
-  { challenge: string; nonce: string; claims: Record<string, unknown> }
+  {
+    challenge: string;
+    nonce: string;
+    claims: Record<string, unknown>;
+  }
 >();
 
 function json(body: unknown, status = 200) {
   return Response.json(body, { status });
 }
+
 function jwt(claims: Record<string, unknown>) {
   const header = Buffer.from(JSON.stringify({ alg: "RS256", kid: "test-key" })).toString(
     "base64url",
@@ -64,13 +89,21 @@ function jwt(claims: Record<string, unknown>) {
 
 function setup(options: Partial<AuthEnv> = {}, hasMembership = true) {
   const prisma: Record<string, unknown> = {
+    localAgentDevice: { updateMany: vi.fn(async () => ({ count: 0 })) },
+    signupPolicy: { findUnique: vi.fn(async () => null) },
     deploymentSettings: {
       findUnique: vi.fn(async () => null),
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
     spaceMember: {
-      findFirst: vi.fn(async ({ where }: { where: { userId: string } }) =>
-        hasMembership || signedInUsers.has(where.userId) ? { id: "existing-space" } : null,
+      findFirst: vi.fn(
+        async ({
+          where,
+        }: {
+          where: {
+            userId: string;
+          };
+        }) => (hasMembership || signedInUsers.has(where.userId) ? { id: "existing-space" } : null),
       ),
       findMany: vi.fn(async () => []),
     },
@@ -80,31 +113,57 @@ function setup(options: Partial<AuthEnv> = {}, hasMembership = true) {
     userDevice: { updateMany: vi.fn(async () => ({})) },
     passkey: { deleteMany: vi.fn(async () => ({})) },
     account: {
-      deleteMany: vi.fn(async ({ where }: { where: { userId: string } }) => {
-        const kept = rows("account").filter(
-          (row) => row.userId !== where.userId || row.providerId === "credential",
-        );
-        state.db.account!.splice(0, state.db.account!.length, ...kept);
-        return {};
-      }),
+      deleteMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where: {
+            userId: string;
+          };
+        }) => {
+          const kept = rows("account").filter(
+            (row) => row.userId !== where.userId || row.providerId === "credential",
+          );
+          state.db.account!.splice(0, state.db.account!.length, ...kept);
+          return {};
+        },
+      ),
     },
     organization: { deleteMany: vi.fn(async () => ({})) },
     scimSubject: {
-      findUnique: vi.fn(async ({ where }: { where: { userId: string } }) =>
-        directorySubjects.has(where.userId)
-          ? { profileSourceId: directorySubjects.get(where.userId) }
-          : null,
+      findUnique: vi.fn(
+        async ({
+          where,
+        }: {
+          where: {
+            userId: string;
+          };
+        }) =>
+          directorySubjects.has(where.userId)
+            ? { profileSourceId: directorySubjects.get(where.userId) }
+            : null,
       ),
     },
     user: {
       findUnique: vi.fn(
-        async ({ where }: { where: { id: string } }) =>
-          rows("user").find((row) => row.id === where.id) ?? null,
+        async ({
+          where,
+        }: {
+          where: {
+            id: string;
+          };
+        }) => rows("user").find((row) => row.id === where.id) ?? null,
       ),
     },
     scimUser: {
-      findFirst: vi.fn(async ({ where }: { where: { userId: string } }) =>
-        provisionedUsers.has(where.userId) ? { id: `scim-${where.userId}` } : null,
+      findFirst: vi.fn(
+        async ({
+          where,
+        }: {
+          where: {
+            userId: string;
+          };
+        }) => (provisionedUsers.has(where.userId) ? { id: `scim-${where.userId}` } : null),
       ),
     },
   };
@@ -214,7 +273,13 @@ async function start(
     headers,
   );
   expect(response.status, await response.clone().text()).toBe(200);
-  const url = new URL(((await response.json()) as { url: string }).url);
+  const url = new URL(
+    (
+      (await response.json()) as {
+        url: string;
+      }
+    ).url,
+  );
   const code = `code-${++sequence}`;
   expect(url.searchParams.get("code_challenge_method")).toBe("S256");
   expect(url.searchParams.get("prompt")).toBe(reauthenticate ? "login" : null);
@@ -223,16 +288,19 @@ async function start(
     challenge: url.searchParams.get("code_challenge")!,
     nonce: url.searchParams.get("nonce")!,
     claims: {
-      ...(reauthenticate ? { auth_time: Math.floor(Date.now() / 1_000) } : {}),
+      ...(reauthenticate ? { auth_time: Math.floor(Date.now() / 1000) } : {}),
       ...claims,
     },
   });
   return `/callback/oidc?state=${url.searchParams.get("state")}&code=${code}`;
 }
+
 async function signIn(claims?: Record<string, unknown>) {
   return request(await start(claims));
 }
+
 const rows = (model: string) => state.db[model] ?? [];
+
 const hashedIdentifier = (identifier: string) =>
   createHash("sha256").update(identifier).digest("base64url");
 
@@ -243,6 +311,9 @@ function expireOidcProofs() {
 }
 
 beforeEach(() => {
+  directorySubjects = new Map();
+  provisionedUsers = new Set();
+  signedInUsers = new Set();
   state.db = {
     user: [],
     session: [],
@@ -261,9 +332,6 @@ beforeEach(() => {
   omitIdToken = false;
   replayedIdToken = undefined;
   userInfoClaims = { sub: "subject-1", email: "sso@example.test", email_verified: true };
-  directorySubjects = new Map();
-  provisionedUsers = new Set();
-  signedInUsers = new Set();
   codes.clear();
   vi.stubGlobal(
     "fetch",
@@ -305,6 +373,7 @@ beforeEach(() => {
     }),
   );
 });
+
 afterEach(() => {
   auth?.disposeOidcDiscovery();
   vi.unstubAllGlobals();
@@ -401,6 +470,7 @@ describe("OIDC callbacks", () => {
       expect(rows("user")[0]?.signupUtmSource).toBeUndefined();
     },
   );
+
   it.each([
     [{ email_verified: "true" }, undefined],
     [{ domain_verified: true }, "domain_verified"],
@@ -434,6 +504,7 @@ describe("OIDC callbacks", () => {
       expect(rows("account").some((account) => account.providerId === "oidc")).toBe(true);
     },
   );
+
   it.each([true, false, undefined])(
     "preserves email_verified=%s through the real callback",
     async (verified) => {
@@ -449,6 +520,7 @@ describe("OIDC callbacks", () => {
       expect(rows("account")).toHaveLength(1);
     },
   );
+
   it.each([false, undefined])(
     "downgrades a previously verified OIDC email when the claim becomes %s",
     async (verified) => {
@@ -458,6 +530,7 @@ describe("OIDC callbacks", () => {
       expect(rows("user")[0]?.emailVerified).toBe(false);
     },
   );
+
   it("rejects a changed provider email that collides with another account", async () => {
     setup();
     await signIn();
@@ -476,6 +549,7 @@ describe("OIDC callbacks", () => {
     expect(response.headers.get("location")).toContain("error=account_not_linked");
     expect(rows("account")).toHaveLength(2);
   });
+
   it.each([true, false, undefined])(
     "refuses email collisions without any link (verified=%s)",
     async (verified) => {
@@ -498,6 +572,7 @@ describe("OIDC callbacks", () => {
       expect(rows("account")[0]?.providerId).toBe("credential");
     },
   );
+
   it("stores provider tokens encrypted and still reads them", async () => {
     setup();
     await signIn();
@@ -521,6 +596,7 @@ describe("OIDC callbacks", () => {
     expect(await openIdToken(secret, String(stored().idToken))).toMatch(/^ey/);
     expect(await (await request("/account-security")).json()).toMatchObject({ ssoLinked: true });
   });
+
   it("keeps accounts stored before token encryption working, then encrypts them", async () => {
     setup();
     await signIn();
@@ -552,7 +628,6 @@ describe("OIDC callbacks", () => {
     expect(await openIdToken(secret, String(account.idToken))).toBe(idToken);
     expect(await (await request("/account-security")).json()).toMatchObject({ ssoLinked: true });
     expect(await encryptStoredOAuthTokens(prisma as never, secret)).toBe(0);
-
     // A sign-in that refreshes the row after the upgrade read it must win.
     account.accessToken = "legacy-access-token";
     prisma.account.findMany.mockImplementationOnce(async () => {
@@ -563,6 +638,7 @@ describe("OIDC callbacks", () => {
     expect(await encryptStoredOAuthTokens(prisma as never, secret)).toBe(0);
     expect(account.accessToken).toBe("refreshed-access-token");
   });
+
   it("stores deletion codes hashed and accepts one stored before hashing", async () => {
     setup();
     await signIn();
@@ -573,7 +649,7 @@ describe("OIDC callbacks", () => {
       id: "legacy-deletion-code",
       identifier: "delete-account-legacy-code",
       value: rows("user")[0]!.id,
-      expiresAt: new Date(Date.now() + 60_000),
+      expiresAt: new Date(Date.now() + 60000),
       createdAt: new Date(),
       updatedAt: new Date(),
     });
@@ -581,6 +657,7 @@ describe("OIDC callbacks", () => {
     expect(deleted.status, await deleted.clone().text()).toBe(200);
     expect(rows("user")).toHaveLength(0);
   });
+
   it("does not reuse identities after changing the configured issuer", async () => {
     setup();
     await signIn();
@@ -601,6 +678,7 @@ describe("OIDC callbacks", () => {
     expect(rows("user")).toHaveLength(1);
     expect(rows("account")).toHaveLength(1);
   });
+
   it("links only through an authenticated link flow from a verified account", async () => {
     setup();
     expect(
@@ -619,6 +697,7 @@ describe("OIDC callbacks", () => {
     expect(rows("account")).toHaveLength(2);
     expect(new Set(rows("account").map((account) => account.userId)).size).toBe(1);
   });
+
   it("offers linking after issuer replacement, retains old links, and preserves linking safety", async () => {
     setup();
     await request("/sign-up/email", {
@@ -664,6 +743,7 @@ describe("OIDC callbacks", () => {
     expect(rows("account").some((account) => account.accountId === oldAccountId)).toBe(true);
     expect(new Set(rows("account").map((account) => account.userId)).size).toBe(1);
   });
+
   it.each([false, undefined])("refuses unverified explicit linking (%s)", async (verified) => {
     setup();
     await request("/sign-up/email", {
@@ -677,6 +757,7 @@ describe("OIDC callbacks", () => {
     expect(response.headers.get("location")).toContain("error=unable_to_link_account");
     expect(rows("account")).toHaveLength(1);
   });
+
   it("refuses a link to an unverified account finished in another browser", async () => {
     setup();
     await request("/sign-up/email", {
@@ -694,6 +775,7 @@ describe("OIDC callbacks", () => {
     expect(response.headers.get("location")).toContain("error=unable_to_link_account");
     expect(rows("account").filter((account) => account.providerId === "oidc")).toHaveLength(0);
   });
+
   it("links an unverified account from its own browser when nothing can verify it", async () => {
     setup({ email: undefined });
     await request("/sign-up/email", {
@@ -717,6 +799,7 @@ describe("OIDC callbacks", () => {
     );
     expect(rows("account").filter((account) => account.providerId === "oidc")).toHaveLength(1);
   });
+
   it("links a verified account from the native browser", async () => {
     setup();
     await request("/sign-up/email", {
@@ -734,6 +817,7 @@ describe("OIDC callbacks", () => {
     expect(new URL((await request(callback)).headers.get("location")!).protocol).toBe("rakazo:");
     expect(rows("account").filter((account) => account.providerId === "oidc")).toHaveLength(1);
   });
+
   it("drops an unverified account's SSO links when its mailbox owner resets the password", async () => {
     setup();
     const squatter = { sub: "subject-1", email: "sso@example.test", email_verified: false };
@@ -750,6 +834,7 @@ describe("OIDC callbacks", () => {
     expect(rows("account").map((account) => account.providerId)).toEqual(["credential"]);
     expect((await signIn(squatter)).headers.get("location")).toContain("error=account_not_linked");
   });
+
   it("keeps the stored email when an unverified claim names a new one", async () => {
     setup();
     await signIn();
@@ -764,6 +849,7 @@ describe("OIDC callbacks", () => {
     });
     expect(owner.status).toBe(200);
   });
+
   it("hands the native browser callback to Expo with a valid bearer session", async () => {
     setup();
     const context = await auth.$context;
@@ -799,6 +885,7 @@ describe("OIDC callbacks", () => {
     expect(session.status).toBe(200);
     expect(await session.json()).toMatchObject({ user: { email: "sso@example.test" } });
   });
+
   it.each([
     "https://attacker.example.test/authorize",
     `${issuer}/elsewhere`,
@@ -815,6 +902,7 @@ describe("OIDC callbacks", () => {
       expect(cookies).not.toContain("state=");
     },
   );
+
   it("closes the native proxy without SSO", async () => {
     setup({ oidc: undefined });
     const response = await request(
@@ -823,16 +911,19 @@ describe("OIDC callbacks", () => {
     expect(response.status).toBe(400);
     expect(response.headers.get("location")).toBeNull();
   });
+
   it("enforces the allowlist before inserting a user", async () => {
     setup({ signupAllowlist: "allowed@example.test" });
     expect((await signIn()).headers.get("location")).toContain("error=EMAIL_NOT_ALLOWED");
     expect(rows("user")).toHaveLength(0);
     expect(rows("account")).toHaveLength(0);
   });
+
   it("admits allowlisted verified identities", async () => {
     setup({ signupAllowlist: "sso@example.test" });
     expect((await signIn()).headers.get("location")).toBe(`${origin}/app`);
   });
+
   it("redirects an unprovisioned identity when registration closes", async () => {
     setup();
     expect((await signIn()).headers.get("location")).toBe(`${origin}/app`);
@@ -843,6 +934,7 @@ describe("OIDC callbacks", () => {
       `${origin}/sign-in?error=REGISTRATION_CLOSED`,
     );
   });
+
   it("never upgrades an unverified allowlisted identity", async () => {
     setup({ signupAllowlist: "sso@example.test" });
     expect(
@@ -852,6 +944,7 @@ describe("OIDC callbacks", () => {
     ).toContain("error=EMAIL_VERIFICATION_REQUIRED");
     expect(rows("user")).toHaveLength(0);
   });
+
   it("bypasses the allowlist only with opt-in", async () => {
     setup({
       signupAllowlist: "allowed@example.test",
@@ -866,6 +959,7 @@ describe("OIDC callbacks", () => {
     });
     expect((await signIn()).headers.get("location")).toBe(`${origin}/app`);
   });
+
   it.each([false, true])("closed registration stays closed with bypass=%s", async (bypass) => {
     setup({
       signupsEnabled: "false",
@@ -881,6 +975,7 @@ describe("OIDC callbacks", () => {
     expect((await signIn()).headers.get("location")).toContain("error=REGISTRATION_CLOSED");
     expect(rows("user")).toHaveLength(0);
   });
+
   it("rejects state replay", async () => {
     setup();
     const callback = await start();
@@ -888,6 +983,7 @@ describe("OIDC callbacks", () => {
     expect((await request(callback)).headers.get("location")).toContain("error=");
     expect(rows("session")).toHaveLength(1);
   });
+
   it("rejects a code issued to a different PKCE challenge", async () => {
     setup();
     const callback = await start();
@@ -896,6 +992,7 @@ describe("OIDC callbacks", () => {
     expect((await request(callback)).headers.get("location")).toContain("error=invalid_code");
     expect(rows("user")).toHaveLength(0);
   });
+
   it("rejects a token with an invalid nonce", async () => {
     setup();
     const callback = await start();
@@ -905,12 +1002,14 @@ describe("OIDC callbacks", () => {
     );
     expect(rows("user")).toHaveLength(0);
   });
+
   it("rejects a token with an invalid signature", async () => {
     setup();
     corruptSignature = true;
     expect((await signIn()).headers.get("location")).toContain("error=unable_to_get_user_info");
     expect(rows("user")).toHaveLength(0);
   });
+
   it.each([false, true])(
     "binds UserInfo to the verified ID-token subject (reauthentication: %s)",
     async (reauthenticate) => {
@@ -958,6 +1057,7 @@ describe("OIDC callbacks", () => {
     expect((await signIn()).headers.get("location")).toContain("error=unable_to_get_user_info");
     expect(rows("user")).toHaveLength(0);
   });
+
   it("boots SSO-only while discovery is down and recovers without restart", async () => {
     vi.useFakeTimers();
     discoveryDown = true;
@@ -967,10 +1067,11 @@ describe("OIDC callbacks", () => {
     ).toBe(503);
     expect(auth.ssoAvailability()).toBe("unavailable");
     discoveryDown = false;
-    await vi.advanceTimersByTimeAsync(1_001);
+    await vi.advanceTimersByTimeAsync(1001);
     expect((await signIn()).headers.get("location")).toBe(`${origin}/app`);
     expect(auth.ssoAvailability()).toBe("available");
   });
+
   it("rejects password auth when disabled", async () => {
     setup({ passwordAuth: false });
     for (const path of [
@@ -978,8 +1079,12 @@ describe("OIDC callbacks", () => {
       "/sign-up/email",
       "/request-password-reset",
       "/set-password",
+      "/confirm-identity",
+      "/request-identity-code",
       "/email-otp/send-verification-otp",
       "/sign-in/email-otp",
+      "/passkey/generate-authenticate-options",
+      "/passkey/verify-authentication",
     ]) {
       expect(
         (await request(path, { email: "local@example.test", password: "test-password-123" }))
@@ -988,6 +1093,7 @@ describe("OIDC callbacks", () => {
     }
     expect(rows("user")).toHaveLength(0);
   });
+
   it("refuses password-off without an alternative", () => {
     expect(() => setup({ passwordAuth: false, oidc: undefined })).toThrow(/requires OIDC/);
   });
@@ -996,7 +1102,7 @@ describe("OIDC callbacks", () => {
 describe("SSO-only account deletion", () => {
   it.each([
     ["missing", undefined],
-    ["stale", -3_600],
+    ["stale", -3600],
     ["before-request-window", -61],
     ["outside-freshness-window", -300],
     ["future", 120],
@@ -1005,7 +1111,7 @@ describe("SSO-only account deletion", () => {
   ])("rejects reauthentication with a %s signed auth_time", async (_name, offset) => {
     setup();
     await signIn();
-    const authTime = typeof offset === "number" ? Math.floor(Date.now() / 1_000) + offset : offset;
+    const authTime = typeof offset === "number" ? Math.floor(Date.now() / 1000) + offset : offset;
     const response = await request(
       await start(
         {
@@ -1035,7 +1141,7 @@ describe("SSO-only account deletion", () => {
           sub: "subject-1",
           email: "sso@example.test",
           email_verified: true,
-          auth_time: Date.now() / 1_000 - 0.5,
+          auth_time: Date.now() / 1000 - 0.5,
         },
         false,
         `${origin}/app`,
@@ -1053,7 +1159,7 @@ describe("SSO-only account deletion", () => {
     setup();
     await signIn();
     const callback = await start(undefined, false, `${origin}/app`, true);
-    vi.setSystemTime(Date.now() + 6 * 60_000);
+    vi.setSystemTime(Date.now() + 6 * 60000);
     const response = await request(callback);
     expect(response.headers.get("location")).toContain("error=");
     expect((await request("/delete-user", {})).status).toBe(403);
@@ -1063,9 +1169,9 @@ describe("SSO-only account deletion", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     setup();
     await signIn();
-    const authenticatedAt = Math.floor(Date.now() / 1_000) * 1_000;
+    const authenticatedAt = Math.floor(Date.now() / 1000) * 1000;
     const callback = await start(undefined, false, `${origin}/app`, true);
-    vi.setSystemTime(authenticatedAt + 4 * 60_000);
+    vi.setSystemTime(authenticatedAt + 4 * 60000);
     expect((await request(callback)).headers.get("location")).toBe(`${origin}/app`);
     expect(await (await request("/account-security")).json()).toMatchObject({
       freshOidcAuth: true,
@@ -1073,8 +1179,8 @@ describe("SSO-only account deletion", () => {
     const proof = rows("verification").find((row) =>
       String(row.identifier).startsWith("oidc-reauth-"),
     )!;
-    expect(proof.expiresAt).toEqual(new Date(authenticatedAt + 5 * 60_000));
-    vi.setSystemTime(authenticatedAt + 5 * 60_000);
+    expect(proof.expiresAt).toEqual(new Date(authenticatedAt + 5 * 60000));
+    vi.setSystemTime(authenticatedAt + 5 * 60000);
     expect((await request("/delete-user", {})).status).toBe(403);
   });
 
@@ -1331,14 +1437,20 @@ describe("SSO-only account deletion", () => {
       "/sign-in/social",
       {
         provider: "oidc",
-        callbackURL: "rakazo://sign-in",
+        callbackURL: "taskilo://account",
         additionalData: { reauthenticate: true },
       },
       token,
       { origin: null },
     );
     expect(response.status).toBe(200);
-    const url = new URL(((await response.json()) as { url: string }).url);
+    const url = new URL(
+      (
+        (await response.json()) as {
+          url: string;
+        }
+      ).url,
+    );
     const nonce = url.searchParams.get("nonce")!;
     codes.set("native-reauth", {
       nonce,
@@ -1358,7 +1470,8 @@ describe("SSO-only account deletion", () => {
       `/callback/oidc?state=${url.searchParams.get("state")}&code=native-reauth`,
     );
     const destination = new URL(returned.headers.get("location")!);
-    expect(destination.protocol).toBe("rakazo:");
+    expect(destination.protocol).toBe("taskilo:");
+    expect(destination.host).toBe("account");
     const signed = destination.searchParams
       .get("cookie")!
       .match(/(?:__Secure-)?better-auth\.session_token=([^;]+)/)![1]!;
@@ -1388,11 +1501,11 @@ describe("SSO-only account deletion", () => {
     await request(
       await start(undefined, false, `${origin}/app`, false, {
         reauthUserId: userId,
-        reauthStartedAt: Math.floor(Date.now() / 1_000),
-        reauthExpiresAt: Date.now() + 300_000,
+        reauthStartedAt: Math.floor(Date.now() / 1000),
+        reauthExpiresAt: Date.now() + 300000,
         serverContext: {
           reauthUserId: userId,
-          reauthExpiresAt: Date.now() + 300_000,
+          reauthExpiresAt: Date.now() + 300000,
           reauthAccountIds: [rows("account")[0]!.accountId],
           reauthSessionToken: rows("session")[0]!.token,
         },
@@ -1415,7 +1528,13 @@ describe("SSO-only account deletion", () => {
       additionalParams: { prompt: "none", max_age: "86400" },
     });
     expect(response.status).toBe(200);
-    const url = new URL(((await response.json()) as { url: string }).url);
+    const url = new URL(
+      (
+        (await response.json()) as {
+          url: string;
+        }
+      ).url,
+    );
     expect(url.searchParams.get("prompt")).toBe("login");
     expect(url.searchParams.get("max_age")).toBe("0");
   });
@@ -1456,7 +1575,13 @@ describe("SSO-only account deletion", () => {
           disableRedirect: true,
           additionalData: { reauthenticate },
         });
-        return new URL(((await response.json()) as { url: string }).url);
+        return new URL(
+          (
+            (await response.json()) as {
+              url: string;
+            }
+          ).url,
+        );
       }),
     );
     expect(ordinary!.searchParams.get("domain_hint")).toBe("example.test");
@@ -1476,7 +1601,13 @@ describe("SSO-only account deletion", () => {
           additionalData: { reauthenticate },
         });
         expect(response.status).toBe(200);
-        return new URL(((await response.json()) as { url: string }).url);
+        return new URL(
+          (
+            (await response.json()) as {
+              url: string;
+            }
+          ).url,
+        );
       }),
     );
     expect(urls[0]!.searchParams.get("prompt")).toBeNull();
@@ -1518,6 +1649,7 @@ describe("SSO-only account deletion", () => {
     expect((await request("/delete-user", {})).status).toBe(200);
     expect(rows("user")).toHaveLength(0);
   });
+
   it("confirms identity for the session a fresh SSO sign-in creates", async () => {
     setup();
     await signIn();
@@ -1537,6 +1669,7 @@ describe("SSO-only account deletion", () => {
     expireOidcProofs();
     expect(await confirmed(current)).toBe(false);
   });
+
   it("refuses a stale session, then accepts fresh reauthentication", async () => {
     setup();
     await signIn();
@@ -1549,6 +1682,7 @@ describe("SSO-only account deletion", () => {
     expect((await request("/delete-user", {})).status).toBe(200);
     expect(rows("user")).toHaveLength(0);
   });
+
   it("accepts an emailed deletion code from a stale bearer session", async () => {
     setup();
     await signIn();
@@ -1570,6 +1704,7 @@ describe("SSO-only account deletion", () => {
     expect(deleted.status, await deleted.clone().text()).toBe(200);
     expect(rows("user")).toHaveLength(0);
   });
+
   it("binds provider reauthentication to the signed-in account", async () => {
     setup();
     await signIn();
@@ -1588,6 +1723,7 @@ describe("SSO-only account deletion", () => {
     expect(confirmed.headers.get("location")).toBe(`${origin}/app`);
     expect((await request("/delete-user", {})).status).toBe(200);
   });
+
   it("refuses newly minted sessions that did not authenticate with OIDC", async () => {
     setup();
     await signIn();
@@ -1602,6 +1738,7 @@ describe("SSO-only account deletion", () => {
     expect((await request("/delete-user", {}, "unproven-token")).status).toBe(403);
     expect(rows("user")).toHaveLength(1);
   });
+
   it("rejects expired and wrong-account deletion codes", async () => {
     setup();
     await signIn();
@@ -1619,6 +1756,7 @@ describe("SSO-only account deletion", () => {
     expect((await request("/delete-user", { token: otherCode })).status).not.toBe(200);
     expect(rows("user")).toHaveLength(2);
   });
+
   it.each([true, false])(
     "keeps password deletion for credential accounts (password auth: %s)",
     async (passwordAuth) => {
@@ -1681,7 +1819,6 @@ it("counts only stored OIDC subjects bound to the current issuer", async () => {
 
 describe("directory accounts", () => {
   const now = () => new Date();
-
   /** An account the directory made: no login yet, its profile managed by the directory. */
   function provisionedAccount(id = "provisioned-1", email = "sso@example.test") {
     rows("user").push({
@@ -1696,7 +1833,6 @@ describe("directory accounts", () => {
     provisionedUsers.add(id);
     return id;
   }
-
   it("refuses a deactivated account's sign-in and its existing sessions", async () => {
     setup();
     const credentials = { email: "local@example.test", password: "test-password-123" };
@@ -1705,17 +1841,14 @@ describe("directory accounts", () => {
       user: { email: "local@example.test" },
     });
     rows("user")[0]!.deactivatedAt = now();
-
     expect(await (await request("/get-session")).json()).toBeNull();
     cookies = "";
     const refused = await request("/sign-in/email", credentials);
     expect(refused.status).toBe(403);
     expect(await refused.json()).toMatchObject({ code: "ACCOUNT_DEACTIVATED" });
-
     delete rows("user")[0]!.deactivatedAt;
     expect((await request("/sign-in/email", credentials)).status).toBe(200);
   });
-
   it("refuses a deactivated account's SSO sign-in", async () => {
     setup();
     await signIn();
@@ -1726,7 +1859,6 @@ describe("directory accounts", () => {
     expect(response.headers.get("location")).toContain("error=ACCOUNT_DEACTIVATED");
     expect(rows("session")).toHaveLength(sessions);
   });
-
   it("claims an account the directory made on its first SSO sign-in", async () => {
     setup({ directoryProvisioning: true }, false);
     const userId = provisionedAccount();
@@ -1739,12 +1871,10 @@ describe("directory accounts", () => {
     cookies = "";
     expect((await signIn()).headers.get("location")).toBe(`${origin}/app`);
   });
-
   it("admits a directory account while registration is closed", async () => {
     setup({ directoryProvisioning: true, signupsEnabled: "false" }, false);
     provisionedAccount();
     expect((await signIn()).headers.get("location")).toBe(`${origin}/app`);
-
     // An account the directory no longer provisions follows the signup policy again.
     cookies = "";
     provisionedAccount("provisioned-2", "second@example.test");
@@ -1756,7 +1886,6 @@ describe("directory accounts", () => {
     });
     expect(refused.headers.get("location")).toContain("error=REGISTRATION_CLOSED");
   });
-
   it.each([
     [
       "the provider email is unverified",
@@ -1793,7 +1922,6 @@ describe("directory accounts", () => {
     expect(response.headers.get("location")).toContain("error=account_not_linked");
     expect(rows("account").filter((row) => row.providerId === "oidc")).toHaveLength(0);
   });
-
   it("never links by email without directory provisioning", async () => {
     setup({}, false);
     provisionedAccount();
@@ -1841,7 +1969,13 @@ it("uses a signed Apple secret on Better Auth's first and renewed token exchange
       provider: "apple",
       callbackURL: `${origin}/app`,
     });
-    const url = new URL(((await response.json()) as { url: string }).url);
+    const url = new URL(
+      (
+        (await response.json()) as {
+          url: string;
+        }
+      ).url,
+    );
     await request(`/callback/apple?code=offline-code&state=${url.searchParams.get("state")}`);
   };
   await exchange();
@@ -1909,7 +2043,13 @@ it.each([
       provider: providerId,
       callbackURL: `${origin}/app`,
     });
-    const authorization = new URL(((await initiation.json()) as { url: string }).url);
+    const authorization = new URL(
+      (
+        (await initiation.json()) as {
+          url: string;
+        }
+      ).url,
+    );
     provider.validateAuthorizationCode = async () => ({
       accessToken: "offline-token",
       tokenType: "Bearer",
@@ -1977,9 +2117,15 @@ it.each([
     ).toBe(200);
     const linked = await request("/link-social", input);
     expect(linked.status).toBe(200);
-    expect(new URL(((await linked.json()) as { url: string }).url).origin).toBe(
-      providerId === "google" ? "https://accounts.google.com" : "https://appleid.apple.com",
-    );
+    expect(
+      new URL(
+        (
+          (await linked.json()) as {
+            url: string;
+          }
+        ).url,
+      ).origin,
+    ).toBe(providerId === "google" ? "https://accounts.google.com" : "https://appleid.apple.com");
     rows("user")[0]!.emailVerified = true;
     const rawLink = await request("/link-social", {
       ...input,
@@ -2006,7 +2152,13 @@ it.each([
     if (!provider.idToken || !("jwks" in provider.idToken)) throw new Error("Missing verifier");
     provider.idToken.jwks = async () => publicKey as never;
     const retry = await request("/link-social", input);
-    const authorization = new URL(((await retry.json()) as { url: string }).url);
+    const authorization = new URL(
+      (
+        (await retry.json()) as {
+          url: string;
+        }
+      ).url,
+    );
     const callback = await request(
       `/callback/${providerId}?code=offline-code&state=${authorization.searchParams.get("state")}`,
     );
@@ -2096,7 +2248,13 @@ describe.each(["google", "apple"] as const)("%s ordinary OAuth boundary", (provi
       callbackURL: `${origin}/app`,
     });
     expect(response.status).toBe(200);
-    return new URL(((await response.json()) as { url: string }).url);
+    return new URL(
+      (
+        (await response.json()) as {
+          url: string;
+        }
+      ).url,
+    );
   }
   async function callback(
     url: URL,
@@ -2190,7 +2348,13 @@ describe.each(["google", "apple"] as const)("%s ordinary OAuth boundary", (provi
       provider: providerId,
       callbackURL: `${origin}/app`,
     });
-    const url = new URL(((await response.json()) as { url: string }).url);
+    const url = new URL(
+      (
+        (await response.json()) as {
+          url: string;
+        }
+      ).url,
+    );
     expect((await callback(url, "former-owner")).headers.get("location")).toContain("error=");
     expect(rows("user")).toHaveLength(1);
     expect(rows("account")).toHaveLength(1);
@@ -2208,8 +2372,14 @@ describe.each(["google", "apple"] as const)("%s ordinary OAuth boundary", (provi
         provider: providerId,
         callbackURL: `${origin}/app`,
       });
-      const url = new URL(((await response.json()) as { url: string }).url);
-      vi.setSystemTime(Date.now() + minutes * 60_000);
+      const url = new URL(
+        (
+          (await response.json()) as {
+            url: string;
+          }
+        ).url,
+      );
+      vi.setSystemTime(Date.now() + minutes * 60000);
       const result = await callback(url);
       if (minutes < 10) expect(result.headers.get("location")).toBe(`${origin}/app`);
       else expect(result.headers.get("location")).toContain("error=");
@@ -2303,7 +2473,13 @@ it.each([
         cookie: `rakazo_signup_attribution=${originalAttribution}`,
       },
     );
-    const authorization = new URL(((await initiation.json()) as { url: string }).url);
+    const authorization = new URL(
+      (
+        (await initiation.json()) as {
+          url: string;
+        }
+      ).url,
+    );
     const provider = (await auth.$context).socialProviders.find((item) => item.id === providerId)!;
     if (!provider.idToken || !("jwks" in provider.idToken)) throw new Error("Missing verifier");
     provider.idToken.jwks = async () => publicKey as never;

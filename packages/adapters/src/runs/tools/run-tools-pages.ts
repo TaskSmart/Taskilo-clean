@@ -6,6 +6,7 @@ import {
   PageTitleSchema,
 } from "@rakazo/contracts";
 import { CARD_TITLE_ESCAPED_CHARACTERS, containsSecret, redactSecrets } from "@rakazo/core";
+
 import {
   isUniqueViolation,
   pageImageNames,
@@ -16,16 +17,27 @@ import {
   signalPage,
   signalPageUsers,
 } from "@rakazo/db";
+
 import { bestEffort } from "@rakazo/logging";
+
 import { checkPageSource, PAGE_KIT_GUIDE } from "@rakazo/page-kit/validate";
+
 import { MAX_APPROVAL_DETAIL_LENGTH } from "../../approvals/approval-ask.js";
+
 import { argumentGiven } from "../../bots/update-bot-patch.js";
+
 import type { RunContext } from "../assembly/run-context.js";
+
 import { markReadOutsideContent, neverAsks } from "../assembly/run-context.js";
+
 import { publishMessage } from "../assembly/run-messages.js";
+
 import type { ToolCall, ToolHandlers } from "./run-tool-gate.js";
+
 import type { ToolRequest } from "./run-tool-request.js";
+
 import type { PageImageSources } from "./run-tools-page-images.js";
+
 import {
   keptPageImageNames,
   pageImageSourceLabels,
@@ -37,13 +49,24 @@ import {
 
 const MAX_EDITS = 50;
 
-type PageEdit = { find: string; replace: string };
+type PageEdit = {
+  find: string;
+  replace: string;
+};
 
 /** All edits or none: each `find` must occur exactly once in the result of the edits before it. */
 function applyPageEdits(
   source: string,
   edits: readonly PageEdit[],
-): { ok: true; source: string } | { ok: false; error: string } {
+):
+  | {
+      ok: true;
+      source: string;
+    }
+  | {
+      ok: false;
+      error: string;
+    } {
   let next = source;
   for (const [index, edit] of edits.entries()) {
     const label = `Edit ${index + 1}`;
@@ -81,10 +104,13 @@ function parseEdits(value: unknown): PageEdit[] | string {
  */
 function reachablePage(ctx: RunContext, pageId: string) {
   const { run, bot, thread } = ctx;
+  // An owner-only page opens only in its owner's own chat, never where others read the replies.
+  const shared = Boolean(thread.groupId || thread.externalConversationId);
   return {
     id: pageId,
     spaceId: run.spaceId,
     userId: run.userId,
+    ...(shared ? { ownerOnly: false } : {}),
     OR: thread.groupId ? [{ botId: bot.id }, { groupId: thread.groupId }] : [{ botId: bot.id }],
   };
 }
@@ -104,7 +130,15 @@ function imagesGiven(args: Record<string, unknown>): boolean {
 function proposedSource(
   current: string,
   args: Record<string, unknown>,
-): { ok: true; source: string } | { ok: false; error: string } {
+):
+  | {
+      ok: true;
+      source: string;
+    }
+  | {
+      ok: false;
+      error: string;
+    } {
   if (!editsGiven(args))
     return { ok: true, source: argumentGiven(args.source) ? String(args.source) : current };
   const edits = parseEdits(args.edits);
@@ -166,7 +200,12 @@ function changedLines(before: string, after: string): string[] {
 export async function holdSharedPageSave(
   ctx: RunContext,
   request: ToolRequest,
-): Promise<{ error: string } | undefined> {
+): Promise<
+  | {
+      error: string;
+    }
+  | undefined
+> {
   if (request.nextApprovedTool === "save_page") {
     request.heldForApproval = true;
     return undefined;
@@ -255,7 +294,6 @@ async function savePage(ctx: RunContext, call: ToolCall) {
     if (!parsed.success) return { error: "title must be 1 to 200 characters." };
     title = redactSecrets(parsed.data, ctx.secrets).slice(0, PAGE_TITLE_MAX_LENGTH);
   }
-
   const page = pageId
     ? await deps.prisma.page.findFirst({
         where: reachablePage(ctx, pageId),
@@ -276,7 +314,6 @@ async function savePage(ctx: RunContext, call: ToolCall) {
   const currentVersion = page?.versions[0];
   const current = currentVersion?.source ?? "";
   const previousImages = currentVersion ? pageVersionImages(currentVersion, "reject") : {};
-
   if (page && !hasSource && !hasEdits && !title && !hasImages) {
     // The stored source may hold outside text an earlier run put in the page, so reading it
     // taints this run like any other outside content; saves only confirm this run's own write.
@@ -298,7 +335,6 @@ async function savePage(ctx: RunContext, call: ToolCall) {
   if (!page && hasEdits) return { error: "edits need the pageId of the page to change." };
   if (!page && !hasSource) return { error: "A new page needs source." };
   if (!page && !title) return { error: "A new page needs a title." };
-
   // An approved change applies only to the version the user saw it against.
   if (page && args.approvedVersion !== undefined && args.approvedVersion !== page.currentVersion)
     return { error: "The page changed while saving; read it again and retry.", unchanged: true };
@@ -323,7 +359,6 @@ async function savePage(ctx: RunContext, call: ToolCall) {
       unchanged: true,
     };
   }
-
   const kept = keptPageImageNames(previousImages, sources, source);
   if (kept.length > PAGE_IMAGES_MAX)
     return { error: `A page shows at most ${PAGE_IMAGES_MAX} images.`, unchanged: true };
@@ -339,13 +374,16 @@ async function savePage(ctx: RunContext, call: ToolCall) {
   if (Object.keys(prepared.images).length && !deps.artifacts)
     return { error: "File storage is unavailable, so pictures cannot be saved.", unchanged: true };
   const { staged, discard } = await stagePageImages(ctx, page?.id, prepared.images);
-
   const unapproved =
     page !== null &&
     !call.bypassApproval &&
     call.nextApprovedTool !== "save_page" &&
     !(await neverAsks(ctx));
-  let saved: { pageId: string; version: number; title: string };
+  let saved: {
+    pageId: string;
+    version: number;
+    title: string;
+  };
   try {
     const { kept: keptFiles, ...committed } = await deps.prisma.$transaction(async (tx) => {
       if (!page) {
@@ -356,8 +394,11 @@ async function savePage(ctx: RunContext, call: ToolCall) {
             botId: bot.id,
             groupId: thread.groupId,
             title: title!,
-            versions: { create: { version: 1, title: title!, source, code: check.code } },
           },
+        });
+        // The content encryption extension seals direct version writes using the new Page as parent.
+        await tx.pageVersion.create({
+          data: { pageId: created.id, version: 1, title: created.title, source, code: check.code },
         });
         const stored = await storePageImages(tx, created, {}, staged, source);
         if (stored.kept.length)
@@ -432,9 +473,7 @@ async function savePage(ctx: RunContext, call: ToolCall) {
     // The page is saved; only its card in the chat is missing, so the bot can still link it.
     return {
       ...saved,
-      error: `The page was saved, but its card could not be posted in the chat (${
-        error instanceof Error ? error.message : "unknown error"
-      }). Link it in your reply as [${linkText}](page:${saved.pageId}).`,
+      error: `The page was saved, but its card could not be posted in the chat (${error instanceof Error ? error.message : "unknown error"}). Link it in your reply as [${linkText}](page:${saved.pageId}).`,
     };
   }
   const result = {

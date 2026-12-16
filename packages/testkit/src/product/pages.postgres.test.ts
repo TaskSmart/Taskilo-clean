@@ -19,6 +19,7 @@ import type {
 } from "@rakazo/contracts";
 import { SHARED_PAGE_PATH_PREFIX } from "@rakazo/contracts";
 import { deferred } from "@rakazo/core/test-async";
+import type { Prisma } from "@rakazo/db";
 import { deletePageShareSecrets, pageRevisionPendingCutoff } from "@rakazo/db";
 import { pageViewerCode } from "@rakazo/page-kit/compile";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -83,6 +84,20 @@ describePages("pages", () => {
   });
 
   const db = () => asSystem(harness!.prisma);
+
+  function seedPage({
+    data: { versions, ...data },
+  }: {
+    data: Prisma.PageUncheckedCreateInput & {
+      versions: { create: Omit<Prisma.PageVersionUncheckedCreateInput, "pageId"> };
+    };
+  }) {
+    return db().$transaction(async (tx) => {
+      const row = await tx.page.create({ data });
+      await tx.pageVersion.create({ data: { ...versions.create, pageId: row.id } });
+      return row;
+    });
+  }
 
   /**
    * Runs `during` while this test holds the page's row lock; `waitFor(n)` returns once n other
@@ -495,7 +510,7 @@ describePages("pages", () => {
     const { spaceId } = await db().spaceMember.findFirstOrThrow({ where: { userId } });
     const source = page("Review");
     const version = { title: "Review", source, code: pageViewerCode(source) };
-    const { id: pageId } = await db().page.create({
+    const { id: pageId } = await seedPage({
       data: {
         userId,
         spaceId,
@@ -524,9 +539,9 @@ describePages("pages", () => {
       bound: true,
       firstVersion: 1,
     });
-    await db().page.update({
-      where: { id: pageId },
-      data: { currentVersion: 2, versions: { create: { ...version, version: 2 } } },
+    await db().$transaction(async (tx) => {
+      await tx.pageVersion.create({ data: { ...version, pageId, version: 2 } });
+      await tx.page.update({ where: { id: pageId }, data: { currentVersion: 2 } });
     });
     const replacement = await signup(app, email, "Replacement reviewer");
     const { id: replacementId } = await me(app, replacement);
@@ -1100,6 +1115,12 @@ describePages("pages", () => {
     await save(other.id, { pageId: groupPageId });
     expect(await lastResult(other.id)).toEqual(notFound);
     expect(await db().pageVersion.count({ where: { pageId } })).toBe(2);
+
+    // An owner-only page stays with its owner's own chat: the group sees neither source nor state.
+    await db().page.update({ where: { id: pageId }, data: { ownerOnly: true } });
+    expect(await inGroup(maker, "Maker", { pageId })).toEqual(notFound);
+    await save(maker.id, { pageId });
+    expect(await lastResult(maker.id)).toMatchObject({ version: 2, source: page("Ours") });
   });
 
   it("shows a routine's new page once and refreshes it each run without a new card", async () => {
@@ -1156,6 +1177,57 @@ describePages("pages", () => {
     expect(
       await db().pageVersion.findFirst({ where: { pageId, version: 2 }, select: { source: true } }),
     ).toMatchObject({ source: expect.stringContaining('title="v2"') });
+  });
+
+  it("keeps an owner-only page out of link, people and review access, even with earlier shares", async () => {
+    const email = `owner-only-reviewer-${stamp}@example.test`;
+    const owner = await signup(app, `owner-only-${stamp}@example.test`, "Author");
+    const reviewer = await signup(app, email, "Reviewer");
+    const { id: userId } = await me(app, owner);
+    const { id: reviewerId } = await me(app, reviewer);
+    const { spaceId } = await db().spaceMember.findFirstOrThrow({ where: { userId } });
+    const source = page("Progress");
+    const { id: pageId } = await seedPage({
+      data: {
+        userId,
+        spaceId,
+        title: "Progress",
+        versions: {
+          create: { title: "Progress", source, code: pageViewerCode(source), version: 1 },
+        },
+      },
+    });
+    const input = { pageId };
+    const { shareUrl } = await rpc<{ shareUrl: string }>(app, owner, "pages/setVisibility", {
+      ...input,
+      visibility: "link",
+    });
+    const openLink = () => app.request(`${SHARED_PAGE_PATH_PREFIX}${shareUrl.slice(-43)}`);
+    expect((await openLink()).status).toBe(200);
+
+    await db().page.update({ where: { id: pageId }, data: { ownerOnly: true } });
+    expect((await openLink()).status).toBe(404);
+    for (const visibility of ["people", "link"])
+      expect((await raw(app, owner, "pages/setVisibility", { ...input, visibility })).status).toBe(
+        403,
+      );
+    expect(
+      await rpc(app, owner, "pages/setVisibility", { ...input, visibility: "private" }),
+    ).toEqual({ visibility: "private", shareUrl: null });
+
+    // A grant from before the page became owner-only opens nothing, and no new one is made.
+    await db().user.update({ where: { id: reviewerId }, data: { emailVerified: true } });
+    await db().page.update({ where: { id: pageId }, data: { visibility: "people" } });
+    await db().pageGrant.create({
+      data: { pageId, recipientEmail: email, userId: reviewerId, bound: true, firstVersion: 1 },
+    });
+    for (const procedure of ["pageReviews/get", "pageReviews/comments", "pageReviews/grants"])
+      expect((await raw(app, reviewer, procedure, input)).status, procedure).toBe(404);
+    expect(await rpc(app, reviewer, "pageReviews/list")).toMatchObject({ items: [] });
+    expect(
+      (await raw(app, owner, "pageReviews/grant", { ...input, email: `late-${email}` })).status,
+    ).toBe(403);
+    expect(await rpc(app, owner, "pages/get", input)).toMatchObject({ id: pageId });
   });
 
   it("lists, renames, pins, shares and removes pages only for their owner", async () => {
@@ -1253,7 +1325,12 @@ describePages("pages", () => {
     expect((await read(firstLink.shareUrl!)).status).toBe(404);
     expect((await read(secondLink.shareUrl!)).status).toBe(200);
     // Reads serve the code compiled when the page was saved; they never compile it again.
-    await db().pageVersion.updateMany({ where: { pageId: middle }, data: { code: "/* saved */" } });
+    const saved = await db().pageVersion.findFirstOrThrow({
+      where: { pageId: middle },
+      orderBy: { version: "desc" },
+      select: { id: true },
+    });
+    await db().pageVersion.update({ where: { id: saved.id }, data: { code: "/* saved */" } });
     expect(await (await read(secondLink.shareUrl!)).json()).toMatchObject({ code: "/* saved */" });
     expect(await rpc<PageDetail>(app, cookie, "pages/get", { pageId: middle })).toMatchObject({
       code: "/* saved */",
@@ -1372,7 +1449,7 @@ describePages("pages", () => {
         data: { userId: owner.userId, spaceId: owner.spaceId, kind: "page_share", ciphertext },
       });
     const first = await sealed("sealed-first");
-    const { id: pageId } = await db().page.create({
+    const { id: pageId } = await seedPage({
       data: {
         spaceId: owner.spaceId,
         userId: owner.userId,
@@ -1503,7 +1580,7 @@ describePages("pages", () => {
       const secret = await db().secret.create({
         data: { userId, spaceId: host.spaceId, kind: "page_share", ciphertext: "sealed" },
       });
-      const created = await db().page.create({
+      const created = await seedPage({
         data: {
           spaceId: host.spaceId,
           userId,
@@ -1550,7 +1627,7 @@ describePages("pages", () => {
       where: { id: owner.spaceId },
       select: { organizationId: true },
     });
-    const { id: pageId } = await db().page.create({
+    const { id: pageId } = await seedPage({
       data: {
         spaceId: owner.spaceId,
         userId: owner.userId,
@@ -1645,7 +1722,7 @@ describePages("pages", () => {
         ciphertext: "sealed-member-link",
       },
     });
-    await db().page.create({
+    await seedPage({
       data: {
         spaceId: shared.id,
         userId: member.userId,
@@ -1802,7 +1879,7 @@ describePages("pages", () => {
     const at = (minute: number) => new Date(Date.UTC(2026, 9, 1, 12, minute));
     const made = async (title: string, updatedAt: Date, pinnedAt: Date | null) =>
       (
-        await db().page.create({
+        await seedPage({
           data: {
             spaceId: owner.spaceId,
             userId: owner.userId,

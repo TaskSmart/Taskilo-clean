@@ -1,0 +1,53 @@
+---
+import { downloadAvailability } from "../downloads";
+import { getAccessCopy, getAccessPresentation } from "../i18n/access";
+import type { Locale } from "../i18n/locales";
+import { DOWNLOAD_PATH, SIGN_IN_URL, WEB_APP_URL } from "../site";
+import MobilePreview from "./MobilePreview.astro";
+
+type Props = { locale: Locale };
+const copy = getAccessCopy(Astro.props.locale);
+const presentation = getAccessPresentation(Astro.props.locale);
+const desktopReady = downloadAvailability.mac || downloadAvailability.windows || downloadAvailability.linux;
+---
+
+<section id="access" class="app-access" aria-labelledby="app-access-title">
+  <div class="app-access__content">
+    <div class="app-access__heading">
+    <h2 id="app-access-title">{presentation.heading}</h2>
+    <p>{copy.intro}</p>
+    </div>
+  <div class="app-access__grid">
+    <article class="app-access__card">
+      <svg class="app-access__icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="9" width="38" height="30" rx="5"/><path d="M5 18h38M11 13.5h1m4 0h1m4 0h1" stroke-linecap="round"/></svg>
+      <h3>{presentation.web}</h3>
+      <div class="app-access__actions">
+        <a class="app-access__pill app-access__pill--primary" href={WEB_APP_URL}>{presentation.start} ↗</a>
+        <a class="app-access__login" href={SIGN_IN_URL}>{copy.logIn}</a>
+      </div>
+      <span class="app-access__status app-access__status--ready">{copy.webStatus}</span>
+    </article>
+    <article class="app-access__card">
+      <svg class="app-access__icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="8" width="30" height="25" rx="3"/><path d="M4 38h40l-5 4H9z" stroke-linejoin="round"/></svg>
+      <h3>{presentation.desktop}</h3>
+      <div class="app-access__actions">
+        <a class="app-access__pill" href={`${DOWNLOAD_PATH}#mac`}>macOS</a>
+        <a class="app-access__pill" href={`${DOWNLOAD_PATH}#windows`}>Windows</a>
+        <a class="app-access__pill" href={`${DOWNLOAD_PATH}#linux`}>Linux</a>
+      </div>
+      <span class="app-access__status">{desktopReady ? copy.desktopReady : copy.desktopStatus}</span>
+    </article>
+    <article class="app-access__card">
+      <svg class="app-access__icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="13" y="4" width="22" height="40" rx="6"/><path d="M21 9h6M22 39h4" stroke-linecap="round"/></svg>
+      <h3>{presentation.mobile}</h3>
+      <div class="app-access__actions">
+        <a class="app-access__pill" href={`${DOWNLOAD_PATH}#ios`}>iOS / iPadOS</a>
+        <a class="app-access__pill" href={`${DOWNLOAD_PATH}#android`}>Android</a>
+      </div>
+      <span class="app-access__status">{copy.mobileStatus}</span>
+    </article>
+  </div>
+  <details class="app-access__local"><summary>{presentation.advanced}</summary><p>{copy.localNote}</p></details>
+  </div>
+  <MobilePreview caption={presentation.preview} locale={Astro.props.locale} />
+</section>

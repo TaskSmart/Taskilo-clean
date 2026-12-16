@@ -182,6 +182,12 @@ describeAttachments("chat attachments", () => {
 
   it("attaches a workspace file into the thread", async () => {
     const cookie = await signup(app, `attach-thread-${stamp}@rakazo.test`, "Attach Thread User");
+    for (const matchValue of ["write_file", "attach_file"])
+      await rpc(app, cookie, "approvalRules/set", {
+        effect: "always_allow",
+        matchKind: "tool",
+        matchValue,
+      });
     const bot = await rpc<{ id: string }>(app, cookie, "bots/create", {
       name: "Attacher",
       title: "Attacher",

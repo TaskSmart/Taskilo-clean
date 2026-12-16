@@ -1,17 +1,10 @@
-import { AppLocaleSchema } from "@rakazo/contracts";
-import { matchUiLocale } from "@rakazo/core";
+import type { UiLocale } from "@rakazo/i18n";
+import { normalizeUiLocale } from "@rakazo/i18n";
 import { readableLocalStorage } from "../preferences/stored-preference";
 
-export const UI_LOCALES = AppLocaleSchema.options;
-
-export type UiLocale = (typeof UI_LOCALES)[number];
-
+export type { UiLocale } from "@rakazo/i18n";
+export { isUiLocale, normalizeUiLocale, UI_LOCALE_LABELS, UI_LOCALES } from "@rakazo/i18n";
 export const UI_LOCALE_STORAGE_KEY = "rakazo.uiLocale";
-
-/** Normalize BCP-47 tags (`de-DE`, `ko-KR`, `pt-BR`, `zh-CN`, `es-ES`) to a supported UI locale, else `en`. */
-export function normalizeUiLocale(raw: string | null | undefined): UiLocale {
-  return matchUiLocale(raw, UI_LOCALES);
-}
 
 function readStoredLocale(storage: Pick<Storage, "getItem"> | null | undefined): string | null {
   if (!storage) return null;
@@ -27,35 +20,20 @@ function readEnvDefault(env: { VITE_DEFAULT_UI_LOCALE?: string } | undefined): s
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-function readNavigatorLanguage(
-  nav: Pick<Navigator, "language" | "languages"> | null | undefined,
-): string | null {
-  if (!nav) return null;
-  if (typeof nav.language === "string" && nav.language) return nav.language;
-  const first = nav.languages?.[0];
-  return typeof first === "string" && first ? first : null;
-}
-
 export type ResolveUiLocaleOptions = {
   stored?: string | null;
   envDefault?: string | null;
-  navigatorLanguage?: string | null;
   storage?: Pick<Storage, "getItem"> | null;
   env?: { VITE_DEFAULT_UI_LOCALE?: string };
-  navigator?: Pick<Navigator, "language" | "languages"> | null;
 };
 
-/**
- * Order: saved choice (`localStorage`) → `VITE_DEFAULT_UI_LOCALE` →
- * `navigator.language` → English.
- */
+/** Order: saved choice (`localStorage`) → `VITE_DEFAULT_UI_LOCALE` → English. */
 export function resolveUiLocale(options: ResolveUiLocaleOptions = {}): UiLocale {
   const stored =
     options.stored !== undefined
       ? options.stored
       : readStoredLocale(options.storage ?? readableLocalStorage());
   if (stored) return normalizeUiLocale(stored);
-
   const envDefault =
     options.envDefault !== undefined
       ? options.envDefault
@@ -67,17 +45,7 @@ export function resolveUiLocale(options: ResolveUiLocaleOptions = {}): UiLocale 
                 }
               : undefined),
         );
-  if (envDefault) return normalizeUiLocale(envDefault);
-
-  const navigatorLanguage =
-    options.navigatorLanguage !== undefined
-      ? options.navigatorLanguage
-      : readNavigatorLanguage(
-          options.navigator ?? (typeof navigator !== "undefined" ? navigator : null),
-        );
-  if (navigatorLanguage) return normalizeUiLocale(navigatorLanguage);
-
-  return "en";
+  return normalizeUiLocale(envDefault);
 }
 
 export function persistUiLocale(

@@ -53,6 +53,8 @@ export const PageSummarySchema = z.strictObject({
   visibility: PageVisibilitySchema,
   currentVersion: z.number().int().positive(),
   pinned: z.boolean(),
+  /** Kept to its owner: the app offers no sharing and the server refuses it. */
+  ownerOnly: z.boolean().optional(),
   createdAt: IsoDate,
   updatedAt: IsoDate,
 });
@@ -69,6 +71,8 @@ export const PageDetailSchema = z.strictObject({
   /** Set while anyone with the link can open the page. */
   shareUrl: z.string().nullable(),
   readerState: PageStateSchema.optional(),
+  /** Values the server reads for its owner at each open, in place of the page's declared snapshots. */
+  sources: z.record(z.string().max(64), z.unknown()).optional(),
 });
 export type PageDetail = z.infer<typeof PageDetailSchema>;
 

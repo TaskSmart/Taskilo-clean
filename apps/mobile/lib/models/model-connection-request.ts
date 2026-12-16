@@ -1,5 +1,6 @@
 import type { ModelRoleChoice } from "@rakazo/contracts";
 import type { Href } from "expo-router";
+import { mobileRequestOwner } from "../api-request-owner";
 import type { SettingsTarget } from "../query/settings-target";
 
 export type ModelConnectionRequest = {
@@ -28,17 +29,18 @@ export type ModelConnectionRequest = {
 export const MODEL_CONNECT_TIMEOUT_MS = 60_000;
 
 let nextId = 0;
-const requests = new Map<string, ModelConnectionRequest>();
+const requests = new Map<string, { owner: string; request: ModelConnectionRequest }>();
 
 /** Ephemeral, owner-scoped connect requests; never serialized into links or storage. */
 export function openModelConnection(request: ModelConnectionRequest): string {
   const id = String(++nextId);
-  requests.set(id, request);
+  requests.set(id, { owner: mobileRequestOwner(), request });
   return id;
 }
 
 export function modelConnectionRequest(id: string): ModelConnectionRequest | undefined {
-  return requests.get(id);
+  const entry = requests.get(id);
+  return entry && entry.owner === mobileRequestOwner() ? entry.request : undefined;
 }
 
 export function closeModelConnection(id: string): void {

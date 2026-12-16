@@ -1,8 +1,13 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+
 import type { KeyProvider, KeyWrapContext, WrappedDataKey } from "@rakazo/adapter-kit";
+
 import { resolveEncryptionKey } from "@rakazo/core/node/secrets-guard";
+
 import { createRowId } from "../database/row-id.js";
+
 import { runAsSystem } from "../database/row-security.js";
+
 import type { DataKey } from "./content-crypto.js";
 
 export interface MasterKey {
@@ -154,11 +159,15 @@ export interface SpaceKeyRecord {
 
 /** Tables whose rows the ring can resolve to a space and an owner. */
 export type SpaceSource =
+  | "coach_records"
+  | "runs"
   | "threads"
   | "messages"
   | "events"
   | "memory_documents"
   | "memory_revisions"
+  | "pages"
+  | "page_versions"
   | "bot_email_messages"
   | "meeting_sessions"
   | "native_calendar_requests"
@@ -187,11 +196,15 @@ export interface RowContext {
 
 /** Column holding each table's owner. Application code never changes these. */
 export const ROW_OWNER: Record<SpaceSource, string> = {
+  coach_records: "userId",
+  runs: "userId",
   threads: "userId",
   messages: "threadId",
   events: "threadId",
   memory_documents: "userId",
   memory_revisions: "documentId",
+  pages: "userId",
+  page_versions: "pageId",
   bot_email_messages: "botId",
   meeting_sessions: "userId",
   native_calendar_requests: "userId",
@@ -213,10 +226,14 @@ export class VaultKeyOwnerGoneError extends Error {
   }
 }
 const ROW_CONTEXT: Record<SpaceSource, string> = {
+  coach_records: `SELECT "spaceId", "userId" AS owner FROM coach_records WHERE id = $1`,
+  runs: `SELECT "spaceId", "userId" AS owner FROM runs WHERE id = $1`,
   threads: `SELECT "spaceId", "userId" AS owner FROM threads WHERE id = $1`,
   events: `SELECT "spaceId", "threadId" AS owner FROM events WHERE id = $1`,
   memory_documents: `SELECT "spaceId", "userId" AS owner FROM memory_documents WHERE id = $1`,
   messages: `SELECT t."spaceId", m."threadId" AS owner FROM messages m JOIN threads t ON t.id = m."threadId" WHERE m.id = $1`,
+  pages: `SELECT "spaceId", "userId" AS owner FROM pages WHERE id = $1`,
+  page_versions: `SELECT p."spaceId", v."pageId" AS owner FROM page_versions v JOIN pages p ON p.id = v."pageId" WHERE v.id = $1`,
   memory_revisions: `SELECT d."spaceId", r."documentId" AS owner FROM memory_revisions r JOIN memory_documents d ON d.id = r."documentId" WHERE r.id = $1`,
   native_calendar_requests: `SELECT "spaceId", "userId" AS owner FROM native_calendar_requests WHERE id = $1`,
   meeting_sessions: `SELECT "spaceId", "userId" AS owner FROM meeting_sessions WHERE id = $1`,
@@ -234,17 +251,18 @@ export class PgSpaceKeyStore implements SpaceKeyStore {
   constructor(private readonly db: Queryable) {}
 
   async forSpace(spaceId: string) {
-    const { rows } = await this.db.query<SpaceKeyRecord>(
-      `SELECT ${COLUMNS} FROM space_keys WHERE "spaceId" = $1 ORDER BY version`,
-      [spaceId],
+    const { rows } = await runAsSystem("access wrapped content keys", () =>
+      this.db.query<SpaceKeyRecord>(
+        `SELECT ${COLUMNS} FROM space_keys WHERE "spaceId" = $1 ORDER BY version`,
+        [spaceId],
+      ),
     );
     return rows;
   }
 
   async byId(id: string) {
-    const { rows } = await this.db.query<SpaceKeyRecord>(
-      `SELECT ${COLUMNS} FROM space_keys WHERE id = $1`,
-      [id],
+    const { rows } = await runAsSystem("access wrapped content keys", () =>
+      this.db.query<SpaceKeyRecord>(`SELECT ${COLUMNS} FROM space_keys WHERE id = $1`, [id]),
     );
     return rows[0];
   }
@@ -261,14 +279,16 @@ export class PgSpaceKeyStore implements SpaceKeyStore {
     // as a foreign key would, so a deletion either waits and then shreds the new key, or commits
     // first and leaves nothing to insert.
     const [, kind, owner] = /^(user|vault):(.+)$/.exec(record.spaceId) ?? [];
-    const { rows } = await this.db.query<SpaceKeyRecord>(
-      owner
-        ? `WITH owner AS (SELECT 1 FROM ${kind === "user" ? `"user"` : "spaces"} WHERE id = $6 FOR KEY SHARE)
+    const { rows } = await runAsSystem("access wrapped content keys", () =>
+      this.db.query<SpaceKeyRecord>(
+        owner
+          ? `WITH owner AS (SELECT 1 FROM ${kind === "user" ? `"user"` : "spaces"} WHERE id = $6 FOR KEY SHARE)
            INSERT INTO space_keys (${COLUMNS}) SELECT $1::text, $2::text, $3::int, $4::text, $5::text
            FROM owner ON CONFLICT ("spaceId", version) DO NOTHING RETURNING ${COLUMNS}`
-        : `INSERT INTO space_keys (${COLUMNS}) VALUES ($1, $2, $3, $4, $5)
+          : `INSERT INTO space_keys (${COLUMNS}) VALUES ($1, $2, $3, $4, $5)
            ON CONFLICT ("spaceId", version) DO NOTHING RETURNING ${COLUMNS}`,
-      owner ? [...values, owner] : values,
+        owner ? [...values, owner] : values,
+      ),
     );
     if (rows[0]) return rows[0];
     const existing = (await this.forSpace(record.spaceId)).find(
@@ -289,8 +309,10 @@ export class PgSpaceKeyStore implements SpaceKeyStore {
   }
 
   async sampleByMasterKey() {
-    const { rows } = await this.db.query<SpaceKeyRecord>(
-      `SELECT DISTINCT ON ("masterKeyId") ${COLUMNS} FROM space_keys ORDER BY "masterKeyId", id`,
+    const { rows } = await runAsSystem("access wrapped content keys", () =>
+      this.db.query<SpaceKeyRecord>(
+        `SELECT DISTINCT ON ("masterKeyId") ${COLUMNS} FROM space_keys ORDER BY "masterKeyId", id`,
+      ),
     );
     return rows;
   }

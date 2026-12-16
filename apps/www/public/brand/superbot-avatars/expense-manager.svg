@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- SuperBot gem avatar, copyright (c) 2026 David Ondrej. MIT, see LICENSE.txt.
+       Source https://github.com/davidondrej/superbot/blob/652e100fc3412239fd5a07ca7bb8566213c5b6fa/web/app.js -->
+  <g id="bot-body">
+    <path d="M24 7L40.5 18.5L34.5 40H13.5L7.5 18.5Z" fill="#e9a23b" stroke="#e9a23b" stroke-width="9" stroke-linejoin="round"/>
+    <rect x="13" y="20" width="22" height="12" rx="6" fill="#141414"/>
+  </g>
+  <g id="bot-eyes">
+    <rect x="17.66" y="23.1" width="3" height="5.8" rx="1.5" fill="#e9a23b"/>
+    <rect x="27.34" y="23.1" width="3" height="5.8" rx="1.5" fill="#e9a23b"/>
+  </g>
+</svg>

@@ -6,39 +6,62 @@ import {
   ftruncate as ftruncateCb,
   writeFile as writeFileCb,
 } from "node:fs";
+
+import { createRequire } from "node:module";
+
 import { promisify } from "node:util";
+
 import type { LibraryHandle } from "koffi";
-import koffi from "koffi";
+
 import { WorkspacePathError } from "../../../computers/screens/computer-support.js";
 
 type KoffiFunction = ReturnType<LibraryHandle["func"]>;
 
 const closeFd = promisify(closeCb);
+
 const fchmodFd = promisify(fchmodCb);
+
 const fstatFd = promisify(fstatCb);
+
 const ftruncateFd = promisify(ftruncateCb);
+
 const writeFileFd = promisify(writeFileCb) as (
   fd: number,
   data: string | Uint8Array,
 ) => Promise<void>;
 
 const FILE_OPEN = 1;
+
 const FILE_CREATE = 2;
+
 const FILE_DIRECTORY_FILE = 0x00000001;
+
 const FILE_NON_DIRECTORY_FILE = 0x00000040;
+
 const FILE_SYNCHRONOUS_IO_NONALERT = 0x00000020;
+
 const FILE_OPEN_REPARSE_POINT = 0x00200000;
+
 const OBJ_CASE_INSENSITIVE = 0x00000040;
+
 const GENERIC_READ = 0x80000000;
+
 const GENERIC_WRITE = 0x40000000;
+
 const SYNCHRONIZE = 0x00100000;
+
 const FILE_SHARE_ALL = 0x00000007;
+
 const FILE_ATTRIBUTE_NORMAL = 0x00000080;
+
 const FILE_ATTRIBUTE_DIRECTORY = 0x00000010;
+
 /** NTSTATUS 0xC0000035 as signed int32 */
 const STATUS_OBJECT_NAME_COLLISION = -1073741771;
+
 /** NTSTATUS 0xC0000034 as signed int32 */
 const STATUS_OBJECT_NAME_NOT_FOUND = -1073741772;
+
 /** NTSTATUS 0xC000003A as signed int32 */
 const STATUS_OBJECT_PATH_NOT_FOUND = -1073741763;
 
@@ -73,11 +96,11 @@ export function win32NtRelativeAvailable(): boolean {
 function nt(): NtFns {
   if (cached === null) throw new Error("Win32 NT APIs unavailable");
   if (cached) return cached;
+  // Keep the Windows native dependency out of macOS/Linux startup and bundles.
+  const koffi = createRequire(import.meta.url)("koffi") as typeof import("koffi").default;
   const ntdll = koffi.load("ntdll.dll");
   const kernel32 = koffi.load("kernel32.dll");
-  // Convert through the running Node/Electron runtime: a separately loaded CRT owns a different fd table.
-  const runtime = koffi.load(null);
-
+  const msvcrt = koffi.load("msvcrt.dll");
   koffi.struct("UNICODE_STRING", {
     Length: "uint16_t",
     MaximumLength: "uint16_t",
@@ -95,7 +118,6 @@ function nt(): NtFns {
     Status: "intptr_t",
     Information: "uintptr_t",
   });
-
   cached = {
     NtCreateFile: ntdll.func(
       "int32_t __stdcall NtCreateFile(_Out_ void **FileHandle, uint32_t DesiredAccess, OBJECT_ATTRIBUTES *ObjectAttributes, IO_STATUS_BLOCK *IoStatusBlock, void *AllocationSize, uint32_t FileAttributes, uint32_t ShareAccess, uint32_t CreateDisposition, uint32_t CreateOptions, void *EaBuffer, uint32_t EaLength)",
@@ -103,8 +125,8 @@ function nt(): NtFns {
     RtlInitUnicodeString: ntdll.func(
       "void __stdcall RtlInitUnicodeString(_Out_ UNICODE_STRING *DestinationString, void *SourceString)",
     ),
-    getOsFhandle: runtime.func("intptr_t __cdecl uv_get_osfhandle(int fd)"),
-    openOsFhandle: runtime.func("int __cdecl uv_open_osfhandle(intptr_t handle)"),
+    getOsFhandle: msvcrt.func("intptr_t __cdecl _get_osfhandle(int fd)"),
+    openOsFhandle: msvcrt.func("int __cdecl _open_osfhandle(intptr_t handle, int flags)"),
     CloseHandle: kernel32.func("int __stdcall CloseHandle(void *hObject)"),
     GetFinalPathNameByHandleW: kernel32.func(
       "uint32_t __stdcall GetFinalPathNameByHandleW(void *hFile, void *lpszFilePath, uint32_t cchFilePath, uint32_t dwFlags)",
@@ -126,15 +148,12 @@ export function pathFromDirectoryFd(fd: number): string {
 export function pathFromWindowsHandle(handle: number | bigint): string {
   const api = nt();
   if (handle === -1n || handle === -1) escapeWorkspace();
-
   const flags = 0; // VOLUME_NAME_DOS
   const size = api.GetFinalPathNameByHandleW(handle, null, 0, flags) as number;
   if (size === 0) escapeWorkspace();
-
   const buf = Buffer.alloc((size + 1) * 2);
   const written = api.GetFinalPathNameByHandleW(handle, buf, size + 1, flags) as number;
   if (written === 0) escapeWorkspace();
-
   let resolved = buf.toString("utf16le", 0, written * 2);
   if (resolved.startsWith("\\\\?\\UNC\\"))
     resolved = `\\\\${resolved.slice("\\\\?\\UNC\\".length)}`;
@@ -152,16 +171,17 @@ function ntCreateRelative(
   createDisposition: number,
   createOptions: number,
   fileAttributes: number,
-): { fd: number; status: number } {
+): {
+  fd: number;
+  status: number;
+} {
   assertLeafName(name);
   const api = nt();
   const root = api.getOsFhandle(parentFd) as number | bigint;
   if (root === -1 || root === -1n) escapeWorkspace();
-
   const nameBuf = Buffer.from(`${name}\0`, "utf16le");
   const uni = {};
   api.RtlInitUnicodeString(uni, nameBuf);
-
   const objectAttributes = {
     Length: api.objectAttributesSize,
     RootDirectory: root,
@@ -185,9 +205,7 @@ function ntCreateRelative(
     null,
     0,
   ) as number;
-
   if (status !== 0) return { fd: -1, status };
-
   const handle = handleOut[0];
   if (handle == null) escapeWorkspace();
   const fd = api.openOsFhandle(handle as number | bigint) as number;

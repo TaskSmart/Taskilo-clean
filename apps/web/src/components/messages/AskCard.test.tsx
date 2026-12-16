@@ -543,6 +543,30 @@ it("sizes approval buttons like the other card buttons", async () => {
   }
 });
 
+it("shows a plain status and the full request for a previously saved review failure", async () => {
+  const card: AskBlock = {
+    kind: "ask",
+    approvalEffectId: "effect-1",
+    text: "Allow Gmail fetch emails?",
+    detail: "Checker failed.\nQuery: in:inbox\nMax results: 20",
+    status: "pending",
+    actions: [
+      { id: "allow", label: "Allow once" },
+      { id: "always", label: "Always allow this tool" },
+      { id: "deny", label: "Deny" },
+    ],
+  };
+  await render(card);
+  const detail = container.querySelector('[data-testid="ask-detail"]');
+  expect(detail?.tagName).toBe("P");
+  expect(detail?.textContent).toBe("Query: in:inbox\nMax results: 20");
+  expect(container.textContent).toContain("Automatic review was unavailable.");
+  expect(container.textContent).not.toContain("Checker failed.");
+  expect(button("Allow once")).toBeDefined();
+  expect(button("Always allow this tool")).toBeDefined();
+  expect(button("Deny")).toBeDefined();
+});
+
 it("says Apply now on the card whose approval replaces a bot's instructions", async () => {
   await render({
     kind: "ask",

@@ -38,6 +38,7 @@ import { sandboxCommandArgv } from "./sandbox-command-environment.js";
 import {
   isSandboxGoneError,
   isSandboxUnsafeStopError,
+  sandboxHeartbeatError,
   sandboxNotFoundError,
 } from "./sandbox-errors.js";
 
@@ -235,7 +236,10 @@ export class RemoteDesktopSandboxProvider extends LinuxDesktopSandbox implements
         await existing.setTimeout(sandboxIdleMs());
         this.lastTouchedAt.set(id, Date.now());
         return existing;
-      } catch {
+      } catch (error) {
+        const failure = sandboxHeartbeatError(error);
+        // A connection outage or an account refusal gives no evidence of a pause.
+        if (failure !== error && !isSandboxGoneError(failure)) throw failure;
         // Paused, killed, mid-pause (409) or past the plan's lifetime: the handle is unusable
         // either way. Reconnecting resumes it, or proves it gone.
         this.drop(id, existing);
@@ -634,17 +638,21 @@ export class RemoteDesktopSandboxProvider extends LinuxDesktopSandbox implements
   }
 
   async keepAlive(computer: ComputerRef): Promise<void> {
-    if (this.config.sdk.keepAlive) {
-      await this.config.sdk.keepAlive(sandboxId(computer), {
-        apiKey: this.config.apiKey,
-        timeoutMs: sandboxIdleMs(),
-      });
-      return;
+    const id = sandboxId(computer);
+    try {
+      if (this.config.sdk.keepAlive) {
+        await this.config.sdk.keepAlive(id, {
+          apiKey: this.config.apiKey,
+          timeoutMs: sandboxIdleMs(),
+        });
+        return;
+      }
+      // A cold connect itself extends the timeout. Only probe an existing handle.
+      this.lastTouchedAt.delete(id);
+      await this.box(computer);
+    } catch (error) {
+      throw sandboxHeartbeatError(error);
     }
-    // Force box()'s probe: extend the timeout, or reconnect, which resumes the sandbox and
-    // throws when it is gone or the key no longer works.
-    this.lastTouchedAt.delete(sandboxId(computer));
-    await this.box(computer);
   }
 
   async stop(computer: ComputerRef, _context: AdapterContext): Promise<void> {

@@ -1,5 +1,7 @@
 import type { JobPublisher, NotificationMessage, NotificationProvider } from "@rakazo/adapter-kit";
+
 import type { ExpirableWaitStatus, StuckWorkStatus } from "@rakazo/core";
+
 import {
   isStuckWorkStatus,
   STUCK_WORK_NOTICE,
@@ -11,7 +13,9 @@ import {
   stuckWorkStoppedNotification,
   waitExpireAfterMs,
 } from "@rakazo/core";
+
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
+
 import {
   appendEventInTransaction,
   expireStuckRun,
@@ -19,13 +23,21 @@ import {
   THREAD_LOCK_TRANSACTION_OPTIONS,
   withTransactionRetry,
 } from "@rakazo/db";
+
 import { getLogger } from "@rakazo/logging";
+
 import { ExpoPushProvider } from "../../notifications/expo-push.js";
+
 import { notificationIdentity } from "../../notifications/notification-identity.js";
+
 import { wakeRun } from "../wakeups/wake-run.js";
+
 import { publishChatAlert } from "./run-notifications.js";
 
-type StuckCursor = { at: Date; id: string };
+type StuckCursor = {
+  at: Date;
+  id: string;
+};
 
 const STUCK_CANDIDATE_SELECT = {
   id: true,
@@ -49,8 +61,19 @@ type StuckCandidate<Status extends ExpirableWaitStatus = StuckWorkStatus> = {
   botId: string;
   userId: string;
   taskId: string;
-  bot: { name: string; color: string; avatarSet: string; notifyOnFinish: boolean };
-  thread: { groupId: string | null };
+  bot: {
+    name: string;
+    color: string;
+    avatarSet: string;
+    notifyOnFinish: boolean;
+  };
+  thread: {
+    groupId: string | null;
+    reads?: {
+      userId: string;
+      snoozedUntil: Date | null;
+    }[];
+  };
 };
 
 /**
@@ -99,7 +122,6 @@ export async function reconcileStuckWork(deps: {
     take: deps.batchSize,
     select: STUCK_CANDIDATE_SELECT,
   });
-
   const due = runs.flatMap((run) => {
     const candidate = readyStuckRun(run, deps.now);
     return candidate ? [candidate] : [];
@@ -114,7 +136,6 @@ export async function reconcileStuckWork(deps: {
         select: { runId: true, payload: true },
       })
     : [];
-
   for (const run of due) {
     const alreadyNotified = notices.some(
       (notice) => notice.runId === run.id && noticeIsDelivered(notice.payload, run.updatedAt),
@@ -131,14 +152,16 @@ export async function reconcileStuckWork(deps: {
       getLogger().error("stuck work", error);
     }
   }
-
   const last = runs.at(-1);
   if (runs.length < deps.batchSize || !last || !(last.updatedAt instanceof Date)) return undefined;
   return { at: last.updatedAt, id: last.id };
 }
 
 function readyStuckRun(
-  run: Omit<Partial<StuckCandidate>, "status"> & { id: string; status?: string },
+  run: Omit<Partial<StuckCandidate>, "status"> & {
+    id: string;
+    status?: string;
+  },
   now: Date,
 ): StuckCandidate | null {
   if (!run.status || !isStuckWorkStatus(run.status)) return null;
@@ -207,8 +230,8 @@ function deliveredNotice(run: StuckCandidate): Prisma.InputJsonValue {
 async function remindStuckRun(
   deps: {
     prisma: PrismaClient;
-    events?: ThreadEvents;
     notifications?: NotificationProvider;
+    events?: ThreadEvents;
     now: Date;
   },
   run: StuckCandidate,
@@ -234,17 +257,21 @@ async function remindStuckRun(
   };
   const delivery = await sendStuckNotice(deps.notifications, run, message);
   if (delivery === "delivered") {
-    // After the push, so a failed push that is retried does not alert open apps twice.
-    publishChatAlert(deps.events, run, message, run.thread.groupId);
     await withTransactionRetry(() =>
       deps.prisma.$transaction(
         (tx) => markStuckNoticeDelivered(tx, claimId, run),
         THREAD_LOCK_TRANSACTION_OPTIONS,
       ),
     );
+    publishChatAlert(deps.events, run, message, run.thread.groupId);
     return;
   }
-  await withTransactionRetry(() => deps.prisma.$transaction((tx) => clearStuckNotice(tx, claimId)));
+  await withTransactionRetry(() =>
+    deps.prisma.$transaction(
+      (tx) => clearStuckNotice(tx, claimId),
+      THREAD_LOCK_TRANSACTION_OPTIONS,
+    ),
+  );
 }
 
 async function pushCanDeliver(

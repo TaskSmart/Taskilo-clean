@@ -64,6 +64,7 @@ import {
   NATIVE_COMPUTER_KEYBOARD_BOOT,
 } from "../lib/computers/computer-keyboard";
 import { useComputerBoot } from "../lib/computers/use-computer-boot";
+import { useI18n } from "../lib/i18n/i18n";
 import { tabletopLayout } from "../lib/layout/fold-layout";
 import { useFoldRegions } from "../lib/layout/fold-regions";
 import { useSideInsets } from "../lib/layout/side-insets";
@@ -71,6 +72,7 @@ import { useMobileTokens } from "../lib/native/native";
 import { iosAtLeast } from "../lib/native/native-controls";
 import { useScreenHeader } from "../lib/navigation/screen-header";
 import { useAppForeground } from "../lib/platform/app-foreground";
+import { useSave } from "../lib/query/query";
 
 export default function Computer() {
   const sideInsets = useSideInsets();
@@ -80,7 +82,10 @@ export default function Computer() {
   const windowSize = useWindowDimensions();
   const stacked = stacksAtTextScale(windowSize.fontScale);
   const folds = useFoldRegions();
-  const { botId, name: nameParam } = useLocalSearchParams<{ botId?: string; name?: string }>();
+  const { botId, name: nameParam } = useLocalSearchParams<{
+    botId?: string;
+    name?: string;
+  }>();
   const name = displayName(nameParam, t`Bot`);
   const foreground = useAppForeground();
   const {
@@ -118,7 +123,6 @@ export default function Computer() {
   // Bumped to load the screen page again after the app returns from the background or the
   // WebView loses its renderer; either can leave the stream black until it reconnects.
   const [screenReload, setScreenReload] = useState(0);
-
   const embeddedScreenUrl = embeddableScreenUrl(screenUrl, currentApiBase());
   // Every screen URL read rotates its token, so only a different stream earns a fresh load.
   // Clearing on a rotated token reloaded a screen this device cannot reach every few seconds,
@@ -128,7 +132,6 @@ export default function Computer() {
   // Without a WebView a dropped URL never fails on its own, so say so instead of a dead preview.
   const unreachableScreen =
     computer?.state === "running" && Boolean(screenUrl) && !embeddedScreenUrl;
-
   const hasControl =
     computer?.controlHolder === "user" &&
     computer.controlBotId === botId &&
@@ -154,7 +157,6 @@ export default function Computer() {
     };
   }
   const keyboardSession = String(keyboardGate.current.session);
-
   useEffect(() => {
     if (!computerOpen || !hasControl || !loadedScreenUrl) return;
     const gate = keyboardGate.current;
@@ -163,19 +165,14 @@ export default function Computer() {
     if (!webView) return;
     webView.injectJavaScript(computerKeyboardReadyProbe(String(gate.session)));
   }, [computerOpen, hasControl, loadedScreenUrl, embeddedScreenUrl, keyboardSession]);
-
   function injectKeyboardCommands(commands: ComputerKeyboardCommand[]) {
     const webView = screenWebViewRef.current;
     if (!webView) return;
     for (const command of commands) webView.injectJavaScript(computerKeyboardScript(command));
   }
-
   const label = computerLabel(computer?.mode, name);
-
   useScreenHeader({ title: label });
-
   const refresh = refreshController.refresh;
-
   useEffect(() => {
     setComputer(null);
     setScreenUrl(null);
@@ -191,7 +188,6 @@ export default function Computer() {
     if (botId) refreshController.start();
     return () => refreshController.dispose();
   }, [botId, refreshController]);
-
   // The computer status poll and the live WebView are expensive; neither should
   // run while the app is in the background.
   useEffect(() => {
@@ -199,7 +195,6 @@ export default function Computer() {
     if (foreground) refreshController.resume();
     else refreshController.pause();
   }, [botId, foreground, refreshController]);
-
   useEffect(() => {
     if (!botId || readyBotId !== botId || switching) return;
     if (computer?.state === "booting" || computer?.state === "suspended") return;
@@ -211,14 +206,12 @@ export default function Computer() {
       force: true,
     }).catch(() => undefined);
   }, [readyBotId, botId, computer?.state, switching]);
-
   const reloadScreen = useCallback(async () => {
     await refresh().catch(() => undefined);
     heldScreenUrl.current = null;
     setScreenError(null);
     setScreenReload((count) => count + 1);
   }, [refresh]);
-
   // A screen that drops after connecting loads again by itself now and then; the load goes
   // through the screen's full authorization, so a revoked one stays closed.
   // One reconnect at a time: once its reload is on its way, the same drop's further reports
@@ -298,7 +291,6 @@ export default function Computer() {
       embeddedScreenUrl ? screenStreamKey(embeddedScreenUrl) : null,
     ],
   );
-
   useEffect(() => {
     if (!computerOpen) return;
     let backgrounded = false;
@@ -310,7 +302,6 @@ export default function Computer() {
     });
     return () => subscription.remove();
   }, [computerOpen, reloadScreen]);
-
   useEffect(() => {
     if (!botId || !foreground || computer?.state !== "running") return;
     // A refused heartbeat (403, 404, 426...) stops until the computer's state changes.
@@ -326,7 +317,6 @@ export default function Computer() {
     ping();
     return () => clearInterval(timer);
   }, [botId, computer?.state, foreground, hasControl]);
-
   // Control ends with the screen: closing it, switching bots, or leaving hands it back. The
   // server tells the holder their lease, and the hand back names it, so a late one from an old
   // screen never ends newer control.
@@ -340,7 +330,6 @@ export default function Computer() {
       );
     };
   }, [heldBotId, heldLeaseId]);
-
   /** Open the full window. Only an explicit Take control asks for the lease. */
   async function openComputer({ takeControl }: { takeControl: boolean }) {
     if (!botId) return;
@@ -358,12 +347,10 @@ export default function Computer() {
       // error already set
     }
   }
-
   function dismissDiskWarning() {
     setComputer((current) => current && { ...current, diskFullPercent: undefined });
     void rpc("computer/dismissDiskWarning", { botId: botId ?? "" }).catch(() => undefined);
   }
-
   async function cleanUpDisk() {
     setCleaningUp(true);
     try {
@@ -378,7 +365,6 @@ export default function Computer() {
       setCleaningUp(false);
     }
   }
-
   async function releaseComputer(reason?: ComputerReleaseReason) {
     if (!botId || !refreshController.isActive()) return;
     const action = refreshController.beginAction();
@@ -399,7 +385,6 @@ export default function Computer() {
       action.finish();
     }
   }
-
   async function setComputerMode(mode: ComputerMode) {
     if (!botId || !refreshController.isActive() || mode === computer?.mode) return;
     const action = refreshController.beginAction();
@@ -427,7 +412,6 @@ export default function Computer() {
       action.finish();
     }
   }
-
   const keyboardBar = hasControl ? (
     <ComputerKeyboardBar
       active={computerOpen && !releasing}
@@ -462,7 +446,6 @@ export default function Computer() {
       }}
     />
   ) : null;
-
   return (
     // The full window's Modal is a child of this scroll view. A tap there, on Close or on the
     // native keyboard bar, must never just dismiss the computer keyboard; only the bar closes it.
@@ -776,14 +759,21 @@ function ComputerReleaseActions({
   takeoverRequested: boolean;
   onRelease: (reason?: ComputerReleaseReason) => Promise<void>;
 }) {
-  const { t } = useLingui();
-  const actions: Array<{ label: string; reason?: ComputerReleaseReason; primary?: boolean }> =
-    takeoverRequested
-      ? [
-          { label: t`Skip`, reason: "skipped" },
-          { label: t`I’m done`, reason: "done", primary: true },
-        ]
-      : [{ label: t`Hand back control` }];
+  const { t } = useI18n();
+  const { pending, run: release } = useSave({
+    save: (reason: ComputerReleaseReason | undefined) => onRelease(reason),
+  });
+  const actions: Array<{
+    label: string;
+    reason?: ComputerReleaseReason;
+    primary?: boolean;
+  }> = takeoverRequested
+    ? [
+        { label: t("Keep paused") },
+        { label: t("Skip"), reason: "skipped" },
+        { label: t("Done. Resume bot"), reason: "done", primary: true },
+      ]
+    : [{ label: t("Release") }];
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       {actions.map((action) => (
@@ -793,7 +783,8 @@ function ComputerReleaseActions({
           prominence={action.primary ? "primary" : "secondary"}
           fill={false}
           style={{ alignSelf: "center" }}
-          onPress={() => void onRelease(action.reason)}
+          disabled={pending}
+          onPress={() => void release(action.reason)}
         />
       ))}
     </View>
@@ -840,7 +831,7 @@ function ScreenWebView({
     () => {
       if (!reportStarted.current) reportCallback.current?.("failed");
     },
-    isProxiedScreenPage(loadedSource) ? 15_000 : null,
+    isProxiedScreenPage(loadedSource) ? 15000 : null,
     pageLoad,
   );
   return (

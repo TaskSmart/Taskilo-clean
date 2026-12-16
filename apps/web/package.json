@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "lingui extract-template && cross-env NODE_ENV=production vite build",
+    "build:admin": "lingui extract-template && cross-env NODE_ENV=production vite build --config vite.admin.config.ts && node ../../scripts/build-server.mjs server/standalone-server.ts",
+    "serve:admin": "cross-env WEB_SURFACE=admin node dist-server/standalone-server.js",
     "preview": "vite preview",
     "check": "tsrs --noEmit -p tsconfig.json && tsrs --noEmit -p e2e/tsconfig.json",
     "test": "vitest run --root ../.. apps/web/src apps/web/server",
@@ -45,7 +47,8 @@
     "react-router-dom": "7.18.5",
     "tailwindcss": "4.3.5",
     "vite": "8.3.5",
-    "zod": "4.6.7"
+    "zod": "4.6.7",
+    "@rakazo/page-kit": "workspace:*"
   },
   "devDependencies": {
     "@lingui/cli": "6.12.0",
@@ -56,6 +59,7 @@
     "@types/react-dom": "19.3.0",
     "cross-env": "10.1.0",
     "typescript": "7.0.2",
-    "vitest": "5.1.0"
+    "vitest": "5.1.0",
+    "fflate": "0.8.3"
   }
 }

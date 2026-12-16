@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { LogoAvatarEvent } from "./logo-avatar-activity.js";
 import { createLogoAvatarActivityStore } from "./logo-avatar-activity-store.js";
+import { TASKILO_REPLY_BEAT_MS } from "./logo-avatar-motion.js";
 
 const event = (
   seq: number,
@@ -18,6 +19,56 @@ const snapshot = (cursor: number) => ({
 });
 
 describe("live logo avatar activity store", () => {
+  it("celebrates a foreground completion once, without replaying it on a snapshot", () => {
+    const s = createLogoAvatarActivityStore();
+    s.hydrate("chat", snapshot(0));
+    s.apply("chat", event(1, "run.completed"));
+    const beat = s.getReplyBeat("bot-a");
+    expect(beat?.completed).toBe(true);
+    expect(s.getActivity("bot-a")).toBe("idle");
+    s.apply("call", event(1, "run.completed"));
+    expect(s.getReplyBeat("bot-a")).toBe(beat);
+    s.hydrate("chat", { ...snapshot(2), run: { ...snapshot(2).run, status: "completed" } });
+    expect(s.getReplyBeat("bot-a")).toBeUndefined();
+  });
+
+  it("follows visible reply chunks without pulsing for tools, status text or duplicate events", () => {
+    const s = createLogoAvatarActivityStore();
+    using clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    s.hydrate("chat", snapshot(0));
+    s.apply("chat", event(1, "agent.tool.called", { name: "write_file", executionId: "write" }));
+    expect(s.getActivity("bot-a")).toBe("writing");
+    expect(s.getReplyBeat("bot-a")).toBeUndefined();
+    s.apply("chat", event(2, "agent.tool.completed", { executionId: "write" }));
+    s.apply("chat", event(3, "thread.progress", { streaming: true, text: "Working" }));
+    expect(s.getReplyBeat("bot-a")).toBeUndefined();
+    const first = event(4, "thread.progress", { streaming: true, shown: true, text: "First" });
+    s.apply("chat", first);
+    const beat = s.getReplyBeat("bot-a");
+    expect(beat?.startedAt).toBe(1_000);
+    clock.mockReturnValue(1_000 + TASKILO_REPLY_BEAT_MS);
+    s.apply("call", first);
+    expect(s.getReplyBeat("bot-a")).toBe(beat);
+    s.apply("chat", event(5, "thread.progress", { streaming: true, shown: true, delta: " part" }));
+    expect(s.getReplyBeat("bot-a")?.startedAt).toBe(1_000 + TASKILO_REPLY_BEAT_MS);
+    s.apply("chat", event(6, "run.waiting_input"));
+    expect(s.getReplyBeat("bot-a")).toBeUndefined();
+  });
+
+  it("lets the face and body finish their movement before starting another reply beat", () => {
+    const s = createLogoAvatarActivityStore();
+    using clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    s.hydrate("chat", snapshot(0));
+    s.apply("chat", event(1, "thread.progress", { streaming: true, shown: true, text: "First" }));
+    const first = s.getReplyBeat("bot-a");
+    clock.mockReturnValue(1_000 + TASKILO_REPLY_BEAT_MS - 1);
+    s.apply(
+      "chat",
+      event(2, "thread.progress", { streaming: true, shown: true, delta: " second" }),
+    );
+    expect(s.getReplyBeat("bot-a")).toBe(first);
+  });
+
   it("preserves a known tool when a second feed hydrates the same cursor", () => {
     const s = createLogoAvatarActivityStore();
     s.hydrate("chat", snapshot(0));

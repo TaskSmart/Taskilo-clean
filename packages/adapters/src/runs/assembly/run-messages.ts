@@ -1,6 +1,7 @@
 import type { HistoryToolStep, MessageBlock } from "@rakazo/contracts";
 import {
   callIdFromClientNonce,
+  containsSecret,
   isBackgroundRunTrigger,
   redactSecrets,
   splitToolHistory,
@@ -12,8 +13,11 @@ import {
   THREAD_LOCK_TRANSACTION_OPTIONS,
   withTransactionRetry,
 } from "@rakazo/db";
+
 import { getLogger } from "@rakazo/logging";
+
 import { redactConnectorPayload } from "../../integrations/connector-safety.js";
+
 import type { ExecutorDeps } from "../executor/executor-deps.js";
 
 /** Deps for one attempt: its run's history writes carry the lease, so a superseded attempt cannot write. */
@@ -54,53 +58,70 @@ function redactedArguments(json: string, secrets: string[]): string {
 }
 
 export function redactBlocks(blocks: MessageBlock[], secrets: string[]): MessageBlock[] {
-  return blocks.map((block) => {
-    if (block.kind === "text") {
-      return {
-        kind: "text" as const,
-        text: redactSecrets(block.text, secrets),
-      };
-    }
-    if (block.kind === "bot_message_sent" || block.kind === "bot_message_received") {
-      return { ...block, text: redactSecrets(block.text, secrets) };
-    }
-    if (block.kind === "page") return { ...block, title: redactSecrets(block.title, secrets) };
-    if (block.kind === "steps") {
-      return {
-        ...block,
-        steps: (block.steps as HistoryToolStep[]).map((step) => ({
-          ...step,
-          label: redactSecrets(step.label, secrets),
-          ...(step.note === undefined ? {} : { note: redactSecrets(step.note, secrets) }),
-          // Secrets a later call revealed are redacted from earlier calls' arguments too.
-          ...(step.calls
-            ? {
-                calls: step.calls.map((call) => ({
-                  ...call,
-                  ...(call.arguments === undefined
-                    ? {}
-                    : { arguments: redactedArguments(call.arguments, secrets) }),
-                  ...(call.result === undefined
-                    ? {}
-                    : { result: redactSecrets(call.result, secrets) }),
-                })),
-              }
-            : {}),
-        })),
-      };
-    }
-    return block;
-  });
+  return blocks
+    .filter(
+      (block) =>
+        (block.kind !== "coach_plan" && block.kind !== "coach_log") ||
+        !containsSecret(block.proposal, secrets),
+    )
+    .map((block) => {
+      if (block.kind === "text") {
+        return {
+          kind: "text" as const,
+          text: redactSecrets(block.text, secrets),
+        };
+      }
+      if (block.kind === "bot_message_sent" || block.kind === "bot_message_received") {
+        return { ...block, text: redactSecrets(block.text, secrets) };
+      }
+      if (block.kind === "page") return { ...block, title: redactSecrets(block.title, secrets) };
+      if (block.kind === "steps") {
+        return {
+          ...block,
+          steps: (block.steps as HistoryToolStep[]).map((step) => ({
+            ...step,
+            label: redactSecrets(step.label, secrets),
+            ...(step.note === undefined ? {} : { note: redactSecrets(step.note, secrets) }),
+            // Secrets a later call revealed are redacted from earlier calls' arguments too.
+            ...(step.calls
+              ? {
+                  calls: step.calls.map((call) => ({
+                    ...call,
+                    ...(call.arguments === undefined
+                      ? {}
+                      : { arguments: redactedArguments(call.arguments, secrets) }),
+                    ...(call.result === undefined
+                      ? {}
+                      : { result: redactSecrets(call.result, secrets) }),
+                  })),
+                }
+              : {}),
+          })),
+        };
+      }
+      return block;
+    });
 }
 
 export async function publishMessage(
   deps: ExecutorDeps,
-  run: { id: string; spaceId: string; threadId: string; botId: string; trigger: string },
+  run: {
+    id: string;
+    spaceId: string;
+    threadId: string;
+    botId: string;
+    trigger: string;
+  },
   role: "user" | "bot" | "system",
   blocks: MessageBlock[],
   markUnread: boolean | undefined = run.trigger === "bot_message" ? false : undefined,
   clientNonce?: string,
-  stoppedHelper?: Extract<MessageBlock, { kind: "subagent" }> & {
+  stoppedHelper?: Extract<
+    MessageBlock,
+    {
+      kind: "subagent";
+    }
+  > & {
     status: "failed";
     result: "stopped";
   },
@@ -116,7 +137,11 @@ export async function publishMessage(
     deps.prisma.$transaction(async (tx) => {
       // Only synthetic terminal helper writes may bypass the cancellation guard.
       // Commit their event and durable message together so cleanup retries are safe.
-      let helperEvent: { seq: number } | undefined;
+      let helperEvent:
+        | {
+            seq: number;
+          }
+        | undefined;
       if (stoppedHelper) {
         const { kind: _kind, ...payload } = stoppedHelper;
         helperEvent = await appendEventInTransaction(tx, {

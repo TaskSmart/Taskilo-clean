@@ -4,6 +4,7 @@ import { ChatMarkdown } from "@rakazo/chat-ui/web";
 import type { AskReceipt, LoginFieldInput, ThreadMessage } from "@rakazo/contracts";
 import { AGENT_IMPORT_ASK_ACTION_ID, BOT_INSTRUCTIONS_MAX_LENGTH } from "@rakazo/contracts";
 import {
+  approvalReviewDetail,
   askOptionLetter,
   isApprovalAskBlock,
   isQuestionAskBlock,
@@ -171,6 +172,8 @@ function PromptAskCard({
   const [error, setError] = useState<string | null>(null);
   const submitting = pendingAction !== null;
   const answered = block.status === "answered" || acceptedAnswer !== undefined;
+  const { detail, unavailable: reviewUnavailable } = approvalReviewDetail(block);
+  const plainApprovalDetail = reviewUnavailable && !block.detailFormat;
   const answeredQuestion = answered && isQuestionAskBlock(block);
   const displayedAnswer = block.status === "answered" ? block.answer : acceptedAnswer;
   const approvalActions = isApprovalAskBlock(block) ? block.actions : undefined;
@@ -297,11 +300,23 @@ function PromptAskCard({
           <ChatMarkdown>{block.text}</ChatMarkdown>
         )}
       </div>
+      {reviewUnavailable && !answered ? (
+        <p className="mt-1 text-body-sm text-muted-foreground">
+          <Trans>Automatic review was unavailable.</Trans>
+        </p>
+      ) : null}
       {routineUpdate ? (
         <RoutineApprovalDetail review={routineUpdate} />
       ) : block.receipt ? (
         <AskReceiptView receipt={block.receipt} />
-      ) : block.detail ? (
+      ) : detail && plainApprovalDetail ? (
+        <p
+          data-testid="ask-detail"
+          className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words text-body-sm leading-[1.5] text-foreground"
+        >
+          {detail}
+        </p>
+      ) : detail ? (
         <pre
           data-testid="ask-detail"
           className={
@@ -310,7 +325,7 @@ function PromptAskCard({
               : "mt-2.5 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-background px-3 py-2 font-mono text-body-sm leading-[1.6] text-foreground"
           }
         >
-          {block.detail}
+          {detail}
         </pre>
       ) : null}
       {block.instructionUpdate && editing && canAnswer && !answered ? (

@@ -1,7 +1,14 @@
+import { t } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { Routine } from "@rakazo/contracts";
 import { ROUTINE_NAME_MAX_LENGTH } from "@rakazo/contracts";
-import { cronFromPreset, isOneShotRoutineCrons, routineCanEnd, wallClock } from "@rakazo/core";
+import {
+  cronFromPreset,
+  formatCron,
+  isOneShotRoutineCrons,
+  routineCanEnd,
+  wallClock,
+} from "@rakazo/core";
 import {
   Button,
   Field,
@@ -26,16 +33,40 @@ import {
   routineDraftEventTriggered,
   routineNeedsOneShotArm,
 } from "../../lib/routines/routine-draft";
+import { WatchTriggerCard } from "../RoutineWatchCard";
+
 import { RoutineRunHistory } from "./RoutineRunHistory";
+
 import { RoutineSchedule } from "./RoutineSchedule";
+
+export {
+  draftStateFromRoutine as draftFromRoutine,
+  emptyRoutineDraftState as emptyRoutineDraft,
+} from "../../lib/routines/routine-draft";
+
+export function routineTriggerSummary(routine: Routine): string {
+  if (!routine.active) return t`Paused`;
+  const parts: string[] = [];
+  if (routine.watch) parts.push(t`When something changes`);
+  if (routine.webhookEnabled) parts.push(t`When a webhook fires`);
+  if (routine.githubEnabled) parts.push(t`Git event`);
+  if (routine.messageProvider === "slack") parts.push(t`Slack message`);
+  else if (routine.messageProvider === "teams") parts.push(t`Teams message`);
+  else if (routine.messageProvider) parts.push(t`Message event`);
+  for (const cron of routine.crons) parts.push(formatCron(cron));
+  return parts.length > 0 ? parts.join(", ") : t`No trigger`;
+}
+
 import { RoutineOwnerNote } from "./routine-editor/access-note";
+
 import { AddTriggerMenu } from "./routine-editor/add-trigger-menu";
+
 import { RoutineModelSettings } from "./routine-editor/model-settings";
+
 import {
   EmailTriggerCard,
   InboundTriggerCard,
   MessageTriggerCard,
-  WatchTriggerCard,
 } from "./routine-editor/trigger-cards";
 
 export function RoutineEditor({
@@ -61,12 +92,19 @@ export function RoutineEditor({
   onRevealWebhook,
   onHideWebhook,
 }: {
-  bot: { id: string; name: string };
+  bot: {
+    id: string;
+    name: string;
+  };
   draft: RoutineDraftState;
   onChange: (next: RoutineDraftState) => void;
   editing: Routine | null;
   timezone: string;
-  webhook: { path: string; secret: string | null; configured: boolean };
+  webhook: {
+    path: string;
+    secret: string | null;
+    configured: boolean;
+  };
   githubPath: string;
   messageProviders: string[];
   saving: boolean;
@@ -124,6 +162,8 @@ export function RoutineEditor({
   const canTest = Boolean(editing) && !saving && !running;
   // Only the owner changes another member's routine; anyone may still turn it on or off.
   const readOnly = editing?.editable === false;
+  // A built-in check keeps its own instruction and triggers: only its name and schedule change.
+  const builtIn = editing?.builtIn === true;
   const draftCrons = draft.schedules.map(cronFromPreset);
   const needsOneShotArm = editing != null && routineNeedsOneShotArm(editing, draftCrons);
   const repeats = routineCanEnd(
@@ -131,7 +171,6 @@ export function RoutineEditor({
     draft.watch !== null,
     routineDraftEventTriggered(draft),
   );
-
   return (
     <div>
       <div className="mb-5 flex items-center justify-between">
@@ -183,9 +222,11 @@ export function RoutineEditor({
               <Trans>Delete</Trans>
             </Button>
           ) : null}
-          <Button variant="secondary" disabled={!canTest} onClick={onTestRun}>
-            {running ? t`Running…` : t`Run now`}
-          </Button>
+          {builtIn ? null : (
+            <Button variant="secondary" disabled={!canTest} onClick={onTestRun}>
+              {running ? t`Running…` : t`Run now`}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -208,28 +249,35 @@ export function RoutineEditor({
           />
         </label>
 
-        <label htmlFor={`${fieldId}-prompt`} className="mt-5 block text-body text-muted-foreground">
-          <Trans>Instruction</Trans>
-          <Textarea
-            id={`${fieldId}-prompt`}
-            value={draft.prompt}
-            placeholder={t`What should this routine do each time it runs?`}
-            onChange={(e) => onChange({ ...draft, prompt: e.target.value })}
-            rows={4}
-            className="mt-2"
-          />
-        </label>
+        {builtIn ? null : (
+          <label
+            htmlFor={`${fieldId}-prompt`}
+            className="mt-5 block text-body text-muted-foreground"
+          >
+            <Trans>Instruction</Trans>
+            <Textarea
+              id={`${fieldId}-prompt`}
+              value={draft.prompt}
+              placeholder={t`What should this routine do each time it runs?`}
+              onChange={(e) => onChange({ ...draft, prompt: e.target.value })}
+              rows={4}
+              className="mt-2"
+            />
+          </label>
+        )}
 
         <div className="mt-5 text-body text-muted-foreground">
           <div className="flex items-center gap-2">
             <Trans>When to run</Trans>
             <span className="text-label text-muted-foreground/70">{timezone}</span>
-            <RoutineModelSettings
-              draft={draft}
-              onChange={onChange}
-              fieldId={fieldId}
-              computerOffered={editing?.useComputer !== undefined}
-            />
+            {builtIn ? null : (
+              <RoutineModelSettings
+                draft={draft}
+                onChange={onChange}
+                fieldId={fieldId}
+                computerOffered={editing?.useComputer !== undefined}
+              />
+            )}
           </div>
 
           <div className="mt-2 space-y-2">
@@ -306,7 +354,7 @@ export function RoutineEditor({
               />
             ) : null}
 
-            {repeats ? (
+            {repeats && !builtIn ? (
               <Field>
                 <FieldLabel htmlFor={`${fieldId}-ends`} className="font-normal">
                   <Trans>Ends</Trans>
@@ -352,7 +400,7 @@ export function RoutineEditor({
             ) : null}
           </div>
 
-          {readOnly ? null : (
+          {readOnly || builtIn ? null : (
             <AddTriggerMenu
               draft={draft}
               onChange={onChange}

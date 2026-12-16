@@ -5,7 +5,7 @@ import type { MentionTextPart } from "@rakazo/core";
 import { displayName, everyoneWords, groupMentionNames, splitMentionText } from "@rakazo/core";
 import { createContext } from "react";
 
-/** Colors and opens the bots a reply announces where its text names them. */
+/** Opens the bots a reply announces where its text names them. */
 export const MessageMentionsContext = createContext<
   ((id: string) => MentionLink | undefined) | undefined
 >(undefined);

@@ -89,6 +89,7 @@ function createDeps(
     bot: { findFirst: vi.fn(async () => ({ id: "bot-2" })) },
     // What a `SELECT ... FOR UPDATE` on the connection row would see.
     $executeRaw: vi.fn(async () => 0),
+    $rowSecurityBypassKey: () => "fixture",
     $queryRaw: vi.fn(async (query: TemplateStringsArray) => {
       if (query.join("").includes("FROM bots"))
         return policyRows().map((bot) => ({

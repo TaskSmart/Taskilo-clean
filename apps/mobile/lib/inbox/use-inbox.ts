@@ -20,6 +20,8 @@ import { forgetReferrals, rememberReferral } from "../billing/referral";
 import { checkDeviceTimezone } from "../i18n/device-timezone";
 import { getActiveUiLocale } from "../i18n/i18n";
 import { appBadgeGeneration } from "../notifications/app-badge";
+import type { SearchInboxSession } from "../search/search-inbox";
+import { isSearchInboxSession, searchInboxSession } from "../search/search-inbox";
 import { ensureOrganizations } from "../spaces/organizations";
 import { askFirstBot, needsFirstBot } from "./first-bot";
 import { retainInboxValue } from "./inbox-retention";
@@ -32,6 +34,7 @@ let localeReportedFor: string | null = null;
 export function useInbox(spaceActionRef: RefObject<{ busy: boolean; recoveryId: string | null }>) {
   const { t } = useLingui();
   const router = useRouter();
+  const [owner, setOwner] = useState<SearchInboxSession | null>(null);
   const [bots, setBots] = useState<MobileBot[]>([]);
   const [groups, setGroups] = useState<MobileGroup[]>([]);
   const [botSections, setBotSections] = useState<MobileBotSection[]>([]);
@@ -54,8 +57,10 @@ export function useInbox(spaceActionRef: RefObject<{ busy: boolean; recoveryId: 
   const inboxLoaded = useRef(false);
 
   const loadBots = useCallback(async () => {
+    const askedIn = searchInboxSession();
     const badgeGeneration = appBadgeGeneration();
     if (spaceActionRef.current.busy || spaceActionRef.current.recoveryId) return;
+    let selection = selectedSpaceId();
     const requestId = ++inboxRequestId.current;
     const apiBase = currentApiBase();
     const generation = currentSessionGeneration();
@@ -64,6 +69,8 @@ export function useInbox(spaceActionRef: RefObject<{ busy: boolean; recoveryId: 
     try {
       const [navigation, nextMe] = await Promise.all([rpc("spaces/list"), rpc("me")]);
       if (
+        selectedSpaceId() !== selection ||
+        !isSearchInboxSession(askedIn) ||
         requestId !== inboxRequestId.current ||
         generation !== currentSessionGeneration() ||
         apiBase !== currentApiBase()
@@ -72,7 +79,10 @@ export function useInbox(spaceActionRef: RefObject<{ busy: boolean; recoveryId: 
       if (!(await selectInitialSpace(nextMe.spaceId))) {
         throw new Error(t`Could not save the default space`);
       }
+      selection ??= nextMe.spaceId;
       if (
+        selectedSpaceId() !== selection ||
+        !isSearchInboxSession(askedIn) ||
         requestId !== inboxRequestId.current ||
         generation !== currentSessionGeneration() ||
         apiBase !== currentApiBase()
@@ -85,6 +95,7 @@ export function useInbox(spaceActionRef: RefObject<{ busy: boolean; recoveryId: 
         void rpc("billing/status")
           .then((billing) => {
             const current =
+              selectedSpaceId() === spaceId &&
               requestId === inboxRequestId.current &&
               generation === currentSessionGeneration() &&
               apiBase === currentApiBase();
@@ -99,6 +110,7 @@ export function useInbox(spaceActionRef: RefObject<{ busy: boolean; recoveryId: 
       setBots((current) => retainInboxValue(current, navigation.current.bots));
       setBotSections((current) => retainInboxValue(current, navigation.current.botSections));
       setGroups((current) => retainInboxValue(current, navigation.current.groups));
+      setOwner(askedIn);
       setSpaces((current) => retainInboxValue(current, navigation.spaces));
       setMe((current) => retainInboxValue(current, nextMe));
       // Emails follow the app's language, so the account keeps the one this app runs in. Once
@@ -146,6 +158,8 @@ export function useInbox(spaceActionRef: RefObject<{ busy: boolean; recoveryId: 
       return true;
     } catch (err) {
       if (
+        selectedSpaceId() !== selection ||
+        !isSearchInboxSession(askedIn) ||
         requestId !== inboxRequestId.current ||
         generation !== currentSessionGeneration() ||
         apiBase !== currentApiBase()
@@ -172,6 +186,7 @@ export function useInbox(spaceActionRef: RefObject<{ busy: boolean; recoveryId: 
   }, [loadBots]);
 
   return {
+    owner,
     bots,
     setBots,
     groups,

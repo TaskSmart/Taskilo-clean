@@ -24,3 +24,6 @@ export const McpAppCspSchema = z.object({
   resourceDomains: Domains.optional(),
 });
 export type McpAppCsp = z.infer<typeof McpAppCspSchema>;
+
+export const McpAppDataSchema = z.record(z.string(), z.json());
+export type McpAppData = z.infer<typeof McpAppDataSchema>;

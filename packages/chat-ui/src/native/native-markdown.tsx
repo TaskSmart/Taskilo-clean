@@ -25,6 +25,7 @@ import {
   sanitizeMarkdownUrl,
   useLinkFavicons,
 } from "../markdown";
+import { normalizeMathDelimiters } from "../markdown-math";
 import { isMermaidFence } from "../mermaid";
 import { CodeFence, MermaidDiagramContext, MermaidFence, ProseFence } from "./code";
 import { RemoteMarkdownImage } from "./images";
@@ -39,8 +40,8 @@ const PAGE_LINK = "^page:";
 const UNOPENABLE_LINK =
   "^(?![Hh][Tt][Tt][Pp][Ss]?:|[Mm][Aa][Ii][Ll][Tt][Oo]:|[Tt][Ee][Ll]:|rakazo-mention:|page:)";
 
-/** How a mention link draws and opens: its bot's color, or nothing for a bot that is gone. */
-export type MentionLink = { color: string; open: () => void };
+/** Opens the bot named by an active mention link. */
+export type MentionLink = { open: () => void };
 
 function escapeRegExp(text: string) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -48,7 +49,7 @@ function escapeRegExp(text: string) {
 
 function nativeMarkdownStyle(
   palette: ColorTokens,
-  mentionColors: ReadonlyMap<string, string>,
+  activeMentions: readonly string[],
   pagesOpen: boolean,
 ): MarkdownStyle {
   const block = { marginTop: 0, marginBottom: BLOCK_GAP };
@@ -59,11 +60,10 @@ function nativeMarkdownStyle(
     fontSize: typeScale.secondary.fontSize,
     fontWeight: String(fontWeight.semibold),
   };
-  // The first pattern that matches an address decides its style, so each bot's own color comes
-  // before the plain mention style.
+  // Exact matches for active mentions come before the plain mention style.
   const linkVariants: MarkdownStyle["linkVariants"] = {};
-  for (const [href, color] of mentionColors) {
-    linkVariants[`^${escapeRegExp(href)}$`] = { color, underline: false };
+  for (const href of activeMentions) {
+    linkVariants[`^${escapeRegExp(href)}$`] = { color: palette.foreground, underline: true };
   }
   Object.assign(linkVariants, {
     [UNOPENABLE_LINK]: { color: palette.foreground, underline: false },
@@ -82,6 +82,8 @@ function nativeMarkdownStyle(
   });
   return {
     paragraph: { ...text, lineHeight: typeScale.body.lineHeight },
+    math: { ...text },
+    inlineMath: { color: palette.foreground },
     h1: {
       ...block,
       color: palette.foreground,
@@ -163,6 +165,7 @@ export function NativeMarkdown({
   onOpenPage?: (pageId: string) => void;
   onOpenLink: (url: string) => void;
 }) {
+  const source = useMemo(() => normalizeMathDelimiters(markdown, "$"), [markdown]);
   const [links, setLinks] = useState<readonly MarkdownLinkOccurrence[]>([]);
   const websiteLinks = useMemo(
     () => links.filter((link) => linkFaviconOrigin(link.url) !== undefined),
@@ -170,21 +173,16 @@ export function NativeMarkdown({
   );
   const websiteHrefs = useMemo(() => websiteLinks.map((link) => link.url), [websiteLinks]);
   const favicons = useLinkFavicons(websiteHrefs);
-  // The bubble hands a new lookup each render; the colors it gives decide the style.
-  const mentionColorList = JSON.stringify(
+  // The bubble hands a new lookup each render; only active addresses affect the style.
+  const activeMentionUrls = JSON.stringify(
     links.flatMap((link) => {
       const id = markdownMentionId(link.url);
-      const color = id ? mentionLink?.(id)?.color : undefined;
-      return color ? [[link.url, color]] : [];
+      return id && mentionLink?.(id) ? [link.url] : [];
     }),
   );
-  const mentionColors = useMemo(
-    () => new Map<string, string>(JSON.parse(mentionColorList)),
-    [mentionColorList],
-  );
   const style = useMemo(
-    () => nativeMarkdownStyle(palette, mentionColors, Boolean(onOpenPage)),
-    [palette, mentionColors, onOpenPage],
+    () => nativeMarkdownStyle(palette, JSON.parse(activeMentionUrls), Boolean(onOpenPage)),
+    [palette, activeMentionUrls, onOpenPage],
   );
   const pillContent = useMemo(() => {
     const content: Record<string, LinkPillContent> = {};
@@ -280,7 +278,7 @@ export function NativeMarkdown({
       // A new resolver only applies to a fresh view, so allowing remote images remounts it.
       key={loadRemote ? "remote" : "local"}
       flavor="github"
-      markdown={markdown}
+      markdown={source}
       markdownStyle={style}
       linkPillContent={pillContent}
       onLinksChange={setLinks}

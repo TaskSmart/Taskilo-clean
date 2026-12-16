@@ -56,3 +56,12 @@ export const BOT_MEMORY_MAX_BYTES = 4 * 1024;
 export function isDeletableMemoryDocument(path: string): boolean {
   return path !== MEMORY_INDEX_PATH;
 }
+
+export type MemoryScopeValue = z.infer<typeof MemoryScopeSchema>;
+
+export function omittedMemoryBytes(plan: MemoryPromptBudget): number {
+  return (
+    plan.omitted.reduce((sum, entry) => sum + entry.totalBytes, 0) +
+    plan.documents.reduce((sum, entry) => sum + entry.totalBytes - entry.includedBytes, 0)
+  );
+}

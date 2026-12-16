@@ -6,13 +6,6 @@ import path from "node:path";
 
 const DIRECTORY_OPEN_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 
-/**
- * Windows reports every entry as owner 0 with mode 0o666 and keeps NTFS ACLs out of `fs.Stats`,
- * so the POSIX mode walk can only produce a false refusal there (a directory then lacks the
- * execute bit). The structural checks in the walk still run on Windows.
- */
-const hasPosixPermissions = process.platform !== "win32";
-
 function hasPermissions(stat: Stats, uid: number, gid: number, required: number): boolean {
   const shift = stat.uid === uid ? 6 : stat.gid === gid ? 3 : 0;
   return ((stat.mode >> shift) & required) === required;
@@ -29,18 +22,6 @@ function regularFileIsUsable(stat: Stats, uid: number, gid: number): boolean {
     stat.uid === uid &&
     hasPermissions(stat, uid, gid, 0b100) &&
     (stat.mode & constants.S_IWOTH) === 0
-  );
-}
-
-/** Go makes module-cache directories read-only unless -modcacherw is set. */
-function directoryIsUsable(stat: Stats, uid: number, gid: number, entry: string): boolean {
-  if (hasPermissions(stat, uid, gid, 0b111)) return true;
-  // Match the walked path, never a symlink target, and keep the exception owner-only.
-  return (
-    stat.uid === uid &&
-    (entry === "go/pkg/mod" || entry.startsWith("go/pkg/mod/")) &&
-    (stat.mode & 0o022) === 0 &&
-    hasPermissions(stat, uid, gid, 0b101)
   );
 }
 
@@ -69,9 +50,6 @@ async function assertFdBeneathRoot(handle: FileHandle, rootPath: string): Promis
   }
 }
 
-/** Keeps the error far below the 8 KiB the API reads; past that it drops the whole message. */
-const MAX_ENTRY_CHARACTERS = 120;
-
 /**
  * chown cannot fix an entry the uid already owns, while chmod -R u+rwX gives every owned folder the
  * rwx the rule asks for. Entry names come from the bot, so the command comes first and names only
@@ -98,34 +76,14 @@ function writabilityError(
   );
 }
 
-/**
- * The fd walk opens a folder before checking its mode. A refused folder is reported only when its
- * mode shuts out the uid too; any other refusal (another supervisor uid, SELinux, NFS root squash)
- * is rethrown as is.
- */
-async function refusedFolderError(
-  error: unknown,
-  statPath: string,
-  entry: string,
-  root: string,
-  uid: number,
-  gid: number,
-): Promise<unknown> {
-  if ((error as NodeJS.ErrnoException).code !== "EACCES") return error;
-  const stat = await lstat(statPath).catch(() => undefined);
-  if (!stat?.isDirectory() || directoryIsUsable(stat, uid, gid, entry)) return error;
-  return writabilityError(entry, root, uid, gid, stat.uid);
-}
-
 /** Pathname walk for non-Linux hosts without /proc/self/fd containment. */
 async function assertWritableEntry(
   target: string,
-  entry: string,
   root: string,
   uid: number,
   gid: number,
+  isRoot = false,
 ): Promise<void> {
-  const isRoot = entry === "";
   let stat: Stats;
   try {
     stat = await lstat(target);
@@ -144,8 +102,11 @@ async function assertWritableEntry(
     throw new Error(`computer home ${root} must be a directory`);
   }
 
+  // Windows exposes NTFS permissions through ACLs, not POSIX mode bits.
+  // Keep structural checks, but avoid rejecting its synthetic directory modes.
+  const entry = path.relative(root, target);
   const usable =
-    !hasPosixPermissions ||
+    process.platform === "win32" ||
     (stat.isDirectory()
       ? directoryIsUsable(stat, uid, gid, entry)
       : regularFileIsUsable(stat, uid, gid));
@@ -155,9 +116,8 @@ async function assertWritableEntry(
   if (!stat.isDirectory()) return;
 
   const directory = await opendir(target);
-  for await (const child of directory) {
-    const childEntry = path.posix.join(entry, child.name);
-    await assertWritableEntry(path.join(target, child.name), childEntry, root, uid, gid);
+  for await (const entry of directory) {
+    await assertWritableEntry(path.join(target, entry.name), root, uid, gid);
   }
 }
 
@@ -174,7 +134,6 @@ async function assertWritableDirectory(
   if (!directoryIsUsable(stat, uid, gid, entry)) {
     throw writabilityError(entry, root, uid, gid, stat.uid);
   }
-
   const descriptorPath = `/proc/self/fd/${handle.fd}`;
   const directory = await opendir(descriptorPath);
   for await (const child of directory) {
@@ -197,7 +156,6 @@ async function assertWritableDirectory(
       }
       continue;
     }
-
     let childStat: Stats;
     try {
       childStat = await lstat(childPath);
@@ -213,7 +171,6 @@ async function assertWritableDirectory(
       throw writabilityError(childEntry, root, uid, gid, childStat.uid);
     }
   }
-
   await assertFdBeneathRoot(handle, rootPath);
 }
 
@@ -233,7 +190,6 @@ async function assertWritableLinux(root: string, uid: number, gid: number): Prom
   if (!rootStat.isDirectory()) {
     throw new Error(`computer home ${root} must be a directory`);
   }
-
   let handle: FileHandle;
   try {
     handle = await open(root, DIRECTORY_OPEN_FLAGS);
@@ -253,6 +209,7 @@ async function assertWritableLinux(root: string, uid: number, gid: number): Prom
 }
 
 /** Validate without privileged mutation before a computer receives the home bind mount. */
+/** Validate without privileged mutation before a computer receives the home bind mount. */
 export async function assertComputerHomeWritable(
   root: string,
   uid: number,
@@ -262,7 +219,7 @@ export async function assertComputerHomeWritable(
     await assertWritableLinux(root, uid, gid);
     return;
   }
-  await assertWritableEntry(root, "", root, uid, gid);
+  await assertWritableEntry(root, root, uid, gid, true);
 }
 
 /** Exported for regression coverage of the moved-directory escape check. */
@@ -271,4 +228,38 @@ export async function assertOpenedDirectoryBeneathRoot(
   rootPath: string,
 ): Promise<void> {
   await assertFdBeneathRoot(handle, rootPath);
+}
+
+/** Go makes module-cache directories read-only unless -modcacherw is set. */
+function directoryIsUsable(stat: Stats, uid: number, gid: number, entry: string): boolean {
+  if (hasPermissions(stat, uid, gid, 0b111)) return true;
+  // Match the walked path, never a symlink target, and keep the exception owner-only.
+  return (
+    stat.uid === uid &&
+    (entry === "go/pkg/mod" || entry.startsWith("go/pkg/mod/")) &&
+    (stat.mode & 0o022) === 0 &&
+    hasPermissions(stat, uid, gid, 0b101)
+  );
+}
+
+/** Keeps the error far below the 8 KiB the API reads; past that it drops the whole message. */
+const MAX_ENTRY_CHARACTERS = 120;
+
+/**
+ * The fd walk opens a folder before checking its mode. A refused folder is reported only when its
+ * mode shuts out the uid too; any other refusal (another supervisor uid, SELinux, NFS root squash)
+ * is rethrown as is.
+ */
+async function refusedFolderError(
+  error: unknown,
+  statPath: string,
+  entry: string,
+  root: string,
+  uid: number,
+  gid: number,
+): Promise<unknown> {
+  if ((error as NodeJS.ErrnoException).code !== "EACCES") return error;
+  const stat = await lstat(statPath).catch(() => undefined);
+  if (!stat?.isDirectory() || directoryIsUsable(stat, uid, gid, entry)) return error;
+  return writabilityError(entry, root, uid, gid, stat.uid);
 }

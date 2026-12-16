@@ -3,6 +3,7 @@ import type {
   BackgroundJobHandlers,
   ManagedConnectorProvider,
 } from "@rakazo/adapter-kit";
+
 import {
   CONNECTION_CLEANUP_MAX_ATTEMPTS,
   connectionCleanupJob,
@@ -14,13 +15,21 @@ import {
   RetryJobLaterError,
   routineWakeupJob,
 } from "@rakazo/adapter-kit";
+
 import { deferred } from "@rakazo/core/test-async";
+
 import type { PrismaClient } from "@rakazo/db";
+
 import { asSystem, createDb, createPool, currentDbContext, runAsTenant } from "@rakazo/db";
+
 import { createLogger, createTestSink, installLogger } from "@rakazo/logging";
+
 import { Pool } from "pg";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
+
 import { dropLeftoverAuthorization } from "../../integrations/connection-cleanup.js";
+
 import {
   ABANDONED_LAST_ATTEMPT_ERROR,
   createDeadJobPruner,
@@ -30,13 +39,16 @@ import {
 } from "./wakeup.js";
 
 const databaseUrl = process.env.DATABASE_URL;
+
 const describePostgres = process.env.VERIFY_DATABASE && databaseUrl ? describe : describe.skip;
 
 let pool: Pool | undefined;
+
 function testPool(): Pool {
   pool ??= new Pool({ connectionString: databaseUrl, max: 4 });
   return pool;
 }
+
 afterEach(async () => {
   await pool?.end();
   pool = undefined;
@@ -47,6 +59,7 @@ function handlers(overrides: Partial<BackgroundJobHandlers> = {}): BackgroundJob
     "run.continue": vi.fn(async () => undefined),
     "routine.wakeup": vi.fn(async () => undefined),
     "routine.retry": vi.fn(async () => undefined),
+    "coach.follow-up": vi.fn(async () => undefined),
     "computer.update": vi.fn(async () => undefined),
     "computer.sleep": vi.fn(async () => undefined),
     "task.callback": vi.fn(async () => undefined),
@@ -83,7 +96,7 @@ function handlers(overrides: Partial<BackgroundJobHandlers> = {}): BackgroundJob
   };
 }
 
-async function waitFor(assertion: () => void, timeoutMs = 10_000): Promise<void> {
+async function waitFor(assertion: () => void, timeoutMs = 10000): Promise<void> {
   await vi.waitFor(assertion, { timeout: timeoutMs, interval: 25 });
 }
 
@@ -126,7 +139,13 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
   it("starts chat while routine and maintenance capacity are occupied", async () => {
     const prisma = {
       run: {
-        findUnique: async ({ where }: { where: { id: string } }) => ({
+        findUnique: async ({
+          where,
+        }: {
+          where: {
+            id: string;
+          };
+        }) => ({
           trigger: where.id.startsWith("routine-") ? "routine" : "user",
         }),
       },
@@ -258,7 +277,7 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
       const publisher = new GraphileJobPublisher(testPool(), prisma);
       const legacy = new GraphileJobPublisher(testPool());
       const key = `contract:reserved:backoff:${locked}`;
-      const runAt = new Date(Date.now() + 60_000);
+      const runAt = new Date(Date.now() + 60000);
       try {
         await legacy.enqueue({
           name: "run.continue",
@@ -279,10 +298,9 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
           keepExisting: true,
         });
         expect(await keyedRow(key)).toEqual(before);
-        const { rows } = await testPool().query<{ task_identifier: string }>(
-          "select task_identifier from graphile_worker.jobs where key = $1",
-          [key],
-        );
+        const { rows } = await testPool().query<{
+          task_identifier: string;
+        }>("select task_identifier from graphile_worker.jobs where key = $1", [key]);
         expect(rows[0]?.task_identifier).toBe(locked ? "run.continue" : "run.interactive");
       } finally {
         await testPool().query(
@@ -376,19 +394,16 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
         completed = true;
       },
     });
-
     try {
       await host.start(target);
       await publisher.enqueue({ name: "run.continue", payload: { runId: "graceful-stop" } });
       await entered.promise;
-
       let stopped = false;
       const stopping = host.stop().then(() => {
         stopped = true;
       });
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(stopped).toBe(false);
-
       release.resolve();
       await stopping;
       expect(completed).toBe(true);
@@ -420,7 +435,6 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
       },
     });
     const key = "computer.sleep:drain-deadline";
-
     try {
       await host.start(target);
       await publisher.enqueue({
@@ -430,7 +444,6 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
       });
       await entered.promise;
       await host.stop();
-
       const { rows } = await testPool().query<{
         locked_at: Date | null;
         last_error: string | null;
@@ -504,13 +517,14 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
     const target = handlers({
       "computer.sleep": async ({ computerId }) => {
         // Database time: the clock Graphile compares `run_at` against.
-        const { rows } = await testPool().query<{ now: Date }>("select clock_timestamp() as now");
+        const { rows } = await testPool().query<{
+          now: Date;
+        }>("select clock_timestamp() as now");
         ranAt = rows[0]!.now.getTime();
         received.push(computerId);
       },
     });
     const key = `contract:replacement:${Date.now()}`;
-
     try {
       await publisher.enqueue({
         name: "computer.sleep",
@@ -528,7 +542,6 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
       // The replacement must carry its own deadline, not keep the old job's:
       // a payload swap at the 300 ms schedule would run it early.
       expect((await keyedRow(key))?.runAt.getTime()).toBe(deadline.getTime());
-
       await host.start(target);
       // The replacement ran at its own later deadline, so the worker has polled
       // well past the old job's earlier one; the exact list proves the old
@@ -548,7 +561,6 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
     const host = new GraphileJobWorkerHost(testPool(), { concurrency: 1, pollInterval: 25 });
     const target = handlers();
     const key = `contract:cancellation:${Date.now()}`;
-
     try {
       await host.start(target);
       await publisher.enqueue({
@@ -707,10 +719,9 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
       const reclaimed = await keyedRow(key);
       expect(reclaimed?.attempts).toBe(0);
       expect(reclaimed?.payload).toContain("reclaimed");
-      const detached = await testPool().query<{ key: string | null }>(
-        "select key from graphile_worker._private_jobs where locked_by = $1",
-        [deadWorker],
-      );
+      const detached = await testPool().query<{
+        key: string | null;
+      }>("select key from graphile_worker._private_jobs where locked_by = $1", [deadWorker]);
       expect(detached.rows).toEqual([{ key: null }]);
     } finally {
       await testPool()
@@ -741,7 +752,7 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
         payload: { runId: "too-early" },
         replaceKey: key,
         keepExisting: true,
-        replaceLockedBefore: new Date(Date.now() - 5 * 60_000),
+        replaceLockedBefore: new Date(Date.now() - 5 * 60000),
       });
       const kept = await keyedRow(key);
       expect(kept?.attempts).toBe(1);
@@ -783,12 +794,12 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
   it("enqueues from a request and runs the job as the restricted runtime login", async () => {
     const appPool = createPool(databaseUrl!);
     const workerPool = createPool(databaseUrl!);
-    const { rows } = await appPool.query<{ restricted: boolean }>(
-      `select not (r.rolsuper or r.rolbypassrls
+    const { rows } = await appPool.query<{
+      restricted: boolean;
+    }>(`select not (r.rolsuper or r.rolbypassrls
           or pg_has_role(current_user, c.relowner, 'USAGE')) as restricted
          from pg_roles r, pg_class c
-        where r.rolname = current_user and c.oid = 'graphile_worker._private_jobs'::regclass`,
-    );
+        where r.rolname = current_user and c.oid = 'graphile_worker._private_jobs'::regclass`);
     expect(rows[0]?.restricted).toBe(true);
     const publisher = new GraphileJobPublisher(appPool);
     const host = new GraphileJobWorkerHost(workerPool, { concurrency: 1, pollInterval: 25 });
@@ -866,13 +877,12 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
           [key("recentDead"), key("queuedLongAgo")],
         ],
       );
-
       await createDeadJobPruner(testPool())();
-
-      const remaining = await testPool().query<{ key: string }>(
-        "select key from graphile_worker._private_jobs where key = any($1::text[]) order by key",
-        [keys],
-      );
+      const remaining = await testPool().query<{
+        key: string;
+      }>("select key from graphile_worker._private_jobs where key = any($1::text[]) order by key", [
+        keys,
+      ]);
       expect(remaining.rows.map((row) => row.key.slice(prefix.length + 1)).sort()).toEqual([
         "future",
         "lockedDead",
@@ -951,7 +961,7 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
       ]);
       const [event] = gaveUp();
       expect(event!["job.queued_ms"]).toBeGreaterThanOrEqual(0);
-      expect(event!["job.queued_ms"]).toBeLessThanOrEqual(Date.now() - queuedAt + 1_000);
+      expect(event!["job.queued_ms"]).toBeLessThanOrEqual(Date.now() - queuedAt + 1000);
       expect(JSON.stringify(event)).not.toContain(ref);
     } finally {
       await host.stop();
@@ -1025,10 +1035,8 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
          where key = any($1::text[])`,
         [keys, `${prefix}:earlierDead`, `${prefix}:lastLive`],
       );
-
       await createDeadJobPruner(testPool())();
       await createDeadJobPruner(testPool())();
-
       const rows = await testPool().query<{
         key: string;
         locked_at: Date | null;
@@ -1075,7 +1083,6 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
       },
     });
     const key = `contract:retry:${Date.now()}`;
-
     try {
       await host.start(target);
       await publisher.enqueue({
@@ -1083,7 +1090,7 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
         payload: { runId: "retry" },
         replaceKey: key,
       });
-      await waitFor(() => expect(attempts).toBe(2), 15_000);
+      await waitFor(() => expect(attempts).toBe(2), 15000);
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(attempts).toBe(2);
     } finally {
@@ -1110,7 +1117,6 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
     try {
       await rolledBack((tx) => publisher.enqueueIn(tx, messagingSendJob(outboundId, dueAt)));
       expect(await keyedRow(key)).toBeNull();
-
       // A session in another time zone still schedules the job for the same instant.
       await system.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("set local time zone 'Asia/Kolkata'");
@@ -1121,10 +1127,8 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
         maxAttempts: MESSAGING_SEND_MAX_ATTEMPTS,
         runAt: dueAt,
       });
-
       await rolledBack((tx) => publisher.cancelIn(tx, key));
       expect(await keyedRow(key)).not.toBeNull();
-
       await system.$transaction((tx) => publisher.cancelIn(tx, key));
       expect(await keyedRow(key)).toBeNull();
     } finally {
@@ -1175,12 +1179,14 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
     const host = new GraphileJobWorkerHost(testPool(), { concurrency: 1, pollInterval: 25 });
     const outboundId = `contract-retry-later-${Date.now()}`;
     const key = messagingSendJobKey(outboundId);
-    const delayMs = 10 * 60_000;
+    const delayMs = 10 * 60000;
     let askedAt: Date | undefined;
     const target = handlers({
       "messaging.send": async () => {
         // Database time: the clock Graphile compares `run_at` against.
-        const { rows } = await testPool().query<{ now: Date }>("select clock_timestamp() as now");
+        const { rows } = await testPool().query<{
+          now: Date;
+        }>("select clock_timestamp() as now");
         askedAt = rows[0]!.now;
         throw new RetryJobLaterError(delayMs);
       },
@@ -1220,7 +1226,7 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
     const target = handlers({
       // Cannot decide yet: asks for a later try, as the cleanup does for undecided accounts.
       "connection.cleanup": async () => {
-        throw new RetryJobLaterError(60_000, { cause: new Error("still connecting") });
+        throw new RetryJobLaterError(60000, { cause: new Error("still connecting") });
       },
     });
     const started = Date.now();
@@ -1242,7 +1248,7 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
           }),
         }),
       ]);
-      expect((await jobState(key))!.run_at.getTime()).toBeGreaterThanOrEqual(started + 60_000);
+      expect((await jobState(key))!.run_at.getTime()).toBeGreaterThanOrEqual(started + 60000);
     } finally {
       await host.stop();
       await publisher.cancel(key).catch(() => undefined);
@@ -1273,7 +1279,6 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
     try {
       await publisher.enqueue(connectionCleanupJob(request, dueAt));
       await publisher.enqueue(connectionCleanupJob(app, dueAt));
-
       // A removal that fails keeps its job: the delete rolls back with the transaction.
       await expect(
         direct(
@@ -1286,7 +1291,6 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
         ),
       ).rejects.toThrow("provider unavailable");
       expect(await keyedRow(connectionCleanupJobKey(request))).not.toBeNull();
-
       const cancelAuthorizationRequest = vi.fn(async () => {
         // Still recorded while the provider is being asked.
         expect(await keyedRow(connectionCleanupJobKey(request))).not.toBeNull();
@@ -1294,7 +1298,6 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
       await expect(direct({ cancelAuthorizationRequest }, request)).resolves.toBe("done");
       expect(cancelAuthorizationRequest).toHaveBeenCalledTimes(1);
       expect(await keyedRow(connectionCleanupJobKey(request))).toBeNull();
-
       // Another begin in the scope may have recorded this job since the accounts were listed.
       const revokeUnreferencedAccounts = vi.fn(async () => undefined);
       await expect(direct({ revokeUnreferencedAccounts }, app)).resolves.toBe("done");
@@ -1323,10 +1326,10 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
     const sink = createTestSink();
     installLogger(createLogger({ service: "rakazo-worker", sinks: [sink] }));
     const budget = async () => {
-      const { rows } = await testPool().query<{ attempts: number; max_attempts: number }>(
-        "select attempts, max_attempts from graphile_worker._private_jobs where key = $1",
-        [key],
-      );
+      const { rows } = await testPool().query<{
+        attempts: number;
+        max_attempts: number;
+      }>("select attempts, max_attempts from graphile_worker._private_jobs where key = $1", [key]);
       return rows[0];
     };
     let tries = 0;
@@ -1354,7 +1357,6 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
         );
         expect(rows[0]?.locked_at).toBeNull();
       });
-
       // Skip to its last try.
       await testPool().query(
         `update graphile_worker._private_jobs set attempts = max_attempts - 1, run_at = now()

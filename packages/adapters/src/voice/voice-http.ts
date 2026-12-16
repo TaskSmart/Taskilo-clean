@@ -1,6 +1,9 @@
 import type { VoiceVerifyResult } from "@rakazo/adapter-kit";
+
 import { VoiceAccountError } from "@rakazo/adapter-kit";
+
 import type { VoiceAccountErrorCode } from "@rakazo/contracts";
+
 import {
   ClientError,
   cancelResponseBody,
@@ -8,10 +11,13 @@ import {
   MAX_VOICE_AUDIO_BYTES,
   ResponseTooLargeError,
 } from "@rakazo/core";
+
 import { readBodyCapped } from "../web/web-ssrf.js";
 
 export const MAX_SPEAK_CHARS = 2000;
+
 export const MAX_VOICE_JSON_BYTES = 1024 * 1024;
+
 const VOICE_RESPONSE_TOO_LARGE = "Voice response is too large.";
 
 /** Header-safe speech model id. A connection override wins over the deployment default. */
@@ -65,7 +71,10 @@ export async function readVoiceText(res: Response): Promise<string | null> {
 
 export async function readVoiceJson(
   res: Response,
-  options: { requireValid?: boolean; rawOnInvalid?: boolean } = {},
+  options: {
+    requireValid?: boolean;
+    rawOnInvalid?: boolean;
+  } = {},
 ): Promise<unknown> {
   let bytes: Uint8Array;
   try {
@@ -91,7 +100,15 @@ export function voiceErrorDetail(body: unknown): string {
   // Validation errors (422) list each problem as `{ loc, msg, type }`.
   if (Array.isArray(record.detail)) {
     const joined = record.detail
-      .map((item) => (item && typeof item === "object" ? (item as { msg?: unknown }).msg : item))
+      .map((item) =>
+        item && typeof item === "object"
+          ? (
+              item as {
+                msg?: unknown;
+              }
+            ).msg
+          : item,
+      )
       .filter((msg): msg is string => typeof msg === "string" && !!msg.trim())
       .map((msg) => msg.trim())
       .join("; ");
@@ -100,25 +117,51 @@ export function voiceErrorDetail(body: unknown): string {
   if (
     record.detail &&
     typeof record.detail === "object" &&
-    typeof (record.detail as { message?: unknown }).message === "string"
+    typeof (
+      record.detail as {
+        message?: unknown;
+      }
+    ).message === "string"
   ) {
-    return String((record.detail as { message: string }).message).trim();
+    return String(
+      (
+        record.detail as {
+          message: string;
+        }
+      ).message,
+    ).trim();
   }
   if (typeof record.message === "string" && record.message.trim()) return record.message.trim();
   if (typeof record.error === "string" && record.error.trim()) return record.error.trim();
   if (
     record.error &&
     typeof record.error === "object" &&
-    typeof (record.error as { message?: unknown }).message === "string"
+    typeof (
+      record.error as {
+        message?: unknown;
+      }
+    ).message === "string"
   ) {
-    return String((record.error as { message: string }).message).trim();
+    return String(
+      (
+        record.error as {
+          message: string;
+        }
+      ).message,
+    ).trim();
   }
   return "";
 }
 
 /** ElevenLabs' machine-readable `detail.status`, such as `invalid_api_key` or `quota_exceeded`. */
 function reasonCode(body: unknown): string | undefined {
-  const value = (body as { detail?: { status?: unknown } } | null)?.detail;
+  const value = (
+    body as {
+      detail?: {
+        status?: unknown;
+      };
+    } | null
+  )?.detail;
   return value && typeof value === "object" && typeof value.status === "string"
     ? value.status
     : undefined;
@@ -136,13 +179,11 @@ export function voiceHttpError(
 ): string {
   const theirs = voiceErrorDetail(body);
   if (status === 401 || status === 403) {
-    // ElevenLabs also answers 401 for spent quota and missing key permissions.
     const reason = reasonCode(body);
+    if (reason === "quota_exceeded") return "Insufficient credits for this request.";
     if (reason === "missing_permissions")
-      return theirs || `That ${provider} key is missing a permission this needs.`;
-    if (!reason || reason === "invalid_api_key" || !theirs)
-      return `${provider} rejected that key. Check the key and that it has speech permissions.`;
-    return theirs;
+      return `That ${provider} key is missing a permission this needs.`;
+    return `${provider} rejected that key. Check the key and that it has speech permissions.`;
   }
   if (status === 429)
     return theirs || `${provider} is rate-limiting this account. Wait a moment and try again.`;
@@ -152,9 +193,16 @@ export function voiceHttpError(
 
 /** OpenAI's machine-readable `error.code` or `error.type`, such as `insufficient_quota`. */
 function openAiErrorCode(body: unknown): string | undefined {
-  const error = (body as { error?: unknown } | null)?.error;
+  const error = (
+    body as {
+      error?: unknown;
+    } | null
+  )?.error;
   if (!error || typeof error !== "object") return undefined;
-  const { code, type } = error as { code?: unknown; type?: unknown };
+  const { code, type } = error as {
+    code?: unknown;
+    type?: unknown;
+  };
   if (typeof code === "string") return code;
   return typeof type === "string" ? type : undefined;
 }
@@ -221,7 +269,6 @@ export function voiceRequestError(
 export class VoiceProviderRefusedError extends Error {
   /** The provider's machine-readable reason, safe to log, unlike its message. */
   readonly reason: string | undefined;
-
   constructor(
     message: string,
     readonly status: number,
@@ -247,7 +294,7 @@ export async function verifyVoiceHttpGet(options: {
   try {
     const res = await fetch(options.url, {
       headers: options.headers,
-      signal: deadlineSignal(20_000, options.signal),
+      signal: deadlineSignal(20000, options.signal),
     });
     if (res.ok) {
       cancelResponseBody(res);
@@ -269,11 +316,8 @@ export async function verifyVoiceHttpGet(options: {
 
 const LANGUAGE_TAG = /^([A-Za-z]{2,3})(?:-[A-Za-z0-9]{2,8})*$/;
 
-/**
- * The lowercase primary language subtag speech-to-text providers expect, or undefined when the
- * value is not a tag we can honor ("es-ES" and "es" both ask for Spanish).
- */
+/** A normalized BCP-47 language hint; providers may restrict it to ISO 639-1. */
 export function voiceLanguageHint(language: string | undefined): string | undefined {
   const match = LANGUAGE_TAG.exec(language?.trim() ?? "");
-  return match?.[1] ? match[1].toLowerCase() : undefined;
+  return match?.[1]?.toLowerCase();
 }

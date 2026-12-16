@@ -10,6 +10,16 @@ import {
   isOwnerStartedRun,
 } from "@rakazo/core";
 import { selectCloudAgentTools } from "../../cloud-agents/cloud-agent-tools-select.js";
+import {
+  PROPOSE_COACH_MEAL,
+  PROPOSE_COACH_WORKOUT,
+} from "../../coach/coach-log.tool-definition.js";
+import { PROPOSE_COACH_PLAN } from "../../coach/coach-plan.tool-definition.js";
+import {
+  PROPOSE_COACH_MENU,
+  PROPOSE_COACH_RECIPE,
+} from "../../coach/coach-recipe.tool-definition.js";
+import { SHOW_COACH_SUMMARY } from "../../coach/coach-summary.tool-definition.js";
 import { READ_MEETING_TRANSCRIPT } from "../../meetings/meeting-chat.tool-definition.js";
 import { selectMemoryTools } from "../../memory/memory-tools.js";
 import { filterImageReturningComputerTools } from "../../models/model-vision.js";
@@ -39,6 +49,12 @@ export const READ_ONLY_AGENT_TOOLS = new Set([
   "read_file",
   "read_history",
   READ_MEETING_TRANSCRIPT,
+  SHOW_COACH_SUMMARY,
+  PROPOSE_COACH_PLAN,
+  PROPOSE_COACH_MEAL,
+  PROPOSE_COACH_WORKOUT,
+  PROPOSE_COACH_RECIPE,
+  PROPOSE_COACH_MENU,
   "read_email",
   "list_calendars",
   "list_calendar_events",
@@ -84,7 +100,15 @@ const PAID_SERVICE_TOOL_NAMES = new Set(["service_search", "service_call"]);
 /** Offered only to a user who connected a wallet. */
 const PURCHASE_TOOL_NAMES = new Set(["request_purchase", "purchase_status", "paid_request"]);
 
-export const BUILTIN_AGENT_TOOL_NAMES = new Set(builtinAgentTools.map((tool) => tool.name));
+export const BUILTIN_AGENT_TOOL_NAMES = new Set([
+  ...builtinAgentTools.map((tool) => tool.name),
+  SHOW_COACH_SUMMARY,
+  PROPOSE_COACH_PLAN,
+  PROPOSE_COACH_MEAL,
+  PROPOSE_COACH_WORKOUT,
+  PROPOSE_COACH_RECIPE,
+  PROPOSE_COACH_MENU,
+]);
 const BUILTIN_REASON_TOOL_NAMES: ReadonlySet<string> = new Set([
   ...BUILTIN_AGENT_TOOL_NAMES,
   ...agentConnectionTools.map((tool) => tool.name),
@@ -214,7 +238,11 @@ export function selectBuiltinToolsForRun(options: {
       filterBuiltinToolsForRun(
         filterBuiltinToolsForThread(
           filterPageBrowserTools(
-            filterImageReturningComputerTools(builtins, options.graphicalToolsAllowed),
+            filterImageReturningComputerTools(
+              builtins,
+              options.graphicalToolsAllowed,
+              options.userComputerScreen,
+            ),
             options.pageBrowserAllowed ?? options.graphicalToolsAllowed,
           ),
           options.groupId,

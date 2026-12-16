@@ -1,43 +1,74 @@
 // @vitest-environment jsdom
-import { deferred } from "@rakazo/core/test-async";
+import { deferred, flush } from "@rakazo/core/test-async";
+
 import type { ReactNode } from "react";
+
 import { act, useEffect } from "react";
+
 import type { Root } from "react-dom/client";
+
 import { createRoot } from "react-dom/client";
+
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
 import VoiceSettings from "../../app/(settings)/voice";
+
 import { modelConnectionRequest } from "../models/model-connection-request";
+
 import { queryClient } from "../query/query";
 
 const state = vi.hoisted(() => ({
   rpc: vi.fn(),
   load: vi.fn(),
   save: vi.fn(),
-  params: {} as { spaceId?: string },
+  params: {} as {
+    spaceId?: string;
+  },
   held: null as Promise<void> | null,
   push: vi.fn(),
+  focusListeners: new Set<() => void>(),
+  focus() {
+    for (const callback of [...this.focusListeners]) callback();
+  },
 }));
+
 vi.mock("../layout/side-insets", () => ({ useSideInsets: () => ({}) }));
+
 vi.mock("expo-router", () => ({
-  useFocusEffect: (callback: () => void) => useEffect(callback, [callback]),
+  useFocusEffect: (callback: () => void) => {
+    useEffect(() => {
+      state.focusListeners.add(callback);
+      callback();
+      return () => {
+        state.focusListeners.delete(callback);
+      };
+    }, [callback]);
+  },
   useLocalSearchParams: () => state.params,
   useRouter: () => ({ push: state.push }),
 }));
+
 vi.mock("../api/api", () => ({
   rpc: state.rpc,
   currentApiBase: () => "https://app.example.test",
+  currentApiEndpointGeneration: () => 1,
+  currentSpaceSelectionGeneration: () => 1,
   selectedSpaceId: () => "space-fixture",
   captureApiRequestContext: async (spaceId?: string) => ({
     apiBase: "https://app.example.test",
     headers: spaceId ? { "x-rakazo-space-id": spaceId } : {},
   }),
 }));
+
 vi.mock("../api/session", () => ({ currentSessionGeneration: () => 1 }));
+
 vi.mock("./device-voice", () => ({
   loadDeviceVoiceEnabled: state.load,
   saveDeviceVoiceEnabled: state.save,
 }));
+
 vi.mock("expo-secure-store", () => ({ getItemAsync: async () => null }));
+
 vi.mock("../calls/call-sounds", () => ({
   loadCallGreetingEnabled: async () => true,
   loadCallSoundsEnabled: async () => true,
@@ -46,15 +77,25 @@ vi.mock("../calls/call-sounds", () => ({
   saveWaitSoundEnabled: vi.fn(),
   playCallCue: vi.fn(),
 }));
+
 vi.mock("./voice", () => ({ speakText: vi.fn() }));
+
+vi.mock("../i18n/i18n", () => ({
+  t: (text: string) => text,
+  useI18n: () => ({ t: (text: string) => text }),
+}));
+
 vi.mock("../appearance/appearance", () => ({ mobileTokens: () => ({}) }));
+
 vi.mock("../native/native", () => ({
   native: {},
   useThemedStyles: (factory: () => unknown) => factory(),
 }));
+
 vi.mock("../../components/ui/row-accessories", () => ({
   Checkmark: () => <span data-testid="checkmark" />,
 }));
+
 vi.mock("../../components/ui/menu-picker", () => ({
   MenuPicker: ({
     choices,
@@ -63,7 +104,10 @@ vi.mock("../../components/ui/menu-picker", () => ({
     disabled,
   }: {
     disabled?: boolean;
-    choices: { key: string; label: string }[];
+    choices: {
+      key: string;
+      label: string;
+    }[];
     value: string;
     onChange: (key: string) => void;
   }) => (
@@ -83,17 +127,27 @@ vi.mock("../../components/ui/menu-picker", () => ({
     </div>
   ),
 }));
+
 vi.mock("../../components/native/native-switch", () => ({ NativeSwitch: () => null }));
+
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
+
 vi.mock("../../components/native/native-action-button", () => ({
-  NativeActionButton: ({ label, onPress, disabled }: ButtonProps & { label: string }) => (
+  NativeActionButton: ({
+    label,
+    onPress,
+    disabled,
+  }: ButtonProps & {
+    label: string;
+  }) => (
     <button type="button" disabled={disabled} onClick={onPress}>
       {label}
     </button>
   ),
 }));
+
 vi.mock("../../components/models/model-connection-fields", () => ({
   DisclosureRow: ({
     label,
@@ -109,12 +163,16 @@ vi.mock("../../components/models/model-connection-fields", () => ({
     </button>
   ),
 }));
+
 type ButtonProps = {
   children?: ReactNode;
   onPress: () => void;
   disabled?: boolean;
-  accessibilityState?: { selected: boolean };
+  accessibilityState?: {
+    selected: boolean;
+  };
 };
+
 vi.mock("react-native", () => {
   const View = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
@@ -136,39 +194,58 @@ vi.mock("react-native", () => {
     TextInput: ({
       accessibilityLabel,
       value,
-      onChangeText,
+      secureTextEntry,
       onBlur,
       placeholder,
+      onChangeText,
     }: {
       accessibilityLabel: string;
       value: string;
-      onChangeText?: (value: string) => void;
+      secureTextEntry?: boolean;
       onBlur?: () => void;
       placeholder?: string;
+      onChangeText?: (value: string) => void;
     }) => (
       <input
         aria-label={accessibilityLabel}
-        value={value}
-        onChange={(event) => onChangeText?.(event.currentTarget.value)}
         onBlur={onBlur}
         placeholder={placeholder}
+        type={secureTextEntry ? "password" : "text"}
+        value={value}
+        onChange={(event) => onChangeText?.(event.target.value)}
       />
     ),
   };
 });
 
 const catalog = [
-  { id: "fish-audio", name: "Fish Audio", transcribe: true, speechModel: true },
+  {
+    id: "fish-audio",
+    name: "Fish Audio",
+    transcribe: true,
+    languages: true,
+    speechModel: true,
+  },
   { id: "other", name: "Other provider", transcribe: false },
   { id: "new", name: "New provider", transcribe: false },
 ];
+
 const credentials = [
-  { id: "fish", provider: "fish-audio", voiceId: "fish-voice", speechModel: "speech-model" },
+  {
+    id: "fish",
+    provider: "fish-audio",
+    voiceId: "fish-voice",
+    speechModel: "speech-model",
+  },
   { id: "other", provider: "other", voiceId: "other-voice" },
 ];
+
 let activeProvider: string;
+
 let root: Root;
+
 let container: HTMLDivElement;
+
 function button(label: string) {
   const found = [...container.querySelectorAll("button")].find((item) =>
     item.textContent?.startsWith(label),
@@ -176,49 +253,117 @@ function button(label: string) {
   if (!found) throw new Error(`Missing button: ${label}`);
   return found;
 }
+
 function selected(label: string) {
   expect(button(label).getAttribute("aria-pressed")).toBe("true");
   expect(button(label).querySelector('[data-testid="checkmark"]')).not.toBeNull();
 }
+
 function unselected(label: string) {
   expect(button(label).getAttribute("aria-pressed")).toBe("false");
   expect(button(label).querySelector('[data-testid="checkmark"]')).toBeNull();
 }
+
 async function render() {
   await act(async () => root.render(<VoiceSettings />));
 }
+
 async function click(label: string) {
   await act(async () => button(label).click());
 }
+
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
   state.params = {};
+
   queryClient.clear();
+
   activeProvider = "fish-audio";
+
   state.load.mockReset().mockResolvedValue(true);
+
   state.save.mockReset().mockResolvedValue(undefined);
+
   state.held = null;
+
   state.push.mockReset();
-  state.rpc.mockReset().mockImplementation(async (proc: string, args?: { provider: string }) => {
-    if (state.held) await state.held;
-    if (proc === "voice/catalog") return catalog;
-    if (proc === "voice/credentials") return credentials;
-    if (proc === "voice/setVoice") activeProvider = args!.provider;
-    if (proc === "voice/status" || proc === "voice/setVoice") {
-      return { configured: true, ready: true, provider: activeProvider, voiceId: "saved-voice" };
-    }
-    if (proc === "voice/voices")
-      return [{ id: `${args!.provider}-voice`, label: `${args!.provider} voice` }];
-    throw new Error(`Unexpected RPC: ${proc}`);
-  });
+
+  state.rpc.mockReset().mockImplementation(
+    async (
+      proc: string,
+      args?: {
+        provider: string;
+      },
+    ) => {
+      if (proc === "me") return { userId: "user", spaceId: "space" };
+      if (proc === "voice/catalog") {
+        if (state.held) await state.held;
+        return catalog;
+      }
+      if (proc === "voice/credentials") return credentials;
+      if (proc === "voice/setVoice") activeProvider = args!.provider;
+      if (proc === "voice/status" || proc === "voice/setVoice") {
+        return {
+          configured: true,
+          ready: true,
+          provider: activeProvider,
+          voiceId: "saved-voice",
+        };
+      }
+      if (proc === "voice/voices")
+        return [{ id: `${args!.provider}-voice`, label: `${args!.provider} voice` }];
+      throw new Error(`Unexpected RPC: ${proc}`);
+    },
+  );
+
   container = document.createElement("div");
+
   document.body.append(container);
+
   root = createRoot(container);
 });
+
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+});
+
+it("selects only This device and hides all provider controls until it is turned off", async () => {
+  await render();
+  selected("This device");
+  for (const entry of catalog) unselected(entry.name);
+  expect(container.querySelector("input")).toBeNull();
+  expect(container.textContent).not.toContain("Replace key");
+  expect(container.textContent).not.toContain("Disconnect");
+  expect(container.textContent).not.toContain("Speech model");
+  expect(container.textContent).not.toContain("fish-audio voice");
+  await click("Fish Audio");
+  selected("Fish Audio");
+  unselected("This device");
+  expect(container.querySelector('input[aria-label="API key"]')).not.toBeNull();
+  expect(container.querySelector('input[aria-label="Speech model"]')?.getAttribute("value")).toBe(
+    "speech-model",
+  );
+  expect(container.textContent).toContain("Replace key");
+  expect(container.textContent).toContain("Disconnect");
+  expect(container.textContent).toContain("fish-audio voice");
+});
+
+it("disables provider choices until the saved device preference has loaded", async () => {
+  let finish!: (value: boolean) => void;
+  const finishGate = deferred<boolean>();
+  finish = finishGate.resolve;
+  state.load.mockReturnValue(finishGate.promise);
+  await render();
+  for (const entry of catalog) expect(button(entry.name).disabled).toBe(true);
+  await click("Other provider");
+  expect(state.save).not.toHaveBeenCalled();
+  expect(state.rpc).not.toHaveBeenCalledWith("voice/setVoice", expect.anything());
+  await act(async () => finish(true));
+  expect(button("Other provider").disabled).toBe(false);
+  selected("This device");
 });
 
 it("selects only This device and hides provider controls until a provider is chosen", async () => {
@@ -248,9 +393,7 @@ it.each([true, false])("ignores reselecting the current provider (device: %s)", 
   const label = device ? "This device" : "Fish Audio";
   selected(label);
   state.rpc.mockClear();
-
   await click(label);
-
   expect(state.save).not.toHaveBeenCalled();
   expect(state.rpc).not.toHaveBeenCalled();
   selected(label);
@@ -261,15 +404,22 @@ it("falls back to an available provider when the saved provider is hidden", asyn
   activeProvider = "openai-compatible";
   const original = state.rpc.getMockImplementation()!;
   let connected = true;
-  state.rpc.mockImplementation((proc: string, args?: { provider: string }) => {
-    if (proc === "voice/credentials" && connected)
-      return [{ id: "self-hosted", provider: "openai-compatible", voiceId: "voice" }];
-    if (proc === "voice/disconnect") {
-      connected = false;
-      return undefined;
-    }
-    return original(proc, args);
-  });
+  state.rpc.mockImplementation(
+    (
+      proc: string,
+      args?: {
+        provider: string;
+      },
+    ) => {
+      if (proc === "voice/credentials" && connected)
+        return [{ id: "self-hosted", provider: "openai-compatible", voiceId: "voice" }];
+      if (proc === "voice/disconnect") {
+        connected = false;
+        return undefined;
+      }
+      return original(proc, args);
+    },
+  );
   await render();
   selected("Fish Audio");
   expect(container.querySelector('input[aria-label="Server URL"]')).toBeNull();
@@ -285,19 +435,26 @@ it("keeps selected voices when a hidden provider disconnects and the read fails"
   state.load.mockResolvedValue(false);
   const original = state.rpc.getMockImplementation()!;
   let disconnected = false;
-  state.rpc.mockImplementation((proc: string, args?: { provider: string }) => {
-    if (proc === "voice/disconnect") {
-      disconnected = true;
-      return undefined;
-    }
-    if (proc === "voice/catalog" && disconnected) return Promise.reject({});
-    if (proc === "voice/credentials")
-      return [
-        { id: "selected", provider: "fish-audio", voiceId: "voice" },
-        { id: "hidden", provider: "openai-compatible", voiceId: "voice" },
-      ];
-    return original(proc, args);
-  });
+  state.rpc.mockImplementation(
+    (
+      proc: string,
+      args?: {
+        provider: string;
+      },
+    ) => {
+      if (proc === "voice/disconnect") {
+        disconnected = true;
+        return undefined;
+      }
+      if (proc === "voice/catalog" && disconnected) return Promise.reject({});
+      if (proc === "voice/credentials")
+        return [
+          { id: "selected", provider: "fish-audio", voiceId: "voice" },
+          { id: "hidden", provider: "openai-compatible", voiceId: "voice" },
+        ];
+      return original(proc, args);
+    },
+  );
   await render();
   expect(container.textContent).toContain("fish-audio voice");
   await click("Disconnect Self-hosted");
@@ -358,10 +515,16 @@ it.each([true, false])(
     state.load.mockResolvedValue(device);
     await render();
     const original = state.rpc.getMockImplementation()!;
-    state.rpc.mockImplementation((proc: string, args?: { provider: string }) =>
-      proc === "voice/setVoice"
-        ? Promise.reject(new Error("Could not save that voice"))
-        : original(proc, args),
+    state.rpc.mockImplementation(
+      (
+        proc: string,
+        args?: {
+          provider: string;
+        },
+      ) =>
+        proc === "voice/setVoice"
+          ? Promise.reject(new Error("Could not save that voice"))
+          : original(proc, args),
     );
     await click("Other provider");
     unselected("Other provider");
@@ -371,7 +534,7 @@ it.each([true, false])(
       expect(state.save.mock.calls).toEqual([[false], [true]]);
       await click("Fish Audio");
     } else {
-      expect(state.save.mock.calls).toEqual([[false]]);
+      expect(state.save).not.toHaveBeenCalled();
     }
     selected("Fish Audio");
   },
@@ -393,28 +556,339 @@ it("clears stale voices if the refresh fails after activating a provider", async
   state.load.mockResolvedValue(false);
   await render();
   const original = state.rpc.getMockImplementation()!;
-  state.rpc.mockImplementation((proc: string, args?: { provider: string }) =>
-    proc === "voice/catalog"
-      ? Promise.reject(new Error("Could not load voice settings"))
-      : original(proc, args),
+  state.rpc.mockImplementation(
+    (
+      proc: string,
+      args?: {
+        provider: string;
+      },
+    ) =>
+      proc === "voice/catalog"
+        ? Promise.reject(new Error("Could not load voice settings"))
+        : original(proc, args),
   );
   await click("Other provider");
   selected("Other provider");
   expect(container.textContent).not.toContain("fish-audio voice");
   expect(container.textContent).toContain("Could not load voice settings");
-  expect(state.save.mock.calls).toEqual([[false]]);
+  expect(state.save).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  "keeps a disconnected provider cleared after a refresh failure (stale read: %s)",
+  async (staleRead) => {
+    state.load.mockResolvedValue(false);
+    const original = state.rpc.getMockImplementation()!;
+    let disconnected = false;
+    let pendingRead: Promise<typeof credentials> | undefined;
+    state.rpc.mockImplementation(
+      async (
+        proc: string,
+        args?: {
+          provider: string;
+        },
+      ) => {
+        if (proc === "voice/disconnect") {
+          disconnected = true;
+          return;
+        }
+        if (proc === "voice/credentials" && pendingRead) {
+          const pending = pendingRead;
+          pendingRead = undefined;
+          return pending;
+        }
+        if (proc === "voice/credentials" && disconnected) throw new Error("refresh unavailable");
+        return original(proc, args);
+      },
+    );
+    await render();
+    expect(container.textContent).toContain("Disconnect");
+    let finish: ((value: typeof credentials) => void) | undefined;
+    if (staleRead) {
+      const read = deferred<typeof credentials>();
+      finish = read.resolve;
+      pendingRead = read.promise;
+      await act(async () => {
+        state.focus();
+      });
+      await act(flush);
+      expect(pendingRead).toBeUndefined();
+    }
+    await click("Disconnect");
+    expect(container.textContent).toContain("refresh unavailable");
+    expect(container.textContent).not.toContain("Disconnect");
+    expect(container.textContent).not.toContain("fish-audio voice");
+    if (finish) await act(async () => finish!(credentials));
+    expect(container.textContent).not.toContain("Disconnect");
+    expect(state.rpc.mock.calls.filter(([proc]) => proc === "voice/disconnect")).toEqual([
+      ["voice/disconnect", { provider: "fish-audio" }],
+    ]);
+  },
+);
+
+it("keeps choosing the current provider inert", async () => {
+  await render();
+  state.save.mockClear();
+  state.rpc.mockClear();
+  await click("This device");
+  selected("This device");
+  expect(state.save).not.toHaveBeenCalled();
+  expect(state.rpc).not.toHaveBeenCalled();
+});
+
+it("connects a keyless server provider without an API key", async () => {
+  state.load.mockResolvedValue(false);
+  const original = state.rpc.getMockImplementation()!;
+  state.rpc.mockImplementation(
+    (
+      proc: string,
+      args?: {
+        provider: string;
+      },
+    ) =>
+      proc === "voice/catalog"
+        ? Promise.resolve([
+            {
+              id: "macos",
+              name: "Server (Mac)",
+              transcribe: false,
+              keyless: true,
+            },
+          ])
+        : original(proc, args),
+  );
+  await render();
+  await click("Server (Mac)");
+  expect(container.querySelector('input[aria-label="API key"]')).toBeNull();
+  expect(button("Connect").disabled).toBe(false);
+  await click("Connect");
+  expect(state.rpc).toHaveBeenCalledWith("voice/connect", {
+    provider: "macos",
+    scope: "account",
+    apiKey: "",
+  });
+});
+
+it("disables voice choices during a save and ignores duplicate selections", async () => {
+  state.load.mockResolvedValue(false);
+  await render();
+  const original = state.rpc.getMockImplementation()!;
+  let finish!: () => void;
+  state.rpc.mockImplementation(
+    (
+      proc: string,
+      args?: {
+        provider: string;
+      },
+    ) => {
+      const finishGate = deferred();
+      finish = finishGate.resolve;
+      return proc === "voice/setVoice"
+        ? finishGate.promise.then(() => original(proc, args))
+        : original(proc, args);
+    },
+  );
+  await click("fish-audio voice");
+  expect(button("fish-audio voice").disabled).toBe(true);
+  await click("fish-audio voice");
+  expect(state.rpc.mock.calls.filter(([proc]) => proc === "voice/setVoice")).toHaveLength(1);
+  await act(async () => finish());
+  expect(button("fish-audio voice").disabled).toBe(false);
+});
+
+it("saves a compatible server with its saved models and a blank masked key", async () => {
+  state.load.mockResolvedValue(false);
+  const previous = state.rpc.getMockImplementation()!;
+  const credential = {
+    id: "compatible",
+    provider: "openai-compatible",
+    voiceId: "af_heart",
+    endpoint: "http://127.0.0.1:8810/v1",
+    ttsModel: "kokoro",
+    sttModel: "whisper-1",
+  };
+  state.rpc.mockImplementation(
+    async (
+      proc: string,
+      args?: {
+        provider: string;
+      },
+    ) => {
+      if (proc === "voice/catalog")
+        return [
+          {
+            id: "openai-compatible",
+            name: "OpenAI-compatible",
+            transcribe: true,
+          },
+        ];
+      if (proc === "voice/credentials") return [credential];
+      if (proc === "voice/status")
+        return {
+          configured: true,
+          ready: true,
+          provider: "openai-compatible",
+          voiceId: "af_heart",
+        };
+      if (proc === "voice/connect") return credential;
+      return previous(proc, args);
+    },
+  );
+  await render();
+  expect(container.querySelector<HTMLInputElement>('input[aria-label="Server URL"]')?.value).toBe(
+    credential.endpoint,
+  );
+  expect(container.querySelector<HTMLInputElement>('input[aria-label="API key"]')?.type).toBe(
+    "password",
+  );
+  expect(container.querySelector<HTMLInputElement>('input[aria-label="API key"]')?.value).toBe("");
+  await click("Reconnect");
+  expect(state.rpc).toHaveBeenCalledWith(
+    "voice/connect",
+    expect.objectContaining({
+      provider: "openai-compatible",
+      apiKey: "",
+      baseUrl: credential.endpoint,
+      ttsModel: "kokoro",
+      sttModel: "whisper-1",
+    }),
+  );
+});
+
+it("filters a native catalog without saving or losing the selected voice", async () => {
+  state.load.mockResolvedValue(false);
+  const original = state.rpc.getMockImplementation()!;
+  state.rpc.mockImplementation(
+    (
+      proc: string,
+      args?: {
+        provider: string;
+        language?: string;
+      },
+    ) =>
+      proc === "voice/voices" && args?.language
+        ? Promise.resolve([{ id: "german", label: "German fixture" }])
+        : original(proc, args),
+  );
+  await render();
+  await click("Deutsch");
+  expect(state.rpc).toHaveBeenCalledWith(
+    "voice/voices",
+    {
+      scope: "account",
+      provider: "fish-audio",
+      language: "de",
+    },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
+  selected("fish-voice");
+  expect(container.textContent).toContain("German fixture");
+  expect(
+    state.rpc.mock.calls.filter(
+      ([proc]) => proc === "voice/setVoice" || proc === "voice/setSpeechModel",
+    ),
+  ).toHaveLength(0);
+  await click("All languages");
+  expect(state.rpc).toHaveBeenLastCalledWith(
+    "voice/voices",
+    {
+      scope: "account",
+      provider: "fish-audio",
+    },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
+  await click("Other provider");
+  expect(container.querySelector('[aria-label="Voice language"]')).toBeNull();
+});
+
+it("restores the native filter after a failed catalog request", async () => {
+  state.load.mockResolvedValue(false);
+  const original = state.rpc.getMockImplementation()!;
+  state.rpc.mockImplementation(
+    (
+      proc: string,
+      args?: {
+        provider: string;
+        language?: string;
+      },
+    ) =>
+      proc === "voice/voices" && args?.language
+        ? Promise.reject(new Error("catalog unavailable"))
+        : original(proc, args),
+  );
+  await render();
+  await click("Deutsch");
+  selected("All languages");
+  expect(button("Deutsch").disabled).toBe(false);
+  expect(container.textContent).toContain("fish-audio voice");
+  expect(container.textContent).toContain("catalog unavailable");
+});
+
+it("ignores a native catalog response superseded by refreshed settings", async () => {
+  state.load.mockResolvedValue(false);
+  await render();
+  const original = state.rpc.getMockImplementation()!;
+  let finish!: (
+    voices: {
+      id: string;
+      label: string;
+    }[],
+  ) => void;
+  let first = true;
+  state.rpc.mockImplementation(
+    (
+      proc: string,
+      args?: {
+        provider: string;
+        language?: string;
+      },
+    ) => {
+      if (proc === "voice/voices" && args?.language) {
+        if (first) {
+          first = false;
+          const pendingResult =
+            deferred<
+              {
+                id: string;
+                label: string;
+              }[]
+            >();
+          finish = pendingResult.resolve;
+          return pendingResult.promise;
+        }
+        return Promise.resolve([{ id: "current", label: "Current settings voice" }]);
+      }
+      return original(proc, args);
+    },
+  );
+  await click("Deutsch");
+  expect(button("All languages").disabled).toBe(true);
+  await act(async () => {
+    state.focus();
+  });
+  await act(async () => finish([{ id: "stale", label: "Stale filtered voice" }]));
+  expect(container.textContent).toContain("Current settings voice");
+  expect(container.textContent).not.toContain("Stale filtered voice");
+  expect(button("All languages").disabled).toBe(false);
 });
 
 it("keeps a disconnect when the read after it fails", async () => {
   state.load.mockResolvedValue(false);
   await render();
   const original = state.rpc.getMockImplementation()!;
-  state.rpc.mockImplementation((proc: string, args?: { provider: string }) => {
-    if (proc === "voice/disconnect") return undefined;
-    // A body without a message, so the text shown is the caller's own fallback.
-    if (proc === "voice/catalog") return Promise.reject({});
-    return original(proc, args);
-  });
+  state.rpc.mockImplementation(
+    (
+      proc: string,
+      args?: {
+        provider: string;
+      },
+    ) => {
+      if (proc === "voice/disconnect") return undefined;
+      // A body without a message, so the text shown is the caller's own fallback.
+      if (proc === "voice/catalog") return Promise.reject({});
+      return original(proc, args);
+    },
+  );
   expect(container.textContent).toContain("fish-audio voice");
   await click("Disconnect");
   expect(state.rpc).toHaveBeenCalledWith("voice/disconnect", { provider: "fish-audio" });
@@ -469,17 +943,21 @@ it("paints a revisit from cache without a spinner and refreshes behind it", asyn
   expect(container.textContent).toContain("fish-audio voice");
   const calls = state.rpc.mock.calls.length;
   const original = state.rpc.getMockImplementation()!;
-  state.rpc.mockImplementation((proc: string, args?: { provider: string }) =>
-    proc === "voice/voices"
-      ? Promise.resolve([{ id: "fish-new", label: "Refreshed voice" }])
-      : original(proc, args),
+  state.rpc.mockImplementation(
+    (
+      proc: string,
+      args?: {
+        provider: string;
+      },
+    ) =>
+      proc === "voice/voices"
+        ? Promise.resolve([{ id: "fish-new", label: "Refreshed voice" }])
+        : original(proc, args),
   );
-
   const release = await revisit();
   expect(container.textContent).not.toContain("Loading");
   expect(container.textContent).toContain("fish-audio voice");
   expect(state.rpc.mock.calls.length).toBeGreaterThan(calls);
-
   await release();
   expect(container.textContent).toContain("Refreshed voice");
 });
@@ -504,25 +982,32 @@ it("keeps a typed transcription key with the address it was typed for", async ()
   activeProvider = "openai-compatible";
   let sttEndpoint = "http://127.0.0.1:9000/v1";
   const original = state.rpc.getMockImplementation()!;
-  state.rpc.mockImplementation(async (proc: string, args?: { provider: string }) => {
-    if (proc === "voice/catalog") {
-      if (state.held) await state.held;
-      return [{ id: "openai-compatible", name: "Self-hosted", transcribe: true }];
-    }
-    if (proc === "voice/credentials") {
-      if (state.held) await state.held;
-      return [
-        {
-          id: "self-hosted",
-          provider: "openai-compatible",
-          voiceId: "voice",
-          endpoint: "http://127.0.0.1:8000/v1",
-          sttEndpoint,
-        },
-      ];
-    }
-    return original(proc, args);
-  });
+  state.rpc.mockImplementation(
+    async (
+      proc: string,
+      args?: {
+        provider: string;
+      },
+    ) => {
+      if (proc === "voice/catalog") {
+        if (state.held) await state.held;
+        return [{ id: "openai-compatible", name: "Self-hosted", transcribe: true }];
+      }
+      if (proc === "voice/credentials") {
+        if (state.held) await state.held;
+        return [
+          {
+            id: "self-hosted",
+            provider: "openai-compatible",
+            voiceId: "voice",
+            endpoint: "http://127.0.0.1:8000/v1",
+            sttEndpoint,
+          },
+        ];
+      }
+      return original(proc, args);
+    },
+  );
   await render();
   const field = () =>
     container.querySelector<HTMLInputElement>('input[aria-label="Transcription server URL"]')!;
@@ -557,18 +1042,25 @@ it("keeps edits typed while a reconnect runs and shows the saved values for the 
   };
   const connectHeld = deferred();
   const original = state.rpc.getMockImplementation()!;
-  state.rpc.mockImplementation(async (proc: string, args?: { provider: string }) => {
-    if (proc === "voice/catalog")
-      return [{ id: "openai-compatible", name: "Self-hosted", transcribe: true }];
-    if (proc === "voice/credentials") return [saved];
-    if (proc === "voice/connect") {
-      await connectHeld.promise;
-      // Another device moves transcription before the refresh that follows this connect.
-      Object.assign(saved, { sttEndpoint: "http://127.0.0.1:9300/v1", sttModel: "sent-model" });
-      return { ok: true };
-    }
-    return original(proc, args);
-  });
+  state.rpc.mockImplementation(
+    async (
+      proc: string,
+      args?: {
+        provider: string;
+      },
+    ) => {
+      if (proc === "voice/catalog")
+        return [{ id: "openai-compatible", name: "Self-hosted", transcribe: true }];
+      if (proc === "voice/credentials") return [saved];
+      if (proc === "voice/connect") {
+        await connectHeld.promise;
+        // Another device moves transcription before the refresh that follows this connect.
+        Object.assign(saved, { sttEndpoint: "http://127.0.0.1:9300/v1", sttModel: "sent-model" });
+        return { ok: true };
+      }
+      return original(proc, args);
+    },
+  );
   await render();
   const field = (label: string) =>
     container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
@@ -611,18 +1103,25 @@ it("keeps an API key typed during a reconnect with the server URL it was typed f
   };
   const connectHeld = deferred();
   const original = state.rpc.getMockImplementation()!;
-  state.rpc.mockImplementation(async (proc: string, args?: { provider: string }) => {
-    if (proc === "voice/catalog")
-      return [{ id: "openai-compatible", name: "Self-hosted", transcribe: true }];
-    if (proc === "voice/credentials") return [saved];
-    if (proc === "voice/connect") {
-      await connectHeld.promise;
-      // Another device saves server B before the refresh that follows this connect.
-      saved.endpoint = "https://speech-b.example/v1";
-      return { ok: true };
-    }
-    return original(proc, args);
-  });
+  state.rpc.mockImplementation(
+    async (
+      proc: string,
+      args?: {
+        provider: string;
+      },
+    ) => {
+      if (proc === "voice/catalog")
+        return [{ id: "openai-compatible", name: "Self-hosted", transcribe: true }];
+      if (proc === "voice/credentials") return [saved];
+      if (proc === "voice/connect") {
+        await connectHeld.promise;
+        // Another device saves server B before the refresh that follows this connect.
+        saved.endpoint = "https://speech-b.example/v1";
+        return { ok: true };
+      }
+      return original(proc, args);
+    },
+  );
   await render();
   const field = (label: string) =>
     container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
@@ -641,7 +1140,6 @@ it("keeps an API key typed during a reconnect with the server URL it was typed f
   );
   expect(field("Server URL").value).toBe("https://speech-a.example/v1");
   expect(field("API key").value).toBe("key-for-server-a");
-
   await click("Reconnect");
   const connects = state.rpc.mock.calls.filter(([proc]) => proc === "voice/connect");
   expect(connects.at(-1)?.[1]).toMatchObject({
@@ -661,15 +1159,22 @@ it("keeps a typed transcription key with its address when a voice is chosen", as
     sttEndpoint: "http://127.0.0.1:9200/v1",
   };
   const original = state.rpc.getMockImplementation()!;
-  state.rpc.mockImplementation(async (proc: string, args?: { provider: string }) => {
-    if (proc === "voice/catalog")
-      return [{ id: "openai-compatible", name: "Self-hosted", transcribe: true }];
-    if (proc === "voice/credentials") return [saved];
-    if (proc === "voice/connect") return { ok: true };
-    // Another device moves transcription while this voice is being saved.
-    if (proc === "voice/setVoice") saved.sttEndpoint = "http://127.0.0.1:9300/v1";
-    return original(proc, args);
-  });
+  state.rpc.mockImplementation(
+    async (
+      proc: string,
+      args?: {
+        provider: string;
+      },
+    ) => {
+      if (proc === "voice/catalog")
+        return [{ id: "openai-compatible", name: "Self-hosted", transcribe: true }];
+      if (proc === "voice/credentials") return [saved];
+      if (proc === "voice/connect") return { ok: true };
+      // Another device moves transcription while this voice is being saved.
+      if (proc === "voice/setVoice") saved.sttEndpoint = "http://127.0.0.1:9300/v1";
+      return original(proc, args);
+    },
+  );
   await render();
   const field = (label: string) =>
     container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
@@ -703,19 +1208,26 @@ it("keeps a saved speech model when an opening read started before the save land
   let serverSpeechModel = "speech-model";
   const catalogHeld = deferred();
   const original = state.rpc.getMockImplementation()!;
-  state.rpc.mockImplementation(async (proc: string, args?: { provider: string }) => {
-    if (proc === "voice/catalog") await catalogHeld.promise;
-    if (proc === "voice/credentials") {
-      return credentials.map((entry) =>
-        entry.id === "fish" ? { ...entry, speechModel: serverSpeechModel } : entry,
-      );
-    }
-    if (proc === "voice/setSpeechModel") {
-      serverSpeechModel = "saved-model";
-      return { ...credentials[0], speechModel: serverSpeechModel };
-    }
-    return original(proc, args);
-  });
+  state.rpc.mockImplementation(
+    async (
+      proc: string,
+      args?: {
+        provider: string;
+      },
+    ) => {
+      if (proc === "voice/catalog") await catalogHeld.promise;
+      if (proc === "voice/credentials") {
+        return credentials.map((entry) =>
+          entry.id === "fish" ? { ...entry, speechModel: serverSpeechModel } : entry,
+        );
+      }
+      if (proc === "voice/setSpeechModel") {
+        serverSpeechModel = "saved-model";
+        return { ...credentials[0], speechModel: serverSpeechModel };
+      }
+      return original(proc, args);
+    },
+  );
   await render();
   const input = () =>
     container.querySelector<HTMLInputElement>('input[aria-label="Speech model"]')!;
@@ -746,18 +1258,35 @@ async function typeInto(label: string, text: string) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+
 const personalPlan = { id: "model-connection-1", label: "Personal plan" };
+
 const workPlan = { id: "model-connection-2", label: "Work plan" };
+
 function withLinkedProvider(
-  credential: { hasKey: boolean } | null,
-  entry: { modelConnections?: { id: string; label: string }[]; modelSignIn?: string } = {
+  credential: {
+    hasKey: boolean;
+  } | null,
+  entry: {
+    modelConnections?: {
+      id: string;
+      label: string;
+    }[];
+    modelSignIn?: string;
+  } = {
     modelConnections: [personalPlan],
   },
 ) {
   const original = state.rpc.getMockImplementation()!;
   let saved = credential && { id: "linked", provider: "linked", voiceId: "", ...credential };
   state.rpc.mockImplementation(
-    (proc: string, args?: { provider: string; modelCredentialId?: string }) => {
+    (
+      proc: string,
+      args?: {
+        provider: string;
+        modelCredentialId?: string;
+      },
+    ) => {
       if (proc === "voice/catalog")
         return [...catalog, { id: "linked", name: "Linked", transcribe: true, ...entry }];
       if (proc === "voice/credentials") return saved ? [...credentials, saved] : credentials;
@@ -775,7 +1304,9 @@ function withLinkedProvider(
     },
   );
 }
+
 const keyField = () => container.querySelector<HTMLInputElement>('input[aria-label="API key"]');
+
 function expectOnlyDisconnect() {
   expect(keyField()).toBeNull();
   const labels = [...container.querySelectorAll("button")].map((item) => item.textContent);
@@ -835,7 +1366,13 @@ it("still connects a typed key from behind the model connection choices", async 
 
 it("signs in through the Models connection screen, then connects voice through the saved connection", async () => {
   state.load.mockResolvedValue(false);
-  const entry: { modelConnections?: { id: string; label: string }[]; modelSignIn?: string } = {
+  const entry: {
+    modelConnections?: {
+      id: string;
+      label: string;
+    }[];
+    modelSignIn?: string;
+  } = {
     modelSignIn: "Sign in with a plan",
   };
   withLinkedProvider(null, entry);
@@ -848,7 +1385,13 @@ it("signs in through the Models connection screen, then connects voice through t
     pathname: "/model-connection",
     params: { requestId: expect.any(String) },
   });
-  const [{ params }] = state.push.mock.calls[0] as [{ params: { requestId: string } }];
+  const [{ params }] = state.push.mock.calls[0] as [
+    {
+      params: {
+        requestId: string;
+      };
+    },
+  ];
   const request = modelConnectionRequest(params.requestId)!;
   expect(request).toMatchObject({
     provider: "linked",
@@ -857,7 +1400,6 @@ it("signs in through the Models connection screen, then connects voice through t
     target: { scope: "account" },
   });
   expect(state.rpc).not.toHaveBeenCalledWith("voice/connect", expect.anything());
-
   // The sign-in saved a Models connection, which the catalog now lists.
   entry.modelConnections = [{ id: "signed-in-connection", label: "Signed in" }];
   await act(async () => request.onSaved!("signed-in-connection"));
@@ -878,7 +1420,13 @@ it("opens one sign-in screen for a double tap and keeps its request", async () =
   await click("Sign in with a plan");
   await click("Sign in with a plan");
   expect(state.push).toHaveBeenCalledOnce();
-  const [{ params }] = state.push.mock.calls[0] as [{ params: { requestId: string } }];
+  const [{ params }] = state.push.mock.calls[0] as [
+    {
+      params: {
+        requestId: string;
+      };
+    },
+  ];
   expect(modelConnectionRequest(params.requestId)).toMatchObject({ provider: "linked" });
 });
 
@@ -888,7 +1436,13 @@ it("offers the new connection, not another sign-in, when voice cannot connect th
   await render();
   await click("Linked");
   await click("Sign in with a plan");
-  const [{ params }] = state.push.mock.calls[0] as [{ params: { requestId: string } }];
+  const [{ params }] = state.push.mock.calls[0] as [
+    {
+      params: {
+        requestId: string;
+      };
+    },
+  ];
   const request = modelConnectionRequest(params.requestId)!;
   // The sign-in saved a Models connection, which the next catalog read lists; voice refuses it.
   const original = state.rpc.getMockImplementation()!;
@@ -901,9 +1455,7 @@ it("offers the new connection, not another sign-in, when voice cannot connect th
       ];
     return original(proc, args);
   });
-
   await act(async () => request.onSaved!("signed-in-connection"));
-
   expect(container.textContent).toContain("The provider is unavailable.");
   expect(button("Use Personal plan")).toBeDefined();
   expect(
@@ -915,9 +1467,14 @@ it("offers the new connection, not another sign-in, when voice cannot connect th
 
 it("moves a working link to another of the account's subscriptions", async () => {
   state.load.mockResolvedValue(false);
-  withLinkedProvider({ hasKey: false, modelCredentialId: personalPlan.id } as { hasKey: boolean }, {
-    modelConnections: [personalPlan, workPlan],
-  });
+  withLinkedProvider(
+    { hasKey: false, modelCredentialId: personalPlan.id } as {
+      hasKey: boolean;
+    },
+    {
+      modelConnections: [personalPlan, workPlan],
+    },
+  );
   await render();
   await click("Linked");
   expect(container.textContent).not.toContain(`Use ${personalPlan.label}`);
@@ -933,7 +1490,9 @@ it("moves a working link to another of the account's subscriptions", async () =>
 
 it("links voice again once the model connection it used is gone", async () => {
   state.load.mockResolvedValue(false);
-  withLinkedProvider({ hasKey: false, modelCredentialId: "gone" } as { hasKey: boolean });
+  withLinkedProvider({ hasKey: false, modelCredentialId: "gone" } as {
+    hasKey: boolean;
+  });
   await render();
   await click("Linked");
   await click("Use Personal plan");
@@ -962,7 +1521,6 @@ it("keeps management of an existing voice connection in account settings", async
   withLinkedProvider({ hasKey: true });
   await render();
   await click("Linked");
-
   expect(container.textContent).not.toContain("Use Personal plan");
   expect(keyField()).toBeNull();
 });

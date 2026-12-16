@@ -1,7 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { SecurityEventMetadata, SecurityEventType } from "@rakazo/contracts";
+import { SecurityEventMetadataSchema, SecurityEventTypeSchema } from "@rakazo/contracts";
 import { getLogContext, getLogger, redactBindings } from "@rakazo/logging";
 import type { PrismaClient } from "../database/client.js";
+import { readJsonColumn } from "../database/json-column.js";
 import { runAsSystem } from "../database/row-security.js";
 import { parseRetentionDays } from "../history/retention-days.js";
 import { recordAuditEvent } from "./audit-events.js";
@@ -56,9 +58,14 @@ const CONTENT_KEY =
   /content|message|prompt|body|text|answer|instruction|password|passwd|secret|token|cookie|authorization|credential|api_?key|code|email/i;
 
 let store: SecurityEventDb | undefined;
+let changed: (() => void) | undefined;
 
 /** Composition roots install the database once; until then events only reach the log. */
-export function installSecurityEventStore(db: SecurityEventDb | undefined): void {
+export function installSecurityEventStore(
+  db: SecurityEventDb | undefined,
+  notify?: () => void,
+): void {
+  changed = notify;
   store = db;
 }
 
@@ -93,6 +100,7 @@ export async function recordSecurityEvent(input: SecurityEventInput): Promise<vo
       // the caller's tenant; the table is only ever read as system.
       const db = store;
       await runAsSystem("append a security event", () => db.securityEvent.create({ data: event }));
+      changed?.();
     } catch (error) {
       getLogger().error("security.event.write_failed", error);
     }
@@ -146,6 +154,41 @@ export function securityEventMetadata(
 
 function bounded(value: unknown, max: number): string | null {
   return typeof value === "string" && value ? value.slice(0, max) : null;
+}
+
+export async function listSecurityEvents(
+  db: SecurityEventDb,
+  input: { type?: SecurityEventType; userId?: string; ip?: string; cursor?: string; limit: number },
+) {
+  const { cursor, limit, ...where } = input;
+  const rows = await db.securityEvent.findMany({
+    where,
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    take: limit,
+  });
+  return rows.flatMap((row) => {
+    const type = SecurityEventTypeSchema.safeParse(row.type);
+    if (!type.success) return [];
+    const metadata = readJsonColumn(
+      SecurityEventMetadataSchema,
+      row.metadata,
+      { table: "security_events", column: "metadata", id: row.id },
+      { fallback: {} },
+    );
+    return [
+      {
+        id: row.id,
+        type: type.data,
+        userId: row.userId,
+        spaceId: row.spaceId,
+        ip: row.ip,
+        userAgent: row.userAgent,
+        metadata: securityEventMetadata(metadata),
+        createdAt: row.createdAt.toISOString(),
+      },
+    ];
+  });
 }
 
 export const DEFAULT_SECURITY_EVENT_RETENTION_DAYS = 90;

@@ -48,6 +48,7 @@ import {
 } from "../../lib/native/native";
 import { NativeSymbol } from "../native/native-symbol";
 import { SettingsGroup, SettingsRow } from "../settings/settings-group";
+import { ModelIdentityLogo } from "./provider-logo";
 
 export type ConnectableProvider = { id: string; name: string; baseUrl?: string };
 
@@ -173,7 +174,7 @@ export function ModelRoleSettings({
   // The deployment pays for its default, so it reads as included rather than as a provider bill.
   const included = state.settings?.deploymentIncluded ? t`Included` : undefined;
   const connectionName = (choice: ModelRoleChoice) =>
-    choice.creditOfferingId ? t`Rakazo credits` : namesFor(choice).connectionName;
+    choice.creditOfferingId ? t`Taskilo credits` : namesFor(choice).connectionName;
   const isPrimarySlot = (slot: Slot) => slot === "empty" || (slot === 0 && primary !== null);
 
   const thinkingLevels =
@@ -297,10 +298,10 @@ export function ModelRoleSettings({
             key: modelRoleChoiceKey(option),
             label: withConnectionName(
               option.label,
-              option.creditOfferingId ? t`Rakazo credits` : option.connectionName,
+              option.creditOfferingId ? t`Taskilo credits` : option.connectionName,
             ),
             modelLabel: option.label,
-            providerLabel: option.creditOfferingId ? t`Rakazo credits` : option.connectionName,
+            providerLabel: option.creditOfferingId ? t`Taskilo credits` : option.connectionName,
             provider: option.provider,
             modelId: option.modelId,
           })),
@@ -390,7 +391,14 @@ export function ModelRoleSettings({
       {primary || !settings ? null : (
         <SettingsRow
           key="empty"
-          leading={ordered ? number(0) : undefined}
+          leading={
+            <>
+              {ordered ? number(0) : null}
+              {deployment ? (
+                <ModelIdentityLogo model={{ ...deployment, modelLabel: deploymentName }} />
+              ) : null}
+            </>
+          }
           title={deploymentName ?? defaultLabel}
           detail={deployment ? (included ?? namesFor(deployment).providerName) : undefined}
           disabled={busy}
@@ -447,7 +455,12 @@ export function ModelRoleSettings({
             <View style={rowMenuStyles.content}>
               <SettingsRow
                 accessibilityRole="button"
-                leading={ordered ? number(index + offset) : undefined}
+                leading={
+                  <>
+                    {ordered ? number(index + offset) : null}
+                    <ModelIdentityLogo model={{ ...choice, modelLabel: name }} />
+                  </>
+                }
                 title={name}
                 detail={detail}
                 disabled={busy}

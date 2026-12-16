@@ -9,10 +9,14 @@ import {
   withAbort,
 } from "@rakazo/core";
 import { getActiveUiLocale } from "../locale/i18n.js";
+
 import { desktopBridge } from "../platform/desktop.js";
+
 import { selectedSpaceId, withSpaceHeaders } from "../query/rpc.js";
 import { errorText, voiceAccountErrorText } from "../query/user-error.js";
+
 import { DesktopSpeechRecognition } from "./desktop-speech.js";
+
 import { ensureVoiceConsent, invalidateVoiceConsent } from "./voice-consent.js";
 
 export type DictationMode = "hold" | "endpoint";
@@ -38,15 +42,20 @@ interface SpeechRecognitionLike {
 }
 
 const IDLE: DictationSnapshot = { status: "idle", transcript: "" };
+
 /**
  * Quiet gap that ends an utterance, measured on the page. Chrome's own end-of-speech
  * fires on any pause, which cuts a caller off mid-sentence; a natural breath is well
  * under this, a finished turn is well over it.
  */
 const ENDPOINT_SILENCE_MS = 1200;
+
 const ENDPOINT_TICK_MS = 80;
+
 const SILENCE_RMS = 0.035;
-export const MAX_ENDPOINT_RECORDING_MS = 30_000;
+
+export const MAX_ENDPOINT_RECORDING_MS = 30000;
+
 /** Web Speech codes that mean the cloud recognizer cannot be used. */
 const WEB_SPEECH_SERVICE_ERRORS = new Set([
   "network",
@@ -64,7 +73,9 @@ export function webSpeechAvailable(): boolean {
  */
 function electronSpeechHost(): boolean {
   if (typeof window !== "undefined") {
-    const host = window as Window & { rakazoDesktop?: unknown };
+    const host = window as Window & {
+      rakazoDesktop?: unknown;
+    };
     if (host.rakazoDesktop) return true;
   }
   if (typeof navigator === "undefined") return false;
@@ -87,6 +98,7 @@ export function prefersServerDictation(): boolean {
   return touchPoints > 1 && /macintosh/i.test(agent);
 }
 
+/** Configured transcription remains preferred; system dictation needs no provider key. */
 export function usesServerDictation(transcribe: boolean | undefined): boolean {
   return (
     (prefersServerDictation() && transcribe !== false) ||
@@ -110,8 +122,11 @@ export function webSpeechNeedsServerFallback(
  * over instead of hammering it.
  */
 const RESTART_SHORT_SESSION_MS = 400;
+
 const RESTART_BACKOFF_AFTER = 2;
+
 const RESTART_BACKOFF_MS = 900;
+
 const RESTART_GIVE_UP_AFTER = 4;
 
 /** English UI follows the browser; other UI languages keep matching regional variants. */
@@ -196,7 +211,6 @@ export function combineTranscript(prefix: string, speechText: string): string {
 
 function speechRecognitionCtor(): SpeechRecognitionCtor | undefined {
   if (typeof window === "undefined") return undefined;
-  // The desktop app listens through the operating system's recognizer instead.
   if (desktopBridge()?.speech) return DesktopSpeechRecognition;
   if (electronSpeechHost()) return undefined;
   const host = window as Window & {
@@ -209,30 +223,46 @@ function speechRecognitionCtor(): SpeechRecognitionCtor | undefined {
 function audioContextCtor(): (new () => AudioContext) | undefined {
   if (typeof AudioContext === "function") return AudioContext;
   if (typeof window === "undefined") return undefined;
-  const host = window as Window & { webkitAudioContext?: typeof AudioContext };
+  const host = window as Window & {
+    webkitAudioContext?: typeof AudioContext;
+  };
   return host.webkitAudioContext;
 }
 
 export class Dictation {
   private snapshot: DictationSnapshot = IDLE;
+
   private watchers = new Set<(s: DictationSnapshot) => void>();
+
   private recognition: SpeechRecognitionLike | null = null;
+
   private media: MediaRecorder | null = null;
+
   private chunks: Blob[] = [];
+
   private token = 0;
+
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
+
   private restartTimer: ReturnType<typeof setTimeout> | undefined;
+
   private requestCallId: string | undefined;
+
   private transcribeAbort: AbortController | null = null;
+
   private audioContext: AudioContext | null = null;
+
   private vadTimer: ReturnType<typeof setInterval> | undefined;
+
   private speechSamples = 0;
+
   private sampleInput: (() => boolean) | undefined;
   /** Energy in this recording. A Web Speech prefix is not energy and must not start this true. */
   private heardSpeech = false;
   /** Silence may end an endpoint turn: prior text, or energy in this recording. */
   private endpointArmed = false;
   private onFinal: ((text: string) => void) | null = null;
+
   /** Mode of the running session: an endpoint turn reports back even without words. */
   private mode: DictationMode | null = null;
 
@@ -321,11 +351,10 @@ export class Dictation {
       });
       return;
     }
-    this.onFinal = opts.onFinal;
     this.mode = opts.mode;
+    this.onFinal = opts.onFinal;
     this.set({ status: "listening", transcript: "" });
     const transcribe = Boolean(opts.transcribe);
-    // Desktop system speech is a fallback for an unconfigured transcription provider.
     // An unknown capability is not a refusal: a device whose browser cannot hold the
     // microphone open goes to the server even before the voice status has loaded.
     if (opts.autoLanguage || usesServerDictation(opts.transcribe)) {
@@ -348,9 +377,14 @@ export class Dictation {
       );
       return;
     }
+    if (transcribe) {
+      await this.listenRecorder(mine, opts.mode, opts.endpointMs ?? ENDPOINT_SILENCE_MS, spaceId);
+      return;
+    }
     this.set({
       ...IDLE,
-      error: t`This browser has no on-device dictation. Connect a voice provider with transcription, or use Chrome / the desktop app.`,
+      error:
+        "This browser has no on-device dictation. Connect a voice provider with transcription, or use Chrome / the desktop app.",
     });
   }
 
@@ -407,16 +441,14 @@ export class Dictation {
         return;
       }
       live = false;
-      const code = event.error;
       this.set({
         ...IDLE,
         error:
-          // macOS asks only once; after a refusal, only System Settings can allow it again.
-          code === "not-allowed" && desktopBridge()?.speech
-            ? t`Allow Rakazo to use Speech Recognition and the microphone in System Settings.`
-            : code
-              ? t`Dictation failed: ${code}`
-              : t`Dictation failed.`,
+          event.error === "not-allowed" && desktopBridge()?.speech
+            ? "Allow Taskilo to use Speech Recognition and the microphone in System Settings."
+            : event.error
+              ? `Dictation failed: ${event.error}`
+              : "Dictation failed.",
       });
     };
     rec.onend = () => {
@@ -456,7 +488,7 @@ export class Dictation {
           sessionHeardSpeech = false;
           rec.start();
         } catch {
-          this.set({ ...IDLE, error: t`Dictation ended unexpectedly.` });
+          this.set({ ...IDLE, error: "Dictation ended unexpectedly." });
         }
       };
       if (shortSessions >= RESTART_BACKOFF_AFTER) {
@@ -478,7 +510,7 @@ export class Dictation {
       }
       live = false;
       this.releaseRecognition(rec);
-      this.set({ ...IDLE, error: t`Dictation failed.` });
+      this.set({ ...IDLE, error: "Dictation failed." });
     }
   }
 
@@ -523,7 +555,7 @@ export class Dictation {
         audio: { echoCancellation: true, noiseSuppression: true },
       });
     } catch (error) {
-      this.failListening(mine, errorText(error, t`Microphone failed`));
+      this.failListening(mine, errorText(error, "Microphone failed"));
       return;
     }
     if (this.token !== mine) {
@@ -542,7 +574,7 @@ export class Dictation {
       for (const track of stream.getTracks()) track.stop();
       this.failListening(
         mine,
-        t`This browser can't detect when you stop talking. Use Chrome, the desktop app, or hold-to-talk in the composer.`,
+        t`This browser can’t detect when you stop talking. Use hold to talk instead.`,
       );
       return;
     }
@@ -573,7 +605,7 @@ export class Dictation {
       if (this.media === media) this.media = null;
       if (this.token !== mine) return;
       this.stopVad();
-      this.failListening(mine, errorText(error, t`Dictation failed.`));
+      this.failListening(mine, errorText(error, "Dictation failed."));
     }
   }
 
@@ -783,7 +815,11 @@ async function blobToBase64(blob: Blob): Promise<string> {
 }
 
 function readTranscriptionBody(response: Response, signal: AbortSignal) {
-  return readJsonObjectWithin<{ text?: string; error?: string; code?: string }>(response, {
+  return readJsonObjectWithin<{
+    text?: string;
+    error?: string;
+    code?: string;
+  }>(response, {
     maxBytes: MAX_TRANSCRIPTION_RESPONSE_BYTES,
     tooLargeMessage: t`Transcription response is too large.`,
     signal,

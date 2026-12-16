@@ -1,3 +1,4 @@
+import { COACH_TEMPLATE_ID } from "@rakazo/contracts";
 import type Ionicons from "@react-native-vector-icons/ionicons";
 import type { ComponentProps } from "react";
 import { View } from "react-native";
@@ -11,6 +12,7 @@ const SYMBOLS: Record<string, TemplateSymbol> = {
   "inbox-triage": { ios: "tray", android: "file-tray-outline" },
   "pr-reviewer": { ios: "arrow.triangle.pull", android: "git-pull-request-outline" },
   "topic-watch": { ios: "binoculars", android: "telescope-outline" },
+  [COACH_TEMPLATE_ID]: { ios: "dumbbell", android: "barbell-outline" },
 };
 
 /** The mark for bot templates as a whole. */

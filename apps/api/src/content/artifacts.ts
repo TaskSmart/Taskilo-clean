@@ -11,6 +11,7 @@ import {
   isAttachmentArchiveMimeType,
   isAttachmentAudioMimeType,
   isStepScreenshotMimeType,
+  MCP_APP_MIME_TYPE,
   STEP_SCREENSHOT_MIME_TYPES,
 } from "@rakazo/contracts";
 import {
@@ -27,14 +28,10 @@ import {
   withAbort,
 } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import {
-  HIDDEN_ARTIFACT_MIME_TYPES,
-  IsolationError,
-  isRecordNotFound,
-  Prisma,
-  withResolvedArtifactVersion,
-} from "@rakazo/db";
+import { IsolationError, isRecordNotFound, Prisma, withResolvedArtifactVersion } from "@rakazo/db";
+
 import { InboundAttachmentUnavailableError } from "../messaging/inbound-attachments.js";
+
 import type { DownloadBudget } from "../messaging/intake/download-budget.js";
 
 export async function createOwnedArtifact(
@@ -68,7 +65,7 @@ export async function createOwnedArtifact(
 }
 
 /** Pauses after the first and second failed download tries; the last repeats. */
-const DOWNLOAD_RETRY_DELAYS_MS = [1_000, 5_000];
+const DOWNLOAD_RETRY_DELAYS_MS = [1000, 5000];
 
 /** A stored inbound attachment plus its downloaded content when it was fresh. */
 export type StoredInboundAttachment = ReturnType<typeof createdArtifact> & {
@@ -116,7 +113,7 @@ export async function storeInboundAttachment(
     );
   }
   if (refused === "too large") throw tooLarge;
-  const { downloadDeadline = Infinity, downloadTimeoutMs = 2_000, attempts = 1 } = input;
+  const { downloadDeadline = Infinity, downloadTimeoutMs = 2000, attempts = 1 } = input;
   // What the download may hold in memory: its reported size, else as much as is allowed.
   const reserved = attachment.size ?? maxBytes;
   // Whether any try reached the platform: a file no try reached was never received, not failed.
@@ -188,7 +185,10 @@ export async function storeInboundAttachment(
 type ArtifactOwner = Pick<Actor, "spaceId" | "userId">;
 
 async function storeOwnedArtifact(
-  deps: { prisma: PrismaClient; artifacts: ArtifactStore },
+  deps: {
+    prisma: PrismaClient;
+    artifacts: ArtifactStore;
+  },
   actor: ArtifactOwner,
   input: {
     botId: string;
@@ -248,10 +248,15 @@ async function storeOwnedArtifact(
 }
 
 /** The artifact an earlier upload with this nonce created; a nonce reused for another chat is refused. */
+/** The artifact an earlier upload with this nonce created; a nonce reused for another chat is refused. */
 async function findReplayedArtifact(
   db: Pick<Prisma.TransactionClient, "artifact">,
   actor: ArtifactOwner,
-  input: { botId: string; groupId?: string; clientNonce?: string },
+  input: {
+    botId: string;
+    groupId?: string;
+    clientNonce?: string;
+  },
 ) {
   if (!input.clientNonce) return null;
   const row = await db.artifact.findFirst({
@@ -287,7 +292,10 @@ export async function getOwnedArtifact(
     artifacts: ArtifactStore;
   },
   actor: Actor,
-  input: { botId: string; artifactId: string },
+  input: {
+    botId: string;
+    artifactId: string;
+  },
 ) {
   const row = await deps.prisma.artifact.findFirst({
     where: {
@@ -307,7 +315,11 @@ export async function getSpaceArtifact(
     artifacts: ArtifactStore;
   },
   actor: Actor,
-  input: { artifactId: string; groupId: string; contextBotId: string },
+  input: {
+    artifactId: string;
+    groupId: string;
+    contextBotId: string;
+  },
 ) {
   const row = await deps.prisma.artifact.findFirst({
     where: {
@@ -321,13 +333,16 @@ export async function getSpaceArtifact(
 }
 
 // Trace with the row's own bot; space and user authorize the read.
+// Trace with the row's own bot; space and user authorize the read.
 export async function getSpaceArtifactById(
   deps: {
     prisma: PrismaClient;
     artifacts: ArtifactStore;
   },
   actor: Actor,
-  input: { artifactId: string },
+  input: {
+    artifactId: string;
+  },
 ) {
   const row = await deps.prisma.artifact.findFirst({
     where: {
@@ -460,9 +475,16 @@ function cursorBotId(value: unknown): string | null {
 }
 
 export async function listSpaceArtifacts(
-  deps: { prisma: Pick<PrismaClient, "artifact" | "$queryRaw"> },
+  deps: {
+    prisma: Pick<PrismaClient, "artifact" | "$queryRaw">;
+  },
   actor: Actor,
-  input: { botId?: string; madeByBots?: boolean; cursor?: string; limit?: number },
+  input: {
+    botId?: string;
+    madeByBots?: boolean;
+    cursor?: string;
+    limit?: number;
+  },
 ) {
   const take = Math.min(Math.max(input.limit ?? 30, 1), 60);
   const scopeBotId = input.botId ?? null;
@@ -471,7 +493,6 @@ export async function listSpaceArtifacts(
   const madeByBotsFilter = madeByBots
     ? Prisma.sql`AND (latest."runId" IS NOT NULL OR latest."meetingSessionId" IS NOT NULL)`
     : Prisma.empty;
-
   let asOf = new Date();
   let cursorFilter = Prisma.empty;
   if (input.cursor) {
@@ -482,7 +503,6 @@ export async function listSpaceArtifacts(
     asOf = new Date(cursor.asOf);
     cursorFilter = Prisma.sql`AND (latest."createdAt", latest.id) < (${new Date(cursor.createdAt)}, ${cursor.id})`;
   }
-
   const rows = await deps.prisma.$queryRaw<ListSpaceRow[]>(Prisma.sql`
     WITH scoped AS (
       SELECT * FROM "artifacts"
@@ -510,11 +530,9 @@ export async function listSpaceArtifacts(
     ORDER BY latest."createdAt" DESC, latest.id DESC
     LIMIT ${take + 1}
   `);
-
   const hasMore = rows.length > take;
   const page = hasMore ? rows.slice(0, take) : rows;
   const last = page.at(-1);
-
   return {
     // id is the family root so the card URL stays stable across versions.
     items: page.map((row) => ({
@@ -546,13 +564,21 @@ export async function listSpaceArtifacts(
 const NOT_STEP_SCREENSHOT = { mimeType: { notIn: STEP_SCREENSHOT_MIME_TYPES } };
 
 export async function listArtifactVersions(
-  deps: { prisma: Pick<PrismaClient, "artifact"> },
+  deps: {
+    prisma: Pick<PrismaClient, "artifact">;
+  },
   actor: Actor,
-  input: { familyId: string },
+  input: {
+    familyId: string;
+  },
 ) {
   const anchor = await deps.prisma.artifact.findFirst({
-    // A reply's kept screenshot is the bot's own, not a file a person manages.
-    where: { id: input.familyId, spaceId: actor.spaceId, ...NOT_STEP_SCREENSHOT },
+    where: {
+      id: input.familyId,
+      spaceId: actor.spaceId,
+      userId: actor.userId,
+      mimeType: { notIn: [...HIDDEN_ARTIFACT_MIME_TYPES] },
+    },
     select: { id: true, rootArtifactId: true },
   });
   if (!anchor) throw new IsolationError();
@@ -560,6 +586,7 @@ export async function listArtifactVersions(
   const rows = await deps.prisma.artifact.findMany({
     where: {
       spaceId: actor.spaceId,
+      userId: actor.userId,
       OR: [{ id: rootId }, { rootArtifactId: rootId }],
     },
     orderBy: { version: "desc" },
@@ -572,13 +599,23 @@ export async function listArtifactVersions(
   }));
 }
 
-type ArtifactMember = { id: string; storageKey: string; botId: string | null };
+type ArtifactMember = {
+  id: string;
+  storageKey: string;
+  botId: string | null;
+};
 
 // Delete each blob before its row, and the root only while it has no versions.
+// Delete each blob before its row, and the root only while it has no versions.
 export async function deleteArtifactFamily(
-  deps: { prisma: PrismaClient; artifacts: ArtifactStore },
+  deps: {
+    prisma: PrismaClient;
+    artifacts: ArtifactStore;
+  },
   actor: Actor,
-  input: { familyId: string },
+  input: {
+    familyId: string;
+  },
 ) {
   const anchor = await deps.prisma.artifact.findFirst({
     where: { id: input.familyId, spaceId: actor.spaceId, ...NOT_STEP_SCREENSHOT },
@@ -586,7 +623,6 @@ export async function deleteArtifactFamily(
   });
   if (!anchor) throw new IsolationError();
   const rootId = anchor.rootArtifactId ?? anchor.id;
-
   for (;;) {
     const members = await deps.prisma.artifact.findMany({
       where: {
@@ -611,13 +647,20 @@ export async function deleteArtifactFamily(
 }
 
 async function deleteArtifactRootIfChildless(
-  deps: { prisma: PrismaClient; artifacts: ArtifactStore },
+  deps: {
+    prisma: PrismaClient;
+    artifacts: ArtifactStore;
+  },
   actor: Actor,
   root: ArtifactMember,
 ): Promise<"deleted" | "gone" | "has-child"> {
   let outcome: "deleted" | "gone" | "has-child" = "gone";
   await deps.prisma.$transaction(async (tx) => {
-    const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    const locked = await tx.$queryRaw<
+      Array<{
+        id: string;
+      }>
+    >(Prisma.sql`
       SELECT id FROM "artifacts" WHERE id = ${root.id} FOR UPDATE
     `);
     if (locked.length === 0) {
@@ -720,27 +763,34 @@ function toAttachmentResolution<T extends SendAttachmentRow>(ids: string[], rows
 }
 
 export async function resolveSendAttachments(
-  deps: { prisma: Pick<PrismaClient, "artifact">; maxAttachmentsPerMessage?: number },
+  deps: {
+    maxAttachmentsPerMessage?: number;
+    prisma: Pick<PrismaClient, "artifact">;
+  },
   actor: Actor,
   botId: string,
   artifactIds: string[] | undefined,
 ) {
   const ids = normalizeAttachmentIds(artifactIds, attachmentMaxCount(deps));
   if (!ids.length) return toAttachmentResolution(ids, [] as SendAttachmentRow[]);
-
   const rows = await deps.prisma.artifact.findMany({
     where: {
       id: { in: ids },
+      mimeType: { notIn: [...HIDDEN_ARTIFACT_MIME_TYPES] },
       botId,
       groupId: null,
       spaceId: actor.spaceId,
+      userId: actor.userId,
     },
   });
   return toAttachmentResolution(ids, rows);
 }
 
 export async function resolveGroupSendAttachments(
-  deps: { prisma: Pick<PrismaClient, "artifact">; maxAttachmentsPerMessage?: number },
+  deps: {
+    maxAttachmentsPerMessage?: number;
+    prisma: Pick<PrismaClient, "artifact">;
+  },
   actor: Actor,
   groupId: string,
   memberBotIds: string[],
@@ -748,11 +798,12 @@ export async function resolveGroupSendAttachments(
 ) {
   const ids = normalizeAttachmentIds(artifactIds, attachmentMaxCount(deps));
   if (!ids.length) return toAttachmentResolution(ids, [] as SendAttachmentRow[]);
-
   const rows = await deps.prisma.artifact.findMany({
     where: {
       id: { in: ids },
+      mimeType: { notIn: [...HIDDEN_ARTIFACT_MIME_TYPES] },
       spaceId: actor.spaceId,
+      userId: actor.userId,
       OR: [
         { groupId },
         // Uploads from before group ownership was stored, still tied to a current member.
@@ -776,7 +827,11 @@ export function buildUserMessageBlocks(
 
 export function buildSendPrompt(
   text: string | undefined,
-  artifacts: Array<{ name: string; mimeType: string; size: number }>,
+  artifacts: Array<{
+    name: string;
+    mimeType: string;
+    size: number;
+  }>,
   connectorNames: string[] = [],
 ) {
   const prompt = promptTextForAttachments(text, artifacts);
@@ -796,3 +851,5 @@ export function buildSendPrompt(
   if (existing) return prompt.replace(existing[0], () => line);
   return prompt ? `${prompt}\n\n${line}` : line;
 }
+
+const HIDDEN_ARTIFACT_MIME_TYPES = [...STEP_SCREENSHOT_MIME_TYPES, MCP_APP_MIME_TYPE];

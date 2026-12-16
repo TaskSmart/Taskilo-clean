@@ -83,7 +83,12 @@ describe("computer boot", () => {
     lifecycle.acquireComputerExecutionLease.mockImplementation(lifecycle.realAcquire!);
     lifecycle.provisionComputer.mockRejectedValue(new Error("stop after the lease"));
     const tx = {
-      computer: { findUniqueOrThrow: vi.fn().mockResolvedValue(stoppedBot.computer) },
+      computer: {
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        findUniqueOrThrow: vi
+          .fn()
+          .mockResolvedValue({ ...stoppedBot.computer, updatedAt: new Date(0) }),
+      },
       computerExecutionLease: {
         updateManyAndReturn: vi.fn().mockResolvedValue([]),
         create: busy

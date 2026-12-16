@@ -1,0 +1,126 @@
+.taskilo-companion {
+  position: relative;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.taskilo-companion-character {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: center;
+}
+
+.taskilo-companion-character > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+@keyframes taskilo-companion-blink {
+  0%,
+  45%,
+  49%,
+  100% {
+    transform: scaleY(1);
+  }
+  47% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes taskilo-companion-speak {
+  0%,
+  100% {
+    transform: scaleY(0.65);
+  }
+  50% {
+    transform: scaleY(1.35);
+  }
+}
+
+@keyframes taskilo-companion-celebrate {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+  45% {
+    transform: translateY(var(--taskilo-success-lift, -3%)) rotate(-2deg);
+  }
+  70% {
+    transform: translateY(-2%) rotate(2deg);
+  }
+}
+
+@keyframes taskilo-companion-idle {
+  0%,
+  100% {
+    transform: translateY(0) rotate(var(--taskilo-idle-tilt-negative, -0.5deg));
+  }
+  50% {
+    transform: translateY(var(--taskilo-idle-lift, -1%)) rotate(var(--taskilo-idle-tilt, 0.5deg));
+  }
+}
+
+@keyframes taskilo-companion-curious-gaze {
+  0%,
+  38%,
+  100% {
+    transform: translateX(0);
+  }
+  46%,
+  62% {
+    transform: translateX(1.5px);
+  }
+  70%,
+  84% {
+    transform: translateX(-1px);
+  }
+}
+
+.taskilo-companion[data-state="idle"] .taskilo-companion-character {
+  animation: taskilo-companion-idle var(--taskilo-idle-period, 6s) ease-in-out infinite;
+}
+
+.taskilo-companion-pupil {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.taskilo-companion[data-state="idle"] .taskilo-companion-pupil {
+  animation: taskilo-companion-blink var(--taskilo-blink-period, 5s) ease-in-out infinite;
+}
+
+.taskilo-companion[data-state="listening"] .taskilo-companion-pupil {
+  transform: translateY(-1px);
+}
+
+.taskilo-companion[data-state="idle"][data-curious="true"] .taskilo-companion-pupil {
+  animation: taskilo-companion-curious-gaze 5.8s ease-in-out infinite;
+}
+
+.taskilo-companion[data-state="speaking"] .taskilo-companion-t-stem {
+  animation: taskilo-companion-speak 720ms ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: top center;
+}
+
+.taskilo-companion[data-state="working"] [data-layer="antenna-tips"] {
+  filter: drop-shadow(0 0 5px currentColor);
+}
+
+.taskilo-companion[data-state="celebrating"] .taskilo-companion-character {
+  animation: taskilo-companion-celebrate 720ms ease-in-out 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .taskilo-companion-pupil,
+  .taskilo-companion[data-state="speaking"] .taskilo-companion-t-stem,
+  .taskilo-companion[data-state="idle"] .taskilo-companion-character,
+  .taskilo-companion[data-state="idle"][data-curious="true"] .taskilo-companion-pupil,
+  .taskilo-companion[data-state="celebrating"] .taskilo-companion-character {
+    animation: none;
+  }
+}

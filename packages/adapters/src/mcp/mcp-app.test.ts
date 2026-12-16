@@ -294,3 +294,14 @@ describe("installed MCP server with an app", () => {
     expect(server.reads).toHaveLength(1);
   });
 });
+
+describe("MCP app JSON boundaries", () => {
+  it("strips values that cannot survive persistence and ignores cyclic payloads", () => {
+    expect(mcpAppViewArguments({ safe: "value", omitted: undefined })).toEqual({ safe: "value" });
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    expect(mcpAppViewArguments(cyclic)).toEqual({});
+    expect(mcpAppViewArguments({ bigint: 1n })).toEqual({});
+    expect(mcpAppViewResult({ structuredContent: cyclic })).toEqual({ content: [] });
+  });
+});

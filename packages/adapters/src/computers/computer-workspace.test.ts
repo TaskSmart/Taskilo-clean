@@ -678,7 +678,8 @@ describe("Team bot folder cleanup", () => {
     const workspace = await mkdtemp(path.join(tmpdir(), "rakazo-team-wake-readonly-"));
     roots.push(workspace);
     const module = path.join(workspace, "bots/deleted-bot/go/pkg/mod/example.com/m@v1.0.0");
-    await mkdir(path.join(workspace, "outside"), { mode: 0o555 });
+    await mkdir(path.join(workspace, "outside"));
+    await chmod(path.join(workspace, "outside"), 0o555);
     await seedFile(module, "go.mod", "module example.com/m\n");
     await symlink(path.join(workspace, "outside"), path.join(module, "outside"));
     await chmod(module, 0o555);

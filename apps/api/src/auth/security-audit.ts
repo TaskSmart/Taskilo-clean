@@ -63,6 +63,7 @@ export const AUDITED_PROCEDURES: Record<string, AuditedProcedure> = {
     fields: ["connectionId"],
   },
   "integrationSetup.save": { type: "credential.changed", kind: "integration_provider" },
+  "adminDashboard.saveConnector": { type: "credential.changed", kind: "integration_provider" },
   "agentSecrets.put": { type: "credential.changed", kind: "agent_secret" },
   "agentSecrets.remove": { type: "credential.deleted", kind: "agent_secret", fields: ["id"] },
   "botSecrets.put": {
@@ -97,6 +98,30 @@ export const AUDITED_PROCEDURES: Record<string, AuditedProcedure> = {
   "deployment.update": {
     type: "deployment.settings.changed",
     fields: ["signupsEnabled", "computerHost"],
+  },
+  "adminDashboard.updateSignupPolicy": {
+    type: "deployment.settings.changed",
+    kind: "signup_policy",
+    fields: ["signupsEnabled"],
+  },
+  "adminDashboard.updateModelSettings": {
+    type: "deployment.settings.changed",
+    kind: "model_settings",
+  },
+  "adminDashboard.accountAction": {
+    type: "deployment.settings.changed",
+    kind: "dashboard_account",
+    fields: ["action", "userId"],
+  },
+  "adminDashboard.addAdministrator": {
+    fields: ["role"],
+    type: "deployment.settings.changed",
+    kind: "dashboard_admin",
+  },
+  "adminDashboard.removeAdministrator": {
+    type: "deployment.settings.changed",
+    kind: "dashboard_admin",
+    fields: ["userId"],
   },
   "computerProvider.update": {
     type: "credential.changed",

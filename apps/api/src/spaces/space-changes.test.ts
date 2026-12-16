@@ -162,8 +162,13 @@ describe("space change procedures", () => {
       createRouter({
         prisma: {
           routine: {
-            findFirst: vi.fn(async () => ({ id: "routine-1" })),
-            delete: vi.fn(async () => ({})),
+            findFirst: vi.fn(async () => ({
+              id: "routine-1",
+              botId: "bot-1",
+              userId: actor.userId,
+              handler: null,
+            })),
+            deleteMany: vi.fn(async () => ({ count: 1 })),
           },
         },
         jobs: { cancel: vi.fn(async () => {}) },

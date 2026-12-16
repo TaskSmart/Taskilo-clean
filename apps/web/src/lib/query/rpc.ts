@@ -3,15 +3,52 @@ import { RPCLink } from "@orpc/client/fetch";
 import type { ContractRouterClient } from "@orpc/contract";
 import type { AppContract, ProductEvent } from "@rakazo/contracts";
 import { CLIENT_BUILD_HEADER, formatClientBuild } from "@rakazo/contracts";
+
 import { displayIdentityEvent, displayIdentityResult } from "@rakazo/core";
+
 import { identityLabels } from "@rakazo/i18n/identity-display";
+
 import { clientCorrelationHeaders, responseCorrelation } from "@rakazo/logging/monitoring";
+
 import { authClient } from "../auth/auth";
+
 import { i18n } from "../locale/i18n";
+
 import { CLIENT_BUILD } from "../platform/client-build";
+
 import { reportClientError } from "../platform/monitoring";
 
 const SPACE_STORAGE_KEY = "rakazo:space-id";
+
+let spaceSelectionGeneration = 0;
+
+const spaceSelectionListeners = new Set<() => void>();
+
+function spaceSelectionChanged() {
+  spaceSelectionGeneration += 1;
+  for (const listener of spaceSelectionListeners) listener();
+  window.dispatchEvent?.(new Event(SPACE_SELECTED_EVENT));
+}
+
+export function currentSpaceSelectionGeneration() {
+  return spaceSelectionGeneration;
+}
+
+function storageSelectionChanged(event: StorageEvent) {
+  if (event.key === SPACE_STORAGE_KEY || event.key === null) spaceSelectionChanged();
+}
+
+export function subscribeSpaceSelection(listener: () => void) {
+  spaceSelectionListeners.add(listener);
+  if (spaceSelectionListeners.size === 1)
+    window.addEventListener("storage", storageSelectionChanged);
+  return () => {
+    spaceSelectionListeners.delete(listener);
+    if (spaceSelectionListeners.size === 0)
+      window.removeEventListener("storage", storageSelectionChanged);
+  };
+}
+
 export const ORGANIZATION_SPACES_STORAGE_KEY = "rakazo:org-spaces";
 
 type RpcClientContext = {
@@ -33,26 +70,27 @@ export function selectedSpaceId(): string | null {
 export const SPACE_SELECTED_EVENT = "rakazo:space-selected";
 
 export function selectSpace(id: string): boolean {
-  let selected: boolean;
+  const previous = selectedSpaceId();
   try {
     window.localStorage.setItem(SPACE_STORAGE_KEY, id);
-    selected = true;
+    if (previous !== id) spaceSelectionChanged();
+    return true;
   } catch {
     try {
       // Write failed but the desired selection is already durable — treat as success.
-      selected = window.localStorage.getItem(SPACE_STORAGE_KEY) === id;
+      return window.localStorage.getItem(SPACE_STORAGE_KEY) === id;
     } catch {
-      selected = false;
+      return false;
     }
   }
-  if (selected) window.dispatchEvent(new Event(SPACE_SELECTED_EVENT));
-  return selected;
 }
 
 export function clearSpaceSelection(): void {
+  const previous = selectedSpaceId();
   try {
-    window.localStorage.removeItem(SPACE_STORAGE_KEY);
     window.localStorage.removeItem(ORGANIZATION_SPACES_STORAGE_KEY);
+    window.localStorage.removeItem(SPACE_STORAGE_KEY);
+    if (previous !== null) spaceSelectionChanged();
   } catch {
     // Ignore storage failures on sign-out / reset paths.
   }
@@ -144,7 +182,8 @@ export function leaveUnavailableSpace(spaceId: string): Promise<void> {
       try {
         window.localStorage.removeItem(SPACE_STORAGE_KEY);
       } catch {
-        // Without storage the reload keeps asking without a Space.
+        // A reload would keep asking for the same unavailable Space.
+        return;
       }
       window.location.reload();
     } catch {
@@ -176,19 +215,50 @@ const displayLink = {
 
 export const rpc: RpcClient = createORPCClient(displayLink);
 
-/** Keep late async follow-up requests in the shell's original auth boundary. */
-export function createSpaceRpc(spaceId: string | null): typeof rpc {
-  return createORPCClient({
-    call: (path, input, options) =>
-      displayLink.call(path, input, {
-        ...options,
-        // A call that names its own space (e.g. renaming another space's section) keeps it.
-        context: {
-          ...options.context,
-          spaceId: options.context.spaceId === undefined ? spaceId : options.context.spaceId,
-        },
-      }),
-  });
+/** A query stays bound to the Space that created its cache key. */
+export function createSpaceRpc(
+  spaceId: string | null,
+  owner: {
+    origin?: string;
+    getSignal?: () => AbortSignal;
+    isCurrent?: () => boolean;
+  } = {},
+) {
+  // Normal shell calls share the main transport, including build headers, cancellation,
+  // session revalidation and Space recovery. Pinned owners keep their own origin and lifetime.
+  if (!owner.origin && !owner.getSignal && !owner.isCurrent) {
+    return createORPCClient<RpcClient>({
+      call: (path, input, options) =>
+        displayLink.call(path, input, {
+          ...options,
+          context: {
+            ...options.context,
+            spaceId: options.context.spaceId === undefined ? spaceId : options.context.spaceId,
+          },
+        }),
+    });
+  }
+  return createORPCClient<ContractRouterClient<AppContract, RpcClientContext>>(
+    new RPCLink<RpcClientContext>({
+      url: () => `${owner.origin ?? window.location.origin}/rpc`,
+      fetch: async (input, init) => {
+        const lifetime = owner.getSignal?.();
+        const assertCurrent = () => {
+          if (lifetime?.aborted || owner.isCurrent?.() === false)
+            throw new DOMException("Request owner changed", "AbortError");
+        };
+        assertCurrent();
+        const request = new Request(input, init);
+        const response = await fetch(request, {
+          headers: withSpaceHeaders(request.headers, spaceId),
+          credentials: "include",
+          signal: lifetime ? AbortSignal.any([request.signal, lifetime]) : request.signal,
+        });
+        assertCurrent();
+        return response;
+      },
+    }),
+  );
 }
 
 const spaceClients = new Map<string, RpcClient>();

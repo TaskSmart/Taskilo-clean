@@ -14,9 +14,7 @@ const browserCallbacks = new Set(
   [MOBILE_MCP_OAUTH_CALLBACK_URL, MOBILE_MEETING_CALENDAR_CALLBACK_URL].map(linkScreen),
 );
 
-/** A link to a screen outside settings closes the settings sheet first, so the screen opens on
- * the root stack instead of over the sheet. Settings links open inside the sheet. Something
- * shared from another app (expo-sharing opens `rakazo://expo-sharing`) opens the share target screen. */
+/** Native sharing opens a target picker; ordinary links retain their normal destination. */
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string {
   const screen = linkScreen(path);
   const isShare = screen === "expo-sharing";

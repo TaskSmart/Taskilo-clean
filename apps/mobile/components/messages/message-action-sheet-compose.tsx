@@ -70,7 +70,8 @@ export default function AndroidMessageActionSheetHost() {
           {sheet.actions.map((action, index) => {
             const onPress = () => {
               void selectMessageActionSheet(sheet, index, async () => {
-                await ref.current?.hide();
+                if (!ref.current) throw new Error("Native sheet is unavailable");
+                await ref.current.hide();
               });
             };
             return (

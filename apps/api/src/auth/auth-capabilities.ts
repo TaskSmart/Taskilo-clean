@@ -22,9 +22,9 @@ export function mountAuthCapabilities(
     billing: BillingService | undefined;
   },
 ) {
-  app.get("/api/auth/capabilities", (c) => {
+  app.get("/api/auth/capabilities", async (c) => {
     const registrationOpen = env.desktopStackToken
-      ? auth.registrationOpen(c.req.raw.headers)
+      ? await auth.registrationOpen(c.req.raw.headers)
       : undefined;
     return c.json({
       sso: env.oidc

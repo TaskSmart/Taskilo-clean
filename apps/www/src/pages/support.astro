@@ -1,0 +1,37 @@
+---
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
+import { fetchGithubStars, formatStarCount } from "../github";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { SELF_HOST_GUIDE_PATH } from "../site";
+
+const stars = await fetchGithubStars();
+const starsLabel = stars === null ? "Star" : formatStarCount(stars);
+---
+
+<BaseLayout title="Support · Taskilo" description="Get help with the Taskilo web, desktop and mobile apps.">
+  <div class="container">
+    <Header starsLabel={starsLabel} />
+    <main id="main" class="privacy-copy">
+      <h1>Taskilo support</h1>
+      <p>
+        For help with the Taskilo mobile app or a hosted Taskilo account, email{" "}
+        <a href="mailto:hello@taskilo.ai">hello@taskilo.ai</a>. Include the email address on your
+        account, what you expected to happen, and any error message you saw. Do not send passwords, API keys,
+        access tokens, or other secrets.
+      </p>
+      <h2>Self-hosted Taskilo</h2>
+      <p>
+        A supported self-hosted edition is coming soon. See <a href={SELF_HOST_GUIDE_PATH}>self-hosting updates</a>
+        for availability. For product issues, contact <a href="mailto:hello@taskilo.ai">hello@taskilo.ai</a>.
+      </p>
+      <h2>Account deletion</h2>
+      <p>
+        In the mobile app, open <strong>Account</strong>, enter your current password under{" "}
+        <strong>Delete account</strong>, and confirm. This permanently deletes the hosted account and its
+        associated personal Space data.
+      </p>
+    </main>
+    <Footer />
+  </div>
+</BaseLayout>

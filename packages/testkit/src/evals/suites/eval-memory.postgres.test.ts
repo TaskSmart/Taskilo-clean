@@ -134,6 +134,7 @@ describe.skipIf(!databaseAvailable)("memory eval through the product", () => {
         const result = await runTrial(
           {
             ...scenario,
+            alwaysAllowTools: ["remember"],
             grade: (e) => {
               evidence = e;
               return scenario.grade(e);

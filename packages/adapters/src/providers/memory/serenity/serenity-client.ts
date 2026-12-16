@@ -14,20 +14,32 @@ import {
   redactConnectorPayload,
   sanitizeConnectorError,
 } from "../../../integrations/connector-safety.js";
+
 import { createMcpClient } from "../../../mcp/mcp-output-schema.js";
+
 import type { RemoteTransportDependencies, SafeRemoteFetch } from "../../../mcp/remote-mcp.js";
+
 import { createSafeRemoteFetch } from "../../../mcp/remote-mcp.js";
+
 import type { ResolvedAddress, ResolveHostname } from "../../../network/network-address.js";
+
 import { createAddressCheckedLookup } from "../../../network/network-address.js";
+
 import { fetchPairedWithDispatcher } from "../../../network/undici-fetch.js";
+
 import { isBlockedHostname } from "../../../web/web-ssrf.js";
 
-const SERENITY_TIMEOUT_MS = 15_000;
-const SERENITY_TERMINATE_TIMEOUT_MS = 2_000;
-export const MAX_SERENITY_FACT_CHARS = 10_000;
+const SERENITY_TIMEOUT_MS = 15000;
+
+const SERENITY_TERMINATE_TIMEOUT_MS = 2000;
+
+export const MAX_SERENITY_FACT_CHARS = 10000;
+
 /** Hosted Serenity rejects larger facts; self-hosted brains share the same bound. */
 export const MAX_SERENITY_FACT_BYTES = 4096;
+
 export const MAX_SERENITY_PROVENANCE_CHARS = 500;
+
 /** The most facts one recall returns. */
 const MAX_SERENITY_RECALL_LIMIT = 100;
 
@@ -40,7 +52,15 @@ export interface SerenityConnectionConfig {
   endpointTrust?: "private" | "public";
 }
 
-export type SerenityResult<T> = { ok: true; value: T } | { ok: false; error: string };
+export type SerenityResult<T> =
+  | {
+      ok: true;
+      value: T;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
 
 export interface SerenityRecallFact {
   factId: string;
@@ -115,6 +135,10 @@ export function serenityEndpointRequiresPrivateEndpoint(endpoint: string): boole
  * Classifies endpoint trust for fetch + owner gating. Public-looking HTTPS names
  * that resolve only to private addresses are treated as private LAN endpoints.
  */
+/**
+ * Classifies endpoint trust for fetch + owner gating. Public-looking HTTPS names
+ * that resolve only to private addresses are treated as private LAN endpoints.
+ */
 export async function classifySerenityEndpointTrust(
   endpoint: string,
   resolveHostname?: ResolveHostname,
@@ -165,7 +189,10 @@ function mcpTextPayload(result: unknown): unknown {
   if (!Array.isArray(content)) return undefined;
   for (const part of content) {
     if (!part || typeof part !== "object") continue;
-    const entry = part as { type?: unknown; text?: unknown };
+    const entry = part as {
+      type?: unknown;
+      text?: unknown;
+    };
     if (entry.type === "text" && typeof entry.text === "string") {
       try {
         return JSON.parse(entry.text) as unknown;
@@ -178,7 +205,15 @@ function mcpTextPayload(result: unknown): unknown {
 }
 
 function toolCallIsError(result: unknown): boolean {
-  return Boolean(result && typeof result === "object" && (result as { isError?: unknown }).isError);
+  return Boolean(
+    result &&
+      typeof result === "object" &&
+      (
+        result as {
+          isError?: unknown;
+        }
+      ).isError,
+  );
 }
 
 function verbErrorMessage(payload: unknown, fallback: string): string {
@@ -201,6 +236,7 @@ function verbErrorMessage(payload: unknown, fallback: string): string {
 }
 
 /** Surface hosted gateway rate limits plainly instead of as an opaque transport error. */
+/** Surface hosted gateway rate limits plainly instead of as an opaque transport error. */
 function assertNotRateLimited(response: Response): Response {
   if (response.status !== 429) return response;
   cancelResponseBody(response);
@@ -214,6 +250,11 @@ function assertNotRateLimited(response: Response): Response {
   );
 }
 
+/**
+ * Owner-gated private endpoints: IP literals use plain fetch; hostnames pin DNS
+ * to private non-metadata addresses so persisted endpointTrust cannot rebind to
+ * IMDS. Public HTTPS uses createSafeRemoteFetch (public-only pin).
+ */
 /**
  * Owner-gated private endpoints: IP literals use plain fetch; hostnames pin DNS
  * to private non-metadata addresses so persisted endpointTrust cannot rebind to
@@ -250,6 +291,11 @@ function assertPrivateLanAddresses(addresses: ResolvedAddress[]): void {
  * Resolve once, then reuse those addresses in the dispatcher lookup so a second DNS
  * answer cannot redirect the bearer token to a different internal host.
  */
+/**
+ * Pin owner-gated hostname fetches to one private LAN answer set for the request.
+ * Resolve once, then reuse those addresses in the dispatcher lookup so a second DNS
+ * answer cannot redirect the bearer token to a different internal host.
+ */
 export function createSerenityPrivateLanFetch(
   baseFetch?: typeof globalThis.fetch,
   resolve: ResolveHostname = defaultResolveHostname(),
@@ -272,7 +318,9 @@ export function createSerenityPrivateLanFetch(
         ...init,
         redirect: "manual",
         dispatcher,
-      } as RequestInit & { dispatcher: Agent });
+      } as RequestInit & {
+        dispatcher: Agent;
+      });
       if (response.status >= 300 && response.status < 400) {
         cancelResponseBody(response);
         throw new Error("Serenity MCP redirects are not permitted; configure the final URL.");
@@ -333,8 +381,7 @@ async function withSerenityClient<T>(
   const client = createMcpClient({ name: "rakazo", version: "0.1.0" }, { capabilities: {} });
   try {
     await client.connect(transport, { signal: requestSignal, timeout: SERENITY_TIMEOUT_MS });
-    // A server or proxy may echo the bearer token it received; never hand it to the model.
-    return redactConnectorPayload(await run(client, requestSignal), [config.token]) as T;
+    return await run(client, requestSignal);
   } finally {
     // Each verb opens its own MCP session; end it server-side instead of leaving it to expire.
     // The SDK's DELETE ignores our request signal, so bound it before closing.
@@ -357,7 +404,9 @@ export async function probeSerenity(
   config: SerenityConnectionConfig,
   signal?: AbortSignal,
   network?: SerenityNetworkDependencies,
-  options: { requireWrites?: boolean } = {},
+  options: {
+    requireWrites?: boolean;
+  } = {},
 ): Promise<SerenityResult<void>> {
   try {
     await withSerenityClient(
@@ -423,7 +472,7 @@ export async function recallSerenity(
         if (toolCallIsError(result)) {
           throw new Error(verbErrorMessage(body, "Serenity recall failed"));
         }
-        return body;
+        return redactConnectorPayload(body, [config.token]);
       },
       options.network,
     );
@@ -480,14 +529,18 @@ export async function rememberSerenity(
         if (toolCallIsError(result)) {
           throw new Error(verbErrorMessage(body, "Serenity remember failed"));
         }
-        return body;
+        return redactConnectorPayload(body, [config.token]);
       },
       options.network,
     );
     if (!payload || typeof payload !== "object") {
       return { ok: false, error: "Serenity remember returned an unexpected payload" };
     }
-    const row = payload as { id?: unknown; status?: unknown; status_text?: unknown };
+    const row = payload as {
+      id?: unknown;
+      status?: unknown;
+      status_text?: unknown;
+    };
     if (typeof row.id !== "string" || typeof row.status !== "string") {
       return { ok: false, error: "Serenity remember returned an unexpected payload" };
     }
@@ -539,14 +592,18 @@ export async function forgetSerenity(
         if (toolCallIsError(result)) {
           throw new Error(verbErrorMessage(body, "Serenity forget failed"));
         }
-        return body;
+        return redactConnectorPayload(body, [config.token]);
       },
       options.network,
     );
     if (!payload || typeof payload !== "object") {
       return { ok: false, error: "Serenity forget returned an unexpected payload" };
     }
-    const row = payload as { id?: unknown; expired?: unknown; reason?: unknown };
+    const row = payload as {
+      id?: unknown;
+      expired?: unknown;
+      reason?: unknown;
+    };
     if (typeof row.id !== "string" || typeof row.expired !== "boolean") {
       return { ok: false, error: "Serenity forget returned an unexpected payload" };
     }
@@ -568,7 +625,11 @@ export async function forgetSerenity(
 
 function parseRecallFacts(payload: unknown): SerenityRecallFact[] {
   if (!payload || typeof payload !== "object") return [];
-  const facts = (payload as { facts?: unknown }).facts;
+  const facts = (
+    payload as {
+      facts?: unknown;
+    }
+  ).facts;
   if (!Array.isArray(facts)) return [];
   const parsed: SerenityRecallFact[] = [];
   for (const item of facts) {

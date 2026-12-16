@@ -1,4 +1,5 @@
 import type { CompatibleEndpointPreset, ModelApiProtocol, ModelHeaderRow } from "@rakazo/contracts";
+
 import {
   ModelHeaderRowsSchema,
   modelHeadersInput,
@@ -30,7 +31,11 @@ export function compatibleModelDiscovery(input: {
   apiProtocol: ModelApiProtocol;
   headerRows: ModelHeaderRow[] | null;
   preset?: CompatibleEndpointPreset;
-  credential?: { id: string; hasKey: boolean; baseUrl?: string };
+  credential?: {
+    id: string;
+    hasKey: boolean;
+    baseUrl?: string;
+  };
 }) {
   const { preset, credential, headerRows, apiProtocol } = input;
   if (headerRows !== null && !ModelHeaderRowsSchema.safeParse(headerRows).success) return null;
@@ -45,7 +50,7 @@ export function compatibleModelDiscovery(input: {
       apiKey,
       apiProtocol,
       headers: modelHeadersInput(headerRows),
-      credentialId: preset?.publicModels ? undefined : saved?.id,
+      credentialId: preset?.publicModels ? undefined : (saved?.id ?? null),
     };
   } catch {
     return null;
@@ -78,7 +83,18 @@ export function createModelProbe(onChange: (state: ModelProbeState) => void) {
     async probe(options: {
       baseUrl: string;
       apiKey: string;
-      request: (input: { baseUrl: string; apiKey?: string }) => Promise<{ models: string[] }>;
+      headers?: Record<string, string>;
+      apiProtocol?: ModelApiProtocol;
+      credentialId?: string | null;
+      request: (input: {
+        baseUrl: string;
+        apiKey?: string;
+        headers?: Record<string, string>;
+        apiProtocol?: ModelApiProtocol;
+        credentialId?: string | null;
+      }) => Promise<{
+        models: string[];
+      }>;
       onSuccess: (models: string[]) => void;
       onError: (error: unknown) => void;
     }) {
@@ -89,6 +105,9 @@ export function createModelProbe(onChange: (state: ModelProbeState) => void) {
       try {
         const { models } = await options.request({
           baseUrl,
+          ...(options.apiProtocol !== undefined ? { apiProtocol: options.apiProtocol } : {}),
+          ...(options.credentialId !== undefined ? { credentialId: options.credentialId } : {}),
+          ...(options.headers !== undefined ? { headers: options.headers } : {}),
           apiKey: options.apiKey.trim() || undefined,
         });
         if (requestRevision !== revision) return;

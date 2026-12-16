@@ -3,6 +3,7 @@ import { BrowserWindow } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { desktop } from "../desktop-state.js";
 import type { IpcCaller } from "../ipc/ipc.js";
+import { DEFAULT_TASKILO_SERVER_URL } from "./setup-config.js";
 import { isSetupSaveInProgress, registerSetupIpc, showSetupWindow } from "./setup-window.js";
 
 type Listener = (event: IpcCaller, ...args: unknown[]) => unknown;
@@ -14,6 +15,7 @@ vi.mock("electron", () => ({
   },
   app: { quit: vi.fn(), isPackaged: true },
   BrowserWindow: vi.fn(),
+  nativeTheme: { shouldUseDarkColors: true },
   screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1200, height: 800 } }) },
   shell: { openExternal: vi.fn() },
 }));
@@ -39,6 +41,8 @@ function fakeWindow() {
 
 let page: ReturnType<typeof fakeWindow>;
 let opening: ReturnType<typeof deferred<boolean>>;
+const probeServer = vi.fn(async () => ({ ok: true }));
+const openApp = vi.fn(() => opening.promise);
 const settleLocalStack = vi.fn<() => Promise<void>>();
 const onAppReady = vi.fn();
 const recoverFromCrashedSave = vi.fn<() => Promise<string>>();
@@ -46,6 +50,8 @@ const recoverFromCrashedSave = vi.fn<() => Promise<string>>();
 beforeEach(() => {
   page = fakeWindow();
   opening = deferred<boolean>();
+  openApp.mockClear();
+  probeServer.mockClear();
   settleLocalStack.mockReset().mockResolvedValue(undefined);
   onAppReady.mockReset();
   recoverFromCrashedSave.mockReset();
@@ -56,8 +62,8 @@ beforeEach(() => {
   desktop.currentTargetUrl = null;
   registerSetupIpc({
     userDataDir: "unused",
-    appOpener: { busy: () => false, open: () => opening.promise },
-    probeServer: async () => ({ ok: true }),
+    appOpener: { busy: () => false, open: openApp },
+    probeServer,
     configureHeaderSession: vi.fn(),
     syncHostComputerAccess: vi.fn(),
     commitPendingAppSwitch: vi.fn(),
@@ -73,6 +79,63 @@ afterEach(() => {
   desktop.setupError = null;
   desktop.mainWindow = null;
   desktop.currentTargetUrl = null;
+});
+
+it("returns only saved header names to the setup renderer", async () => {
+  desktop.currentSetup = {
+    mode: "existing",
+    serverUrl: SERVER,
+    headers: { "X-Example": "synthetic-value" },
+  };
+  const previousStack = desktop.localStack;
+  desktop.localStack = { webUrl: () => "http://127.0.0.1:45173" } as typeof desktop.localStack;
+  try {
+    const state = await mocks.invoke.get("desktop.setup.state")?.(page.event);
+    expect(state).toMatchObject({
+      saved: { mode: "existing", serverUrl: SERVER, headerNames: ["X-Example"] },
+    });
+    expect(JSON.stringify(state)).not.toContain("synthetic-value");
+  } finally {
+    desktop.localStack = previousStack;
+  }
+});
+
+it.each([
+  [
+    "preserves saved headers for the same server",
+    SERVER,
+    undefined,
+    { "X-Example": "synthetic-value" },
+  ],
+  ["honors a deliberate clear", SERVER, {}, undefined],
+  ["never forwards them to a different origin", "https://other.example", undefined, undefined],
+] as const)("%s on both check and save", async (_what, url, headers, expected) => {
+  desktop.currentSetup = {
+    mode: "existing",
+    serverUrl: SERVER,
+    headers: { "X-Example": "synthetic-value" },
+  };
+  await mocks.invoke.get("desktop.setup.test")?.(page.event, url, headers);
+  expect(probeServer).toHaveBeenLastCalledWith(url, undefined, expected ?? {});
+  opening.resolve(false);
+  await mocks.invoke.get("desktop.setup.save")?.(page.event, {
+    mode: "existing",
+    serverUrl: url,
+    headers,
+  });
+  expect(probeServer).toHaveBeenCalledTimes(2);
+  expect(probeServer).toHaveBeenLastCalledWith(url, undefined, expected);
+});
+
+it("opens the Taskilo Cloud welcome when selected in setup", async () => {
+  opening.resolve(false);
+  await mocks.invoke.get("desktop.setup.save")?.(page.event, {
+    mode: "existing",
+    serverUrl: DEFAULT_TASKILO_SERVER_URL,
+  });
+  expect(openApp).toHaveBeenCalledExactlyOnceWith(`${DEFAULT_TASKILO_SERVER_URL}/welcome`, {
+    switching: true,
+  });
 });
 
 it("checks the selected stack before saving a local connection", async () => {

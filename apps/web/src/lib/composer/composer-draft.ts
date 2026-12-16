@@ -1,9 +1,19 @@
 import type { ComposerMentionBinding } from "@rakazo/core";
-import { createKeyedListeners, validateComposerMentionBindings } from "@rakazo/core";
+import {
+  createComposerOffers,
+  createKeyedListeners,
+  validateComposerMentionBindings,
+} from "@rakazo/core";
 
+import { selectedSpaceId } from "../query/rpc";
+
+/** Per-thread composer draft persistence (survives tab reloads and discards). */
 export const COMPOSER_DRAFT_STORAGE_PREFIX = "rakazo.composerDraft.";
+
 const COMPOSER_BINDINGS_STORAGE_PREFIX = "rakazo.composerBindings.";
+
 const COMPOSER_NONCE_STORAGE_PREFIX = "rakazo.composerNonce.";
+
 const LEGACY_COMPOSER_SEND_STORAGE_PREFIX = "rakazo.composerSend.";
 
 // Older releases saved full send payloads. Remove them on upgrade, including chats
@@ -18,9 +28,16 @@ try {
 }
 
 /** `appended`: words added from outside the composer while this send was in flight. */
-type ComposerDraftSubmission = { text: string; bindingRecord: string | null; appended?: string };
+type ComposerDraftSubmission = {
+  text: string;
+  bindingRecord: string | null;
+  appended?: string;
+};
+
 const pendingSubmissions = new Map<string, ComposerDraftSubmission>();
+
 const acceptedListeners = new Map<string, Set<(text: string) => void>>();
+
 const replacedDrafts = createKeyedListeners<string>();
 
 /** The composer showing a chat follows its saved draft when something else rewrites it. */
@@ -118,6 +135,7 @@ export function keepComposerRetryNonce(
 }
 
 let sendingWork = false;
+
 let attachmentWork = false;
 
 /**
@@ -319,13 +337,26 @@ export function writeComposerDraft(
   }
 }
 
-/** The composer key for a chat: one bot's chat or a group's. */
-export function composerDraftKey(target: { botId: string } | { groupId: string }): string {
+const offers = createComposerOffers();
+
+export function composerDraftKey(
+  target:
+    | {
+        botId: string;
+      }
+    | {
+        groupId: string;
+      },
+): string {
   return "botId" in target ? `bot:${target.botId}` : `group:${target.groupId}`;
+}
+
+export function composerOfferScope(key: string): string {
+  return JSON.stringify([selectedSpaceId(), key]);
 }
 
 const composerOffers = createKeyedListeners<string>();
 
-/** Text a card in the chat hands to that chat's composer; the person still sends it. */
-export const offerComposerText = composerOffers.emit;
-export const subscribeComposerOffer = composerOffers.subscribe;
+export const offerComposerText = offers.offer;
+
+export const subscribeComposerOffer = offers.subscribe;

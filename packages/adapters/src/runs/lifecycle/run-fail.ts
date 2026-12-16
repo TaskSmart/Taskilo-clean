@@ -129,6 +129,9 @@ export async function failRun(
     if (refusal && refusal !== computerError) startFailure = computerError;
     computerFailed = true;
   }
+  // A cancelled or superseded attempt no longer owns the outcome, even if the runtime
+  // reported cancellation by throwing instead of ending its stream.
+  if (!ctx.state.lease.valid) return;
   if (!ctx.state.terminalCheckpointComplete) {
     await ctx.computer.checkpoint.flush().catch(() => undefined);
   }

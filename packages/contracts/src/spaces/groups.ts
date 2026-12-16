@@ -67,3 +67,5 @@ export type UpdateGroupInput = z.infer<typeof UpdateGroupInput>;
 export const GroupDetailSchema = GroupSchema.extend({
   messages: z.array(ThreadMessageSchema).optional(),
 });
+
+export type GroupDetail = z.infer<typeof GroupDetailSchema>;

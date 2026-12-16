@@ -5,12 +5,14 @@ import type { ComponentType } from "react";
 import { useLayoutEffect, useRef } from "react";
 import { NativeActionButton } from "../../components/native/native-action-button";
 import { mobileTokens } from "../appearance/appearance";
+import type { NativeActionButtonProps } from "../native/native-controls";
 import { iosAtLeast } from "../native/native-controls";
 
 export type ScreenHeaderAction = {
   kind?: never;
   label: string;
   onPress: () => void;
+  icon?: { ios: SFSymbol; android: NonNullable<NativeActionButtonProps["icon"]>["android"] };
   disabled?: boolean;
   /** A save in flight: the button shows disabled until it ends. */
   busy?: boolean;
@@ -59,6 +61,8 @@ export function useScreenHeader({
   const button = action?.kind === "menu" ? undefined : action;
   const inactive = Boolean(button?.disabled || button?.busy);
   const prominence = button?.prominence ?? "primary";
+  const iosIcon = button?.icon?.ios;
+  const androidIcon = button?.icon?.android;
   const menuLayout = menu && JSON.stringify([menu.symbol, menu.items]);
   const Fallback = menu?.Fallback;
 
@@ -90,6 +94,7 @@ export function useScreenHeader({
         {
           type: "button" as const,
           label,
+          ...(iosIcon ? { icon: { type: "sfSymbol" as const, name: iosIcon } } : {}),
           ...(prominence === "destructive"
             ? { tintColor: mobileTokens().destructive }
             : prominence === "primary"
@@ -104,14 +109,27 @@ export function useScreenHeader({
         <NativeActionButton
           disabled={inactive}
           fill={false}
-          label={label}
+          {...(iosIcon && androidIcon
+            ? { accessibilityLabel: label, icon: { ios: iosIcon, android: androidIcon } }
+            : { label })}
           onPress={press}
           prominence={prominence}
         />
       );
     }
     navigation.setOptions(options);
-  }, [navigation, title, trailing, label, inactive, prominence, menuLayout, Fallback]);
+  }, [
+    navigation,
+    title,
+    trailing,
+    label,
+    inactive,
+    prominence,
+    iosIcon,
+    androidIcon,
+    menuLayout,
+    Fallback,
+  ]);
 }
 
 function headerMenuOptions(

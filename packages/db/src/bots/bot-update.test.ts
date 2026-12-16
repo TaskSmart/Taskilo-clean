@@ -13,6 +13,7 @@ import { botProfileLabelsChanged, commitBotUpdate } from "./bot-update.js";
 describe("botProfileLabelsChanged", () => {
   it("is true when name, description, or color is present", () => {
     expect(botProfileLabelsChanged({})).toBe(false);
+    expect(botProfileLabelsChanged({ title: "" })).toBe(true);
     expect(botProfileLabelsChanged({ name: "SEO" })).toBe(true);
     expect(botProfileLabelsChanged({ description: "Helps with SEO" })).toBe(true);
     expect(botProfileLabelsChanged({ color: "#8B5CF6::shape_1" })).toBe(true);

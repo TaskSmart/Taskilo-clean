@@ -1,5 +1,9 @@
+import { randomUUID } from "node:crypto";
+
 import type { Page } from "@playwright/test";
+
 import { expect, test } from "@playwright/test";
+
 import {
   captureScreenshot,
   completeOnboarding,
@@ -8,8 +12,221 @@ import {
   signup,
 } from "../helpers/helpers";
 
+async function scopedRpc(page: Page, procedure: string, body: unknown) {
+  const spaceId = await page.evaluate(() => localStorage.getItem("rakazo:space-id"));
+  const response = await page.request.post(`/rpc/${procedure}`, {
+    data: { json: body },
+    headers: spaceId ? { "x-rakazo-space-id": spaceId } : {},
+  });
+  expect(response.status()).toBe(200);
+  return (await response.json()).json;
+}
+
+test.skip(
+  !process.env.TASKILO_ORGANIZATIONS_BROWSER_TEST,
+  "Requires a disposable offline API fixture",
+);
+
+for (const variant of ["desktop", "narrow-dark"] as const) {
+  test(`creates, switches, removes and recovers organizations (${variant})`, async ({
+    page,
+  }, testInfo) => {
+    if (variant === "narrow-dark") {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.emulateMedia({ colorScheme: "dark" });
+    }
+    await signup(
+      page,
+      `organizations-${randomUUID()}@example.test`,
+      "password12",
+      "Organization fixture",
+    );
+    await completeOnboarding(page);
+    const original = (await scopedRpc(page, "organizations/list", {})) as {
+      activeOrganizationId: string;
+      organizations: {
+        id: string;
+        name: string;
+        defaultSpaceId: string;
+      }[];
+    };
+    const first = original.organizations.find((org) => org.id === original.activeOrganizationId)!;
+    const sibling = (await scopedRpc(page, "spaces/create", { name: "Research" })) as {
+      id: string;
+    };
+    await page.evaluate((id) => localStorage.setItem("rakazo:space-id", id), sibling.id);
+    await page.goto("/app");
+    await completeOnboarding(page);
+    if (variant === "narrow-dark")
+      await page.getByRole("button", { name: "Open navigation" }).click();
+    const settings = await openUserSettings(page);
+    const section = settings.getByRole("region", { name: "Organizations", exact: true });
+    await section.getByRole("textbox", { name: "Name", exact: true }).fill("Second organization");
+    await section.getByRole("button", { name: "Create organization", exact: true }).click();
+    const row = section.getByRole("group", { name: "Second organization", exact: true });
+    await expect(row).toBeVisible();
+    await row.getByRole("button", { name: "Rename", exact: true }).click();
+    await section.getByRole("textbox", { name: "Name", exact: true }).fill("Renamed organization");
+    await section.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+      section.getByRole("group", { name: "Renamed organization", exact: true }),
+    ).toBeVisible();
+    await section.getByRole("combobox", { name: "Switch organization", exact: true }).click();
+    await Promise.all([
+      page.waitForEvent("load"),
+      page.getByRole("option", { name: "Renamed organization", exact: true }).click(),
+    ]);
+    await completeOnboarding(page);
+    await expect
+      .poll(
+        async () =>
+          (
+            (await scopedRpc(page, "organizations/list", {})) as {
+              activeOrganizationId: string;
+            }
+          ).activeOrganizationId,
+      )
+      .not.toBe(first.id);
+    if (variant === "narrow-dark")
+      await page.getByRole("button", { name: "Open navigation" }).click();
+    await expect(page.getByTestId("user-menu-trigger")).toBeVisible();
+    await openUserSettings(page);
+    await page.getByRole("combobox", { name: "Switch organization", exact: true }).click();
+    await page.getByRole("option", { name: first.name, exact: true }).click();
+    await expect
+      .poll(
+        async () =>
+          (
+            (await scopedRpc(page, "me", {})) as {
+              spaceId: string;
+            }
+          ).spaceId,
+      )
+      .toBe(sibling.id);
+    await captureScreenshot(page, testInfo, "organization-switch-restored-space");
+    await completeOnboarding(page);
+    if (variant === "narrow-dark")
+      await page.getByRole("button", { name: "Open navigation" }).click();
+    await openUserSettings(page);
+    const inactive = page.getByRole("group", { name: "Renamed organization", exact: true });
+    await inactive.getByRole("button", { name: "Delete organization", exact: true }).click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Delete", exact: true })
+      .click();
+    await expect(inactive).toHaveCount(0);
+    expect(
+      (
+        (await scopedRpc(page, "me", {})) as {
+          spaceId: string;
+        }
+      ).spaceId,
+    ).toBe(sibling.id);
+    const organizations = page.getByRole("region", { name: "Organizations", exact: true });
+    await organizations.getByRole("textbox", { name: "Name", exact: true }).fill("Remove active");
+    await organizations.getByRole("button", { name: "Create organization", exact: true }).click();
+    await expect(page.getByRole("group", { name: "Remove active", exact: true })).toBeVisible();
+    await organizations.getByRole("combobox", { name: "Switch organization", exact: true }).click();
+    await Promise.all([
+      page.waitForEvent("load"),
+      page.getByRole("option", { name: "Remove active", exact: true }).click(),
+    ]);
+    await completeOnboarding(page);
+    const removed = (
+      (await scopedRpc(page, "organizations/list", {})) as {
+        activeOrganizationId: string;
+      }
+    ).activeOrganizationId;
+    if (variant === "narrow-dark")
+      await page.getByRole("button", { name: "Open navigation" }).click();
+    await openUserSettings(page);
+    await page.evaluate(() => {
+      const original = Storage.prototype.setItem;
+      Object.assign(window, {
+        __organizationStorageRestore: () => {
+          Storage.prototype.setItem = original;
+        },
+      });
+      Storage.prototype.setItem = function (key, value) {
+        if (key === "rakazo:space-id")
+          throw new DOMException("Synthetic storage failure", "QuotaExceededError");
+        return original.call(this, key, value);
+      };
+    });
+    let removeRequests = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/rpc/organizations/remove") removeRequests++;
+    });
+    await page
+      .getByRole("group", { name: "Remove active", exact: true })
+      .getByRole("button", { name: "Delete organization", exact: true })
+      .click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Delete", exact: true })
+      .click();
+    await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeVisible();
+    const remainingResponse = await page.request.post("/rpc/organizations/list", {
+      data: { json: {} },
+    });
+    expect(remainingResponse.ok()).toBeTruthy();
+    expect(
+      (await remainingResponse.json()).json.organizations.map((org: { id: string }) => org.id),
+    ).not.toContain(removed);
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          __organizationStorageRestore: () => void;
+        }
+      ).__organizationStorageRestore(),
+    );
+    await Promise.all([
+      page.waitForEvent("load"),
+      page.getByRole("button", { name: "Continue", exact: true }).click(),
+    ]);
+    await completeOnboarding(page);
+    expect(removeRequests).toBe(1);
+    expect(
+      (
+        (await scopedRpc(page, "me", {})) as {
+          spaceId: string;
+        }
+      ).spaceId,
+    ).toBe(first.defaultSpaceId);
+    // A different client deletes the active organization while this page still has its old bot route.
+    const remote = (await scopedRpc(page, "organizations/create", { name: "Remote removal" })) as {
+      id: string;
+    };
+    await page.evaluate((id) => localStorage.setItem("rakazo:space-id", id), remote.id);
+    await page.goto("/app");
+    await completeOnboarding(page);
+    const deletion = await page.request.post("/rpc/organizations/remove", {
+      data: { json: { organizationId: remote.id } },
+      headers: { "x-rakazo-space-id": first.defaultSpaceId },
+    });
+    expect(deletion.ok()).toBeTruthy();
+    await page.reload();
+    await expect
+      .poll(async () => page.evaluate(() => localStorage.getItem("rakazo:space-id")))
+      .toBe(first.defaultSpaceId);
+    await completeOnboarding(page);
+    expect(
+      (
+        (await scopedRpc(page, "me", {})) as {
+          spaceId: string;
+        }
+      ).spaceId,
+    ).toBe(first.defaultSpaceId);
+    await captureScreenshot(page, testInfo, "organization-removal-recovered");
+  });
+}
+
 type OrganizationList = {
-  organizations: Array<{ id: string; name: string; defaultSpaceId: string }>;
+  organizations: Array<{
+    id: string;
+    name: string;
+    defaultSpaceId: string;
+  }>;
 };
 
 test.afterEach(async ({ page }) => {
@@ -88,7 +305,6 @@ test("create, switch, rename and delete an organization", async ({ page }, testI
   await captureScreenshot(page, testInfo, "organization-shared-logins");
   await settings.getByRole("button", { name: "Back", exact: true }).click();
   await page.keyboard.press("Escape");
-
   let menu = await openOrganizationMenu(page);
   await expect(menu.getByRole("button", { name: "Personal", exact: true })).toHaveAttribute(
     "aria-current",
@@ -99,7 +315,6 @@ test("create, switch, rename and delete an organization", async ({ page }, testI
   const create = page.getByRole("dialog", { name: "Create organization" });
   await create.getByLabel("Name").fill("Work");
   await captureScreenshot(page, testInfo, "org-create-dialog");
-
   // Hold the new organization on onboarding's model step so its account menu can be seen.
   // The rewrites are tracked so they can be finished before interception stops: waiting on
   // Playwright's own bookkeeping can hang when a fulfill() loses a race to the teardown.
@@ -110,7 +325,9 @@ test("create, switch, rename and delete an organization", async ({ page }, testI
     const rewrite = (async () => {
       try {
         const response = await route.fetch();
-        const body = (await response.json()) as { json: Record<string, unknown> };
+        const body = (await response.json()) as {
+          json: Record<string, unknown>;
+        };
         await route.fulfill({ response, json: { json: { ...body.json, needsModel: true } } });
       } catch {
         await route.abort().catch(() => {});
@@ -122,13 +339,11 @@ test("create, switch, rename and delete an organization", async ({ page }, testI
   await create.getByRole("button", { name: "Create", exact: true }).click();
   await page.waitForURL(/\/onboarding/);
   await expect(page.getByRole("heading", { name: "Connect a model" })).toBeVisible();
-
   const { organizations } = await rpc<OrganizationList>(page, "organizations/list", {});
   const personal = organizations.find((organization) => organization.name === "Personal")!;
   const work = organizations.find((organization) => organization.name === "Work")!;
   expect(organizations).toHaveLength(2);
   expect(await selectedSpace(page)).toBe(work.defaultSpaceId);
-
   await page.getByTestId("account-menu").click();
   await expect(page.getByRole("menuitemradio", { name: "Work" })).toHaveAttribute(
     "aria-checked",
@@ -145,7 +360,6 @@ test("create, switch, rename and delete an organization", async ({ page }, testI
   await page.getByRole("menuitemradio", { name: "Personal" }).click();
   await chatOpened(page, "");
   expect(await selectedSpace(page)).toBe(personal.defaultSpaceId);
-
   // Two organizations: both are listed, the active one checked.
   menu = await openOrganizationMenu(page);
   await expect(menu.getByRole("button", { name: "Personal", exact: true })).toHaveAttribute(
@@ -158,7 +372,6 @@ test("create, switch, rename and delete an organization", async ({ page }, testI
   );
   await captureScreenshot(page, testInfo, "org-menu-two-orgs");
   await closeAvatarMenu(page);
-
   // Work starts empty: the account already has chats, so no Chief is made there.
   menu = await openOrganizationMenu(page);
   await menu.getByRole("button", { name: "Work", exact: true }).click();
@@ -166,20 +379,27 @@ test("create, switch, rename and delete an organization", async ({ page }, testI
   await expect(
     page.locator("main").getByRole("button", { name: "New bot", exact: true }),
   ).toBeVisible();
-
   const inWork = async <T>(procedure: string, json: unknown) => {
     const response = await page.request.post(`/rpc/${procedure}`, {
       headers: { "x-rakazo-space-id": work.defaultSpaceId },
       data: { json },
     });
     expect(response.ok()).toBe(true);
-    return ((await response.json()) as { json: T }).json;
+    return (
+      (await response.json()) as {
+        json: T;
+      }
+    ).json;
   };
-  const scout = await inWork<{ id: string }>("bots/create", {
+  const scout = await inWork<{
+    id: string;
+  }>("bots/create", {
     name: "Scout",
     computerMode: "team",
   });
-  const helper = await inWork<{ id: string }>("bots/create", {
+  const helper = await inWork<{
+    id: string;
+  }>("bots/create", {
     name: "Helper",
     computerMode: "team",
   });
@@ -188,14 +408,14 @@ test("create, switch, rename and delete an organization", async ({ page }, testI
   await page.goto(workChat);
   await expect(page.getByPlaceholder("Message Scout")).toBeVisible();
   await switchFromAvatarMenu(page, "Personal", personal.defaultSpaceId);
-
   // A link to a chat in another organization opens it there.
   await page.goto(workChat);
   await expect.poll(() => selectedSpace(page)).toBe(work.defaultSpaceId);
   await expect(page).toHaveURL((url) => url.pathname === workChat);
-
   // So does a link to a group chat there.
-  const standup = await inWork<{ id: string }>("groups/create", {
+  const standup = await inWork<{
+    id: string;
+  }>("groups/create", {
     name: "Standup",
     botIds: [scout.id, helper.id],
   });
@@ -203,7 +423,6 @@ test("create, switch, rename and delete an organization", async ({ page }, testI
   await page.goto(`/app/g/${standup.id}`);
   await expect.poll(() => selectedSpace(page)).toBe(work.defaultSpaceId);
   await expect(page).toHaveURL((url) => url.pathname === `/app/g/${standup.id}`);
-
   settings = await openUserSettings(page);
   await settings.getByTestId("settings-nav-organization").click();
   const organization = settings.getByTestId("organization-settings");
@@ -219,7 +438,6 @@ test("create, switch, rename and delete an organization", async ({ page }, testI
       ),
     )
     .toEqual(["Personal", "Acme"]);
-
   await settings
     .getByTestId("settings-header")
     .getByRole("button", { name: "Organization options" })
@@ -237,7 +455,6 @@ test("create, switch, rename and delete an organization", async ({ page }, testI
   await remove.click();
   await chatOpened(page, leaving);
   expect(await selectedSpace(page)).toBe(personal.defaultSpaceId);
-
   menu = await openOrganizationMenu(page);
   await expect(menu.getByRole("button", { name: "Acme", exact: true })).toHaveCount(0);
   await expect(menu.getByRole("button", { name: "Personal", exact: true })).toHaveAttribute(
@@ -253,7 +470,6 @@ auditTest("owner activity log uses the UI language", async ({ page }, testInfo) 
   await signup(page, `audit-log-${Date.now()}@rakazo.test`, "password12", "Audit Owner");
   await completeOnboarding(page);
   await rpc(page, "spaces/create", { name: "Audited space" });
-
   const settings = await openUserSettings(page, "organization");
   // The organization page stays about the organization; the log is behind the header menu.
   await expect(settings.getByTestId("audit-log")).toHaveCount(0);
@@ -262,7 +478,6 @@ auditTest("owner activity log uses the UI language", async ({ page }, testInfo) 
     .getByRole("button", { name: "Organization options" })
     .click();
   await page.getByRole("menuitem", { name: "Activity log" }).click();
-
   const log = settings.getByTestId("audit-log");
   await expect(log.getByRole("heading", { name: "Activity log" })).toBeVisible();
   await expect(log.getByRole("button", { name: "Export" })).toBeEnabled();
@@ -285,7 +500,6 @@ auditTest("owner activity log uses the UI language", async ({ page }, testInfo) 
   expect(formats.app).not.toBe(formats.utc);
   await expect(time).toHaveText(formats.app);
   await captureScreenshot(page, testInfo, "audit-log");
-
   await log.getByRole("button", { name: "Back" }).click();
   await expect(settings.getByTestId("organization-settings")).toBeVisible();
   await expect(settings.getByTestId("audit-log")).toHaveCount(0);

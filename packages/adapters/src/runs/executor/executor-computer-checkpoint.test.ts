@@ -240,6 +240,7 @@ function fixture(runId = "run-1") {
   };
   const choice = { modelId: "main-a" };
   const prisma = {
+    $rowSecurityBypassKey: () => "test-only",
     $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
     space: { findUnique: vi.fn(async () => null) },
     $queryRaw: vi.fn(async () => []),
@@ -253,6 +254,9 @@ function fixture(runId = "run-1") {
     run: {
       findUnique: vi.fn(async () => run),
       findUniqueOrThrow: vi.fn(async () => run),
+      findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) =>
+        Object.entries(where).every(([key, value]) => Reflect.get(run, key) === value) ? run : null,
+      ),
       updateMany: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
         Object.assign(run, data);
         return { count: 1 };

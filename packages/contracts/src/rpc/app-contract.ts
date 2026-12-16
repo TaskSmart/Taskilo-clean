@@ -8,6 +8,7 @@ import { artifactsRpc } from "../artifacts/artifacts-rpc.js";
 import { billingRpc } from "../billing/billing-rpc.js";
 import { botsRpc } from "../bots/bots-rpc.js";
 import { serverRpc } from "../clients/server-rpc.js";
+import { coachRpc } from "../coach/coach-rpc.js";
 import { computersRpc } from "../computers/computers-rpc.js";
 import { integrationsRpc } from "../integrations/integrations-rpc.js";
 import { meetingCalendarRpc } from "../meetings/calendar.js";
@@ -27,6 +28,7 @@ export const appContract = {
   ...computersRpc,
   ...modelsRpc,
   ...botsRpc,
+  ...coachRpc,
   ...threadsRpc,
   ...meetingsRpc,
   ...meetingCalendarRpc,

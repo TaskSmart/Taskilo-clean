@@ -1,4 +1,5 @@
 import type { Api, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
+
 import { fetchForRequest } from "../network/undici-fetch.js";
 
 /**
@@ -15,7 +16,10 @@ export interface RejectedProviderRequest {
   /** The transport the request asked for. A captured rejection is always an HTTP response. */
   transport: string;
   /** How the HTTP body went out, when the request passed through a fetch the capture can wrap. */
-  sent?: { bytes?: number; contentEncoding: string };
+  sent?: {
+    bytes?: number;
+    contentEncoding: string;
+  };
   body?: ProviderRequestShape;
 }
 
@@ -31,9 +35,15 @@ export interface ProviderRequestShape {
     /** Older lists left out of `lists` once a request declares more than the cap. */
     omittedLists?: number;
     /** Each list of tools the request declares, by where it sits: `tools` or `input.<index>`. */
-    lists: { at: string; tools: string[] }[];
+    lists: {
+      at: string;
+      tools: string[];
+    }[];
   };
-  messages?: { count: number; items: string[] };
+  messages?: {
+    count: number;
+    items: string[];
+  };
 }
 
 /** Content the summary describes by structure only. */
@@ -49,6 +59,7 @@ const CONTENT_KEYS = new Set([
   "tools",
   "metadata",
 ]);
+
 /** Settings whose string values are fixed vocabularies, never free text or identifiers. */
 const ENUM_SETTINGS = new Set([
   "model",
@@ -66,12 +77,18 @@ const ENUM_SETTINGS = new Set([
   "include",
   "modalities",
 ]);
+
 const ROLES = new Set(["system", "developer", "user", "assistant", "tool", "function", "model"]);
+
 const TOKEN = /^[a-z][\w.:-]{0,63}$/i;
+
 const MAX_ITEMS = 120;
+
 /** The tool name rule the major model APIs share; a name outside it is a likely 400. */
 const VALID_TOOL_NAME = /^[\w-]{1,64}$/;
+
 const REQUEST_ID_HEADERS = ["x-request-id", "request-id", "x-amzn-requestid", "cf-ray"];
+
 const REQUEST_ID = /^[\w.:-]{1,128}$/;
 
 function token(value: unknown): string | undefined {
@@ -130,6 +147,7 @@ const RISKY_SCHEMA_KEYWORDS = new Set([
   "prefixItems",
   "contains",
 ]);
+
 const SCHEMA_MAPS = [
   "properties",
   "patternProperties",
@@ -138,7 +156,9 @@ const SCHEMA_MAPS = [
   "dependentSchemas",
   "dependencies",
 ];
+
 const SCHEMA_LISTS = ["anyOf", "oneOf", "allOf", "prefixItems"];
+
 const SCHEMA_VALUES = [
   "items",
   "additionalItems",
@@ -152,15 +172,19 @@ const SCHEMA_VALUES = [
   "unevaluatedProperties",
   "unevaluatedItems",
 ];
+
 const MAX_SCHEMA_DEPTH = 64;
-const MAX_TOOL_NAME = 80;
+
 const MAX_TOOL_LISTS = 20;
 
 /** Walks schema positions only, so a property named like a keyword is never mistaken for one. */
 function scanSchema(
   schema: unknown,
   depth: number,
-  found: { keywords: Set<string>; depth: number },
+  found: {
+    keywords: Set<string>;
+    depth: number;
+  },
 ) {
   const node = record(schema);
   if (!node || depth > MAX_SCHEMA_DEPTH) return;
@@ -223,14 +247,17 @@ function describeTools(tool: unknown): ToolEntry[] {
     if (found.keywords.size) flags.push(`uses=${[...found.keywords].sort().join(",")}`);
     if (found.depth > 10) flags.push(`depth=${found.depth}`);
   }
-  const label = name ? name.slice(0, MAX_TOOL_NAME) : "(unnamed)";
   // Built-in tools such as a web search carry a type and no name.
   const invalidName = name ? !VALID_TOOL_NAME.test(name) : !type || type === "function";
+  const label = name ? (invalidName ? "(invalid name)" : name) : "(unnamed)";
   return [{ name, invalidName, summary: `${label} ${flags.join(" ")}` }];
 }
 
 function describeToolLists(body: Record<string, unknown>): ProviderRequestShape["tools"] {
-  const lists: { at: string; tools: unknown[] }[] = [];
+  const lists: {
+    at: string;
+    tools: unknown[];
+  }[] = [];
   if (Array.isArray(body.tools)) lists.push({ at: "tools", tools: body.tools });
   if (Array.isArray(body.input))
     body.input.forEach((item, index) => {
@@ -314,6 +341,15 @@ export function summarizeProviderRequest(payload: unknown): ProviderRequestShape
   return shape;
 }
 
+// Diagnostics must not replace the provider response when a custom payload has throwing accessors.
+function safeRequestShape(payload: unknown) {
+  try {
+    return summarizeProviderRequest(payload);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Stream options that report each response: the request's shape when it was rejected with a
  * 4xx, and undefined when that model succeeded, so the rejections it recovered from drop.
@@ -325,19 +361,57 @@ export function withRejectedRequestCapture<O extends SimpleStreamOptions>(
   let payload: unknown;
   let sent: RejectedProviderRequest["sent"];
   const { onPayload, onResponse, fetch: fetcher } = options;
+  let requestModel: Model<Api> | undefined;
+  let captured: RejectedProviderRequest | undefined;
+  function capture(
+    status: number,
+    model: Model<Api>,
+    header: (key: string) => string | null | undefined,
+  ) {
+    const requestId = REQUEST_ID_HEADERS.map(header).find(
+      (value) => value != null && REQUEST_ID.test(value),
+    );
+    if (
+      captured &&
+      captured.status === status &&
+      captured.provider === model.provider &&
+      captured.model === model.id
+    ) {
+      if (requestId) captured.requestId = requestId;
+      return;
+    }
+    captured = {
+      provider: model.provider,
+      model: model.id,
+      status,
+      ...(requestId ? { requestId } : {}),
+      transport: options.transport ?? "auto",
+      ...(sent ? { sent } : {}),
+      body: safeRequestShape(payload),
+    };
+    onRejected(captured, model);
+  }
   return {
     ...options,
     // Some adapters reject a custom fetch, so only one already given is wrapped.
     ...(fetcher
       ? {
-          fetch: ((input, init) => {
+          fetch: (async (input, init) => {
             sent = describeSentBody(input, init);
-            return fetchForRequest(fetcher, init)(input, init);
+            captured = undefined;
+            const response = await fetchForRequest(fetcher, init)(input, init);
+            // Some SDKs throw on 4xx before calling onResponse. Leave the body for the SDK.
+            if (requestModel && response.status >= 400 && response.status < 500)
+              capture(response.status, requestModel, (name) => response.headers.get(name));
+            return response;
           }) as typeof fetch,
         }
       : {}),
     onPayload: async (body, model) => {
       const replaced = await onPayload?.(body, model);
+      requestModel = model;
+      captured = undefined;
+      sent = undefined;
       payload = replaced ?? body;
       return replaced;
     },
@@ -346,22 +420,9 @@ export function withRejectedRequestCapture<O extends SimpleStreamOptions>(
         const headers = Object.fromEntries(
           Object.entries(response.headers).map(([key, value]) => [key.toLowerCase(), value]),
         );
-        const requestId = REQUEST_ID_HEADERS.map((name) => headers[name]).find(
-          (value) => value !== undefined && REQUEST_ID.test(value),
-        );
-        onRejected(
-          {
-            provider: model.provider,
-            model: model.id,
-            status: response.status,
-            ...(requestId ? { requestId } : {}),
-            transport: options.transport ?? "auto",
-            ...(sent ? { sent } : {}),
-            body: summarizeProviderRequest(payload),
-          },
-          model,
-        );
+        capture(response.status, model, (name) => headers[name]);
       } else if (response.status >= 200 && response.status < 300) onRejected(undefined, model);
+      captured = undefined;
       return onResponse?.(response, model);
     },
   };

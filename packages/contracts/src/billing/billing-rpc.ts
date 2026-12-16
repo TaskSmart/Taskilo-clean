@@ -5,6 +5,7 @@ import { Id } from "../ids.js";
 import { AccessGrantInputSchema, AccessGrantSchema } from "./access-grants.js";
 import {
   BillingClientSchema,
+  BillingSandboxCheckoutKindSchema,
   BillingStatusSchema,
   ByokIntervalSchema,
   ByokTierSchema,
@@ -26,6 +27,24 @@ import {
 
 export const billingRpc = {
   billing: {
+    sandbox: oc.output(
+      z
+        .object({
+          providerName: z.string(),
+          setupUrl: z.url(),
+          checkoutAvailable: z.boolean(),
+          subscriptionAvailable: z.boolean(),
+        })
+        .nullable(),
+    ),
+    sandboxCheckout: oc
+      .input(
+        z.object({
+          kind: BillingSandboxCheckoutKindSchema,
+          client: BillingClientSchema,
+        }),
+      )
+      .output(z.object({ url: z.url() })),
     /** Claims an invite code first when one is sent, so the status already reflects it. */
     status: oc
       .input(z.object({ referralCode: z.string().min(1).max(64).optional() }).optional())

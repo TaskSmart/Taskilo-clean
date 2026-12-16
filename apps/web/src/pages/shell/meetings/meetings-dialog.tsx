@@ -49,7 +49,7 @@ export default function MeetingsDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent size="md">
+      <DialogContent>
         <DialogHeader className="flex-row items-center gap-2 px-6 pt-6 pe-14 pb-4">
           {activeTranscript ? (
             <Button
@@ -90,6 +90,7 @@ export default function MeetingsDialog({
                     <Input
                       id="meeting-link"
                       type="url"
+                      size="lg"
                       aria-describedby="meeting-capture-notice"
                       autoComplete="off"
                       value={url}
@@ -115,7 +116,7 @@ export default function MeetingsDialog({
                 </p>
               ) : list.data ? (
                 <p className="text-muted-foreground">
-                  <Trans>Meeting joins are unavailable.</Trans>
+                  <Trans>Meeting joins aren’t enabled for this Space.</Trans>
                 </p>
               ) : null}
               {error ? (

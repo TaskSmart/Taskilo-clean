@@ -1,6 +1,9 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
+
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
+
 import type {
   CompatibleEndpointPreset,
   ModelCatalogEntry,
@@ -8,6 +11,7 @@ import type {
   ModelRoutingField,
   ThinkingLevel,
 } from "@rakazo/contracts";
+
 import {
   assertHeaderSafeApiKey,
   ConnectionSetupError,
@@ -15,25 +19,36 @@ import {
   MODEL_KEY_REJECTED_ERROR,
   trimEndChars,
 } from "@rakazo/contracts";
+
 import {
   approvedModelCreditOffering,
   modelCreditOfferings,
 } from "../../../model-credits/offerings.js";
+
 import { cloudflareRoutingFields } from "../../../models/endpoints/cloudflare-ai-gateway.js";
+
 import {
   COMPATIBLE_ENDPOINT_PRESETS,
   compatibleEndpointPresetsFor,
 } from "../../../models/endpoints/openai-compatible-url.js";
+
 import {
   modelProviderAllowed,
   modelProviderAllowlist,
 } from "../../../models/model-provider-allowlist.js";
+
 import { modelProviderDefinition } from "../../../models/model-provider-registry.js";
+
 import { MODEL_CONNECT_TIMEOUT_MS } from "../pi-runtime-limits.js";
+
 import { maximumModelCallCost } from "../usage/pi-usage.js";
+
 import { LOCAL_PROVIDER_ID, registerLocalProvider } from "./pi-local-provider.js";
+
 import { applyPiModelCompatibility } from "./pi-model-compat.js";
+
 import { loadProviderOAuth } from "./pi-oauth.js";
+
 import {
   OPENAI_COMPATIBLE_PROVIDER_ID,
   probeOpenAiCompatibleModels,
@@ -59,7 +74,11 @@ export type PiCatalogEntry = {
   signInSetup?: ModelCatalogEntry["signInSetup"];
   reasoning?: boolean;
   thinkingLevels?: ThinkingLevel[];
-  defaultCapabilities?: { images?: boolean; reasoning?: boolean; thinkingLevels?: ThinkingLevel[] };
+  defaultCapabilities?: {
+    images?: boolean;
+    reasoning?: boolean;
+    thinkingLevels?: ThinkingLevel[];
+  };
   /** The model reads images. Left out where a connection setting decides it. */
   images?: boolean;
   /** The model card's context window and output ceiling. */
@@ -96,10 +115,12 @@ export function catalogModelServesAgents(
 }
 
 /** Drop models agents cannot run, keeping any `provider:id` the account has already saved. */
-export function offeredCatalog<T extends { provider: string; id: string }>(
-  entries: readonly T[],
-  saved: ReadonlySet<string> = new Set(),
-): T[] {
+export function offeredCatalog<
+  T extends {
+    provider: string;
+    id: string;
+  },
+>(entries: readonly T[], saved: ReadonlySet<string> = new Set()): T[] {
   return entries.filter(
     (entry) => !hiddenCatalogModel(entry) || saved.has(`${entry.provider}:${entry.id}`),
   );
@@ -113,6 +134,7 @@ export function hiddenCatalogModel(entry: { provider: string; id: string }): boo
 }
 
 const hiddenCatalogKeys = new Set<string>();
+
 const pricedCatalogKeys = new Set<string>();
 
 /** Rakazo credits reserve a call's price before sending it, so they only run a model with one. */
@@ -123,16 +145,17 @@ export function creditsCanPriceModel(entry: { provider: string; id: string }): b
 }
 
 const catalogProbeBaseUrls = new Map<string, string>();
+
 const catalogBaseUrls = new Map<string, Set<string>>();
 
 const trimBaseUrl = (url: string) => trimEndChars(url.trim(), "/");
 
-/** Whether `url` is one the model registry itself uses for this catalog provider. */
 export function isCatalogProviderBaseUrl(provider: string, url: string): boolean {
   listPiCatalog();
-  return catalogBaseUrls.get(canonicalPiProviderId(provider))?.has(trimBaseUrl(url)) ?? false;
+  return catalogBaseUrls.get(provider)?.has(url.trim().replace(/\/+$/, "")) ?? false;
 }
 
+/** Pinned models-list URL for a catalog provider, taken from the model registry. */
 /** Pinned models-list URL for a catalog provider, taken from the model registry. */
 export function catalogProviderProbeBaseUrl(provider: string): string | null {
   listPiCatalog();
@@ -143,7 +166,10 @@ const KEY_CHECK_CANCELLED = "Could not verify the API key. Try again.";
 
 /** Refuses only a key the provider rejects; a slow or failing provider is no reason to block saving it. */
 export async function verifyCatalogProviderApiKey(
-  input: { provider: string; apiKey: string },
+  input: {
+    provider: string;
+    apiKey: string;
+  },
   fetchImpl: typeof fetch = globalThis.fetch,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -181,7 +207,10 @@ export async function verifyCatalogProviderApiKey(
  * rejects public hosts unless the deployment opens that gate.
  */
 export async function probeCatalogProviderModels(
-  input: { provider: string; apiKey: string },
+  input: {
+    provider: string;
+    apiKey: string;
+  },
   fetchImpl?: typeof fetch,
   signal?: AbortSignal,
 ): Promise<string[]> {
@@ -199,7 +228,10 @@ const CATALOG_PROBE_APIS = new Set(["openai-completions", "openai-responses"]);
 
 function pinnedCatalogProbeBaseUrl(
   providerId: string,
-  models: ReadonlyArray<{ api: string; baseUrl?: string }>,
+  models: ReadonlyArray<{
+    api: string;
+    baseUrl?: string;
+  }>,
 ): string | null {
   if (providerId === OPENAI_COMPATIBLE_PROVIDER_ID || providerId === LOCAL_PROVIDER_ID) {
     return null;
@@ -242,6 +274,7 @@ export function listPiCatalog(): PiCatalogEntry[] {
 }
 
 let filteredCatalogKey: string | undefined;
+
 let filteredCatalogEntries: PiCatalogEntry[] | undefined;
 
 let cachedCatalog: PiCatalogEntry[] | undefined;
@@ -319,7 +352,6 @@ function buildPiCatalog(): PiCatalogEntry[] {
       });
     }
   }
-
   const envDefaultModel = process.env.PI_DEFAULT_MODEL?.trim();
   const envDefaultProvider = process.env.PI_DEFAULT_PROVIDER?.trim() || "openrouter";
   if (
@@ -343,7 +375,6 @@ function buildPiCatalog(): PiCatalogEntry[] {
         : {}),
     });
   }
-
   return entries;
 }
 
@@ -396,23 +427,26 @@ function isAliasModelId(id: string, providerModelIds: readonly string[]): boolea
 function catalogBilling(
   providerId: string,
   name: string,
-  opts: { apiKey: boolean; oauth: boolean },
+  opts: {
+    apiKey: boolean;
+    oauth: boolean;
+  },
 ) {
   const signInMeta = modelProviderDefinition(providerId)?.signIn;
   if (signInMeta) return signInMeta.billing;
   if (providerId === LOCAL_PROVIDER_ID) {
-    return "Runs on infrastructure configured by the server operator. No model charges from Rakazo.";
+    return "Runs on infrastructure configured by the deployment owner. No model charges from Taskilo.";
   }
   if (providerId === OPENAI_COMPATIBLE_PROVIDER_ID) {
-    return "Runs on a URL you control. Rakazo does not pay for model usage.";
+    return "Runs on a URL you control. Taskilo does not pay for model usage.";
   }
   if (opts.oauth && !opts.apiKey) {
-    return `${name} subscription login is not in the Rakazo UI yet. Skip if this deployment already has credentials.`;
+    return `${name} subscription login is not in the Taskilo UI yet. Skip if this deployment already has credentials.`;
   }
   if (opts.apiKey) {
-    return `Uses your ${name} API key. Rakazo does not pay for model usage.`;
+    return `Uses your ${name} API key. Taskilo does not pay for model usage.`;
   }
-  return `Uses your ${name} key. Rakazo does not pay for model usage.`;
+  return `Uses your ${name} key. Taskilo does not pay for model usage.`;
 }
 
 export const scriptedCatalogEntry: PiCatalogEntry = {

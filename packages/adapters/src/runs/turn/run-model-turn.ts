@@ -1,8 +1,11 @@
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
+import type { CoachUnits } from "@rakazo/contracts";
 import { modelRoleConnectionId } from "@rakazo/contracts";
 import { BACKGROUND_HELPER_TRIGGER, redactSecrets } from "@rakazo/core";
 import { isDatabaseUnavailable, recordUsage } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
+import { coachOwnerUnits } from "../../coach/coach-chat.js";
+import { coachChatInstructions, offersCoachTools } from "../../coach/coach-chat.prompt.js";
 import { isStrategicInitiativeRun } from "../../routines/strategic-initiative.js";
 import { personSpeaker } from "../../runtime/context/history-speakers.js";
 import { backgroundHelpersAllowed } from "../../tasks/background-helpers.js";
@@ -43,6 +46,9 @@ export async function runModelTurn(
   const { activeModel } = turn.fallbacks;
   const { ctx } = turn;
   const { state } = turn.ctx;
+  const coachUnits = offersCoachTools(turn.tools.tools)
+    ? await coachOwnerUnits(deps.prisma, hold.run)
+    : "metric";
   // Shutdown must not finalize the attempt. The finally block queues the run
   // when this worker still owns it.
   const interruptedByShutdown = async () => {
@@ -64,7 +70,7 @@ export async function runModelTurn(
         }),
       )
       .catch((error: unknown) => getLogger().warn("run.prompt_version_failed", { error }));
-    const runtimeEvents = deps.runtime.run(modelTurnRequest(services, hold, turn), {
+    const runtimeEvents = deps.runtime.run(modelTurnRequest(services, hold, turn, coachUnits), {
       ...context,
       signal: AbortSignal.any([context.signal, ctx.runtimeAbortController.signal]),
     });
@@ -97,6 +103,7 @@ function modelTurnRequest(
   services: RunExecutorServices,
   hold: RunHold,
   turn: AssembledTurn,
+  coachUnits: CoachUnits,
 ): AgentRunRequest {
   const { contextStrategy, resolveConnectedModel } = services;
   const { deps, run, runId, workerId, fence, secrets: runSecrets } = hold;
@@ -198,9 +205,11 @@ function modelTurnRequest(
     // Keep an explicit executor override, but let the runtime select
     // cache-aware context for connections declaring a cache window.
     contextStrategy: deps.contextStrategy,
+    backgroundHelpersAllowed: backgroundHelpersAllowed(run),
     instructions: userTurnInstructions({
       botInstructions: [
         runIdentityInstruction(bot, run.trigger),
+        coachChatInstructions(tools, coachUnits),
         botEmail
           ? botEmailInstruction(botEmail, {
               // Only the tools this bot has: its owner may turn any of them off.
@@ -297,28 +306,57 @@ function modelTurnRequest(
             );
           }
         : undefined,
-    onModelChange: async (provider, modelId, computerMode) => {
+    onModelChange: async (provider, modelId, computerMode, connectionId) => {
       const roleModel =
         [mainRunModel, computerModel].some(
-          (model) => model?.provider === provider && model.id === modelId,
-        ) || checkpointModelResolver?.hasModel(provider, modelId);
-      if (!roleModel && !fallbackModelIds.has(fallbackKey(provider, modelId))) {
+          (model) =>
+            model?.provider === provider &&
+            model.id === modelId &&
+            (!connectionId || model.connectionId === connectionId),
+        ) ||
+        [mainRunModel, computerModel].some(
+          (model) =>
+            model &&
+            (!connectionId || model.connectionId === connectionId) &&
+            checkpointModelResolver?.has(provider, modelId, model.connectionId),
+        );
+      const selectedBackup = connectionId
+        ? fallbackModelKeys.has(fallbackKey(provider, modelId, connectionId))
+        : fallbackModelIds.has(fallbackKey(provider, modelId));
+      if (!roleModel && !selectedBackup) {
         throw new Error("Model is not selected");
       }
-      // The run's model is what retries and pins rerun; computer mode is a detour from it.
-      if (!computerMode) {
-        const updated = await deps.prisma.run.updateMany({
-          where: {
-            id: runId,
-            status: "running",
-            leaseOwner: workerId,
-            leaseFence: fence,
-          },
-          data: { modelProvider: provider, modelId },
-        });
-        if (updated.count !== 1) {
-          throw new Error("Run lease was lost before the backup model could be used");
-        }
+      // Retries and pins keep the run's model during a temporary computer turn.
+      const where = {
+        id: runId,
+        status: "running" as const,
+        leaseOwner: workerId,
+        leaseFence: fence,
+      };
+      const backups = fallbackModels.filter(
+        (choice) =>
+          choice.provider === provider &&
+          choice.modelId === modelId &&
+          (!connectionId || modelRoleConnectionId(choice) === connectionId),
+      );
+      if (!roleModel && backups.length !== 1) throw new Error("Backup connection is ambiguous");
+      const hasLease = computerMode
+        ? await deps.prisma.run.findFirst({ where, select: { id: true } })
+        : (
+            await deps.prisma.run.updateMany({
+              where,
+              data: {
+                modelProvider: provider,
+                modelId,
+                // A backup selected by model alone must not inherit the previous model's key.
+                ...(!roleModel && backups.length === 1
+                  ? { modelCredentialId: backups[0]?.credentialId ?? null }
+                  : {}),
+              },
+            })
+          ).count === 1;
+      if (!hasLease) {
+        throw new Error("Run lease was lost before the backup model could be used");
       }
       activeModel["model.provider"] = provider;
       activeModel["model.id"] = modelId;

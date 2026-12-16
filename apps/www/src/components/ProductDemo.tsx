@@ -1,9 +1,15 @@
-import type { CSSProperties, ReactNode, PointerEvent as ReactPointerEvent } from "react";
+import type {
+  CSSProperties,
+  ReactNode,
+  PointerEvent as ReactPointerEvent,
+  SyntheticEvent,
+} from "react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { DemoBot, DemoMessage, DemoRoutine, DemoRoutineRun, DemoScreen } from "../demo";
 import type { DemoMessages, DemoTextKey, DemoValues } from "../i18n/demo-text";
 import { fillDemoText, lookupDemoText } from "../i18n/demo-text";
 import { LandingBotAvatar } from "./LandingBotAvatar";
+import { ProductDemoBotList } from "./ProductDemoBotList";
 import type { DemoTrigger } from "./product-demo-when";
 import {
   defaultTrigger,
@@ -12,6 +18,7 @@ import {
   parseWhen,
   resolveRoutineWhen,
 } from "./product-demo-when";
+import { useInboxPreview } from "./use-inbox-preview";
 
 export type DemoTranslator = (source: DemoTextKey, values?: DemoValues) => string;
 type DemoLookup = (source: string, values?: DemoValues) => string;
@@ -334,12 +341,14 @@ export function Thread({
   screen,
   desk,
   onOpenComputer,
+  scanning = false,
 }: {
   messages: DemoMessage[];
   text: DemoTranslator;
   screen: DemoScreen;
   desk: Desk;
   onOpenComputer: () => void;
+  scanning?: boolean;
 }) {
   return (
     <>
@@ -383,7 +392,7 @@ export function Thread({
               <div className="product-demo__computer">
                 <div className="product-demo__computer-head">
                   <strong>{text("Computer")}</strong>
-                  <span>{text("Done")}</span>
+                  <span>{text(scanning ? "working…" : "Done")}</span>
                 </div>
                 <p>{message.text}</p>
                 <button
@@ -533,6 +542,18 @@ export function ProductDemo({
   const timersRef = useRef<number[]>([]);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const widePanelRef = useRef(true);
+  const {
+    frame,
+    beat,
+    motionEnabled,
+    finished,
+    featuredBotId,
+    setHovered,
+    scrollStage,
+    replay,
+    stop,
+  } = useInboxPreview({ compact, showBot: selectBot });
+  const playbackLabel = lookup(finished ? "Replay product preview" : "Skip preview animation");
 
   const active = bots.find((bot) => bot.id === activeId) ?? bots[0];
   const messages = useMemo(() => {
@@ -542,13 +563,24 @@ export function ProductDemo({
     return active.thread.concat(extra[active.id] ?? []);
   }, [active, extra]);
 
+  const visibleMessages = beat ? messages.slice(0, beat.count) : messages;
+  const checklistRows = beat?.checklistRows;
+  const checklist = visibleMessages.at(-1);
+  if (checklistRows !== undefined && checklist?.type === "card") {
+    visibleMessages[visibleMessages.length - 1] = {
+      ...checklist,
+      lines: checklist.lines.slice(0, checklistRows),
+    };
+  }
+  if (beat?.typing) visibleMessages.push({ type: "typing" });
+
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) {
-      return bots;
-    }
-    return bots.filter((bot) => `${bot.name} ${bot.preview}`.toLowerCase().includes(needle));
-  }, [bots, query]);
+    const matches = needle
+      ? bots.filter((bot) => `${bot.name} ${bot.preview}`.toLowerCase().includes(needle))
+      : bots;
+    return matches.map((bot) => ({ ...bot, preview: previewForBot(bot, extra) }));
+  }, [bots, extra, query]);
 
   const onboardingOpen = Boolean(active?.onboarding && active.answers.length < ONBOARD.length);
 
@@ -567,6 +599,15 @@ export function ProductDemo({
       el.scrollTop = el.scrollHeight;
     }
   }, [active?.id, messages.length, active?.answers.length]);
+
+  useEffect(() => {
+    const thread = scrollRef.current;
+    if (scrollStage === null || !thread) return;
+    thread.scrollTo({
+      top: scrollStage === 0 ? 0 : thread.scrollHeight,
+      behavior: scrollStage === 0 || scrollStage === "end" ? "instant" : "smooth",
+    });
+  }, [scrollStage]);
 
   useEffect(() => {
     return () => {
@@ -821,6 +862,22 @@ export function ProductDemo({
     }
   }
 
+  function stopIntro(event: SyntheticEvent) {
+    if (event.target instanceof Element && event.target.closest("[data-inbox-preview-control]")) {
+      return;
+    }
+    stop();
+  }
+
+  function toggleIntro() {
+    if (!finished) {
+      stop();
+      return;
+    }
+    selectBot("inbox");
+    replay();
+  }
+
   function patchTrigger(index: number, patch: Partial<Trigger>) {
     changeRoutine({
       triggers: (routineDraft?.triggers ?? []).map((trigger, triggerIndex) =>
@@ -860,7 +917,17 @@ export function ProductDemo({
 
   return (
     <div className="product-demo" data-product-demo-ready={isHydrated ? "true" : undefined}>
-      <div className={`product-demo__frame${panelOpen ? "" : " is-collapsed"}`}>
+      <div
+        ref={frame}
+        className={`product-demo__frame${panelOpen ? "" : " is-collapsed"}`}
+        data-preview-activity={beat?.scanning ? "scanning" : undefined}
+        onFocusCapture={stopIntro}
+        onPointerDownCapture={stopIntro}
+        onPointerEnter={(event) => {
+          if (event.pointerType === "mouse") setHovered(true);
+        }}
+        onPointerLeave={() => setHovered(false)}
+      >
         <aside
           id="product-demo-bots"
           className={`product-demo__sidebar${menuOpen ? " is-open" : ""}`}
@@ -902,31 +969,21 @@ export function ProductDemo({
               placeholder={text("Search")}
             />
           </label>
-          <div className="product-demo__bot-list">
-            {filtered.map((bot) => {
-              const isActive = bot.id === active.id;
-              return (
-                <button
-                  key={bot.id}
-                  type="button"
-                  className={`product-demo__bot-row${isActive ? " is-active" : ""}`}
-                  onClick={() => selectBot(bot.id)}
-                >
-                  <LandingBotAvatar color={bot.color} size={38} />
-                  <span className="product-demo__bot-copy">
-                    <span className="product-demo__bot-meta">
-                      <span className="product-demo__bot-name">{bot.name}</span>
-                      <span className="product-demo__bot-time">{bot.time}</span>
-                    </span>
-                    <span className="product-demo__bot-preview">{previewForBot(bot, extra)}</span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <ProductDemoBotList
+            bots={filtered}
+            activeId={active.id}
+            featuredBotId={featuredBotId}
+            onSelect={selectBot}
+          />
           <div className="product-demo__user">
-            <span className="product-demo__user-badge">AK</span>
-            <span>Avery Kim</span>
+            <img
+              className="product-demo__user-avatar"
+              src="/brand/demo-selam-tesfaye.webp"
+              alt=""
+              width={28}
+              height={28}
+            />
+            <span>Selam Tesfaye</span>
           </div>
         </aside>
 
@@ -939,7 +996,7 @@ export function ProductDemo({
           />
         ) : null}
 
-        <main className="product-demo__main">
+        <div className="product-demo__main">
           <div className="product-demo__topbar">
             <div className="product-demo__topbar-left">
               <button
@@ -964,33 +1021,58 @@ export function ProductDemo({
                 </svg>
               </button>
               <button type="button" className="product-demo__name-btn" onClick={openSettings}>
-                <LandingBotAvatar color={active.color} size={28} />
+                <LandingBotAvatar key={active.id} botId={active.id} size={28} animated />
                 <span className="product-demo__active-name">{active.name}</span>
               </button>
             </div>
-            <button
-              type="button"
-              className="product-demo__panel-toggle"
-              aria-pressed={panelOpen && panelMode === "computer"}
-              aria-label={text("Toggle computer panel")}
-              title={text("Computer")}
-              onClick={toggleComputer}
-            >
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
+            <div className="product-demo__topbar-actions">
+              {motionEnabled ? (
+                <button
+                  type="button"
+                  className="product-demo__preview-toggle"
+                  data-inbox-preview-control
+                  aria-label={playbackLabel}
+                  title={playbackLabel}
+                  onClick={toggleIntro}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    {finished ? (
+                      <path d="M4 10a8 8 0 1 1 1.8 7.2M4 4v6h6" />
+                    ) : (
+                      <path d="m6 5 10 7-10 7V5ZM19 5v14" />
+                    )}
+                  </svg>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="product-demo__panel-toggle"
+                aria-pressed={panelOpen && panelMode === "computer"}
+                aria-label={text("Toggle computer panel")}
+                title={text("Computer")}
+                onClick={toggleComputer}
               >
-                <rect x="2" y="4" width="20" height="13" rx="2" />
-                <path d="M8 21h8M12 17v4" />
-              </svg>
-            </button>
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                >
+                  <rect x="2" y="4" width="20" height="13" rx="2" />
+                  <path d="M8 21h8M12 17v4" />
+                </svg>
+              </button>
+            </div>
           </div>
 
-          <div className="product-demo__thread" ref={scrollRef}>
+          <div
+            key={active.id}
+            className="product-demo__thread"
+            ref={scrollRef}
+            data-preview-playing={beat ? "true" : undefined}
+          >
             {active.onboarding ? (
               <OnboardThread
                 answers={active.answers}
@@ -1005,11 +1087,12 @@ export function ProductDemo({
               </div>
             ) : (
               <Thread
-                messages={messages}
+                messages={visibleMessages}
                 text={text}
                 screen={active.screen}
                 desk={desk}
                 onOpenComputer={takeControl}
+                scanning={beat?.scanning}
               />
             )}
           </div>
@@ -1050,7 +1133,7 @@ export function ProductDemo({
               </button>
             </div>
           </div>
-        </main>
+        </div>
 
         {panelOpen ? (
           <aside className="product-demo__panel">
@@ -1149,7 +1232,7 @@ export function ProductDemo({
             {panelMode === "settings" ? (
               <div className="product-demo__settings">
                 <div className="product-demo__settings-avatar">
-                  <LandingBotAvatar color={active.color} size={72} />
+                  <LandingBotAvatar botId={active.id} size={72} />
                 </div>
                 <label className="product-demo__field">
                   {text("Name")}
@@ -1383,7 +1466,7 @@ export function ProductDemo({
             <div className="product-demo__takeover">
               <div className="product-demo__takeover-bar">
                 <div className="product-demo__takeover-who">
-                  <LandingBotAvatar color={active.color} size={32} />
+                  <LandingBotAvatar botId={active.id} size={32} />
                   <span>{text("{name}’s computer", { name: active.name })}</span>
                   <span className="product-demo__takeover-pill">{text("You have control")}</span>
                 </div>

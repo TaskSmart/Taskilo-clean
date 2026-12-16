@@ -18,7 +18,9 @@ import {
   parseBrowserActions,
   redactBrowserResult,
 } from "./browser-tools.js";
+
 import { FakeBrowserProvider } from "./fake-browser.js";
+
 import { pageBrowserSessionKey } from "./page-browser-session.js";
 
 const context: AdapterContext = {
@@ -37,6 +39,30 @@ const computer: ComputerRef = {
 };
 
 describe("browser tools", () => {
+  it("redacts resolved credentials echoed by a failing browser", async () => {
+    const browser = new FakeBrowserProvider();
+    browser.act = async () => {
+      throw new Error("failed after typing fixture-password");
+    };
+    const result = await browserActFromTool(
+      browser,
+      computer,
+      context,
+      {
+        actions: [{ kind: "fill_secret", ref: "e1", secret: "login", field: "password" }],
+      },
+      {
+        resolveSecretFill: async () => ({
+          hidden: true,
+          text: "fixture-password",
+          origin: "https://example.test",
+        }),
+      },
+    );
+    expect(JSON.stringify(result)).not.toContain("fixture-password");
+    expect(result).toMatchObject({ ok: false, uncertain: true });
+  });
+
   it("parses click/fill/type actions and rejects bad batches", () => {
     expect(
       parseBrowserActions([
@@ -64,7 +90,13 @@ describe("browser tools", () => {
       },
     });
     await browserNavigateFromTool(browser, computer, context, { url: "https://example.test/name" });
-    type Snap = { elements: Array<{ ref: string; name: string; value?: string }> };
+    type Snap = {
+      elements: Array<{
+        ref: string;
+        name: string;
+        value?: string;
+      }>;
+    };
     const name = (result: unknown) => (result as Snap).elements.find((el) => el.name === "Name")!;
     const before = await browserSnapshotFromTool(browser, computer, context, {});
     const typed = await browserActFromTool(browser, computer, context, {
@@ -108,7 +140,9 @@ describe("browser tools", () => {
       elements,
     });
     const view = browserResultForModel(navigated) as {
-      content: Array<{ text: string }>;
+      content: Array<{
+        text: string;
+      }>;
       details: unknown;
     };
     expect(JSON.parse(view.content[0]!.text)).toEqual({
@@ -173,18 +207,43 @@ describe("browser tools", () => {
     });
     expect(navigated).toMatchObject({ title: "Demo" });
     expect("fallback" in navigated && navigated.fallback).toBeFalsy();
-
     const snap = await browserSnapshotFromTool(browser, computer, context, {});
     expect(snap).toMatchObject({ title: "Demo" });
-    expect(String((snap as { tree?: string }).tree)).toMatch(/\[e\d+\]/);
-
-    const nameRef = (snap as { elements: Array<{ ref: string; name: string }> }).elements.find(
-      (el) => el.name.includes("Name"),
-    )!.ref;
+    expect(
+      String(
+        (
+          snap as {
+            tree?: string;
+          }
+        ).tree,
+      ),
+    ).toMatch(/\[e\d+\]/);
+    const nameRef = (
+      snap as {
+        elements: Array<{
+          ref: string;
+          name: string;
+        }>;
+      }
+    ).elements.find((el) => el.name.includes("Name"))!.ref;
     const acted = await browserActFromTool(browser, computer, context, {
       actions: [{ kind: "fill", ref: nameRef, text: "Ada" }],
     });
     expect(acted).toMatchObject({ ok: true, completed: 1 });
+  });
+
+  it("parses saved field labels without accepting values or hidden flags", () => {
+    expect(
+      parseBrowserActions([
+        { kind: "fill_secret", ref: "e1", secret: "site_login", field: "password" },
+      ]),
+    ).toEqual([{ kind: "fill_secret", ref: "e1", secret: "site_login", field: "password" }]);
+    expect(() =>
+      parseBrowserActions([{ kind: "fill_secret", ref: "e1", secret: "site_login", field: "" }]),
+    ).toThrow(/label of one of the login/);
+    expect(() =>
+      parseBrowserActions([{ kind: "fill_secret", ref: "e1", field: "password" }]),
+    ).toThrow(/secret/);
   });
 
   it("parses upload steps and bounds their file list", () => {
@@ -261,11 +320,13 @@ describe("browser tools", () => {
       url: "https://example.test/expense",
     });
     const snap = (await browserSnapshotFromTool(browser, computer, context, {})) as {
-      elements: Array<{ ref: string; role: string }>;
+      elements: Array<{
+        ref: string;
+        role: string;
+      }>;
     };
     const upload = snap.elements.find((el) => el.role === "file upload");
     expect(upload).toBeDefined();
-
     const resolved: string[] = [];
     const acted = await browserActFromTool(
       browser,
@@ -281,14 +342,32 @@ describe("browser tools", () => {
     );
     expect(resolved).toEqual(["receipts/march.pdf"]);
     expect(acted).toMatchObject({ ok: true, completed: 1 });
-    expect(String((acted as { tree?: string }).tree)).toContain('value="march.pdf"');
-
-    const freshRef = (acted as { elements: Array<{ ref: string; role: string }> }).elements.find(
-      (el) => el.role === "file upload",
-    )!.ref;
-    const refused = await browserActFromTool(browser, computer, context, {
-      actions: [{ kind: "upload", ref: freshRef, paths: ["a.pdf", "b.pdf"] }],
-    });
+    expect(
+      String(
+        (
+          acted as {
+            tree?: string;
+          }
+        ).tree,
+      ),
+    ).toContain('value="march.pdf"');
+    const freshRef = (
+      acted as {
+        elements: Array<{
+          ref: string;
+          role: string;
+        }>;
+      }
+    ).elements.find((el) => el.role === "file upload")!.ref;
+    const refused = await browserActFromTool(
+      browser,
+      computer,
+      context,
+      {
+        actions: [{ kind: "upload", ref: freshRef, paths: ["a.pdf", "b.pdf"] }],
+      },
+      { resolveUploadPath: (path) => `bots/b1/${path}` },
+    );
     expect(refused).toMatchObject({ ok: false, error: expect.stringContaining("one file") });
   });
 
@@ -324,19 +403,25 @@ describe("browser tools", () => {
           },
         },
       });
+
     async function refs(browser: FakeBrowserProvider, url: string) {
       await browserNavigateFromTool(browser, computer, context, { url });
       const snap = (await browserSnapshotFromTool(browser, computer, context, {})) as {
-        elements: Array<{ ref: string; name: string }>;
+        elements: Array<{
+          ref: string;
+          name: string;
+        }>;
       };
       const ref = (name: string) => snap.elements.find((el) => el.name.includes(name))!.ref;
       return { email: ref("Email"), password: ref("Password") };
     }
+
     const values = { username: "fake-user@example.test", password: "fake-password-1" };
+
     const resolveSecretFill = async (step: { field: string }) => ({
+      hidden: step.field === "password",
       text: values[step.field as keyof typeof values],
       origin: "https://login.example.test",
-      hidden: step.field === "password",
     });
 
     it("types saved values on the saved origin and redacts them from the result", async () => {
@@ -397,7 +482,10 @@ describe("browser tools", () => {
       await browserNavigateFromTool(browser, computer, context, { url });
       const ref = async (name: string) => {
         const snap = (await browserSnapshotFromTool(browser, computer, context, {})) as {
-          elements: Array<{ ref: string; name: string }>;
+          elements: Array<{
+            ref: string;
+            name: string;
+          }>;
         };
         return snap.elements.find((el) => el.name.includes(name))!.ref;
       };
@@ -419,7 +507,6 @@ describe("browser tools", () => {
           },
           { resolveSecretFill: resolveFields, redactions: () => ["fake-id-123", "+1 555 0100"] },
         );
-
       const hiddenInPhone = await fill("Phone number", "Phone number");
       expect(hiddenInPhone).toMatchObject({ ok: false, completed: 0, uncertain: false });
       expect(JSON.stringify(hiddenInPhone)).toMatch(/password field/);
@@ -447,10 +534,7 @@ describe("browser tools", () => {
           [`${url}?long`]: {
             title: "Sign in",
             html: `<!doctype html><html><head><title>Sign in</title></head><body>
-              <select aria-label="Branch">${Array.from(
-                { length: 300 },
-                (_, n) => `<option>${"x".repeat(120)}${n}</option>`,
-              ).join("")}</select>
+              <select aria-label="Branch">${Array.from({ length: 300 }, (_, n) => `<option>${"x".repeat(120)}${n}</option>`).join("")}</select>
             </body></html>`,
           },
         },
@@ -459,7 +543,10 @@ describe("browser tools", () => {
       const snapshot = async () =>
         (await browserSnapshotFromTool(browser, computer, context, {})) as {
           tree: string;
-          elements: Array<{ ref: string; name: string }>;
+          elements: Array<{
+            ref: string;
+            name: string;
+          }>;
         };
       const branch = async () =>
         (await snapshot()).elements.find((el) => el.name.includes("Branch"))!.ref;
@@ -486,10 +573,13 @@ describe("browser tools", () => {
       // Read from the page itself: the bot's snapshots never say which option is chosen.
       const chosen = () => {
         const session = browser.sessions.get(pageBrowserSessionKey(computer, context));
-        const { document } = (session as unknown as { dom: JSDOM }).dom.window;
+        const { document } = (
+          session as unknown as {
+            dom: JSDOM;
+          }
+        ).dom.window;
         return (document.querySelector('[aria-label="Branch"]') as HTMLSelectElement).value;
       };
-
       expect(JSON.stringify(await snapshot())).toContain('"selected":true');
       const picked = await fill("A2");
       expect(picked).toMatchObject({ ok: true, completed: 1 });
@@ -498,7 +588,9 @@ describe("browser tools", () => {
       expect(chosen()).toBe("v1");
       for (const seen of [picked, await snapshot()] as Array<{
         tree: string;
-        elements: Array<{ name: string }>;
+        elements: Array<{
+          name: string;
+        }>;
       }>) {
         expect(seen.tree.split("\n").find((line) => line.includes('"Branch"'))).not.toContain(
           "(selected)",
@@ -513,7 +605,13 @@ describe("browser tools", () => {
         actions: [{ kind: "fill", ref: await branch(), text: "nope" }],
       });
       expect(JSON.stringify(own)).toContain("This dropdown has no option");
-      expect((own as { error: string }).error).not.toContain("(selected)");
+      expect(
+        (
+          own as {
+            error: string;
+          }
+        ).error,
+      ).not.toContain("(selected)");
       for (const text of ["fake-999", "A3"]) {
         // The page itself lists every option; the refusal lists only those that can be chosen.
         expect(await fill(text), text).toMatchObject({
@@ -548,7 +646,9 @@ describe("browser tools", () => {
       expect(onLocked).toMatchObject({ ok: false, completed: 0, error: "Element is read-only" });
       // A page of long labels cannot flood the refusal.
       await browserNavigateFromTool(browser, computer, context, { url: `${url}?long` });
-      const flooded = (await fill("fake-999")) as { error: string };
+      const flooded = (await fill("fake-999")) as {
+        error: string;
+      };
       expect(flooded.error).toMatch(/, and \d+ more\.$/);
       expect(flooded.error.length).toBeLessThan(2200);
       expect(flooded.error).not.toContain("x".repeat(51));
@@ -557,7 +657,12 @@ describe("browser tools", () => {
     it("tells every page browser a hidden field is a password and a visible one a username", async () => {
       const acts: unknown[] = [];
       const recorder = {
-        act: async (_computer: unknown, input: { actions: unknown[] }) => {
+        act: async (
+          _computer: unknown,
+          input: {
+            actions: unknown[];
+          },
+        ) => {
           acts.push(...input.actions);
           return { ok: true, completed: input.actions.length };
         },
@@ -606,14 +711,56 @@ describe("browser tools", () => {
       expect(JSON.stringify(snap)).not.toContain("ada");
     });
 
+    it("keeps a login-filled field hidden after ordinary typing appends to it", async () => {
+      const browser = loginPage("https://login.example.test/signin");
+      const { email } = await refs(browser, "https://login.example.test/signin");
+      // Each result carries a fresh snapshot, whose refs replace the previous ones.
+      const emailRef = (result: unknown) =>
+        (
+          result as {
+            elements: Array<{
+              ref: string;
+              name: string;
+            }>;
+          }
+        ).elements.find((el) => el.name.includes("Email"))!.ref;
+      const filled = await browserActFromTool(
+        browser,
+        computer,
+        context,
+        { actions: [{ kind: "fill_secret", ref: email, secret: "site_login", field: "username" }] },
+        {
+          resolveSecretFill: async () => ({
+            text: "ada",
+            origin: "https://login.example.test",
+            hidden: true,
+          }),
+        },
+      );
+      const typed = await browserActFromTool(browser, computer, context, {
+        actions: [{ kind: "type", ref: emailRef(filled), text: "!" }],
+      });
+      expect(typed).toMatchObject({ ok: true });
+      expect(JSON.stringify(typed)).not.toContain("ada");
+      const replaced = await browserActFromTool(browser, computer, context, {
+        actions: [{ kind: "fill", ref: emailRef(typed), text: "visible-now" }],
+      });
+      expect(JSON.stringify(replaced)).toContain("visible-now");
+    });
+
     it("shows a login-filled field once typing has replaced the login", async () => {
       const browser = loginPage("https://login.example.test/signin");
       const { email } = await refs(browser, "https://login.example.test/signin");
       // Each result carries a fresh snapshot, whose refs replace the previous ones.
       const emailRef = (result: unknown) =>
-        (result as { elements: Array<{ ref: string; name: string }> }).elements.find((el) =>
-          el.name.includes("Email"),
-        )!.ref;
+        (
+          result as {
+            elements: Array<{
+              ref: string;
+              name: string;
+            }>;
+          }
+        ).elements.find((el) => el.name.includes("Email"))!.ref;
       const filled = await browserActFromTool(
         browser,
         computer,
@@ -633,9 +780,14 @@ describe("browser tools", () => {
       expect(typed).toMatchObject({ ok: true });
       expect(JSON.stringify(typed)).not.toContain("ada");
       expect(
-        (typed as { elements: Array<{ name: string; value?: string }> }).elements.find((el) =>
-          el.name.includes("Email"),
-        )?.value,
+        (
+          typed as {
+            elements: Array<{
+              name: string;
+              value?: string;
+            }>;
+          }
+        ).elements.find((el) => el.name.includes("Email"))?.value,
       ).toBe("!");
     });
 
@@ -654,7 +806,10 @@ describe("browser tools", () => {
         url: "https://login.example.test/notes",
       });
       const snap = (await browserSnapshotFromTool(browser, computer, context, {})) as {
-        elements: Array<{ ref: string; name: string }>;
+        elements: Array<{
+          ref: string;
+          name: string;
+        }>;
       };
       const notes = snap.elements.find((el) => el.name.includes("Notes"))!.ref;
       const acted = await browserActFromTool(
@@ -688,7 +843,10 @@ describe("browser tools", () => {
       });
       const ref = async (name: string) => {
         const snap = (await browserSnapshotFromTool(browser, computer, context, {})) as {
-          elements: Array<{ ref: string; name: string }>;
+          elements: Array<{
+            ref: string;
+            name: string;
+          }>;
         };
         return snap.elements.find((el) => el.name.includes(name))!.ref;
       };
@@ -745,7 +903,10 @@ describe("browser tools", () => {
       });
       await browserNavigateFromTool(browser, computer, context, { url: `${origin}/signin` });
       const snap = (await browserSnapshotFromTool(browser, computer, context, {})) as {
-        elements: Array<{ ref: string; name: string }>;
+        elements: Array<{
+          ref: string;
+          name: string;
+        }>;
       };
       const email = snap.elements.find((el) => el.name.includes("Email"))!.ref;
       const acted = await browserActFromTool(
@@ -814,7 +975,13 @@ describe("browser tools", () => {
     await browserNavigateFromTool(browser, computer, context, { url: "https://example.test/form" });
     const before = await browserSnapshotFromTool(browser, computer, context, {});
     const agree = (
-      before as { elements: Array<{ ref: string; name: string; value?: string }> }
+      before as {
+        elements: Array<{
+          ref: string;
+          name: string;
+          value?: string;
+        }>;
+      }
     ).elements.find((el) => el.name.includes("Agree"))!;
     expect(agree.value).toMatch(/unchecked|false|^$/i);
     const acted = await browserActFromTool(browser, computer, context, {
@@ -822,9 +989,14 @@ describe("browser tools", () => {
     });
     expect(acted).toMatchObject({ ok: true });
     const after = await browserSnapshotFromTool(browser, computer, context, {});
-    const toggled = (after as { elements: Array<{ name: string; value?: string }> }).elements.find(
-      (el) => el.name.includes("Agree"),
-    )!;
+    const toggled = (
+      after as {
+        elements: Array<{
+          name: string;
+          value?: string;
+        }>;
+      }
+    ).elements.find((el) => el.name.includes("Agree"))!;
     expect(toggled.value).toMatch(/checked|true/i);
   });
 
@@ -843,9 +1015,14 @@ describe("browser tools", () => {
       url: "https://example.test/start",
     });
     const snap = await browserSnapshotFromTool(browser, computer, context, {});
-    const link = (snap as { elements: Array<{ ref: string; name: string }> }).elements.find((el) =>
-      el.name.includes("Next"),
-    )!;
+    const link = (
+      snap as {
+        elements: Array<{
+          ref: string;
+          name: string;
+        }>;
+      }
+    ).elements.find((el) => el.name.includes("Next"))!;
     const acted = await browserActFromTool(browser, computer, context, {
       actions: [{ kind: "click", ref: link.ref }],
     });
@@ -1171,7 +1348,6 @@ describe("browser tools and purchase approval", () => {
     });
     return seen[0];
   };
-
   it("never takes an approval from the model's own steps", async () => {
     const given = { kind: "click", ref: "e1", approved: true, site: "shop.example.test" };
     expect(parseBrowserActions([given])).toEqual([{ kind: "click", ref: "e1" }]);
@@ -1179,7 +1355,6 @@ describe("browser tools and purchase approval", () => {
       await actWith({ actions: [given], purchaseApproval: { steps: [0], site: "x.test" } }),
     ).toEqual([{ kind: "click", ref: "e1" }]);
   });
-
   it("marks only the clicks the user approved, for the site they approved", async () => {
     const approval = { steps: [2], site: "shop.example.test", label: "Pay $5", amount: "$5" };
     expect(
@@ -1228,11 +1403,17 @@ describe("browser tools on dropdowns and stale refs", () => {
       pages: { "https://example.test/r": { title: "Returns", html } },
     });
     await browserNavigateFromTool(browser, computer, context, { url: "https://example.test/r" });
-    type Snap = { tree: string; elements: Array<{ ref: string; name: string; value?: string }> };
+    type Snap = {
+      tree: string;
+      elements: Array<{
+        ref: string;
+        name: string;
+        value?: string;
+      }>;
+    };
     const snap = (await browserSnapshotFromTool(browser, computer, context, {})) as Snap;
     return { browser, snap, year: snap.elements.find((el) => el.name === "Year")! };
   };
-
   it("lists a dropdown's options in the snapshot", async () => {
     const { snap, year } = await fake();
     expect(snap.tree).toContain(
@@ -1246,16 +1427,20 @@ describe("browser tools on dropdowns and stale refs", () => {
       ],
     });
   });
-
   it("fills a dropdown by an option's visible label", async () => {
     const { browser, year } = await fake();
     const acted = (await browserActFromTool(browser, computer, context, {
       actions: [{ kind: "fill", ref: year.ref, text: "שנת 2023" }],
-    })) as { ok: boolean; elements: Array<{ name: string; value?: string }> };
+    })) as {
+      ok: boolean;
+      elements: Array<{
+        name: string;
+        value?: string;
+      }>;
+    };
     expect(acted.ok).toBe(true);
     expect(acted.elements.find((el) => el.name === "Year")?.value).toBe("p23");
   });
-
   it("settles an option the dropdown does not have, with its options and the page", async () => {
     const { browser, year } = await fake();
     const acted = await browserActFromTool(browser, computer, context, {
@@ -1272,7 +1457,6 @@ describe("browser tools on dropdowns and stale refs", () => {
     expect(acted).not.toHaveProperty("fallback");
     expect(acted).not.toHaveProperty("note");
   });
-
   it("replaces the old choice of a multiple select, and refuses an option in a disabled group", async () => {
     const page = `<!doctype html><html><head><title>Tags</title></head><body>
       <select aria-label="Tags" multiple><option selected>A</option><option selected>B</option><option>C</option>
@@ -1286,7 +1470,11 @@ describe("browser tools on dropdowns and stale refs", () => {
         ref: string;
         name: string;
         value?: string;
-        options?: Array<{ label: string; selected?: boolean; disabled?: boolean }>;
+        options?: Array<{
+          label: string;
+          selected?: boolean;
+          disabled?: boolean;
+        }>;
       }>;
     };
     const tags = ((await browserSnapshotFromTool(browser, computer, context, {})) as Snap)
@@ -1294,7 +1482,9 @@ describe("browser tools on dropdowns and stale refs", () => {
     expect(tags.options?.at(-1)).toMatchObject({ label: "D", disabled: true });
     const acted = (await browserActFromTool(browser, computer, context, {
       actions: [{ kind: "fill", ref: tags.ref, text: "C" }],
-    })) as Snap & { ok: boolean };
+    })) as Snap & {
+      ok: boolean;
+    };
     expect(acted.ok).toBe(true);
     expect(acted.elements[0]!.options?.filter((o) => o.selected).map((o) => o.label)).toEqual([
       "C",
@@ -1309,7 +1499,6 @@ describe("browser tools on dropdowns and stale refs", () => {
     });
     expect(refused).not.toHaveProperty("fallback");
   });
-
   it("hides a secret with a quote and a backslash where a snapshot quotes it, in a name and in a value", async () => {
     const secret = 'zq"xv\\mk';
     const html = `<!doctype html><html><head><title>Echo</title></head><body>
@@ -1318,7 +1507,12 @@ describe("browser tools on dropdowns and stale refs", () => {
       pages: { "https://example.test/e": { title: "Echo", html } },
     });
     await browserNavigateFromTool(browser, computer, context, { url: "https://example.test/e" });
-    type Snap = { elements: Array<{ ref: string; name: string }> };
+    type Snap = {
+      elements: Array<{
+        ref: string;
+        name: string;
+      }>;
+    };
     const field = (
       (await browserSnapshotFromTool(browser, computer, context, {})) as Snap
     ).elements.find((el) => el.name === "Field")!;
@@ -1328,7 +1522,13 @@ describe("browser tools on dropdowns and stale refs", () => {
     });
     // The tree quotes names and values, so the secret reads differently there.
     const quoted = JSON.stringify(secret).slice(1, -1);
-    const tree = String((acted as { tree: string }).tree);
+    const tree = String(
+      (
+        acted as {
+          tree: string;
+        }
+      ).tree,
+    );
     expect(tree).toContain("[redacted]");
     expect(tree).not.toContain(quoted);
     expect(tree).not.toContain("xv");
@@ -1343,7 +1543,6 @@ describe("browser tools on dropdowns and stale refs", () => {
     expect(snapshot.tree).toContain(quoted);
     expect((redactBrowserResult(snapshot, [secret]) as typeof snapshot).tree).not.toContain("xv");
   });
-
   it("settles a stale ref with a fresh page instead of sending the bot to the desktop", async () => {
     const { browser } = await fake();
     const acted = await browserActFromTool(browser, computer, context, {
@@ -1358,7 +1557,6 @@ describe("browser tools on dropdowns and stale refs", () => {
     expect(acted).not.toHaveProperty("note");
     expect(acted).toHaveProperty("tree", expect.stringContaining("Year"));
   });
-
   it("passes a settled step error from the live helper on without the desktop note", async () => {
     const provider = new ComputerBrowserProvider({
       liveDriver: async () => ({
@@ -1388,14 +1586,12 @@ describe("browser tools on dropdowns and stale refs", () => {
 
 describe("browser_act fill_code", () => {
   const origin = "https://login.example.test";
-
   it("parses a ref and nothing the model could put a code in", () => {
     expect(parseBrowserActions([{ kind: "fill_code", ref: "e1", text: "123456" }])).toEqual([
       { kind: "fill_code", ref: "e1" },
     ]);
     expect(() => parseBrowserActions([{ kind: "fill_code" }])).toThrow(/requires ref/);
   });
-
   function held(overrides: { claim?: () => Promise<string | undefined> } = {}) {
     return {
       text: "123456",
@@ -1404,7 +1600,6 @@ describe("browser_act fill_code", () => {
       restore: vi.fn(async () => undefined),
     };
   }
-
   async function fillCode(options: { completed: number; code?: ReturnType<typeof held> }) {
     const browser = new FakeBrowserProvider();
     const act = vi.spyOn(browser, "act").mockResolvedValue({
@@ -1425,7 +1620,6 @@ describe("browser_act fill_code", () => {
     );
     return { act, result, code };
   }
-
   it("types the code into a code box bound to its site, and hides it from the result", async () => {
     const { act, result, code } = await fillCode({ completed: 1 });
     expect(act.mock.calls[0]?.[1].actions).toEqual([
@@ -1435,13 +1629,11 @@ describe("browser_act fill_code", () => {
     expect(code.restore).not.toHaveBeenCalled();
     expect(JSON.stringify(result)).not.toContain("123456");
   });
-
   it("gives the code back when the page took nothing, so it can be tried on the right page", async () => {
     const { code } = await fillCode({ completed: 0 });
     expect(code.claim).toHaveBeenCalledOnce();
     expect(code.restore).toHaveBeenCalledOnce();
   });
-
   it("keeps a code spent when the page did not clearly refuse it", async () => {
     for (const refusal of [{ uncertain: true }, {}]) {
       const browser = new FakeBrowserProvider();
@@ -1465,7 +1657,6 @@ describe("browser_act fill_code", () => {
       expect(code.restore).not.toHaveBeenCalled();
     }
   });
-
   it("keeps a code spent when the call failed with an unknown outcome", async () => {
     const browser = new FakeBrowserProvider();
     vi.spyOn(browser, "act").mockRejectedValue(new Error("socket closed"));
@@ -1480,7 +1671,6 @@ describe("browser_act fill_code", () => {
     expect(code.claim).toHaveBeenCalledOnce();
     expect(code.restore).not.toHaveBeenCalled();
   });
-
   it("does not fail the fill when a refused code cannot be given back", async () => {
     const warn = vi.fn();
     const logger = vi.spyOn(Logging, "getLogger").mockReturnValue({ warn } as never);
@@ -1494,7 +1684,6 @@ describe("browser_act fill_code", () => {
       logger.mockRestore();
     }
   });
-
   describe("when the computer's page browser fails to take the step", () => {
     const dockerComputer: ComputerRef = {
       id: "c2",
@@ -1502,10 +1691,18 @@ describe("browser_act fill_code", () => {
       kind: "docker",
       providerRef: "c2",
     };
-
     async function fillThrough(failure: Error) {
       const browser = new ComputerBrowserProvider({
-        liveDriver: async () => {
+        liveDriver: async (_computer, request) => {
+          if (request.command === "snapshot")
+            return {
+              ok: true,
+              protectedLoginFields: true,
+              url: "https://example.test",
+              title: "",
+              elements: [],
+              tree: "",
+            };
           throw failure;
         },
       });
@@ -1519,14 +1716,12 @@ describe("browser_act fill_code", () => {
       );
       return { code, result };
     }
-
     it("gives the code back when the supervisor refused the request before running anything", async () => {
       const { code, result } = await fillThrough(new SandboxRequestRejectedError());
       expect(code.claim).toHaveBeenCalledOnce();
       expect(code.restore).toHaveBeenCalledOnce();
       expect(result).toMatchObject({ ok: false, uncertain: false, completed: 0 });
     });
-
     it.each([
       ["a failed request", new Error("page browser failed: 500")],
       ["another refusal", new Error("page browser failed: 400")],
@@ -1539,7 +1734,6 @@ describe("browser_act fill_code", () => {
       expect(result).toMatchObject({ ok: false, uncertain: true });
     });
   });
-
   it("refuses a second fill_code in the same batch, before the page is asked", async () => {
     const browser = new FakeBrowserProvider();
     const act = vi.spyOn(browser, "act");
@@ -1565,7 +1759,6 @@ describe("browser_act fill_code", () => {
     expect(code.claim).not.toHaveBeenCalled();
     expect(act).not.toHaveBeenCalled();
   });
-
   it("refuses when another fill took the code first, before the page is asked", async () => {
     const browser = new FakeBrowserProvider();
     const act = vi.spyOn(browser, "act");
@@ -1586,7 +1779,6 @@ describe("browser_act fill_code", () => {
     });
     expect(act).not.toHaveBeenCalled();
   });
-
   it("releases an approved purchase when its code is refused or can't be taken", async () => {
     const browser = new FakeBrowserProvider();
     const act = vi.spyOn(browser, "act");
@@ -1626,7 +1818,6 @@ describe("browser_act fill_code", () => {
     expect(releasePurchase).toHaveBeenCalledTimes(2);
     expect(act).not.toHaveBeenCalled();
   });
-
   it("settles a missing code before the page is touched, without echoing a lookup failure", async () => {
     const browser = new FakeBrowserProvider();
     const act = vi.spyOn(browser, "act");

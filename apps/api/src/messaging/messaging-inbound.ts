@@ -14,8 +14,8 @@ import type { MessagingDelivery, OutboundLane } from "@rakazo/adapters";
 import {
   filesNotReceivedReply,
   inboundArrivalTime,
-  MESSAGING_DM_OUTBOUND_CAP,
   messagingAttachmentClientNonce,
+  messagingDirectHeld,
   messagingMessageClientNonce,
   messagingWakeIdempotencyKey,
   ownerStopKey,
@@ -52,16 +52,23 @@ import {
   SpaceDeletionInProgressError,
   THREAD_LOCK_TRANSACTION_OPTIONS,
 } from "@rakazo/db";
+
 import { bestEffort, getLogger } from "@rakazo/logging";
+
 import {
   cancelThreadRuns,
   finishThreadStop,
   STOPPED_BY_MESSAGE_NOTE,
 } from "../threads/thread-stop.js";
+
 import { deliverWebhookEvent } from "../webhooks/webhook-inbound.js";
+
 import type { InboundAttachmentStore } from "./inbound-attachments.js";
+
 import { storeInboundAttachments } from "./inbound-attachments.js";
+
 import { formatMessagingEventPrompt } from "./inbound-delivery.prompt.js";
+
 import {
   DIRECT_ATTACHMENT_ATTEMPTS,
   DIRECT_ATTACHMENT_TIMEOUT_MS,
@@ -69,36 +76,56 @@ import {
   SHUTDOWN_DOWNLOAD_GRACE_MS,
   SHUTDOWN_HANDOFF_MARGIN_MS,
 } from "./intake/limits.js";
+
 import type { SenderQueue } from "./intake/sender-queue.js";
+
 import { createSenderQueue } from "./intake/sender-queue.js";
+
 import type { SettlePayload } from "./intake/settle-job.js";
+
 import {
   cancelSettleJob,
   recordSettleJob,
   settleJobAt,
   settleJobDueAt,
 } from "./intake/settle-job.js";
+
 import type { MessagingReceipts } from "./messaging-receipts.js";
 
 export interface MessagingInboundDeps {
   prisma: PrismaClient;
+
   events: Pick<ThreadEvents, "sendUserMessage" | "notify">;
+
   /**
    * The job queue, also asked whether a sender's backup jobs are still settling earlier messages,
    * and told when one settles so the jobs waiting for it are due.
    */
   jobs: Pick<JobPublisher, "enqueue" | "enqueueIn" | "cancelIn"> & JobQueueOrder;
+
   /** Records the replies this line sends, and sends them straight away. */
   delivery: Pick<MessagingDelivery, "recordIn" | "send">;
+
   sandbox: SandboxProvider;
+
   provision: (request: MessagingIdentityRequest) => Promise<ProvisionedMessagingIdentity>;
+
   /**
    * Poke-style open line: unknown senders auto-provision their own account.
    * Off by default — strangers' runs would bill the deployment model key.
    */
   openSignup: boolean;
+
+  /**
+   * Best-effort "…" bubbles shown to a 1:1 sender while their run executes.
+   * Cosmetic only — callers must catch failures; groups never get it.
+   */
+  typing?: (threadId: string) => Promise<void>;
+
   acknowledge?: MessagingReceipts["acknowledge"];
+
   storeAttachment?: InboundAttachmentStore;
+
   /**
    * Transcribes inbound audio with the bot owner's voice provider. On null or
    * a throw only the file reference is delivered. `signal` aborts when the
@@ -278,14 +305,20 @@ type Arrival = {
 };
 
 /** A message's backup job as last written, and when it is due. */
-type SettleJob = { payload: SettlePayload; dueAt: number };
+type SettleJob = {
+  payload: SettlePayload;
+  dueAt: number;
+};
 
 /**
  * What is left of a direct message once its webhook can be answered. `inline` work is part of
  * the answer, so a failure makes the provider deliver it again; any other is the message's
  * files and turn, after the answer, with its backup job recorded.
  */
-type DirectSettle = { inline: boolean; run: () => Promise<void> };
+type DirectSettle = {
+  inline: boolean;
+  run: () => Promise<void>;
+};
 
 /** A Space being deleted takes no messages; failing would only make the provider redeliver. */
 function droppedWhileDeleting(error: unknown): void {
@@ -370,7 +403,6 @@ async function prepareDirectEvent(
   // along in event.attachments; CDN media keeps riding along as text.
   const attachments = event.attachments ?? [];
   const text = [event.content, event.mediaUrl].filter(Boolean).join("\n");
-
   const where = { provider_address: { provider: event.provider, address: event.from } } as const;
   const existing = await deps.prisma.messagingIdentity.findUnique({ where });
   if (existing && event.installationSpaceId && existing.spaceId !== event.installationSpaceId)
@@ -379,28 +411,32 @@ async function prepareDirectEvent(
   if (existing && (await accountDeactivated(deps.prisma, existing.userId))) return null;
   if (existing) {
     const command = parseMessagingCommand(event.content);
-    const releasesHeld = existing.outboundSinceInbound >= MESSAGING_DM_OUTBOUND_CAP;
+    const releasesHeld = messagingDirectHeld(existing);
+    const retryRelease = existing.capReleaseHandle === event.handle;
     // Read what a YES or NO answers before the held replies below go out: one
     // of them may be a request the person had not seen when they replied. A
     // redelivery of the reply that already released them answers nothing.
     const prompt =
-      (command === "approve" || command === "decline") && existing.capReleaseHandle !== event.handle
+      (command === "approve" || command === "decline") && !retryRelease
         ? await latestPrompt(deps, existing)
         : null;
     // Any reply — even a content-free reaction — ends the consecutive-
     // outbound streak, but only real text wakes the bot. The conversation
     // id is refreshed from the webhook so outbound always has a thread.
-    await deps.prisma.messagingIdentity.update({
-      where: { id: existing.id },
-      data: {
-        outboundSinceInbound: 0,
-        lastInboundAt: new Date(),
-        dmThreadId: event.threadId,
-        ...(releasesHeld ? { capReleaseHandle: event.handle } : {}),
-      },
-    });
+    if (!retryRelease)
+      await deps.prisma.messagingIdentity.update({
+        where: { id: existing.id },
+        data: {
+          outboundSinceInbound: 0,
+          lastInboundAt: new Date(),
+          dmThreadId: event.threadId,
+          ...(releasesHeld ? { capReleaseHandle: event.handle } : {}),
+        },
+      });
     // Replies held behind the consecutive-outbound cap can go now.
-    if (releasesHeld) await deps.delivery.send([{ identityId: existing.id }]);
+    // A failed delivery may be retried after the reset committed. Wake the lane
+    // without granting the duplicate reply another outbound allowance.
+    if (releasesHeld || retryRelease) await deps.delivery.send([{ identityId: existing.id }]);
     if (!text && attachments.length === 0) return null;
     // Owner commands are only parsed in the verified 1:1 conversation.
     if (command === "stop") {
@@ -426,7 +462,6 @@ async function prepareDirectEvent(
     // Media-only delivery is for linked identities; retain text-based signup.
     if (!text) return null;
   }
-
   let ids: ProvisionedMessagingIdentity;
   if (existing) {
     const thread = await deps.prisma.thread.findFirst({ where: { botId: existing.botId } });
@@ -448,7 +483,6 @@ async function prepareDirectEvent(
       displayName: event.fromLabel ? sanitizeMessagingLabel(event.fromLabel) : null,
     });
   }
-
   const deadline = arrival.receivedAt + DIRECT_MESSAGE_SETTLE_BUDGET_MS;
   // Earlier messages of theirs may still be with their backup jobs, after a failure here, a
   // restart, or on another instance: this one follows them there rather than overtaking them.
@@ -761,7 +795,13 @@ type StoredMedia = Awaited<ReturnType<typeof storeInboundMedia>>;
 const NO_MEDIA: StoredMedia = { artifacts: [], unavailable: [] };
 
 /** How a message's downloads ended, kept until its turn in the queue comes to post it. */
-type MediaOutcome = { stored: StoredMedia } | { error: unknown };
+type MediaOutcome =
+  | {
+      stored: StoredMedia;
+    }
+  | {
+      error: unknown;
+    };
 
 function settledMedia(media: Promise<StoredMedia>): Promise<MediaOutcome> {
   return media.then(
@@ -812,6 +852,8 @@ async function deliverDirectMessage(
   });
   if (sent.runId) {
     const runId = sent.runId;
+    if (!deps.acknowledge && deps.typing)
+      void bestEffort("start direct message typing", deps.typing(event.threadId));
     deps.acknowledge?.(event.threadId, event.handle, async () => {
       const run = await deps.prisma.run.findUnique({
         where: { id: runId },
@@ -843,13 +885,13 @@ async function deliverDirectMessage(
 }
 
 /** Time for all voice note transcripts of one inbound message; files are delivered without them after it. */
-const VOICE_TRANSCRIBE_BUDGET_MS = 20_000;
+const VOICE_TRANSCRIBE_BUDGET_MS = 20000;
 
 /**
  * How far a roster's platform time may run ahead of the server's clock and still count
  * as the roster's version; further ahead the event applies its membership unversioned.
  */
-const ROSTER_TIME_SKEW_MS = 5 * 60_000;
+const ROSTER_TIME_SKEW_MS = 5 * 60000;
 
 /** Download provider-held files into thread artifacts, then transcribe voice notes. */
 async function storeInboundMedia(
@@ -968,7 +1010,6 @@ export async function wakeMessageRoutines(
     orderBy: { updatedAt: "desc" },
   });
   if (routines.length === 0) return false;
-
   const prompt = formatMessagingEventPrompt(event.provider, {
     provider: event.provider,
     kind: event.isDirect ? "direct" : "channel",
@@ -1044,12 +1085,18 @@ export async function wakeMessageRoutines(
  * state; otherwise a linked identity so public-channel strangers cannot start
  * active routines.
  */
+/**
+ * TeamChat engagement can still receive the message, but unattended
+ * message-routine wakes reuse the personal-line approval boundary:
+ * linked identity for DMs; approved channel member when we have membership
+ * state; otherwise a linked identity so public-channel strangers cannot start
+ * active routines.
+ */
 export async function teamChatSenderCanWakeMessageRoutines(
   deps: Pick<MessagingInboundDeps, "prisma">,
   event: MessagingInboundMessage,
 ): Promise<boolean> {
   if (event.senderIsBot) return false;
-
   const linkedIdentity = await deps.prisma.messagingIdentity.findUnique({
     where: { provider_address: { provider: event.provider, address: event.from } },
     select: { id: true, userId: true },
@@ -1057,9 +1104,7 @@ export async function teamChatSenderCanWakeMessageRoutines(
   // A deactivated person counts as unlinked: like anyone in the workspace, never as themselves.
   if (linkedIdentity && (await accountDeactivated(deps.prisma, linkedIdentity.userId)))
     return false;
-
   if (event.isDirect) return Boolean(linkedIdentity);
-
   const channel = await deps.prisma.messagingChannel.findUnique({
     where: { threadId: event.threadId },
     select: { id: true },
@@ -1071,12 +1116,18 @@ export async function teamChatSenderCanWakeMessageRoutines(
     });
     return member?.status === "approved";
   }
-
   // Pure TeamChat workspace rooms have no personal membership ledger.
   // Still require a linked sender before waking message routines.
   return Boolean(linkedIdentity);
 }
 
+/**
+ * Returns true when the message was exactly a link code that redeemed:
+ * the address is now bound to the issuer's chosen bot and a confirmation
+ * DM is on its way. An invalid or expired code falls through silently —
+ * for linked senders it reads as a normal message, for strangers nothing
+ * happens (no oracle, no reply spam).
+ */
 /**
  * Returns true when the message was exactly a link code that redeemed:
  * the address is now bound to the issuer's chosen bot and a confirmation
@@ -1182,12 +1233,14 @@ async function answeredRequest(
 ) {
   if (
     latest?.status !== "sent" ||
-    latest.providerHandle === null ||
+    !latest.providerHandle ||
     Date.now() - latest.createdAt.getTime() > TEXT_ANSWER_WINDOW_MS
   ) {
     return null;
   }
-  const [kind, first, second] = latest.idempotencyKey.split(":");
+  const parts = latest.idempotencyKey.split(":");
+  if (parts.length !== 3) return null;
+  const [kind, first, second] = parts;
   if (kind === "invite" && first && second === identity.id) {
     const membership = await deps.prisma.messagingChannelMember.findFirst({
       where: { channelId: first, identityId: identity.id, status: "invited" },
@@ -1325,11 +1378,15 @@ async function applyOwnerCommand(
   return true;
 }
 
+/** Delete-then-insert inside the caller's claim transaction: the prior
+ * cycle's row must not suppress the new confirmation. */
 /** Replaces the prior cycle's row, which would otherwise suppress the new confirmation. */
 async function writeConfirmation(
   deps: Pick<MessagingInboundDeps, "delivery">,
   tx: Prisma.TransactionClient,
-  identity: { id: string },
+  identity: {
+    id: string;
+  },
   key: string,
   body: string,
 ): Promise<void> {
@@ -1351,7 +1408,6 @@ async function handleChannelEvent(
     create: { provider: event.provider, threadId: event.threadId, name: channelName },
     update: channelName ? { name: channelName } : {},
   });
-
   // Telegram reports departures one service message at a time; a rosterless
   // platform has no sweep, so this delta is the only removal signal. Our own
   // bot leaving ends every membership: nothing more is delivered there. The
@@ -1382,17 +1438,14 @@ async function handleChannelEvent(
     });
     return;
   }
-
   // A deactivated sender's message does nothing: no invitations, memberships or relays.
   const sender = await deps.prisma.messagingIdentity.findUnique({
     where: { provider_address: { provider: event.provider, address: event.from } },
     select: { userId: true },
   });
   if (sender && (await accountDeactivated(deps.prisma, sender.userId))) return;
-
   const participants = [...event.participants];
   if (!participants.includes(event.from)) participants.push(event.from);
-
   // Roster membership changes go with the roster's own version, under the channel's
   // row lock. A webhook retry can deliver a roster older than one a newer event
   // already settled, and without the lock an older handler could pass the version
@@ -1479,7 +1532,6 @@ async function handleChannelEvent(
         if (await queueInvite(tx, channel, identity, invites)) invited.push(identity);
       } else hasUnlinked = true;
     }
-
     // Someone removed from the group must stop receiving its content.
     // A webhook without a participants roster says nothing about membership —
     // never sweep on partial data.
@@ -1503,7 +1555,6 @@ async function handleChannelEvent(
   for (const identity of invited) await announceInvite(deps, channel, identity);
   if (invites.length > 0)
     await deps.delivery.send(invites.map(({ identityId }) => ({ identityId })));
-
   if (hasUnlinked && !channel.introPostedAt) {
     const lane: OutboundLane = { identityId: null, threadId: channel.threadId };
     await deps.prisma.$transaction(async (tx) => {
@@ -1512,7 +1563,7 @@ async function handleChannelEvent(
           idempotencyKey: `intro:${channel.id}`,
           kind: "intro",
           threadId: channel.threadId,
-          body: "Hi. This line hosts Rakazo personal agents. Some people in this group haven't messaged it yet; send any message to this line first if you want your own agent here.",
+          body: "Hi. This line hosts Taskilo personal agents. Some people in this group haven't messaged it yet; send any message to this line first if you want your own agent here.",
         },
       ]);
       await tx.messagingChannel.update({
@@ -1522,23 +1573,19 @@ async function handleChannelEvent(
     });
     await deps.delivery.send([lane]);
   }
-
   // A service message (a pin, a join) carries nothing for a bot to read.
   if (!event.content.trim() && !event.mediaUrl && !event.attachments?.length) return;
-
   // Only approved owners' bots participate.
   const senderMember = await deps.prisma.messagingChannelMember.findUnique({
     where: { channelId_address: { channelId: channel.id, address: event.from } },
   });
   if (senderMember?.status !== "approved") return;
-
   const senderIdentity = senderMember.identityId
     ? await deps.prisma.messagingIdentity.findUnique({ where: { id: senderMember.identityId } })
     : null;
   const fromLabel = senderIdentity
     ? await ownerFirstName(deps.prisma, senderIdentity.userId, event.from)
     : event.from;
-
   const approved = await deps.prisma.messagingChannelMember.findMany({
     where: { channelId: channel.id, status: "approved", identityId: { not: null } },
   });
@@ -1571,7 +1618,6 @@ async function handleChannelEvent(
       if (await wakeMessageRoutines(deps, target, event)) continue;
       // Group runs carry only text; a bare photo would start an empty prompt.
       if (!event.content.trim()) continue;
-
       const sent = await deps.events.sendUserMessage({
         spaceId: identity.spaceId,
         threadId: thread.id,
@@ -1591,7 +1637,12 @@ async function handleChannelEvent(
   }
 }
 
-type OutboundInvite = { idempotencyKey: string; kind: "dm"; identityId: string; body: string };
+type OutboundInvite = {
+  idempotencyKey: string;
+  kind: "dm";
+  identityId: string;
+  body: string;
+};
 
 /**
  * A returning member restarts the approval cycle, so the invite replaces the prior one, which
@@ -1599,7 +1650,10 @@ type OutboundInvite = { idempotencyKey: string; kind: "dm"; identityId: string; 
  */
 async function queueInvite(
   db: Pick<PrismaClient, "user">,
-  channel: { id: string; name: string | null },
+  channel: {
+    id: string;
+    name: string | null;
+  },
   identity: IdentityRow,
   invites: OutboundInvite[],
 ): Promise<boolean> {
@@ -1612,14 +1666,17 @@ async function queueInvite(
     idempotencyKey,
     kind: "dm",
     identityId: identity.id,
-    body: `"${name}" was linked to your Rakazo agent. Reply YES to let your agent join the conversation there, or NO to stay out.`,
+    body: `"${name}" was linked to your Taskilo agent. Reply YES to let your agent join the conversation there, or NO to stay out.`,
   });
   return true;
 }
 
 async function announceInvite(
   deps: MessagingInboundDeps,
-  channel: { id: string; name: string | null },
+  channel: {
+    id: string;
+    name: string | null;
+  },
   identity: IdentityRow,
 ): Promise<void> {
   const name = channel.name ?? "a group chat";

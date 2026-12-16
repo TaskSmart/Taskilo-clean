@@ -1,15 +1,42 @@
 import { describe, expect, it } from "vitest";
+
 import { normalizeOpenAiToolParameters } from "../models/endpoints/openai-tool-parameters.js";
+
 import { builtinAgentTools } from "../tools/builtin.tool-definition.js";
+
 import { parseConnectorToolArgs } from "../tools/lazy-tool-catalog.js";
 
 describe("release-watch guidance", () => {
+  it("tells schedule_create prompts to name plugin tools instead of browsing", () => {
+    const tool = builtinAgentTools.find((entry) => entry.name === "schedule_create");
+    expect(tool).toBeTruthy();
+    const schema = tool?.inputSchema as {
+      oneOf?: Array<{
+        properties?: {
+          cron?: unknown;
+          prompt?: {
+            description?: string;
+          };
+        };
+      }>;
+    };
+    const prompt = schema.oneOf?.find((branch) => branch.properties?.cron)?.properties?.prompt;
+    expect(prompt?.description ?? "").toContain("GITHUB_LIST_RELEASES");
+    expect(prompt?.description ?? "").toMatch(/Prefer plugin tools over computer browser/i);
+  });
+
   it("exposes an exclusive timing schema for schedule_create", () => {
     const tool = builtinAgentTools.find((entry) => entry.name === "schedule_create");
+
     const schema = tool?.inputSchema as {
-      oneOf?: Array<{ required?: string[]; additionalProperties?: boolean }>;
+      oneOf?: Array<{
+        required?: string[];
+        additionalProperties?: boolean;
+      }>;
     };
+
     expect(schema.oneOf).toHaveLength(6);
+
     expect(schema.oneOf?.map((branch) => branch.required)).toEqual([
       // cron is optional so a routine only events start matches this branch alone.
       ["name", "prompt", "inChat"],
@@ -19,6 +46,7 @@ describe("release-watch guidance", () => {
       ["name", "prompt", "inChat", "delaySeconds"],
       ["name", "prompt", "watch"],
     ]);
+
     expect(schema.oneOf?.every((branch) => branch.additionalProperties === false)).toBe(true);
   });
 
@@ -74,7 +102,6 @@ describe("release-watch guidance", () => {
         delayMinutes: 5,
       }),
     ).toThrow(/invalid/i);
-
     const wire = normalizeOpenAiToolParameters(schema);
     const properties = wire.properties as Record<string, unknown>;
     for (const name of ["cron", "every", "unit", "runAt", "delayMinutes", "delaySeconds"]) {

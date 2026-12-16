@@ -1,6 +1,9 @@
 import { generateMessageId } from "@lingui/message-utils/generateMessageId";
+
 import type { Deferred } from "@rakazo/core/test-async";
+
 import { deferred } from "@rakazo/core/test-async";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("expo-localization", () => ({
@@ -38,7 +41,6 @@ describe("mobile i18n", () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
   });
 
   it("falls back to the English source message when a translation is missing", async () => {
@@ -47,6 +49,83 @@ describe("mobile i18n", () => {
     resetI18nForTests("zh-CN");
     expect(t("Not a real string")).toBe("Not a real string");
     expect(t("Not a real {thing}", { thing: "string" })).toBe("Not a real string");
+  });
+
+  it("fills a missing message's placeholders in a release build", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const core = await vi.importActual<typeof import("@lingui/core")>("@lingui/core");
+    vi.doMock("@lingui/core", () => ({ ...core, i18n: core.setupI18n() }));
+    const { resetI18nForTests } = await import("./i18n");
+    const t = await translator();
+    resetI18nForTests("en");
+    expect(t("Not a real {thing}", { thing: "string" })).toBe("Not a real string");
+    vi.doUnmock("@lingui/core");
+  });
+
+  it("translates seeded Chinese chrome and keeps interpolations", async () => {
+    const { resetI18nForTests, t } = await import("./i18n");
+    resetI18nForTests("zh-CN");
+    expect(t("Account")).toBe("账户");
+    expect(t("Sign in to Taskilo")).toBe("登录 Taskilo");
+    expect(t("New bot")).toBe("新建 Bot");
+    expect(t("{runs} runs · {tokens} tokens", { runs: 3, tokens: 12 })).toBe(
+      "3 次运行 · 12 个 token",
+    );
+    expect(t("Delete {name}?", { name: "Scout" })).toBe("要删除 Scout 吗？");
+    resetI18nForTests("ru");
+    expect(t("Account")).toBe("Аккаунт");
+    expect(t("Sign in to Taskilo")).toBe("Войти в Taskilo");
+    expect(t("New bot")).toBe("Новый бот");
+    expect(t("{runs} runs · {tokens} tokens", { runs: 3, tokens: 12 })).toBe(
+      "Запусков: 3 · токенов: 12",
+    );
+    expect(t("Delete {name}?", { name: "Scout" })).toBe("Удалить Scout?");
+    resetI18nForTests("de");
+    expect(t("Account")).toBe("Konto");
+    expect(t("Sign in to Taskilo")).toBe("Bei Taskilo anmelden");
+    expect(t("New bot")).toBe("Neuer Bot");
+    expect(t("{runs} runs · {tokens} tokens", { runs: 3, tokens: 12 })).toBe(
+      "3 Ausführungen · 12 Token",
+    );
+    expect(t("Delete {name}?", { name: "Scout" })).toBe("Scout löschen?");
+  });
+
+  it("uses shared catalogs for the five added languages and keeps substitutions", async () => {
+    const { resetI18nForTests, t } = await import("./i18n");
+    for (const [locale, account, deletion] of [
+      ["ja", "アカウント", "Scoutを削除しますか？"],
+      ["nl", "Account", "Scout verwijderen?"],
+      ["pl", "Konto", "Usunąć Scout?"],
+      ["he", "חשבון", "למחוק את Scout?"],
+      ["zh-TW", "帳號", "要刪除 Scout 嗎？"],
+    ] as const) {
+      resetI18nForTests(locale);
+      expect(t("Account")).toBe(account);
+      expect(t("Delete {name}?", { name: "Scout" })).toBe(deletion);
+      expect(t("A missing {value}", { value: 2 })).toBe("A missing 2");
+    }
+  });
+
+  it("applies Hebrew direction only after activating the selected catalog", async () => {
+    const { getItemAsync } = await import("expo-secure-store");
+    vi.mocked(getItemAsync).mockResolvedValue("iw-IL");
+    const { bootstrapI18n, getActiveUiLocale, t } = await import("./i18n");
+    const { applyMobileUiDirection } = await import("./ui-direction");
+    await expect(bootstrapI18n()).resolves.toBe("he");
+    expect(getActiveUiLocale()).toBe("he");
+    expect(t("Account")).toBe("חשבון");
+    expect(applyMobileUiDirection).toHaveBeenCalledWith("he");
+  });
+
+  it.each([
+    ["de", "Dein Modellanbieter hat zu lange zum Antworten gebraucht. Versuche es erneut."],
+    ["ru", "Ваш поставщик моделей не ответил вовремя. Повторите попытку."],
+    ["zh-CN", "你的模型提供商响应超时。请重试。"],
+  ] as const)("renders provider errors in %s", async (locale, expected) => {
+    const { normalizeRunError } = await import("@rakazo/core");
+    const { resetI18nForTests, t, dateLocaleForUi } = await import("./i18n");
+    resetI18nForTests(locale);
+    expect(normalizeRunError("Request timed out", t, dateLocaleForUi()).summary).toBe(expected);
   });
 
   it.each([
@@ -69,13 +148,12 @@ describe("mobile i18n", () => {
   );
 
   it.each([
-    ["zh-CN", "公共服务器需要 https://。HTTP 仅适用于本地网络。"],
-    ["zh-TW", "公開伺服器需要使用 https://。HTTP 僅適用於區域網路。"],
+    ["zh-CN", "请使用 https:// 连接此服务器。"],
+    ["zh-TW", "請使用 https:// 連線至此伺服器。"],
   ] as const)("shows the HTTPS validation error in %s", async (locale, error) => {
     const { resetI18nForTests } = await import("./i18n");
     const { probeApiBase } = await import("../api/endpoint");
     resetI18nForTests(locale);
-
     const fetchImpl = vi.fn<typeof fetch>();
     await expect(probeApiBase("http://public.example", fetchImpl)).resolves.toEqual({
       ok: false,
@@ -112,12 +190,10 @@ describe("mobile i18n", () => {
     const { applyMobileUiDirection } = await import("./ui-direction");
     const { bootstrapI18n, getActiveUiLocale, setUiLocale } = await import("./i18n");
     const t = await translator();
-
     await expect(bootstrapI18n()).resolves.toBe("zh-CN");
     expect(getActiveUiLocale()).toBe("zh-CN");
     expect(t("Language")).toBe("语言");
     expect(applyMobileUiDirection).toHaveBeenCalledWith("zh-CN");
-
     await setUiLocale("en");
     expect(getActiveUiLocale()).toBe("en");
     expect(t("Language")).toBe("Language");
@@ -144,7 +220,6 @@ describe("mobile i18n", () => {
     vi.mocked(getItemAsync).mockResolvedValue("ru-RU");
     const { bootstrapI18n, dateLocaleForUi, getActiveUiLocale } = await import("./i18n");
     const t = await translator();
-
     await expect(bootstrapI18n()).resolves.toBe("ru");
     expect(getActiveUiLocale()).toBe("ru");
     expect(t("Language")).toBe("Язык");
@@ -153,11 +228,10 @@ describe("mobile i18n", () => {
 
   it("formats dates with the phone's region and clock", async () => {
     const localization = await import("expo-localization");
-    const gb = [{ languageTag: "en-GB", regionCode: "GB" }] as never;
-    vi.mocked(localization.getLocales).mockReturnValueOnce(gb).mockReturnValueOnce(gb);
+    const gb = [{ languageTag: "es-GB", regionCode: "GB" }] as never;
+    vi.mocked(localization.getLocales).mockReturnValueOnce(gb);
     vi.mocked(localization.getCalendars).mockReturnValueOnce([{ uses24hourClock: true }] as never);
     const { bootstrapI18n, dateLocaleForUi } = await import("./i18n");
-
     await expect(bootstrapI18n()).resolves.toBe("en");
     expect(dateLocaleForUi()).toBe("en-GB-u-hc-h23");
     expect(dateLocaleForUi("de")).toBe("de-GB-u-hc-h23");
@@ -172,7 +246,6 @@ describe("mobile i18n", () => {
     vi.mocked(getItemAsync).mockResolvedValue("de-CH");
     const { bootstrapI18n, dateLocaleForUi, getActiveUiLocale } = await import("./i18n");
     const t = await translator();
-
     await expect(bootstrapI18n()).resolves.toBe("de");
     expect(getActiveUiLocale()).toBe("de");
     expect(t("Language")).toBe("Sprache");
@@ -184,20 +257,17 @@ describe("mobile i18n", () => {
     const { applyMobileUiDirection } = await import("./ui-direction");
     const { getActiveUiLocale, resetI18nForTests, setUiLocale } = await import("./i18n");
     resetI18nForTests("en");
-
     const gates = new Map<string, Deferred>();
     for (const locale of ["en", "zh-CN", "ru", "de"] as const) gates.set(locale, deferred());
     vi.mocked(setItemAsync).mockImplementation(async (_key, value) => {
       await gates.get(String(value))?.promise;
     });
-
     const first = setUiLocale("en");
     const second = setUiLocale("zh-CN");
     // First write is slower to settle; second must still win after the queue drains.
     queueMicrotask(() => gates.get("zh-CN")?.resolve());
     queueMicrotask(() => gates.get("en")?.resolve());
     await Promise.all([first, second]);
-
     expect(getActiveUiLocale()).toBe("zh-CN");
     expect(setItemAsync).toHaveBeenLastCalledWith("rakazo.uiLocale", "zh-CN");
     expect(applyMobileUiDirection).toHaveBeenLastCalledWith("zh-CN");
@@ -223,7 +293,6 @@ describe("plural rules without Intl.PluralRules", () => {
     const { pluralCategory } = await import("./plural-rules");
     expect(pluralCategory("pl", count)).toBe(form);
   });
-
   it.each([
     [1, "one"],
     [2, "few"],
@@ -236,7 +305,6 @@ describe("plural rules without Intl.PluralRules", () => {
     const { pluralCategory } = await import("./plural-rules");
     expect(pluralCategory("ru", count)).toBe(form);
   });
-
   it("reads Chinese, Japanese and Thai as one form and English-like languages as one or other", async () => {
     const { pluralCategory } = await import("./plural-rules");
     expect(pluralCategory("zh-CN", 1)).toBe("other");
@@ -245,7 +313,6 @@ describe("plural rules without Intl.PluralRules", () => {
     expect(pluralCategory("de", 1)).toBe("one");
     expect(pluralCategory("es", 2)).toBe("other");
   });
-
   it("picks the same whole-number form as Intl.PluralRules in every shipped language", async () => {
     const { pluralCategory } = await import("./plural-rules");
     const { UI_LOCALES } = await import("./ui-locale");
@@ -256,7 +323,6 @@ describe("plural rules without Intl.PluralRules", () => {
       }
     }
   });
-
   it("fills in Intl.PluralRules only where it is missing, and reads fractions as other", async () => {
     const native = Intl.PluralRules;
     const { installPluralRules } = await import("./plural-rules");

@@ -1,13 +1,11 @@
 import { useLingui } from "@lingui/react/macro";
+import { useNewBotLook } from "@rakazo/chat-ui/hooks";
 import type { BotAvatarSet } from "@rakazo/contracts";
-import { BOT_NAME_MAX_LENGTH, resolveBotAvatarSet } from "@rakazo/contracts";
 import {
-  botLookState,
-  newBotLook,
-  newBotLookInput,
-  newBotPreviewIdentity,
-  ORGANIC_PREVIEW_IDENTITIES,
-} from "@rakazo/core";
+  BOT_NAME_MAX_LENGTH,
+  DEFAULT_NEW_BOT_AVATAR_SET,
+  resolveBotAvatarSet,
+} from "@rakazo/contracts";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, BackHandler, ScrollView, Text, TextInput, View } from "react-native";
@@ -37,10 +35,11 @@ export default function NewBot() {
   // The account's set: the server gives it to the new bot, so the preview draws it too. Home's
   // copy can predate a change in Account settings, so the current one replaces it.
   const meRead = useScreenQuery(accountRpcQuery("me"));
-  const currentSet = meRead.data ? resolveBotAvatarSet(meRead.data.botAvatarSet) : undefined;
-  const avatarSet = currentSet ?? resolveBotAvatarSet(params.avatarSet);
+  const accountSet = resolveBotAvatarSet(
+    meRead.data?.botAvatarSet ?? params.avatarSet ?? DEFAULT_NEW_BOT_AVATAR_SET,
+  );
   const [name, setName] = useState("");
-  const [look, setLook] = useState(newBotLook);
+  const { input: look, avatarSet, beat, chooseSet, chooseColor } = useNewBotLook(accountSet);
   // Once the screen is gone, a creation still in flight must not open the chat.
   const gone = useRef(false);
   // Set with the Create tap: the header's Cancel can still be the one rendered before it.
@@ -48,7 +47,6 @@ export default function NewBot() {
   // Create waits for the check made as the screen opened, so the model prompt shows once.
   const modelCheck = useRef<Promise<boolean>>(Promise.resolve(false));
   const trimmed = name.trim();
-  const identity = newBotPreviewIdentity(avatarSet, look);
   // The Space the bot is created in, kept from the Create tap so a later switch leaves it shown.
   const tappedIn = useRef<string | undefined>(undefined);
   const createdIn = tappedIn.current ?? params.spaceId ?? selectedSpaceId() ?? undefined;
@@ -95,12 +93,6 @@ export default function NewBot() {
     if (error) AccessibilityInfo.announceForAccessibility(error);
   }, [failure, error]);
 
-  // The logo has no studio shapes; drop one picked while the Original set was shown.
-  useEffect(() => {
-    if (currentSet === "rakazo")
-      setLook((current) => ({ ...current, color: botLookState(current.color).color }));
-  }, [currentSet]);
-
   useEffect(() => {
     gone.current = false;
     // A first bot needs a model; ask before the form is filled in rather than after.
@@ -128,7 +120,7 @@ export default function NewBot() {
     if (!trimmed) return;
     started.current = true;
     tappedIn.current = createdIn;
-    creation.run({ name: trimmed, ...newBotLookInput(avatarSet, look) });
+    creation.run({ name: trimmed, ...look });
   }
 
   return (
@@ -148,7 +140,13 @@ export default function NewBot() {
         keyboardShouldPersistTaps="handled"
       >
         <View style={{ alignItems: "center", marginTop: 8, marginBottom: 24 }}>
-          <BotAvatar color={look.color} identity={identity} avatarSet={avatarSet} size={96} />
+          <BotAvatar
+            color={look.color}
+            identity={look.id}
+            avatarSet={avatarSet}
+            size={96}
+            previewReplyBeat={beat}
+          />
         </View>
         <TextInput
           autoFocus
@@ -177,13 +175,10 @@ export default function NewBot() {
         <View style={{ marginTop: 24 }}>
           <BotLookPicker
             value={look.color}
-            identity={identity}
-            organicIdentities={ORGANIC_PREVIEW_IDENTITIES}
             avatarSet={avatarSet}
             disabled={pending}
-            onChange={(color, picked) => {
-              setLook((current) => ({ ...current, color, identity: picked ?? current.identity }));
-            }}
+            onAvatarSetChange={chooseSet}
+            onChange={chooseColor}
           />
         </View>
         {error ? (

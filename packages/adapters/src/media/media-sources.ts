@@ -38,18 +38,23 @@ const HOSTED: MediaSourceRecord = { kind: "hosted" };
 
 const mediaJobRequestSchema = z.object({
   // compat-shim(after v0.15.0): jobs the previous release saves carry no source; all were hosted.
+  threadGeneration: z.number().int().nonnegative().optional(),
   mediaSource: mediaSourceSchema.optional().transform((source) => source ?? HOSTED),
 });
 
 /** Where a media job was made; undefined when its saved request is unreadable. */
 export function readMediaJobSource(job: { id: string; request: unknown }) {
+  return readMediaJobRequest(job)?.mediaSource;
+}
+
+export function readMediaJobRequest(job: { id: string; request: unknown }) {
   try {
     return readJsonColumn(
       mediaJobRequestSchema,
       job.request,
       { table: "external_effects", column: "request", id: job.id },
       "reject",
-    ).mediaSource;
+    );
   } catch (error) {
     if (!(error instanceof JsonColumnMismatchError)) throw error;
     reportJsonColumnOnce("Unreadable media job request", error.row);

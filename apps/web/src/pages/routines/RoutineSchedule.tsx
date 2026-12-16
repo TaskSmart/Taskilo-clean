@@ -25,7 +25,7 @@ const TIMES = [
   "9:00 PM",
 ];
 
-const TIMED: CronFreq[] = ["Every day", "Weekdays", "Every week", "Every month"];
+const TIMED: CronFreq[] = ["Every day", "Weekdays", "Every week", "Every Sunday", "Every month"];
 
 function russianIntervalControlLead(): string {
   // The amount select stays visible for 1, so use a construction that keeps

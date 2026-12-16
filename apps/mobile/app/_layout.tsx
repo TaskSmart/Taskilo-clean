@@ -30,6 +30,7 @@ import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanima
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CallCard } from "../components/calls/CallCard";
 import { IncomingCall } from "../components/calls/IncomingCall";
+import { LiveVoiceMediaHost } from "../components/calls/LiveVoiceMediaHost";
 import { VoicePlayerBar } from "../components/calls/voice-player-bar";
 import { ComputerUpdateProgress } from "../components/computers/computer-update-progress";
 import { CodeCopyButton } from "../components/messages/code-copy-button";
@@ -470,7 +471,7 @@ function LayoutContent() {
                     >
                       <Stack.Screen
                         name="index"
-                        options={{ headerShown: false, title: "Rakazo" }}
+                        options={{ headerShown: false, title: "Taskilo" }}
                       />
                       <Stack.Screen
                         name="search"
@@ -572,8 +573,9 @@ function LayoutContent() {
                       <Stack.Screen name="artifacts" options={glassHeaderOptions(t`Artifacts`)} />
                       <Stack.Screen name="artifact" options={{ title: t`Artifact` }} />
                       <Stack.Screen name="pages" options={glassHeaderOptions(t`Pages`)} />
-                      <Stack.Screen name="shared-pages" />
+                      <Stack.Screen name="shared-pages/index" />
                       <Stack.Screen name="page-review" options={glassHeaderOptions(t`Page`)} />
+                      <Stack.Screen name="front-desk" options={{ title: t`Front Desk` }} />
                       <Stack.Screen
                         name="page"
                         options={{
@@ -649,6 +651,11 @@ function LayoutContent() {
                           ),
                         })}
                       />
+                      <Stack.Screen name="coach/index" options={glassHeaderOptions(t`Today`)} />
+                      <Stack.Screen
+                        name="skill-draft/index"
+                        options={glassHeaderOptions(t`Review skill`)}
+                      />
                       <Stack.Screen name="routines" options={glassHeaderOptions(t`Routines`)} />
                       <Stack.Screen name="routine" options={glassHeaderOptions(t`Routine`)} />
                       <Stack.Screen
@@ -681,6 +688,7 @@ function LayoutContent() {
               <MessageMenuHost />
               <MessageActionSheetHost />
               <IncomingCall />
+              <LiveVoiceMediaHost />
             </ThemeProvider>
           </ChatContentProviders>
         ) : (

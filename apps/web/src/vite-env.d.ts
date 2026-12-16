@@ -2,6 +2,7 @@
 
 interface ImportMetaEnv {
   readonly VITE_DEFAULT_UI_LOCALE?: string;
+  readonly VITE_TASKILO_YOUTUBE_CHANNEL_URL?: string;
   /** Build id (`YYYYMMDDHHMMSS`) of a production build; empty on the dev server. */
   readonly RAKAZO_BUILD?: string;
 }

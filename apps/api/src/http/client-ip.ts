@@ -170,3 +170,16 @@ export function withClientIp(request: Request, ip: string | undefined): Request 
   if (ip) headers.set(CLIENT_IP_HEADER, ip);
   return new Request(request, { headers });
 }
+
+export function appClientIpResolver(env: {
+  trustedProxies: ClientIpConfig["trustedProxies"];
+  clientIpHeader: ClientIpConfig["header"];
+}): ClientIpResolver {
+  // Built before anything listens, so a bad TRUSTED_PROXIES entry stops startup.
+  return createClientIpResolver({
+    // Unset trusts the proxies a stack is built with: on loopback or on the API's own networks.
+    // Trusting none would make the web proxy every client, one sign-in rate-limit bucket for all.
+    trustedProxies: env.trustedProxies.length > 0 ? env.trustedProxies : defaultTrustedProxies(),
+    header: env.clientIpHeader,
+  });
+}

@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
+
 import path from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 const packageJson = JSON.parse(
@@ -8,23 +10,29 @@ const packageJson = JSON.parse(
   productName?: string;
   build?: {
     productName?: string;
-    protocols?: { name: string; schemes: string[] }[];
+    protocols?: {
+      name: string;
+      schemes: string[];
+    }[];
     mac?: {
       extendInfo?: Record<string, string>;
-      extraResources?: { from: string; to: string }[];
+      extraResources?: {
+        from: string;
+        to: string;
+      }[];
     };
   };
 };
 
 describe("desktop package metadata", () => {
   it("shares the customer-facing name between Electron and electron-builder", () => {
-    expect(packageJson.productName).toBe("Rakazo");
+    expect(packageJson.productName).toBe("Taskilo");
     expect(packageJson.build?.productName).toBeUndefined();
   });
 
   it("registers the rakazo:// protocol scheme for packaged installers", () => {
     expect(packageJson.build?.protocols).toContainEqual({
-      name: "Rakazo",
+      name: "Taskilo",
       schemes: ["rakazo"],
     });
   });

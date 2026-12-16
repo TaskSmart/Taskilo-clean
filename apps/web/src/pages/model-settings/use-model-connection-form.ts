@@ -33,7 +33,9 @@ export function useModelConnectionForm({
   catalog,
   credential,
   onModelsFound,
+  discoveryEnabled = true,
 }: {
+  discoveryEnabled?: boolean;
   rpc: RpcClient;
   catalog: readonly ModelCatalogEntry[];
   credential?: ModelCredential;
@@ -149,7 +151,7 @@ export function useModelConnectionForm({
     : undefined;
   const compatibleKeyRequired = Boolean(matchedEndpoint);
   const discovery = useCompatibleModelDiscovery(
-    isOpenAiCompatible
+    discoveryEnabled && isOpenAiCompatible
       ? { baseUrl, apiKey, apiProtocol, headerRows, preset: matchedEndpoint, credential }
       : null,
     {

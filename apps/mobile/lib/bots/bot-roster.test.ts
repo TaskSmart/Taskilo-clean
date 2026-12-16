@@ -1,6 +1,9 @@
 import type { Bot } from "@rakazo/contracts";
-import { describe, expect, it } from "vitest";
-import type { MobileBot } from "../api/mobile-types";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { MobileBot } from "../api/api";
+
 import { retainUnchangedBotRoster } from "./bot-roster";
 
 function bot(id = "bot-1"): Bot {
@@ -41,6 +44,8 @@ function bot(id = "bot-1"): Bot {
   };
 }
 
+afterEach(() => vi.useRealTimers());
+
 describe("thread bot roster", () => {
   it.each([{ disabledBuiltinTools: [] }, { disabledBuiltinTools: ["web_search", "shell"] }])(
     "retains full server responses with unchanged disabled tools %j",
@@ -51,7 +56,6 @@ describe("thread bot roster", () => {
       expect(retainUnchangedBotRoster(current, next)).toBe(current);
     },
   );
-
   it("applies disabled tool content, length and ordering changes", () => {
     const current = [{ ...bot(), disabledBuiltinTools: ["web_search", "shell"] }];
     for (const disabledBuiltinTools of [
@@ -65,7 +69,6 @@ describe("thread bot roster", () => {
       expect(retainUnchangedBotRoster(next, current)).toBe(current);
     }
   });
-
   it("retains identical RPC data, including differently ordered object keys", () => {
     const current = [bot()];
     const next = [{ ...current[0]!, name: "Helper" }];
@@ -75,7 +78,6 @@ describe("thread bot roster", () => {
     const empty: MobileBot[] = [];
     expect(retainUnchangedBotRoster(empty, [])).toBe(empty);
   });
-
   it("applies field, optional field, membership and ordering changes", () => {
     const current = [bot(), bot("bot-2")];
     for (const next of [
@@ -89,5 +91,37 @@ describe("thread bot roster", () => {
       expect(retainUnchangedBotRoster(current, next)).toBe(next);
       expect(retainUnchangedBotRoster(next, current)).toBe(current);
     }
+  });
+  it("does not schedule another refresh for identical data (30 s virtual request harness)", () => {
+    vi.useFakeTimers();
+    // Isolate the audited roster feedback edge: fresh JSON changes the current
+    // bot/focus callback; each applied roster loads B routines and 2 connectors.
+    // Both versions use 250 ms roster latency and 20 synthetic bots. No network.
+    const data = Array.from({ length: 20 }, (_, index) => bot(`bot-${index}`));
+    function measure(mode: "before" | "equalityOnly" | "after") {
+      let roster: MobileBot[] = [];
+      const counts = { roster: 0, related: 0 };
+      function refresh() {
+        counts.roster++;
+        setTimeout(() => {
+          const fetched = structuredClone(data);
+          const next = mode === "before" ? fetched : retainUnchangedBotRoster(roster, fetched);
+          if (next === roster) return;
+          roster = next;
+          counts.related += roster.length + 2;
+          if (mode !== "after") refresh();
+        }, 250);
+      }
+      refresh(); // Focus.
+      if (mode === "before") refresh(); // Original duplicate mount fetch.
+      vi.advanceTimersByTime(30000);
+      vi.clearAllTimers();
+      return counts;
+    }
+    expect(measure("before")).toEqual({ roster: 242, related: 5280 });
+    // Even with the old data-driven focus edge, equality stops a repeated
+    // identical response; the source contract above also removes that edge.
+    expect(measure("equalityOnly")).toEqual({ roster: 2, related: 22 });
+    expect(measure("after")).toEqual({ roster: 1, related: 22 });
   });
 });

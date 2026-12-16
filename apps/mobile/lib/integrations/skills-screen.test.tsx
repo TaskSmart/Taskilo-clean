@@ -10,11 +10,13 @@ import SkillsScreen from "../../app/(settings)/skills";
 import { queryClient } from "../query/query";
 
 const mocks = vi.hoisted(() => ({
+  push: vi.fn(),
   rpc: vi.fn(),
   t: (text: string, values?: Record<string, unknown>) =>
     text.replace(/\{(\w+)\}/g, (_, key: string) => String(values?.[key] ?? "")),
 }));
 vi.mock("../layout/side-insets", () => ({ useSideInsets: () => ({}) }));
+vi.mock("../inbox/last-bot", () => ({ loadLastBotId: async () => "" }));
 vi.mock("../native/native-controls", () => ({ iosAtLeast: () => false }));
 vi.mock("../appearance/appearance", () => ({ mobileTokens: () => ({}) }));
 vi.mock("../native/native", () => ({
@@ -29,7 +31,7 @@ vi.mock("../api/api", () => ({
   rpc: (method: string) => mocks.rpc(method),
 }));
 vi.mock("expo-router", () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: mocks.push }),
   useNavigation: () => ({ setOptions: vi.fn() }),
   useFocusEffect: (effect: () => undefined | (() => void)) => useEffect(effect, [effect]),
 }));
@@ -53,7 +55,11 @@ vi.mock("react-native", () => {
     View,
     ScrollView: View,
     Text: ({ children }: { children?: ReactNode }) => <p>{children}</p>,
-    Pressable: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+    Pressable: ({ children, onPress }: { children?: ReactNode; onPress: () => void }) => (
+      <button type="button" onClick={onPress}>
+        {children}
+      </button>
+    ),
     ActivityIndicator: () => <span role="status" />,
     TextInput: () => null,
     StyleSheet: { create: (styles: unknown) => styles },
@@ -137,4 +143,13 @@ it("marks the list partial when a plugin registry is unavailable", async () => {
   );
   await render();
   expect(container.textContent).toContain("Some plugins could not be loaded.");
+});
+
+it("opens the native skill editor from the list", async () => {
+  await render();
+  const row = [...container.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes("Own skill"),
+  );
+  await act(async () => row!.click());
+  expect(mocks.push).toHaveBeenCalledWith({ pathname: "/skill", params: { id: "own" } });
 });

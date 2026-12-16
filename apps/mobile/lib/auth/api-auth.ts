@@ -14,6 +14,7 @@ import {
   authHeaders,
   beginPasswordChange,
   currentApiBase,
+  currentApiEndpointGeneration,
   deliverSignOutRecord,
   endPasswordChange,
   endpointChangeInProgress,
@@ -62,6 +63,8 @@ async function authenticate(
   input: object,
   missingSession: string,
 ): Promise<{ verificationRequired: boolean }> {
+  if (endpointChangeInProgress()) throw new Error(t`Could not continue`);
+  const endpoint = currentApiEndpointGeneration();
   const apiBase = currentApiBase();
   const generation = currentSessionGeneration();
   // A switch replaces the stored headers, and the cleanup below may still need them for this server.
@@ -71,38 +74,41 @@ async function authenticate(
     throw new Error(authResponseErrorText(response.status, body, invalidJson));
   }
   const token = tokenFromAuthResponse(response, body);
-  if (path === "sign-up/email" && signupRequiresEmailVerification(body))
-    return { verificationRequired: true };
-  if (!token) throw new Error(missingSession);
-  // A server switch or sign-out while the request was in flight: this token belongs to a server
-  // the app no longer uses, so it is never saved and its session is ended there. A switch still
-  // running has already cleared the session but not yet moved to the new server.
-  const current = () =>
+  const current = (expectedGeneration: number) =>
     apiBase === currentApiBase() &&
-    generation === currentSessionGeneration() &&
+    endpoint === currentApiEndpointGeneration() &&
+    expectedGeneration === currentSessionGeneration() &&
     !endpointChangeInProgress();
-  let saved = false;
-  if (current()) {
-    try {
+  if (path === "sign-up/email" && signupRequiresEmailVerification(body) && current(generation))
+    return { verificationRequired: true };
+  if (!token) throw new Error(current(generation) ? missingSession : t`Could not continue`);
+
+  let writing = false;
+  let failure = t`Could not continue`;
+  try {
+    if (current(generation)) {
       if (!(await clearSpace()))
         throw new Error(t`Could not save your sign-in on this device. Try again.`);
-      // Checked in the same tick the save starts; a failed write leaves no session behind.
-      if (current()) {
+      if (current(generation)) {
+        writing = true;
         await saveSessionToken(token);
-        // A change that lands while the token is being written clears it again.
-        saved = currentSessionGeneration() === generation + 1 && apiBase === currentApiBase();
+        if (current(generation + 1)) return { verificationRequired: false };
       }
-    } catch (error) {
-      throw new Error(sessionSaveErrorText(error));
     }
+  } catch (error) {
+    failure = sessionSaveErrorText(error);
   }
-  if (!saved) {
-    // Recorded like a sign-out, so a server that cannot be reached now still ends it later.
+  // Only undo this write. A newer login can already own the local session.
+  try {
+    if (writing && currentSessionGeneration() === generation + 1) {
+      await clearSessionToken({ keepUnsent: true });
+    }
+  } finally {
+    // Revoke at the issuing server even if device storage refused the sign-in.
     const revocation: PendingSignOut = { apiBase, token, headers, recordedAt: Date.now() };
     void deliverSignOutRecord(revocation, await savePendingSignOut(revocation));
-    throw new Error(t`Could not continue`);
   }
-  return { verificationRequired: false };
+  throw new Error(failure);
 }
 export function signIn(email: string, password: string) {
   return authenticate("sign-in/email", { email, password }, t`Sign-in did not return a session`);

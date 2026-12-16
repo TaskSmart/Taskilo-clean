@@ -17,6 +17,7 @@ export type MobileBot = Pick<
   Bot,
   | "id"
   | "name"
+  | "title"
   | "preview"
   | "color"
   | "avatarSet"
@@ -32,6 +33,7 @@ export type MobileBot = Pick<
   | "updatedAt"
   | "computerMode"
   | "modelProvider"
+  | "modelCredentialId"
   | "modelId"
   | "thinkingLevel"
   | "autoSpeak"
@@ -53,6 +55,7 @@ export type MobileMe = Pick<
   | "hostCredentialProvider"
   | "hostCredentialSource"
   | "needsModel"
+  | "canManageModelCredentials"
   | "isDeploymentOwner"
   | "needsSignupSurvey"
   | "billingEnabled"

@@ -1,8 +1,9 @@
 import type { Auth } from "@rakazo/auth";
 import type { Actor } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
-import { IsolationError, requireMembership } from "@rakazo/db";
+import { IsolationError, requireMembership, runAsSystem } from "@rakazo/db";
 import { enrichLogContext } from "@rakazo/logging";
+import { bestEffort } from "@rakazo/logging/best-effort";
 import type { MiddlewareHandler } from "hono";
 
 /**
@@ -20,7 +21,30 @@ export async function actorFromMembership(membership: Promise<Actor>): Promise<A
 }
 
 /** Who sent a request: its session, and the member it acts as in the Space it names. */
-export function requestSessions({ auth, prisma }: { auth: Auth; prisma: PrismaClient }) {
+export function requestSessions({
+  auth,
+  prisma,
+  operatorEmail,
+}: {
+  auth: Auth;
+  prisma: PrismaClient;
+  operatorEmail?: string;
+}) {
+  const sampled = new Map<string, number>();
+  // Sample authenticated traffic without changing session refresh timestamps.
+  function recordRequest(id: string, userId: string) {
+    const now = Date.now();
+    if ((sampled.get(id) ?? 0) > now) return;
+    if (sampled.size >= 10000) sampled.clear();
+    sampled.set(id, now + 60000);
+    void bestEffort(
+      "record recent authenticated request",
+      runAsSystem("update the authenticated session's request timestamp", async () => {
+        await prisma.$executeRaw`UPDATE "session" SET "lastRequestAt" = CURRENT_TIMESTAMP AT TIME ZONE 'UTC'
+      WHERE id=${id} AND "userId"=${userId} AND ("lastRequestAt" IS NULL OR "lastRequestAt"<${new Date(now - 60000)})`;
+      }),
+    );
+  }
   // Reading a session here can renew it. The browser must get the renewed cookie too,
   // or it keeps the one from sign-in and is signed out when that one expires.
   const renewedSessionCookies = new WeakMap<Request, string[]>();
@@ -59,9 +83,26 @@ export function requestSessions({ auth, prisma }: { auth: Auth; prisma: PrismaCl
         session.user,
         request.headers.get("x-rakazo-space-id"),
         session.session,
+        operatorEmail,
       ),
     );
-    return actor && { actor, sessionId: session.session.id };
+    if (operatorEmail && actor && !disableRefresh) recordRequest(session.session.id, actor.userId);
+    if (actor) return { actor, sessionId: session.session.id };
+    const spaceId = request.headers.get("x-rakazo-space-id");
+    if (!spaceId || disableRefresh) return null;
+    // A deletion claim ends ordinary access. Only the RPC recovery paths
+    // may use this separate membership, never HTTP handlers or streams.
+    const member = await prisma.spaceMember.findFirst({
+      where: { spaceId, userId: session.user.id, space: { deletingAt: { not: null } } },
+      select: { spaceId: true, userId: true },
+    });
+    return (
+      member && {
+        actor: null,
+        deletingMember: { ...member, email: session.user.email, isDeploymentOwner: false },
+        sessionId: session.session.id,
+      }
+    );
   };
   /** The signed-in member, added to the request's log context; null answers 401. */
   const sessionActor = async (request: Request) => {

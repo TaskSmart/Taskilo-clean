@@ -86,6 +86,7 @@ const expiredCode = () =>
 export function identityConfirmation(
   email: TransactionalEmailProvider | undefined,
   emailLocaleOf: EmailLocaleOf,
+  onConfirmed?: (event: { userId: string; method: "password" | "email" }) => Promise<void>,
 ) {
   return {
     id: "identity-confirmation",
@@ -168,6 +169,7 @@ export function identityConfirmation(
             value: user.id,
             expiresAt: new Date(Date.now() + IDENTITY_CONFIRMATION_MS),
           });
+          await onConfirmed?.({ userId: user.id, method });
           await recordSecurityEvent({
             type: "auth.identity.confirmed",
             userId: user.id,

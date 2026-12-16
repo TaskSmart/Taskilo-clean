@@ -3,17 +3,16 @@ import {
   HISTORY_COMPACT_MAX_ATTEMPTS,
   historyCompactJob,
   messagingReplyJob,
-  teamChatAmbientJob,
 } from "@rakazo/adapter-kit";
 import { deferred } from "@rakazo/core/test-async";
 import type { PrismaClient } from "@rakazo/db";
-import { DatabaseOutage, databaseCapacityBackoffMs } from "@rakazo/db";
+import { DatabaseOutage, databaseCapacityBackoffMs, databaseOutage } from "@rakazo/db";
 import { createLogger, createTestSink, installLogger, wrapJobPayload } from "@rakazo/logging";
-import type * as GraphileWorker from "graphile-worker";
 import type { Runner } from "graphile-worker";
 import { makeWorkerUtils } from "graphile-worker";
 import type { Pool } from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createReservedGraphileJobWorkerHost } from "./wakeup.js";
 
 const run = vi.hoisted(() => vi.fn());
 
@@ -26,18 +25,19 @@ vi.mock("node:v8", () => ({
 }));
 
 vi.mock("graphile-worker", async (importOriginal) => ({
-  ...(await importOriginal<typeof GraphileWorker>()),
+  ...(await importOriginal<typeof import("graphile-worker")>()),
   run: (...args: unknown[]) => run(...args),
   makeWorkerUtils: vi.fn(),
 }));
 
 import { RunExecutionHost } from "../lifecycle/run-execution.js";
+
 import {
-  createReservedGraphileJobWorkerHost,
   createRoutineRetryNoticeReconciler,
   GraphileJobPublisher,
   GraphileJobWorkerHost,
 } from "./wakeup.js";
+
 import {
   handlers,
   helpers,
@@ -49,40 +49,13 @@ import {
 describe("databaseCapacityBackoffMs", () => {
   it("matches the worker startup backoff curve", () => {
     expect(databaseCapacityBackoffMs(0)).toBe(200);
-    expect(databaseCapacityBackoffMs(3)).toBe(1_600);
-    expect(databaseCapacityBackoffMs(8)).toBe(30_000);
-    expect(databaseCapacityBackoffMs(20)).toBe(30_000);
+    expect(databaseCapacityBackoffMs(3)).toBe(1600);
+    expect(databaseCapacityBackoffMs(8)).toBe(30000);
+    expect(databaseCapacityBackoffMs(20)).toBe(30000);
   });
 });
 
 describe("GraphileJobPublisher.enqueue", () => {
-  it.each([
-    ["user", "run.interactive"],
-    ["follow_up", "run.interactive"],
-    ["messaging", "run.interactive"],
-    ["created", "run.interactive"],
-    ["routine", "run.continue"],
-    ["bot_message", "run.continue"],
-    ["tickets", "run.continue"],
-    ["webhook", "run.continue"],
-    ["cloud_agent", "run.continue"],
-  ])("routes %s from the persisted trigger to %s", async (trigger, task) => {
-    const addJob = vi.fn(async () => undefined);
-    vi.mocked(makeWorkerUtils).mockResolvedValue({ addJob, release: vi.fn() } as never);
-    const findUnique = vi.fn(async () => ({ trigger }));
-    const prisma = { run: { findUnique } } as unknown as Pick<PrismaClient, "run">;
-    const publisher = new GraphileJobPublisher({} as Pool, prisma);
-    try {
-      await publisher.enqueue({ name: "run.continue", payload: { runId: "fixture-run" } });
-      expect(findUnique).toHaveBeenCalledWith({
-        where: { id: "fixture-run" },
-        select: { trigger: true },
-      });
-      expect(addJob).toHaveBeenCalledWith(task, expect.anything(), expect.anything());
-    } finally {
-      await publisher.close();
-    }
-  });
   function publisherWith(addJob: ReturnType<typeof vi.fn>) {
     vi.mocked(makeWorkerUtils).mockResolvedValue({
       addJob,
@@ -90,7 +63,6 @@ describe("GraphileJobPublisher.enqueue", () => {
     } as never);
     return new GraphileJobPublisher({} as Pool);
   }
-
   it("forwards the job's maxAttempts cap to graphile", async () => {
     const addJob = vi.fn(async () => undefined);
     const publisher = publisherWith(addJob);
@@ -102,27 +74,26 @@ describe("GraphileJobPublisher.enqueue", () => {
     );
     await publisher.close();
   });
-
   it("leaves the queue default when the job sets no cap", async () => {
     const addJob = vi.fn(async (..._args: unknown[]) => undefined);
     const publisher = publisherWith(addJob);
     await publisher.enqueue(messagingReplyJob("run-1"));
-    const options = addJob.mock.calls[0]?.[2] as { maxAttempts?: number } | undefined;
+    const options = addJob.mock.calls[0]?.[2] as
+      | {
+          maxAttempts?: number;
+        }
+      | undefined;
     expect(options?.maxAttempts).toBeUndefined();
     await publisher.close();
   });
-
-  it("forwards the job's queue so one conversation's jobs run one at a time", async () => {
-    const addJob = vi.fn(async (..._args: unknown[]) => undefined);
-    const publisher = publisherWith(addJob);
-    await publisher.enqueue(teamChatAmbientJob("conversation-1", new Date()));
-    await publisher.enqueue(historyCompactJob("thread-1"));
-    expect(
-      addJob.mock.calls.map(([, , spec]) => (spec as { queueName?: string }).queueName),
-    ).toEqual(["team_chat.ambient:conversation-1", undefined]);
-    await publisher.close();
-  });
-
+  // graphile-worker 0.17.3 add_job: unsafe_dedupe on conflict bumps revision only.
+  // replace sets attempts = 0 and run_at = excluded.run_at.
+  // graphile-worker add_job: unsafe_dedupe on conflict bumps revision only.
+  // replace sets attempts = 0 and run_at = excluded.run_at, or detaches a locked
+  // job and inserts a new one.
+  // graphile-worker add_job: unsafe_dedupe on conflict bumps revision only.
+  // replace sets attempts = 0 and run_at = excluded.run_at, or detaches a locked
+  // job and inserts a new one.
   it("retries makeWorkerUtils after an initial failure and closes cleanly", async () => {
     const addJob = vi.fn(async () => undefined);
     const release = vi.fn(async () => undefined);
@@ -154,11 +125,7 @@ describe("GraphileJobPublisher.enqueue", () => {
     await Promise.all([enqueue, closing]);
   });
 
-  type KeyedJob = { attempts: number; maxAttempts: number; runAt: Date; lockedAt?: Date };
-
-  // graphile-worker add_job: unsafe_dedupe on conflict bumps revision only.
-  // replace sets attempts = 0 and run_at = excluded.run_at, or detaches a locked
-  // job and inserts a new one.
+  type KeyedJob = { attempts: number; maxAttempts: number; lockedAt?: Date | null; runAt: Date };
   function graphileJobs(jobs: Map<string, KeyedJob>) {
     const query = vi.fn(async (_sql: string, params?: readonly unknown[]) => {
       const job = jobs.get(String(params?.[0]));
@@ -178,7 +145,12 @@ describe("GraphileJobPublisher.enqueue", () => {
       async (
         _name: string,
         _payload: unknown,
-        spec: { runAt?: Date; jobKey?: string; maxAttempts?: number; jobKeyMode?: string },
+        spec: {
+          runAt?: Date;
+          jobKey?: string;
+          maxAttempts?: number;
+          jobKeyMode?: string;
+        },
       ) => {
         const key = spec.jobKey;
         if (!key) return;
@@ -197,7 +169,6 @@ describe("GraphileJobPublisher.enqueue", () => {
     );
     return { query, addJob, withPgClient };
   }
-
   function publisherOver(jobs: Map<string, KeyedJob>) {
     const graphile = graphileJobs(jobs);
     vi.mocked(makeWorkerUtils).mockResolvedValue({
@@ -207,7 +178,6 @@ describe("GraphileJobPublisher.enqueue", () => {
     } as never);
     return { publisher: new GraphileJobPublisher({} as Pool), ...graphile };
   }
-
   it("keeps attempts and run_at while a keyed job still has attempts left", async () => {
     const runAt = new Date("2030-01-01T00:00:00.000Z");
     const jobs = new Map([["run:run-1", { attempts: 2, maxAttempts: 25, runAt }]]);
@@ -236,7 +206,37 @@ describe("GraphileJobPublisher.enqueue", () => {
     expect(jobs.get("run:run-1")).toEqual({ attempts: 2, maxAttempts: 25, runAt });
     await publisher.close();
   });
-
+  it.each([true, false])("replaces only abandoned worker locks (stale=%s)", async (stale) => {
+    const addJob = vi.fn(async () => undefined);
+    const cutoff = new Date("2030-01-01T00:00:00Z");
+    const query = vi.fn(async () => ({
+      rows: [
+        { attempts: 1, max_attempts: 25, locked_at: new Date(cutoff.getTime() + (stale ? -1 : 1)) },
+      ],
+    }));
+    vi.mocked(makeWorkerUtils).mockResolvedValue({
+      addJob,
+      withPgClient: async (callback: (client: { query: typeof query }) => Promise<unknown>) =>
+        callback({ query }),
+      release: vi.fn(async () => undefined),
+    } as never);
+    const publisher = new GraphileJobPublisher({} as Pool);
+    await publisher.enqueue({
+      name: "media.poll",
+      payload: { jobId: "video" },
+      replaceKey: "media.poll:video",
+      keepExisting: true,
+      replaceLockedBefore: cutoff,
+    });
+    expect(addJob).toHaveBeenCalledWith(
+      "media.poll",
+      expect.anything(),
+      stale
+        ? expect.not.objectContaining({ jobKeyMode: "unsafe_dedupe" })
+        : expect.objectContaining({ jobKeyMode: "unsafe_dedupe" }),
+    );
+    await publisher.close();
+  });
   it("replaces an exhausted job so it is re-enqueued with fresh attempts", async () => {
     const runAt = new Date("2030-01-01T00:00:00.000Z");
     const jobs = new Map([["run:run-1", { attempts: 3, maxAttempts: 3, runAt }]]);
@@ -249,51 +249,15 @@ describe("GraphileJobPublisher.enqueue", () => {
       availableAt: revivedAt,
       keepExisting: true,
     });
-    const options = addJob.mock.calls[0]?.[2] as { jobKeyMode?: string } | undefined;
+    const options = addJob.mock.calls[0]?.[2] as
+      | {
+          jobKeyMode?: string;
+        }
+      | undefined;
     expect(options?.jobKeyMode).toBeUndefined();
     expect(jobs.get("run:run-1")).toEqual({ attempts: 0, maxAttempts: 25, runAt: revivedAt });
     await publisher.close();
   });
-
-  it("keeps a job locked after replaceLockedBefore", async () => {
-    const runAt = new Date("2030-01-01T00:00:00.000Z");
-    const lockedAt = new Date("2030-01-01T00:00:01.000Z");
-    const jobs = new Map([["run:run-1", { attempts: 1, maxAttempts: 25, runAt, lockedAt }]]);
-    const { publisher, addJob } = publisherOver(jobs);
-    await publisher.enqueue({
-      name: "run.continue",
-      payload: { runId: "retry-pending" },
-      replaceKey: "run:run-1",
-      availableAt: new Date("2030-01-01T00:00:02.000Z"),
-      keepExisting: true,
-      replaceLockedBefore: new Date("2030-01-01T00:00:00.000Z"),
-    });
-    const options = addJob.mock.calls[0]?.[2] as { jobKeyMode?: string } | undefined;
-    expect(options?.jobKeyMode).toBe("unsafe_dedupe");
-    expect(jobs.get("run:run-1")).toEqual({ attempts: 1, maxAttempts: 25, runAt, lockedAt });
-    await publisher.close();
-  });
-
-  it("replaces a locked job so a worker that died mid-job cannot hold the key", async () => {
-    const runAt = new Date("2030-01-01T00:00:00.000Z");
-    const lockedAt = new Date("2030-01-01T00:00:01.000Z");
-    const jobs = new Map([["run:run-1", { attempts: 1, maxAttempts: 25, runAt, lockedAt }]]);
-    const { publisher, addJob } = publisherOver(jobs);
-    const reclaimedAt = new Date("2030-01-01T04:00:00.000Z");
-    await publisher.enqueue({
-      name: "run.continue",
-      payload: { runId: "reclaimed" },
-      replaceKey: "run:run-1",
-      availableAt: reclaimedAt,
-      keepExisting: true,
-      replaceLockedBefore: lockedAt,
-    });
-    const options = addJob.mock.calls[0]?.[2] as { jobKeyMode?: string } | undefined;
-    expect(options?.jobKeyMode).toBeUndefined();
-    expect(jobs.get("run:run-1")).toEqual({ attempts: 0, maxAttempts: 25, runAt: reclaimedAt });
-    await publisher.close();
-  });
-
   it("enqueues a keepExisting job when no row has that key", async () => {
     const jobs = new Map<string, KeyedJob>();
     const { publisher, addJob } = publisherOver(jobs);
@@ -305,16 +269,47 @@ describe("GraphileJobPublisher.enqueue", () => {
       availableAt: runAt,
       keepExisting: true,
     });
-    const options = addJob.mock.calls[0]?.[2] as { jobKeyMode?: string } | undefined;
+    const options = addJob.mock.calls[0]?.[2] as
+      | {
+          jobKeyMode?: string;
+        }
+      | undefined;
     expect(options?.jobKeyMode).toBeUndefined();
     expect(jobs.get("run:missing")).toEqual({ attempts: 0, maxAttempts: 25, runAt });
     await publisher.close();
+  });
+
+  it.each([
+    ["user", "run.interactive"],
+    ["follow_up", "run.interactive"],
+    ["messaging", "run.interactive"],
+    ["created", "run.interactive"],
+    ["routine", "run.continue"],
+    ["bot_message", "run.continue"],
+    ["tickets", "run.continue"],
+    ["webhook", "run.continue"],
+    ["cloud_agent", "run.continue"],
+  ])("routes %s from the persisted trigger to %s", async (trigger, task) => {
+    const addJob = vi.fn(async () => undefined);
+    vi.mocked(makeWorkerUtils).mockResolvedValue({ addJob, release: vi.fn() } as never);
+    const findUnique = vi.fn(async () => ({ trigger }));
+    const prisma = { run: { findUnique } } as unknown as Pick<PrismaClient, "run">;
+    const publisher = new GraphileJobPublisher({} as Pool, prisma);
+    try {
+      await publisher.enqueue({ name: "run.continue", payload: { runId: "fixture-run" } });
+      expect(findUnique).toHaveBeenCalledWith({
+        where: { id: "fixture-run" },
+        select: { trigger: true },
+      });
+      expect(addJob).toHaveBeenCalledWith(task, expect.anything(), expect.anything());
+    } finally {
+      await publisher.close();
+    }
   });
 });
 
 describe("reserved Graphile workloads", () => {
   afterEach(() => run.mockReset());
-
   it("reserves disjoint task lists and stops every runner", async () => {
     const runners = [mockRunner(), mockRunner(), mockRunner()];
     for (const { runner } of runners) run.mockResolvedValueOnce(runner);
@@ -343,7 +338,6 @@ describe("reserved Graphile workloads", () => {
     await host.stop();
     for (const { runner } of runners) expect(runner.stop).toHaveBeenCalled();
   });
-
   it("stops runners already started if another workload cannot start", async () => {
     const first = mockRunner();
     run.mockResolvedValueOnce(first.runner).mockRejectedValueOnce(tooMany);
@@ -351,7 +345,6 @@ describe("reserved Graphile workloads", () => {
     await expect(host.start(handlers())).rejects.toBe(tooMany);
     expect(first.runner.stop).toHaveBeenCalled();
   });
-
   it("does not start another workload after shutdown interrupts startup", async () => {
     const first = mockRunner();
     const release = deferred<Runner>();
@@ -365,7 +358,6 @@ describe("reserved Graphile workloads", () => {
     expect(run).toHaveBeenCalledOnce();
     expect(first.runner.stop).toHaveBeenCalledOnce();
   });
-
   it("dispatches legacy chat jobs after stopping and restarting", async () => {
     for (let i = 0; i < 6; i++) run.mockResolvedValueOnce(mockRunner().runner);
     const host = createReservedGraphileJobWorkerHost({} as Pool);
@@ -400,12 +392,33 @@ describe("GraphileJobWorkerHost runner lifecycle", () => {
     // Keep the host's real cgroup file cache out of admission.
     vi.spyOn(process, "constrainedMemory").mockReturnValue(0);
   });
+
   afterEach(() => {
     run.mockReset();
-    vi.mocked(process.availableMemory).mockRestore();
-    vi.mocked(process.constrainedMemory).mockRestore();
-    vi.useRealTimers();
+    databaseOutage.succeeded();
   });
+
+  it.each(["53300", "57P01", "ECONNRESET"])(
+    "backs off then restarts after database failure %s",
+    async (code) => {
+      const first = mockRunner();
+      const second = mockRunner();
+      run.mockResolvedValueOnce(first.runner).mockResolvedValueOnce(second.runner);
+      const sleeps: number[] = [];
+      const host = new GraphileJobWorkerHost({} as Pool, {
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+      });
+      await host.start(handlers());
+      expect(run).toHaveBeenCalledTimes(1);
+      first.rejectLife(Object.assign(new Error("synthetic database failure"), { code }));
+      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+      expect(sleeps).toEqual([200]);
+      await host.stop();
+      expect(second.runner.stop).toHaveBeenCalled();
+    },
+  );
 
   it("stops waiting for a handed-off run that outlives the drain deadline", async () => {
     vi.useFakeTimers();
@@ -543,7 +556,7 @@ describe("GraphileJobWorkerHost runner lifecycle", () => {
           heap_size_limit: 1024 ** 3,
         } as ReturnType<typeof getHeapStatistics>);
         const second = host.execute(execute);
-        await vi.advanceTimersByTimeAsync(2_000);
+        await vi.advanceTimersByTimeAsync(2000);
         expect(entered).toBe(1);
         expect(sink.events).toEqual([
           expect.objectContaining({
@@ -561,14 +574,14 @@ describe("GraphileJobWorkerHost runner lifecycle", () => {
           external_memory: 2 * 1024 ** 3,
           heap_size_limit: 1024 ** 3,
         } as ReturnType<typeof getHeapStatistics>);
-        await vi.advanceTimersByTimeAsync(1_000);
+        await vi.advanceTimersByTimeAsync(1000);
         await second;
         expect(entered).toBe(2);
         expect(sink.events).toHaveLength(2);
         expect(sink.events[1]).toMatchObject({
           message: "run.admission_resumed",
           "admission.reason": reason,
-          "run.admission_wait_ms": 3_000,
+          "run.admission_wait_ms": 3000,
           "memory.available_bytes": 64 * 1024 ** 2,
         });
       } finally {
@@ -612,7 +625,7 @@ describe("GraphileJobWorkerHost runner lifecycle", () => {
           message: "run.admission_wait",
           "admission.reason": reason,
         });
-        await vi.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(5000);
         vi.mocked(process.availableMemory).mockReturnValue(8 * 1024 ** 3);
         vi.mocked(getHeapStatistics).mockReturnValue({
           used_heap_size: 0,
@@ -624,7 +637,7 @@ describe("GraphileJobWorkerHost runner lifecycle", () => {
         expect(sink.events).toHaveLength(2);
         expect(sink.events[1]).toMatchObject({
           message: "run.admission_resumed",
-          "run.admission_wait_ms": 5_000,
+          "run.admission_wait_ms": 5000,
         });
         vi.mocked(process.availableMemory).mockReturnValue(1);
         expect(await host.execute(candidate, { waitForCapacity: false })).toBe(false);
@@ -706,7 +719,7 @@ describe("GraphileJobWorkerHost runner lifecycle", () => {
       const second = dispatch({ runId: "second" }, helpers);
       expect(entered).toBe(1);
       vi.mocked(process.availableMemory).mockReturnValue(64 * 1024 ** 2);
-      await vi.advanceTimersByTimeAsync(1_000);
+      await vi.advanceTimersByTimeAsync(1000);
       await second;
       expect(entered).toBe(2);
     } finally {
@@ -769,14 +782,11 @@ describe("GraphileJobWorkerHost runner lifecycle", () => {
       },
       outage: new DatabaseOutage(),
     });
-
     await host.start(handlers());
     expect(run).toHaveBeenCalledTimes(1);
-
     first.rejectLife(error);
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
     expect(sleeps).toEqual([200]);
-
     await host.stop();
     expect(second.runner.stop).toHaveBeenCalled();
   });
@@ -791,12 +801,10 @@ describe("GraphileJobWorkerHost runner lifecycle", () => {
         sleeps.push(ms);
       },
     });
-
     await host.start(handlers());
     first.rejectLife(new Error("timeout exceeded when trying to connect"));
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
     expect(sleeps).toEqual([200]);
-
     await host.stop();
     expect(second.runner.stop).toHaveBeenCalled();
   });
@@ -806,7 +814,9 @@ describe("GraphileJobWorkerHost runner lifecycle", () => {
     const recovered = mockRunner();
     run
       .mockResolvedValueOnce(first.runner)
-      .mockRejectedValueOnce(tooMany)
+      .mockRejectedValueOnce(
+        Object.assign(new Error("synthetic database restart"), { code: "57P01" }),
+      )
       .mockResolvedValueOnce(recovered.runner);
     const sleeps: number[] = [];
     const host = new GraphileJobWorkerHost({} as Pool, {
@@ -814,14 +824,30 @@ describe("GraphileJobWorkerHost runner lifecycle", () => {
         sleeps.push(ms);
       },
     });
-
     await host.start(handlers());
     first.rejectLife(tooMany);
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3));
     expect(sleeps).toEqual([200, 400]);
-
     await host.stop();
     expect(recovered.runner.stop).toHaveBeenCalled();
+  });
+
+  it("does not restart when runner.promise rejects for an unrelated error", async () => {
+    const first = mockRunner();
+    run.mockResolvedValueOnce(first.runner);
+    const host = new GraphileJobWorkerHost({} as Pool, {
+      sleep: async () => undefined,
+    });
+    await host.start(handlers());
+    const superviseTask = (
+      host as unknown as {
+        superviseTask: Promise<void>;
+      }
+    ).superviseTask;
+    first.rejectLife(new Error("runner exploded"));
+    await expect(superviseTask).rejects.toThrow("runner exploded");
+    expect(run).toHaveBeenCalledTimes(1);
+    await host.stop();
   });
 
   it("does not restart when the runner fails for a reason other than the database", async () => {
@@ -831,12 +857,14 @@ describe("GraphileJobWorkerHost runner lifecycle", () => {
       sleep: async () => undefined,
     });
     await host.start(handlers());
-    const superviseTask = (host as unknown as { superviseTask: Promise<void> }).superviseTask;
-
+    const superviseTask = (
+      host as unknown as {
+        superviseTask: Promise<void>;
+      }
+    ).superviseTask;
     first.rejectLife(new Error("runner exploded"));
     await expect(superviseTask).rejects.toThrow("runner exploded");
     expect(run).toHaveBeenCalledTimes(1);
-
     await host.stop();
   });
 
@@ -848,7 +876,6 @@ describe("GraphileJobWorkerHost runner lifecycle", () => {
     const host = new GraphileJobWorkerHost({} as Pool, {
       sleep: async () => undefined,
     });
-
     try {
       await host.start(handlers());
       const on = first.runner.events.on as ReturnType<typeof vi.fn>;
@@ -889,7 +916,6 @@ describe("GraphileJobWorkerHost runner lifecycle", () => {
       await host.stop();
       installLogger(createLogger({ service: "rakazo-worker", level: "off", sinks: [] }));
     }
-
     expect(sink.events).toEqual([
       expect.objectContaining({
         level: "error",
@@ -931,7 +957,6 @@ describe("GraphileJobWorkerHost runner lifecycle", () => {
     await host.start(handlers());
     first.rejectLife(tooMany);
     await sleepStarted.promise;
-
     await host.stop();
     expect(run).toHaveBeenCalledTimes(1);
   });
@@ -960,7 +985,6 @@ describe("createRoutineRetryNoticeReconciler", () => {
     });
     return { pending, query, pool: { query } as unknown as Pool };
   }
-
   it("retains a failed callback for recovery by a later reconciliation", async () => {
     const { pending, query, pool } = pendingNotices();
     const notify = vi
@@ -970,7 +994,6 @@ describe("createRoutineRetryNoticeReconciler", () => {
     await createRoutineRetryNoticeReconciler(pool, notify)();
     expect(pending).toHaveLength(1);
     expect(query).toHaveBeenCalledTimes(1);
-
     // A new pass has no dependence on an event or in-memory retry state.
     await createRoutineRetryNoticeReconciler(pool, notify)();
     expect(notify.mock.calls).toEqual([["run-1"], ["run-1"]]);
@@ -979,7 +1002,6 @@ describe("createRoutineRetryNoticeReconciler", () => {
     await createRoutineRetryNoticeReconciler(pool, notify)();
     expect(notify).toHaveBeenCalledTimes(2);
   });
-
   it("continues other notices after a failed delivery and skips malformed payloads", async () => {
     const { pool, pending } = pendingNotices([
       { runId: "run-1" },
@@ -997,7 +1019,6 @@ describe("createRoutineRetryNoticeReconciler", () => {
     expect(notify.mock.calls).toEqual([["run-1"], ["run-2"]]);
     expect(pending.map((job) => job.id)).toEqual(["1", "3", "4", "5", "6"]);
   });
-
   it("retains the request if acknowledging delivery fails", async () => {
     const { pool, query, pending } = pendingNotices();
     query
@@ -1010,7 +1031,6 @@ describe("createRoutineRetryNoticeReconciler", () => {
     expect(notify).toHaveBeenCalledTimes(2);
     expect(pending).toHaveLength(0);
   });
-
   it("bounds each pass and advances beyond failures before retrying them", async () => {
     const { pool } = pendingNotices(
       Array.from({ length: 21 }, (_, index) => ({ runId: `run-${index + 1}` })),
@@ -1027,7 +1047,6 @@ describe("createRoutineRetryNoticeReconciler", () => {
     await reconcile();
     expect(notify).toHaveBeenCalledTimes(41);
   });
-
   it("sends concurrently with a bounded number of active deliveries", async () => {
     const { pool } = pendingNotices(
       Array.from({ length: 20 }, (_, index) => ({ runId: `run-${index}` })),
@@ -1048,7 +1067,6 @@ describe("createRoutineRetryNoticeReconciler", () => {
     expect(notify).toHaveBeenCalledTimes(20);
     expect(peak).toBe(4);
   });
-
   it("keeps concurrently replaced work when acknowledging a notice", async () => {
     const { pool, pending } = pendingNotices();
     await createRoutineRetryNoticeReconciler(pool, async () => {

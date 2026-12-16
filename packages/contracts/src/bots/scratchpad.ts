@@ -23,3 +23,5 @@ export const CreateScratchpadItemInput = z.object({
   status: ScratchpadItemStatusSchema.default("open"),
   notes: z.string().max(4_000).default(""),
 });
+
+export type ScratchpadItemStatus = z.infer<typeof ScratchpadItemStatusSchema>;

@@ -1,1 +1,3 @@
 scripts/msgids.json
+dist-admin/
+dist-server/
