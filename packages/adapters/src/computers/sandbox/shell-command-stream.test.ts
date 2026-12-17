@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { deferred } from "@rakazo/core/test-async";
 import { describe, expect, it } from "vitest";
 import { automated } from "../../messaging/automated-messages.prompt.js";
@@ -441,6 +442,19 @@ describe("deliverFinishedShells", () => {
     await deliverFinishedShells((text) => followUps.push(text), pending, { toolResults: [] });
     expect(followUps).toHaveLength(1);
     expect(followUps[0]).toContain("exit code: 0");
+  });
+
+  it("removes the abort listener when a finished shell completes before abort", async () => {
+    const controller = new AbortController();
+    const delivered: string[] = [];
+    await deliverFinishedShells(
+      (text) => delivered.push(text),
+      [Promise.resolve({ stdout: "hi", stderr: "", code: 0 })],
+      { toolResults: [] },
+      controller.signal,
+    );
+    expect(delivered).toHaveLength(1);
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
   });
 });
 
