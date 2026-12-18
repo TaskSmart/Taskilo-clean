@@ -1,8 +1,8 @@
 import { useLingui } from "@lingui/react/macro";
 import { useTimeout } from "@rakazo/chat-ui/hooks";
 import { typeScale, webTokensForAppearance } from "@rakazo/ui-tokens";
-import type { ComponentProps, ReactNode } from "react";
-import { useState } from "react";
+import type { ReactNode } from "react";
+import { useCallback, useState } from "react";
 import type { LayoutChangeEvent } from "react-native";
 import { Pressable, Text, useWindowDimensions, View } from "react-native";
 import Animated, {
@@ -17,9 +17,9 @@ import Svg, { Path } from "react-native-svg";
 import { FORM_COLUMN_WIDTH } from "../../lib/layout/adaptive-layout";
 import { useResolvedAppearance } from "../../lib/native/native";
 import { AuthLanguage } from "../account/auth-language";
+import { NativeActionButton } from "../native/native-action-button";
 import { NativeSymbol } from "../native/native-symbol";
-import { SocialSignInButtons } from "../settings/social-sign-in-buttons";
-import { Chevron } from "../ui/row-accessories";
+
 import { LivingMark } from "./living-mark";
 import { useWelcomeGeometry } from "./welcome-launch";
 
@@ -52,7 +52,7 @@ export function useWelcomeLayout(emailStep: boolean) {
   useTimeout(() => setMoving(false), moving ? duration : null, emailStep);
   return {
     layout: moving ? panelLayout : undefined,
-    beginTransition: () => setMoving(!reduced),
+    beginTransition: useCallback(() => setMoving(!reduced), [reduced]),
   };
 }
 
@@ -66,61 +66,48 @@ export function AuthCard({
   presented,
   layout,
   onBack,
+  disabled,
   children,
 }: LaunchTarget & {
   welcome: boolean;
   presented: boolean;
   layout: typeof panelLayout | undefined;
   onBack: () => void;
+  disabled: boolean;
   children: ReactNode;
 }) {
   const { t } = useLingui();
   const tokens = webTokensForAppearance(useResolvedAppearance());
   return (
-    <Animated.View
-      layout={layout}
-      style={
-        welcome
-          ? { flexGrow: 1 }
-          : presented
-            ? {
-                borderWidth: 1,
-                borderColor: tokens.border,
-                backgroundColor: tokens.muted,
-                borderRadius: 20,
-                paddingHorizontal: 20,
-                paddingVertical: 24,
-              }
-            : undefined
-      }
-    >
+    <Animated.View layout={layout} style={welcome ? { flexGrow: 1 } : undefined}>
       {presented && !welcome ? (
         <Animated.View entering={formEntrance}>
           <Pressable
             accessibilityRole="button"
             hitSlop={8}
             onPress={onBack}
+            disabled={disabled}
+            accessibilityLabel={t`Back`}
             style={{
               alignSelf: "flex-start",
-              flexDirection: "row",
               alignItems: "center",
-              gap: 2,
-              minHeight: 32,
-              marginBottom: 8,
+              justifyContent: "center",
+              width: 44,
+              height: 44,
+              borderRadius: 22,
+              backgroundColor: tokens.muted,
+              marginBottom: 12,
             }}
           >
-            <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+            <Svg width={24} height={24} viewBox="0 0 24 24" fill="none">
               <Path
                 d="M15 6 9 12l6 6"
-                stroke={tokens.mutedForeground}
+                stroke={tokens.foreground}
                 strokeWidth={1.8}
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
             </Svg>
-            <Text style={{ color: tokens.mutedForeground, fontSize: 15, fontWeight: "500" }}>
-              {t`Back`}
-            </Text>
           </Pressable>
         </Animated.View>
       ) : null}
@@ -130,7 +117,8 @@ export function AuthCard({
           welcome
             ? {
                 paddingHorizontal: 16,
-                paddingTop: 8,
+                paddingTop: 12,
+                paddingBottom: 18,
                 width: "100%",
                 maxWidth: FORM_COLUMN_WIDTH,
                 alignSelf: "center",
@@ -172,7 +160,7 @@ function AuthMark({ welcome, onMarkLayout }: { welcome: boolean } & LaunchTarget
           ? {
               flexGrow: 1,
               minHeight: Math.round(height * 0.27),
-              maxHeight: Math.round(height * 0.54),
+              maxHeight: Math.round(height * 0.6),
             }
           : { height: 60 }),
       }}
@@ -193,10 +181,7 @@ function AuthMark({ welcome, onMarkLayout }: { welcome: boolean } & LaunchTarget
   );
 }
 
-export function WelcomeScreen({
-  children,
-  ...props
-}: ComponentProps<typeof SocialSignInButtons> & { children: ReactNode }) {
+export function WelcomeScreen({ disabled, onSignIn }: { disabled: boolean; onSignIn: () => void }) {
   const { t } = useLingui();
   const tokens = webTokensForAppearance(useResolvedAppearance());
   return (
@@ -217,9 +202,13 @@ export function WelcomeScreen({
       >
         {t`Give a bot a task and follow its progress.`}
       </Animated.Text>
-      <Animated.View entering={actionsEntrance}>
-        <SocialSignInButtons {...props} />
-        {children}
+      <Animated.View entering={actionsEntrance} style={{ marginTop: 26, marginBottom: 8 }}>
+        <NativeActionButton
+          label={t`Sign in to Taskilo`}
+          onPress={onSignIn}
+          disabled={disabled}
+          fill
+        />
       </Animated.View>
     </>
   );
@@ -245,7 +234,6 @@ export function WelcomeOptions({
     <Animated.View
       entering={secondaryEntrance}
       style={{
-        backgroundColor: tokens.muted,
         borderRadius: 13,
         paddingHorizontal: 14,
         marginTop: 6,
@@ -261,17 +249,18 @@ export function WelcomeOptions({
           onPress={onPair}
           style={({ pressed }) => ({
             flexDirection: "row",
-            gap: 12,
+            gap: 8,
+            justifyContent: "center",
             alignItems: "center",
             paddingVertical: 7,
-            minHeight: 48,
+            minHeight: 52,
             borderBottomWidth: 0.5,
             borderBottomColor: tokens.border,
             opacity: pressed || disabled ? 0.55 : 1,
           })}
         >
           <NativeSymbol ios="viewfinder" android="scan-outline" size={22} />
-          <View style={{ flex: 1 }}>
+          <View style={{ flexShrink: 1, alignItems: "center" }}>
             <Text
               style={{ color: tokens.foreground, fontWeight: "600", fontSize: 16 }}
             >{t`Pair with computer`}</Text>
@@ -279,7 +268,6 @@ export function WelcomeOptions({
               <Text style={{ color: tokens.mutedForeground, fontSize: 14 }}>{subtitle}</Text>
             ) : null}
           </View>
-          <Chevron />
         </Pressable>
       ) : null}
       <AuthLanguage disabled={disabled} showIcon />

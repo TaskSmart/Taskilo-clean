@@ -1,20 +1,17 @@
 appId: ai.taskilo.app
 ---
 - runFlow: launch-app.yaml
-- runFlow:
-    when:
-      visible: "Sign up for Taskilo"
-    commands:
-      - tapOn: "Sign in"
-- extendedWaitUntil:
-    visible: "Sign in to Taskilo"
-    timeout: 15000
+- tapOn: "Sign in to Taskilo"
+- assertVisible: "Continue to Taskilo"
+- tapOn:
+    text: "Use password"
+    optional: true
 - tapOn: "Email"
 - inputText: ${RAKAZO_ACTIVE_EMAIL}
 - tapOn: "Password"
 - inputText: ${RAKAZO_SCREENSHOT_PASSWORD}
 # hideKeyboard fails on newer simulators; tapping the title dismisses the keyboard everywhere.
-- tapOn: "Sign in to Taskilo"
+- tapOn: "Continue to Taskilo"
 - tapOn: "Sign in"
 - tapOn:
     text: "Not Now"

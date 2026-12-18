@@ -12,27 +12,24 @@ export function SocialSignInButtons({
   providers,
   disabled,
   onPress,
-  onEmail,
   onPasskey,
 }: {
   providers: SignInProvider[];
   disabled?: boolean;
   onPress: (providerId: string) => void;
-  onEmail?: () => void;
   onPasskey?: () => void;
 }) {
   const { t } = useLingui();
   const tokens = useMobileTokens();
   const scheme = useResolvedAppearance();
   const { width } = useWindowDimensions();
-  if (providers.length === 0 && !onEmail && !onPasskey) return null;
+  if (providers.length === 0 && !onPasskey) return null;
   const { primary, secondary } = signInProviderGroups(providers);
-  const row = !onEmail && primary.length > 1 && width >= 720;
+  const row = primary.length === 2 && width >= 360;
   const dark = scheme === "dark";
-  const outline = providerStyle("outline", tokens);
-  const gap = onEmail ? 8 : 12;
+  const gap = 10;
   return (
-    <View style={{ marginTop: onEmail ? 16 : 24 }}>
+    <View style={{ marginTop: 16 }}>
       <View style={{ gap }}>
         {primary.length > 0 ? (
           <View style={{ flexDirection: row ? "row" : "column", gap }}>
@@ -47,6 +44,7 @@ export function SocialSignInButtons({
               >
                 <Choice
                   label={t`Continue with ${ph({ name: provider.name })}`}
+                  compact={row && !!provider.presentation?.mark}
                   disabled={disabled}
                   onPress={() => onPress(provider.id)}
                   fill={!row}
@@ -73,16 +71,6 @@ export function SocialSignInButtons({
               </NativeProviderButton>
             ))}
           </View>
-        ) : null}
-        {onEmail ? (
-          <Choice
-            label={t`Continue with email`}
-            mark={<MailMark color={tokens.foreground} />}
-            disabled={disabled}
-            onPress={onEmail}
-            fill
-            style={outline}
-          />
         ) : null}
         {onPasskey ? <PasskeyButton disabled={disabled} onPress={onPasskey} /> : null}
       </View>
@@ -149,6 +137,7 @@ function providerStyle(variant: string | undefined, tokens: ReturnType<typeof us
 
 function Choice({
   label,
+  compact,
   disabled,
   onPress,
   mark,
@@ -156,6 +145,7 @@ function Choice({
   style,
 }: {
   label: string;
+  compact?: boolean;
   disabled?: boolean;
   onPress: () => void;
   mark: ReactNode;
@@ -165,6 +155,7 @@ function Choice({
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
       disabled={disabled}
       onPress={onPress}
       style={{
@@ -184,18 +175,20 @@ function Choice({
       }}
     >
       {mark}
-      <Text
-        style={{
-          flexShrink: 1,
-          textAlign: "center",
-          paddingVertical: 8,
-          color: style.color,
-          fontSize: 17,
-          fontWeight: "600",
-        }}
-      >
-        {label}
-      </Text>
+      {compact ? null : (
+        <Text
+          style={{
+            flexShrink: 1,
+            textAlign: "center",
+            paddingVertical: 8,
+            color: style.color,
+            fontSize: 17,
+            fontWeight: "600",
+          }}
+        >
+          {label}
+        </Text>
+      )}
     </Pressable>
   );
 }
@@ -211,19 +204,6 @@ function KeyMark({ color }: { color: string }) {
         strokeLinejoin="round"
       />
       <Path d="M7.5 21a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11Z" stroke={color} strokeWidth="1.8" />
-    </Svg>
-  );
-}
-
-function MailMark({ color }: { color: string }) {
-  return (
-    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M4 7.2C4 6 5 5 6.2 5h11.6C19 5 20 6 20 7.2v9.6c0 1.2-1 2.2-2.2 2.2H6.2C5 19 4 18 4 16.8V7.2Z"
-        stroke={color}
-        strokeWidth="1.8"
-      />
-      <Path d="M4.6 7.4 12 13l7.4-5.6" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
     </Svg>
   );
 }

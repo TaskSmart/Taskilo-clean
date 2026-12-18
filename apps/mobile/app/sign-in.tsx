@@ -17,6 +17,7 @@ import type { ScrollViewInstance, TextInputInstance } from "react-native";
 import {
   AccessibilityInfo,
   ActivityIndicator,
+  BackHandler,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -39,7 +40,7 @@ import {
   WelcomeScreen,
 } from "../components/auth/welcome-screen";
 import { NativeActionButton } from "../components/native/native-action-button";
-import { PasskeyButton, SocialSignInButtons } from "../components/settings/social-sign-in-buttons";
+import { SocialSignInButtons } from "../components/settings/social-sign-in-buttons";
 import { currentApiBase } from "../lib/api/api";
 import { displayApiHost, isManagedDistribution, usesCustomApiBase } from "../lib/api/endpoint";
 import { loadSessionToken } from "../lib/api/session";
@@ -105,13 +106,17 @@ export default function SignIn() {
   const [resetSent, setResetSent] = useState(false);
   const [code, setCode] = useState("");
   const [codeSent, setCodeSent] = useState(false);
-  const [emailStep, setEmailStep] = useState(false);
+  const [emailStep, setEmailStep] = useState(requestedMode === "up" || requestedMode === "in");
+  const [passwordExpanded, setPasswordExpanded] = useState(false);
   const { layout, beginTransition } = useWelcomeLayout(emailStep);
   useEffect(() => {
     setConfirmation("");
   }, [mode, apiBase]);
   useEffect(() => {
-    setEmailStep(false);
+    setPasswordExpanded(false);
+    setPassword("");
+    setResetSent(false);
+    setError(null);
   }, [apiBase]);
   useFocusEffect(
     useCallback(() => {
@@ -157,14 +162,36 @@ export default function SignIn() {
   const strength = confirmPassword && password ? passwordStrength(password, email) : null;
   const codeStep = codeFlow && codeSent;
   const presented = Boolean(
-    reset?.passwordAuth &&
-      (providers.length > 0 || reset.passkeyRpId || !requestedMode) &&
+    reset &&
+      (reset.passwordAuth || providers.length) &&
       mode !== "forgot" &&
       !codeStep &&
       !resetSent,
   );
   const chooser = presented && !emailStep;
-  const signupFirst = requestedMode === "up" && reset?.registrationOpen !== false;
+  const optionalPassword = mode === "in" && codeFlow;
+  const showPassword =
+    mode !== "forgot" && (!optionalPassword || passwordExpanded || Boolean(password));
+  const backToWelcome = useCallback(() => {
+    if (pending) return;
+    Keyboard.dismiss();
+    setError(null);
+    setPassword("");
+    setConfirmation("");
+    setPasswordExpanded(false);
+    beginTransition();
+    setEmailStep(false);
+  }, [pending, beginTransition]);
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== "android" || !presented || chooser) return;
+      const listener = BackHandler.addEventListener("hardwareBackPress", () => {
+        backToWelcome();
+        return true;
+      });
+      return () => listener.remove();
+    }, [backToWelcome, presented, chooser]),
+  );
   const { launch, onMarkLayout } = useWelcomeLaunch(loading, chooser);
   if (hasSession) return <Redirect href={hasIncomingShare() ? "/share" : "/"} />;
   const page = { flex: 1, backgroundColor: tokens.brandBackground };
@@ -257,9 +284,9 @@ export default function SignIn() {
     const me = await fetchFresh(queryClient, rpcQuery("me")).catch(() => null);
     router.replace(me?.needsSignupSurvey ? "/signup-survey" : "/");
   }
-  function openEmail(next: "in" | "up") {
+  function openSignIn() {
     setError(null);
-    setMode(next);
+    setMode("in");
     beginTransition();
     setEmailStep(true);
   }
@@ -298,8 +325,11 @@ export default function SignIn() {
   }
   const managedDistribution = isManagedDistribution();
   const custom = usesCustomApiBase(apiBase);
-  // Inside the card, fields take the page color: the muted fill matches the card.
-  const fieldBackground = presented ? tokens.brandBackground : tokens.muted;
+  const fieldBackground = tokens.muted;
+  const chooseProvider = (id: string) => {
+    const provider = providers.find((item) => item.id === id);
+    if (provider) void externalSignIn(provider);
+  };
   return (
     <SafeAreaView edges={chooser ? ["bottom"] : undefined} style={page}>
       {launch}
@@ -322,7 +352,7 @@ export default function SignIn() {
                   ? { flexGrow: 1 }
                   : {
                       flexGrow: 1,
-                      justifyContent: "center",
+                      justifyContent: presented ? "flex-start" : "center",
                       width: "100%",
                       maxWidth: FORM_COLUMN_WIDTH,
                       alignSelf: "center",
@@ -338,11 +368,8 @@ export default function SignIn() {
                 layout={layout}
                 presented={presented}
                 welcome={chooser}
-                onBack={() => {
-                  setError(null);
-                  beginTransition();
-                  setEmailStep(false);
-                }}
+                onBack={backToWelcome}
+                disabled={pending}
               >
                 {!chooser ? (
                   <>
@@ -350,16 +377,16 @@ export default function SignIn() {
                       accessibilityRole="header"
                       style={{
                         color: tokens.foreground,
-                        fontSize: 32,
+                        fontSize: 25,
                         letterSpacing: -0.8,
-                        fontWeight: "500",
+                        fontWeight: "600",
                         textAlign: "center",
                       }}
                     >
                       {resetSent || codeStep
                         ? t`Check your email`
                         : presented && mode === "in"
-                          ? t`Welcome back`
+                          ? t`Continue to Taskilo`
                           : presented && mode === "up"
                             ? t`Create your account`
                             : mode === "in"
@@ -368,7 +395,9 @@ export default function SignIn() {
                                 ? t`Sign up for Taskilo`
                                 : t`Reset your password`}
                     </Text>
-                    {!resetSent && mode !== "forgot" ? <AuthLanguage disabled={pending} /> : null}
+                    {(!presented || requestedMode === "up") && !resetSent && mode !== "forgot" ? (
+                      <AuthLanguage disabled={pending} />
+                    ) : null}
                   </>
                 ) : null}
                 {resetSent ? (
@@ -406,14 +435,11 @@ export default function SignIn() {
                         style={{ marginTop: 16 }}
                       />
                     ) : null}
-                    {!reset?.passwordAuth && mode !== "forgot" ? (
+                    {!chooser && !reset?.passwordAuth && mode !== "forgot" ? (
                       <SocialSignInButtons
                         providers={providers}
                         disabled={pending}
-                        onPress={(providerId) => {
-                          const provider = providers.find((item) => item.id === providerId);
-                          if (provider) void externalSignIn(provider);
-                        }}
+                        onPress={chooseProvider}
                       />
                     ) : null}
                     {error && !reset?.passwordAuth ? (
@@ -475,51 +501,7 @@ export default function SignIn() {
                       </>
                     ) : chooser ? (
                       <>
-                        <WelcomeScreen
-                          providers={providers}
-                          disabled={pending}
-                          onEmail={() => openEmail(signupFirst ? "up" : "in")}
-                          onPasskey={startPasskey}
-                          onPress={(providerId) => {
-                            const provider = providers.find((item) => item.id === providerId);
-                            if (provider) void externalSignIn(provider);
-                          }}
-                        >
-                          {error ? (
-                            <Text
-                              accessibilityRole="alert"
-                              style={{
-                                color: tokens.destructive,
-                                marginTop: 12,
-                                textAlign: "center",
-                              }}
-                            >
-                              {error}
-                            </Text>
-                          ) : null}
-                          {reset?.registrationOpen !== false ? (
-                            <Pressable
-                              accessibilityRole="button"
-                              disabled={pending}
-                              onPress={() => openEmail(signupFirst ? "in" : "up")}
-                              style={{
-                                alignSelf: "center",
-                                justifyContent: "center",
-                                minHeight: 44,
-                              }}
-                            >
-                              <Text
-                                style={{
-                                  color: tokens.brandAccent,
-                                  fontSize: 17,
-                                  fontWeight: "600",
-                                }}
-                              >
-                                {signupFirst ? t`Sign in` : t`Create an account`}
-                              </Text>
-                            </Pressable>
-                          ) : null}
-                        </WelcomeScreen>
+                        <WelcomeScreen disabled={pending} onSignIn={openSignIn} />
                         <WelcomeOptions
                           disabled={pending}
                           pairing={!managedDistribution || !!reset?.phonePairing}
@@ -578,7 +560,7 @@ export default function SignIn() {
                             </Text>
                           </Pressable>
                         ) : null}
-                        {mode !== "forgot" ? (
+                        {showPassword ? (
                           <>
                             <AuthPasswordInput
                               key={`${mode}:${apiBase}`}
@@ -642,7 +624,7 @@ export default function SignIn() {
                           <Text style={{ color: tokens.destructive, marginTop: 12 }}>{error}</Text>
                         ) : null}
                         <NativeActionButton
-                          disabled={pending || mismatch}
+                          disabled={pending || mismatch || (usingCode && !email.trim())}
                           tone="brand"
                           label={
                             pending
@@ -658,12 +640,16 @@ export default function SignIn() {
                           onPress={() => void submit()}
                           style={{ marginTop: 16 }}
                         />
-                        {mode === "in" && !presented ? (
-                          <View style={{ marginTop: 24 }}>
-                            <PasskeyButton disabled={pending} onPress={startPasskey} />
-                          </View>
+                        {optionalPassword && !showPassword ? (
+                          <NativeActionButton
+                            label={t`Use password`}
+                            prominence="plain"
+                            disabled={pending}
+                            onPress={() => setPasswordExpanded(true)}
+                            style={{ alignSelf: "center", marginTop: 8 }}
+                          />
                         ) : null}
-                        {mode === "in" && reset?.passwordReset && reset.resetUrl ? (
+                        {mode === "in" && showPassword && reset?.passwordReset && reset.resetUrl ? (
                           <Pressable
                             accessibilityRole="button"
                             hitSlop={8}
@@ -683,6 +669,24 @@ export default function SignIn() {
                               {t`Forgot password?`}
                             </Text>
                           </Pressable>
+                        ) : null}
+                        {mode !== "forgot" && (providers.length > 0 || mode === "in") ? (
+                          <>
+                            <Text
+                              style={{
+                                color: tokens.mutedForeground,
+                                textAlign: "center",
+                                marginTop: 16,
+                                fontSize: 14,
+                              }}
+                            >{t`or`}</Text>
+                            <SocialSignInButtons
+                              providers={providers}
+                              disabled={pending}
+                              onPress={chooseProvider}
+                              onPasskey={mode === "in" ? startPasskey : undefined}
+                            />
+                          </>
                         ) : null}
                         {reset.registrationOpen !== false || mode === "forgot" ? (
                           <View
@@ -705,6 +709,8 @@ export default function SignIn() {
                               hitSlop={8}
                               onPress={() => {
                                 setMode((current) => (current === "in" ? "up" : "in"));
+                                setPassword("");
+                                setPasswordExpanded(false);
                                 setError(null);
                               }}
                               style={{ marginLeft: 5 }}
@@ -717,7 +723,7 @@ export default function SignIn() {
                                 }}
                               >
                                 {mode === "in"
-                                  ? t`Sign up`
+                                  ? t`Create an account`
                                   : mode === "up"
                                     ? t`Sign in`
                                     : t`Back to sign in`}
@@ -731,7 +737,7 @@ export default function SignIn() {
                 )}
               </AuthCard>
             </Animated.ScrollView>
-            {!chooser ? (
+            {!chooser && !presented ? (
               <View>
                 {mode !== "forgot" &&
                 !emailStep &&
@@ -759,7 +765,7 @@ export default function SignIn() {
                     >{t`Pair with computer`}</Text>
                   </Pressable>
                 ) : null}
-                {!managedDistribution && (
+                {!managedDistribution && !presented && (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={

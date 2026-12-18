@@ -2,36 +2,19 @@ appId: ai.taskilo.app
 name: Auth
 ---
 - runFlow: ../subflows/launch-app.yaml
-- runFlow:
-    when:
-      visible: "Sign in to Taskilo"
-    commands:
-      - tapOn: "Sign up"
-- extendedWaitUntil:
-    visible: "Sign up for Taskilo"
-    timeout: 15000
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 01-welcome
-- tapOn: "Sign in"
-- extendedWaitUntil:
-    visible: "Sign in to Taskilo"
-    timeout: 15000
-- waitForAnimationToEnd:
-    timeout: 3000
+- tapOn: "Sign in to Taskilo"
+- assertVisible: "Continue to Taskilo"
 - takeScreenshot: 02-sign-in
-# The standard offline fixture offers email only. Capture the chooser too when
-# a chooser is available; the offline backend itself configures no providers.
-- runFlow:
-    when:
-      visible: "Continue with email"
-    commands:
-      - waitForAnimationToEnd:
-          timeout: 3000
-      - takeScreenshot: 02-provider-chooser
-      - tapOn: "Continue with email"
-      - waitForAnimationToEnd:
-          timeout: 3000
+- tapOn: "Create an account"
+- assertVisible: "Create your account"
+- takeScreenshot: 02-create-account
+- tapOn: "Sign in"
+- tapOn:
+    text: "Use password"
+    optional: true
 - takeScreenshot: 02-email-sign-in
 - tapOn: "Email"
 - inputText: ${RAKAZO_SCREENSHOT_EMAIL}
@@ -45,6 +28,8 @@ name: Auth
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 03-sign-in-error
+- tapOn: "Back"
+- tapOn: "Pair with computer"
 - tapOn: "Use a custom server|Custom server"
 - extendedWaitUntil:
     visible: "Server"

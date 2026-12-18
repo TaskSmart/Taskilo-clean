@@ -4,7 +4,7 @@ appId: ai.taskilo.app
 - launchApp:
     stopApp: true
 - extendedWaitUntil:
-    visible: "Account|Settings|Sign up for Taskilo|Sign in to Taskilo"
+    visible: "Account|Settings|Continue to Taskilo|Sign in to Taskilo|Create your account"
     timeout: 40000
 - runFlow:
     when:
@@ -17,5 +17,11 @@ appId: ai.taskilo.app
           timeout: 15000
       - tapOn: "Sign out"
 - extendedWaitUntil:
-    visible: "Sign up for Taskilo|Sign in to Taskilo"
+    visible: "Continue to Taskilo|Sign in to Taskilo|Create your account"
     timeout: 20000
+- runFlow:
+    when:
+      visible: "Continue to Taskilo|Create your account"
+    commands:
+      - tapOn: "Back"
+- assertVisible: "Sign in to Taskilo"

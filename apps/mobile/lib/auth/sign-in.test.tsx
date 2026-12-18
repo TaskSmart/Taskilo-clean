@@ -3,7 +3,7 @@ import { deferred } from "@rakazo/core/test-async";
 import { tokensForAppearance } from "@rakazo/ui-tokens";
 import { launchEyesViewBox, taskiloBubblePath, taskiloEyesPath } from "@taskilo/brand";
 import type { ReactNode } from "react";
-import { act, useRef } from "react";
+import { act, useEffect, useRef } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -30,6 +30,7 @@ const route = vi.hoisted(() => ({ mode: "in", waiting: false, redirect: vi.fn() 
 
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 
+const focusEffects = vi.hoisted(() => ({ current: new Set<() => void>() }));
 const server = vi.hoisted(() => ({ base: "https://example.invalid", refocus: () => {} }));
 
 vi.mock("expo-router", () => ({
@@ -41,7 +42,16 @@ vi.mock("expo-router", () => ({
   useIsFocused: () => true,
   useLocalSearchParams: () => route,
   useFocusEffect: (effect: () => void) => {
-    server.refocus = effect;
+    const effects = focusEffects.current;
+    useEffect(() => {
+      effects.add(effect);
+      server.refocus = () => {
+        for (const onFocus of effects) onFocus();
+      };
+      return () => {
+        effects.delete(effect);
+      };
+    }, [effect, effects]);
   },
 }));
 
@@ -361,7 +371,9 @@ function ssoButtons() {
 }
 
 function button(label: string) {
-  return [...host.querySelectorAll("button")].find((button) => labelOf(button) === label);
+  return [...host.querySelectorAll("button")].find(
+    (button) => labelOf(button) === label || button.getAttribute("aria-label") === label,
+  );
 }
 
 function input(label: string) {
@@ -400,32 +412,32 @@ it.each(["in", "up"])("shows and hides the password in %s mode", async (mode) =>
   );
 });
 
-it.each(["in", "up"])("offers a provider before the email form in %s mode", async (mode) => {
+it.each(["in", "up"])("offers a provider alongside the email form in %s mode", async (mode) => {
   route.mode = mode;
   vi.mocked(passwordResetCapabilities).mockResolvedValue({ ...capabilities, sso: exampleSso });
   await render();
-  expect(input("Email")).toBeNull();
+  expect(input("Email")).not.toBeNull();
   expect(button("Continue with Example")).toBeDefined();
-  expect(button("Continue with email")).toBeDefined();
+  expect(button("Continue with email")).toBeUndefined();
   expect(host.textContent).not.toContain("Welcome to Taskilo");
-  expect(host.textContent).not.toContain("account?");
+  expect(button("Continue with passkey") !== undefined).toBe(mode === "in");
   const fullMark = '[data-moving] svg[viewBox="0 0 100 100"]';
   const mark = host.querySelector(fullMark);
+  expect(mark?.querySelector("path")?.getAttribute("d")).toBe(
+    taskiloBubblePath + taskiloEyesPath(),
+  );
+  expect(input("Name") === null).toBe(mode === "in");
+  // Switching between signing in and creating an account stays on the email form.
+  await press(mode === "in" ? "Create an account" : "Sign in");
+  expect(input("Email")).not.toBeNull();
+  expect(input("Name") === null).toBe(mode === "up");
+  await press("Back");
+  expect(host.querySelector(fullMark)).toBe(mark);
   expect([...mark!.querySelectorAll("path")].map((path) => path.getAttribute("d"))).toEqual([
     taskiloBubblePath,
     taskiloEyesPath(),
   ]);
-  await press("Continue with email");
-  expect(input("Email")).not.toBeNull();
-  expect(host.querySelector('[data-moving] svg[viewBox="0 0 100 100"]')).toBe(mark);
-  expect(input("Name") === null).toBe(mode === "in");
-  // Switching between signing in and creating an account stays on the email form.
-  await press(mode === "in" ? "Sign up" : "Sign in");
-  expect(input("Email")).not.toBeNull();
-  expect(input("Name") === null).toBe(mode === "up");
-  expect(button("Back")).toBeDefined();
-  await press("Back");
-  expect(host.querySelector(fullMark)).toBe(mark);
+
   expect(host.querySelector('[data-moving="true"]')).not.toBeNull();
   expect(input("Email")).toBeNull();
 });
@@ -433,10 +445,14 @@ it.each(["in", "up"])("offers a provider before the email form in %s mode", asyn
 it("keeps registration separate from email sign-in on the default welcome screen", async () => {
   route.mode = "";
   await render();
+  expect(input("Email")).toBeNull();
+  expect(button("Continue with passkey")).toBeUndefined();
+  await press("Sign in to Taskilo");
+  expect(input("Email")).not.toBeNull();
   await press("Create an account");
   expect(input("Name")).not.toBeNull();
   await press("Back");
-  await press("Continue with email");
+  await press("Sign in to Taskilo");
   expect(input("Email")).not.toBeNull();
   expect(input("Name")).toBeNull();
 });
@@ -451,7 +467,7 @@ it("keeps the launch mark while loading the welcome choices and retires it on em
   expect(host.querySelector("button")).toBeNull();
   await act(async () => options.resolve(capabilities));
   expect(host.contains(launch)).toBe(true);
-  await press("Continue with email");
+  await press("Sign in to Taskilo");
   expect(host.contains(launch)).toBe(false);
   await press("Back");
   expect(host.querySelector(`svg[viewBox="${launchEyesViewBox}"]`)).toBeNull();
@@ -466,7 +482,7 @@ it("stops the living logo when entering the email form and restarts it on return
     await vi.runOnlyPendingTimersAsync();
   });
   expect(motion.repeat).toHaveBeenCalledTimes(1);
-  await press("Continue with email");
+  await press("Sign in to Taskilo");
   expect(motion.cancel).toHaveBeenCalledTimes(1);
   expect(motion.repeat).toHaveBeenCalledTimes(1);
   await press("Back");
@@ -476,11 +492,12 @@ it("stops the living logo when entering the email form and restarts it on return
 it("skips the welcome layout animation with reduced motion", async () => {
   motion.reduced = true;
   vi.mocked(passwordResetCapabilities).mockResolvedValue({ ...capabilities, sso: exampleSso });
+  route.mode = "";
   await render();
-  await press("Continue with email");
+  await press("Sign in to Taskilo");
   expect(input("Email")).not.toBeNull();
   await press("Back");
-  expect(button("Continue with email")).toBeDefined();
+  expect(button("Sign in to Taskilo")).toBeDefined();
   expect(host.querySelector('[data-moving="false"]')).not.toBeNull();
   expect(motion.repeat).not.toHaveBeenCalled();
 });
@@ -514,13 +531,13 @@ it("offers native provider controls and uses browser OAuth for sign-in", async (
   });
   vi.mocked(continueWithSso).mockResolvedValue(false);
   await render();
-  expect(input("Email")).toBeNull();
+  expect(input("Email")).not.toBeNull();
   expect(button("Continue with Google")).toBeDefined();
   expect(button("Continue with Apple")).toBeDefined();
   expect(host.querySelector("[data-native-provider]")).not.toBeNull();
-  expect(button("Continue with email")).toBeDefined();
+  expect(button("Continue with email")).toBeUndefined();
   expect(
-    button("Continue with email")!.compareDocumentPosition(button("Continue with Company")!) &
+    input("Email")!.compareDocumentPosition(button("Continue with Company")!) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   await press("Continue with Company");
@@ -529,7 +546,7 @@ it("offers native provider controls and uses browser OAuth for sign-in", async (
   expect(continueWithSso).toHaveBeenCalledWith("sign-in", "google");
   await press("Continue with Apple");
   expect(continueWithSso).toHaveBeenCalledWith("sign-in", "apple");
-  await press("Continue with email");
+
   expect(input("Email")).not.toBeNull();
 });
 
@@ -586,7 +603,7 @@ it.each(["in", "up"])("signs in with an emailed code by default in %s mode", asy
   vi.mocked(signInWithCode).mockResolvedValue();
   vi.mocked(rpc).mockResolvedValue({ needsSetup: false } as never);
   await render();
-  expect(button("Use password")).toBeUndefined();
+  expect(Boolean(button("Use password"))).toBe(mode === "in");
   if (mode === "up") await type(input("Name")!, "Ada");
   await type(input("Email")!, " ada@example.test ");
   await press("Continue");
@@ -670,6 +687,8 @@ it("signs in with a typed password and emails a code when it is blank", async ()
   vi.mocked(signIn).mockResolvedValue({ verificationRequired: false });
   vi.mocked(rpc).mockResolvedValue({ needsSetup: false } as never);
   await render();
+  expect(input("Password")).toBeNull();
+  await press("Use password");
   expect(button("Forgot password?")).toBeDefined();
   const primary = () => host.querySelector('button[data-prominence="primary"]')?.textContent;
   expect(primary()).toBe("Continue");
@@ -684,10 +703,11 @@ it("signs in with a typed password and emails a code when it is blank", async ()
 it("verifies the code even if a password was typed while it was sent", async () => {
   vi.mocked(passwordResetCapabilities).mockResolvedValue({ ...capabilities, emailCode: true });
   const sent = deferred();
-  vi.mocked(sendSignInCode).mockReturnValue(sent.promise);
+  vi.mocked(sendSignInCode).mockReturnValueOnce(sent.promise);
   vi.mocked(signInWithCode).mockResolvedValue();
   vi.mocked(rpc).mockResolvedValue({ needsSetup: false } as never);
   await render();
+  await press("Use password");
   await type(input("Email")!, "ada@example.test");
   await press("Continue");
   await type(input("Password")!, "example-password");
@@ -707,6 +727,7 @@ it("keeps the password form without code sign-in", async () => {
 it("sends the code on the first Continue but never submits an unfinished code", async () => {
   vi.mocked(passwordResetCapabilities).mockResolvedValue({ ...capabilities, emailCode: true });
   await render();
+  expect(button("Continue")!.disabled).toBe(true);
   await type(input("Email")!, "ada@example.test");
   expect(button("Continue")!.disabled).toBe(false);
   await press("Continue");
@@ -752,14 +773,14 @@ it("offers passkeys beside email even without a social provider", async () => {
   vi.mocked(passkeySignInAvailable).mockResolvedValue(true);
   vi.mocked(signInWithPasskey).mockResolvedValue(false);
   await render();
-  expectBefore(button("Continue with email")!, button("Continue with passkey")!);
+  expectBefore(input("Email")!, button("Continue with passkey")!);
   await press("Continue with passkey");
   expect(passkeySignInAvailable).toHaveBeenLastCalledWith(
     expect.objectContaining({ passkeyRpId: "example.invalid" }),
   );
   expect(signInWithPasskey).toHaveBeenCalledOnce();
-  await press("Continue with email");
-  await press("Sign up");
+
+  await press("Create an account");
   expect(button("Continue with passkey")).toBeUndefined();
 });
 
@@ -773,12 +794,18 @@ it.each(["in", "up"])("offers passkey sign-in in the provider chooser in %s mode
   vi.mocked(passkeySignInAvailable).mockResolvedValue(true);
   vi.mocked(signInWithPasskey).mockResolvedValue(false);
   await render();
-  expectBefore(button("Continue with email")!, button("Continue with passkey")!);
+  if (mode === "up") {
+    expect(button("Continue with passkey")).toBeUndefined();
+    await press("Sign in");
+  }
+  expectBefore(input("Email")!, button("Continue with passkey")!);
   await press("Continue with passkey");
   expect(signInWithPasskey).toHaveBeenCalledOnce();
-  await press("Continue with email");
+
   expect(button("Sign in with passkey")).toBeUndefined();
   await press("Back");
+  expect(button("Continue with passkey")).toBeUndefined();
+  await press("Sign in to Taskilo");
   expect(button("Continue with passkey")).toBeDefined();
 });
 
@@ -807,6 +834,7 @@ it("keeps passkey visible on sign-in and explains when it is unavailable", async
 it("can use newly enabled passkeys without reopening the welcome screen", async () => {
   route.mode = "";
   await render();
+  await press("Sign in to Taskilo");
   const updated = {
     ...capabilities,
     passkeyRpId: "example.invalid",
@@ -846,7 +874,9 @@ it.each(["in", "up"])(
     // The last matching action switches modes rather than submitting the form.
     await act(async () =>
       [...host.querySelectorAll("button")]
-        .findLast((button) => button.textContent === (mode === "in" ? "Sign up" : "Sign in"))!
+        .findLast(
+          (button) => button.textContent === (mode === "in" ? "Create an account" : "Sign in"),
+        )!
         .click(),
     );
     expect(input("Password")!.type).toBe("password");
@@ -870,7 +900,7 @@ it("requires matching passwords and updates feedback when the original changes",
   expect(signUp).not.toHaveBeenCalled();
 });
 
-it("hides a revealed password after switching servers", async () => {
+it("clears a revealed password after switching servers", async () => {
   await render();
   await type(input("Password")!, "example-password");
   await act(async () =>
@@ -880,7 +910,7 @@ it("hides a revealed password after switching servers", async () => {
   server.base = "https://other.invalid";
   await act(async () => server.refocus());
   expect(input("Password")!.type).toBe("password");
-  expect(input("Password")!.value).toBe("example-password");
+  expect(input("Password")!.value).toBe("");
 });
 
 it.each(["in", "up"])(
@@ -926,14 +956,16 @@ it("keeps the Taskilo language picker, pairing and custom server on the welcome 
   await render();
   expect(host.textContent).toContain("or use a custom server");
   expect(host.textContent).toContain("Give a bot a task and follow its progress.");
-  expect(button("Continue with passkey")).toBeDefined();
+  expect(button("Continue with passkey")).toBeUndefined();
   expect(button("Create an account")).toBeUndefined();
   expect(host.querySelector('select[aria-label="Language"]')).toBeTruthy();
   const pair = host.querySelector<HTMLButtonElement>('button[aria-label="Pair with computer"]');
   await act(async () => pair!.click());
   expect(router.push).toHaveBeenCalledWith("/pair");
   expect(button("Use a custom server")).toBeUndefined();
-  await press("Continue with email");
+  await press("Sign in to Taskilo");
+  expect(button("Continue with passkey")).toBeDefined();
+  expect(button("Create an account")).toBeUndefined();
   expect(input("Name")).toBeNull();
   expect(button("Sign up")).toBeUndefined();
 });
