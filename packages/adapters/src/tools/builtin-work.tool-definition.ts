@@ -36,6 +36,16 @@ const blankScheduleTiming = {
   anyOf: [{ type: "null" }, { type: "string", pattern: "^\\s*$" }],
 };
 
+const mcpEventSpec = {
+  type: "object",
+  properties: {
+    serverId: { type: "string" },
+    name: { type: "string" },
+    arguments: { type: "object" },
+  },
+  required: ["serverId", "name"],
+};
+
 const scheduleTimingSpecs = {
   cron: { type: "string", description: "5-field cron for repeating schedules." },
   every: { type: "number", description: "Repeat interval amount for repeating schedules." },
@@ -59,14 +69,15 @@ const scheduleTimingSpecs = {
   watch: {
     type: "object",
     description:
-      'Run when something changes; quiet checks use no model. everyMinutes: 5–1440 (default 15). Do not combine watch with cron/every/startAt. files: computer paths. command: shell command in your folder, repeated without per-run approval; compare its output. tool: read-only connected tool + args; an arg {{today}} or {{today+2d}} is that date. http: public HTTPS url, GET only; no headers, auth, body or redirects. Prefer tool/http for network checks: no computer; files/command wake it. Watch one named resource, not a whole account. For JSON lists, track names the identity then changed fields: mail search ["id"], Drive folder ["id","modifiedTime"], ClickUp list ["id","date_updated"].',
+      'Run when something changes; quiet checks use no model. everyMinutes: 5–1440 (default 15). Do not combine watch with cron/every/startAt. files: computer paths. command: shell command in your folder, repeated without per-run approval; compare its output. tool: read-only connected tool + args; an arg {{today}} or {{today+2d}} is that date. http: public HTTPS url, GET only; no headers, auth, body or redirects. mcp: use find_tool for schedule_events to discover and select a connected event. Prefer tool/http/mcp for network checks: no computer; files/command wake it. Watch one named resource, not a whole account. For JSON lists, track names the identity then changed fields: mail search ["id"], Drive folder ["id","modifiedTime"], ClickUp list ["id","date_updated"].',
     properties: {
-      kind: { type: "string", enum: ["files", "command", "tool", "http"] },
+      kind: { type: "string", enum: ["files", "command", "tool", "http", "mcp"] },
       paths: { type: "array", items: { type: "string" } },
       command: { type: "string" },
       url: { type: "string" },
       tool: { type: "string" },
       args: { type: "object" },
+      mcpEvent: mcpEventSpec,
       track: {
         type: "array",
         items: { type: "string" },
@@ -345,6 +356,16 @@ export const workTools: ConnectorTool[] = [
     inputSchema: scheduleCreateInputSchema,
   },
   {
+    name: "schedule_events",
+    description:
+      "Discover connected MCP events for a routine. Omit serverId to list sources. Pass serverId to list events, or serverId and event to get the event's argument schema. Use the source id and event name in watch.mcpEvent.",
+    readOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: { serverId: { type: "string" }, event: { type: "string" } },
+    },
+  },
+  {
     name: "schedule_list",
     description: "List this bot's active and inactive schedules (routines), or another bot's.",
     inputSchema: { type: "object", properties: otherBotRoutineProperties },
@@ -352,7 +373,7 @@ export const workTools: ConnectorTool[] = [
   {
     name: "schedule_update",
     description:
-      "Edit one of this bot's schedules, or another bot's by bot_id or exact bot_name, by routineId instead of cancelling and recreating it. Send only what changes. Timing fields replace the current timing; startAt alone moves the next run of the current repeat. active false pauses it. The result's changes lists each field that changed with its before and after; the prompt is returned only there. A watch has no timing fields; everyMinutes changes how often it checks. on replaces the routine's events; {} removes them.",
+      "Edit one of this bot's schedules, or another bot's by bot_id or exact bot_name, by routineId instead of cancelling and recreating it. Send only what changes. Timing fields replace the current timing; startAt alone moves the next run of the current repeat. active false pauses it. The result's changes lists each field that changed with its before and after; the prompt is returned only there. A watch has no timing fields; everyMinutes changes how often it checks. mcpEvent replaces the source, event, and arguments of an existing MCP watch. on replaces the routine's events; {} removes them.",
     inputSchema: {
       type: "object",
       properties: {
@@ -373,6 +394,7 @@ export const workTools: ConnectorTool[] = [
           maximum: 1440,
           description: "A watch's check interval in minutes.",
         },
+        mcpEvent: mcpEventSpec,
         on: optionalRoutineEvents,
         ...otherBotRoutineProperties,
       },

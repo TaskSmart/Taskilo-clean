@@ -2,6 +2,7 @@ import type { ConnectorProvider, JobPublisher, SecretStore } from "@rakazo/adapt
 import { routineJobKey, routineWakeupJob } from "@rakazo/adapter-kit";
 import type { ChatPreferencesPatch, RoutineWatch } from "@rakazo/contracts";
 import {
+  McpRoutineEventSchema,
   ROUTINE_NAME_MAX_LENGTH,
   ROUTINE_WATCH_MIN_MINUTES,
   RoutineEmailSendersSchema,
@@ -22,6 +23,8 @@ import {
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import { Prisma, runAsSystemInTransaction } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
+import type { McpEventClient } from "../mcp/events/event-client.js";
+import { mcpEventToolError, validateMcpRoutineEvent } from "../mcp/events/event-client.js";
 import {
   newRoutineEnd,
   routineEndError,
@@ -47,9 +50,11 @@ import {
 import {
   firstWatchCheck,
   parseRoutineWatch,
+  parseRoutineWatchState,
   validateRoutineWatch,
   watchWithInterval,
 } from "../routines/routine-watch.js";
+import { sha256, stableStringify } from "../routines/routine-watch-reading.js";
 import { localDateTime } from "../runs/assembly/current-time.prompt.js";
 import type { ScheduleUnit } from "./schedule-intervals.js";
 import { intervalRangeError } from "./schedule-intervals.js";
@@ -60,6 +65,7 @@ export { isOneShotRoutineCron, ONCE_ROUTINE_CRON };
 export const SCHEDULE_TOOL_NAMES = new Set([
   "schedule_create",
   "schedule_list",
+  "schedule_events",
   "schedule_update",
   "schedule_cancel",
 ]);
@@ -310,6 +316,7 @@ function validateRepeatingCron(cron: string): string | null {
 }
 
 export interface ScheduleToolDeps {
+  mcpEvents?: Pick<McpEventClient, "validate">;
   connector?: ConnectorProvider;
   prisma: PrismaClient;
   events: ThreadEvents;
@@ -911,6 +918,13 @@ async function createWatchFromTool(
   } catch (error) {
     return { error: error instanceof Error ? error.message : "Invalid change trigger." };
   }
+  if (parsed.data.kind === "mcp") {
+    try {
+      await validateMcpRoutineEvent(deps, input, parsed.data);
+    } catch (error) {
+      return { error: mcpEventToolError(error) };
+    }
+  }
   const nextRunAt = firstWatchCheck();
   if ((input.events.webhookEnabled || input.events.githubEnabled) && input.endAt) {
     const zone = input.timezone ?? (await userTimeZone(deps.prisma, input.userId));
@@ -1024,7 +1038,7 @@ export async function listSchedulesFromTool(
       nextRunAt: row.nextRunAt?.toISOString() ?? null,
       oneShot: isOneShotRoutineCrons(row.crons),
       ...describeRoutineTiming(row),
-      ...(row.watch ? { watch: row.watch, lastCheck: row.watchState ?? null } : {}),
+      ...(row.watch ? { watch: row.watch, lastCheck: parseRoutineWatchState(row.watchState) } : {}),
       ...(hasRoutineEvents(row) ? { on: routineEventsView(row) } : {}),
       ...(input.groupThreadId ? { inThisChat: row.threadId === input.groupThreadId } : {}),
     })),
@@ -1100,6 +1114,7 @@ export async function updateScheduleFromTool(
     schedule: Record<string, unknown>;
     /** A watch's new check interval, in minutes. */
     everyMinutes?: unknown;
+    mcpEvent?: unknown;
     /** Replaces the routine's events; an empty object removes them. */
     on?: unknown;
     endAt?: string;
@@ -1108,7 +1123,7 @@ export async function updateScheduleFromTool(
      * field. A row that moved since then conflicts instead of being overwritten, like an
      * instruction change.
      */
-    expected?: { name?: string; prompt?: string };
+    expected?: { name?: string; prompt?: string; watchFingerprint?: string };
   },
   /** A preview answers what the save would change, or its error, and writes nothing. */
   options: { preview?: boolean } = {},
@@ -1160,6 +1175,7 @@ export async function updateScheduleFromTool(
       input.on !== undefined ||
       input.endAt !== undefined ||
       input.everyMinutes !== undefined ||
+      input.mcpEvent !== undefined ||
       Object.values(input.schedule).some(isScheduleValueProvided))
   ) {
     return {
@@ -1196,7 +1212,25 @@ export async function updateScheduleFromTool(
     if ("error" in retimed) return retimed;
     watch = retimed.watch;
   }
-  const watchChanged = watch?.everyMinutes !== existingWatch?.everyMinutes;
+  const watchFingerprint =
+    input.mcpEvent === undefined ? undefined : sha256(stableStringify(existingWatch));
+  if (
+    input.expected?.watchFingerprint !== undefined &&
+    input.expected.watchFingerprint !== watchFingerprint
+  ) {
+    return { error: "The schedule changed while saving. Call schedule_list and try again." };
+  }
+  let eventChanged = false;
+  if (input.mcpEvent !== undefined) {
+    if (watch?.kind !== "mcp") return { error: "This routine does not watch an MCP event." };
+    const event = McpRoutineEventSchema.safeParse(input.mcpEvent);
+    if (!event.success) {
+      return { error: event.error.issues.map((issue) => issue.message).join("; ") };
+    }
+    eventChanged = stableStringify(event.data) !== stableStringify(watch.mcpEvent);
+    watch = { ...watch, mcpEvent: event.data };
+  }
+  const watchChanged = eventChanged || watch?.everyMinutes !== existingWatch?.everyMinutes;
   if (
     !retime &&
     !watchChanged &&
@@ -1336,9 +1370,17 @@ export async function updateScheduleFromTool(
   // the answer the save would give: a card built from it can only show a change the save makes.
   if (options.preview) {
     // The save makes the bot's webhook key for the events a call sets, and answers when it cannot.
-    if (input.on === undefined) return result;
+    const preview = { ...result, watchFingerprint };
+    if (input.on === undefined) return preview;
     const key = webhookKeyStore(deps, events);
-    return "error" in key ? { error: key.error } : result;
+    return "error" in key ? { error: key.error } : preview;
+  }
+  if (eventChanged && watch) {
+    try {
+      await validateMcpRoutineEvent(deps, input, watch);
+    } catch (error) {
+      return { error: mcpEventToolError(error) };
+    }
   }
   // Events the bot sends were checked against the bot's creator, so their key is made even when
   // they match what is saved: a routine saved elsewhere may have none.
@@ -1380,6 +1422,7 @@ export async function updateScheduleFromTool(
       ...(inChat === undefined ? {} : { inChat }),
       ...(timingChanged ? { crons, timezone, active, nextRunAt } : {}),
       ...(watchChanged && watch ? { watch: watch as Prisma.InputJsonValue } : {}),
+      ...(eventChanged ? { watchState: Prisma.DbNull } : {}),
       ...(eventsChanged ? events : {}),
       ...(endChanged ? { endsAt } : {}),
     },
