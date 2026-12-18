@@ -202,6 +202,12 @@ describe("attachment helpers", () => {
     expect(attachmentStoredName("script.py", "text/plain")).toBe("script.py");
   });
 
+  it("reserves room for an Office extension without splitting a character", () => {
+    const docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    const stem = "a".repeat(249);
+    expect(attachmentStoredName(`${stem}🙂abcd`, docx)).toBe(`${stem}.docx`);
+  });
+
   it("keeps a CSV a CSV when Windows reports it as an Excel file", () => {
     expect(inferAttachmentMimeType("sales.csv", "application/vnd.ms-excel")).toBe("text/csv");
     expect(inferAttachmentMimeType("SALES.CSV", "application/vnd.ms-excel")).toBe("text/csv");

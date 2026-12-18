@@ -1,6 +1,7 @@
 import type { AttachmentMimeType, HistoryToolStep, MessageBlock } from "@rakazo/contracts";
 import {
   AGENT_IMPORT_ASK_ACTION_ID,
+  ARTIFACT_NAME_MAX_LENGTH,
   ATTACHMENT_COUNT_CEILING,
   ATTACHMENT_MAX_BYTES,
   attachmentSizeLabel,
@@ -463,7 +464,7 @@ export function attachmentStoredName(name: string, mimeType: string): string {
   if (name.toLowerCase().endsWith(extension)) return name;
   const dot = name.lastIndexOf(".");
   const stem = dot > 0 ? name.slice(0, dot) : name;
-  return `${stem}${extension}`;
+  return `${sliceWellFormed(stem, ARTIFACT_NAME_MAX_LENGTH - extension.length)}${extension}`;
 }
 
 /** Where a run copies an attached file in the bot's workspace; history tools report the same path. */
