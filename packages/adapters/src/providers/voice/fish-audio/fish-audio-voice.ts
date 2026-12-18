@@ -9,8 +9,11 @@ import type {
   VoiceTranscribeRequest,
   VoiceVerifyResult,
 } from "@rakazo/adapter-kit";
+
 import { deadlineSignal, ResponseTooLargeError } from "@rakazo/core";
+
 import { getLogger } from "@rakazo/logging";
+
 import {
   isSpeechModelId,
   readVoiceAudio,
@@ -20,28 +23,40 @@ import {
   voiceLanguageHint,
   voiceRequestError,
 } from "../../../voice/voice-http.js";
+
 import type { VoiceProviderDefinition } from "../../../voice/voice-provider-descriptor.js";
 
 const API = "https://api.fish.audio";
+
 const MODEL_PAGE_SIZE = 100;
+
 /** Top-scored public voices for the picker — not a full catalog crawl. */
 const PUBLIC_MODEL_PAGES = 5;
+
 const PUBLIC_MODEL_CONCURRENCY = 2;
+
 /** User-owned libraries are smaller; still hard-capped. */
 const OWN_MODEL_PAGES = 20;
-const LIST_VOICES_DEADLINE_MS = 20_000;
+
+const LIST_VOICES_DEADLINE_MS = 20000;
+
 const DEFAULT_TTS_MODEL = "s2.1-pro";
+
 const UPSTREAM_DETAIL_LIMIT = 500;
+
 let invalidTtsModelWarned = false;
+
 /**
  * Fish's recommended, multilingual ASR model. Without the `model` header the endpoint
  * serves the older `transcribe-1`, which reads most languages as English lookalikes.
  */
 const DEFAULT_ASR_MODEL = "transcribe-1-pro";
+
 /** BCP-47 tag or ISO 639-1 code; Fish wants the lowercase primary subtag. */
 let invalidAsrModelWarned = false;
 
 export class FishAudioVoiceProvider implements VoiceProvider {
+  /** Advertise Fish Audio's model catalog, speech synthesis, and transcription support. */
   describe(): AdapterDescriptor<VoiceCapabilities> {
     return {
       id: "fish-audio",
@@ -51,6 +66,7 @@ export class FishAudioVoiceProvider implements VoiceProvider {
     };
   }
 
+  /** Verify the user's Fish Audio API key against the model catalog endpoint. */
   async verify(apiKey: string, context: AdapterContext): Promise<VoiceVerifyResult> {
     return verifyVoiceHttpGet({
       url: `${API}/model?page_size=1&page_number=1`,
@@ -64,7 +80,9 @@ export class FishAudioVoiceProvider implements VoiceProvider {
   async listVoices(
     apiKey: string,
     context: AdapterContext,
-    options: { language?: string } = {},
+    options: {
+      language?: string;
+    } = {},
   ): Promise<VoiceInfo[]> {
     const controller = new AbortController();
     const signal = deadlineSignal(
@@ -73,7 +91,7 @@ export class FishAudioVoiceProvider implements VoiceProvider {
     );
     const listContext = { ...context, signal };
     // Fish's catalog filter matches the lowercase primary subtag ("de-DE" → "de").
-    const language = options.language?.split("-")[0]?.toLowerCase() || undefined;
+    const language = voiceLanguageHint(options.language);
     try {
       const [publicModels, ownModels] = await Promise.all([
         fetchModels(apiKey, listContext, false, language),
@@ -93,8 +111,9 @@ export class FishAudioVoiceProvider implements VoiceProvider {
     }
   }
 
+  /** Synthesize one Rakazo utterance as bounded MP3 audio. */
   async synthesize(request: VoiceSynthesizeRequest, context: AdapterContext): Promise<SpeechClip> {
-    const signal = deadlineSignal(60_000, request.signal ?? context.signal);
+    const signal = deadlineSignal(60000, request.signal ?? context.signal);
     const model = resolveFishSpeechModel(request.model);
     const res = await fetch(`${API}/v1/tts`, {
       method: "POST",
@@ -120,10 +139,13 @@ export class FishAudioVoiceProvider implements VoiceProvider {
     return { bytes: await readVoiceAudio(res, signal), mimeType: "audio/mpeg" };
   }
 
+  /** Transcribe a browser recording through Fish Audio's multipart ASR endpoint. */
   async transcribe(
     request: VoiceTranscribeRequest,
     context: AdapterContext,
-  ): Promise<{ text: string }> {
+  ): Promise<{
+    text: string;
+  }> {
     const form = new FormData();
     form.set(
       "audio",
@@ -133,21 +155,32 @@ export class FishAudioVoiceProvider implements VoiceProvider {
     form.set("ignore_timestamps", "true");
     // transcribe-1-pro otherwise leaves bracketed audio events ("[risas]") in the text.
     form.set("tag_audio_events", "false");
-    const language = voiceLanguageHint(request.language);
+    const language = asrLanguageHint(request.language);
     if (language) form.set("language", language);
     const model = resolveFishTranscriptionModel();
     const res = await fetch(`${API}/v1/asr`, {
       method: "POST",
       headers: { ...fishAudioHeaders(request.apiKey), model },
       body: form,
-      signal: deadlineSignal(60_000, request.signal ?? context.signal),
+      signal: deadlineSignal(60000, request.signal ?? context.signal),
     });
     const body = await readFishResponse(res);
     if (!res.ok) rejectFish(res.status, "transcribing", body, request.apiKey);
-    return { text: stripFishAsrTags(String((body as { text?: unknown } | null)?.text ?? "")) };
+    return {
+      text: stripFishAsrTags(
+        String(
+          (
+            body as {
+              text?: unknown;
+            } | null
+          )?.text ?? "",
+        ),
+      ),
+    };
   }
 }
 
+/** Fetch public or user-owned Fish Audio voice models within a page budget. */
 async function fetchModels(
   apiKey: string,
   context: AdapterContext,
@@ -176,7 +209,11 @@ async function fetchModels(
       models.push(...items);
       if (items.length === 0 || !modelPageHasMore(body, pageNumber, items.length)) return models;
       pageNumber++;
-      const total = (body as { total?: unknown } | null)?.total;
+      const total = (
+        body as {
+          total?: unknown;
+        } | null
+      )?.total;
       batchSize =
         !own && typeof total === "number" && Number.isFinite(total)
           ? Math.min(
@@ -212,9 +249,13 @@ async function fetchModelPage(
   return { body: await readFishResponse(res), ok: res.ok, status: res.status };
 }
 
+/** Decide whether another Fish Audio model page should be requested. */
 function modelPageHasMore(body: unknown, pageNumber: number, itemCount: number): boolean {
   if (!body || typeof body !== "object") return false;
-  const meta = body as { has_more?: unknown; total?: unknown };
+  const meta = body as {
+    has_more?: unknown;
+    total?: unknown;
+  };
   if (typeof meta.has_more === "boolean") return meta.has_more;
   if (typeof meta.total === "number" && Number.isFinite(meta.total)) {
     return pageNumber * MODEL_PAGE_SIZE < meta.total;
@@ -222,10 +263,16 @@ function modelPageHasMore(body: unknown, pageNumber: number, itemCount: number):
   return itemCount === MODEL_PAGE_SIZE;
 }
 
+/** Build the authorization header shared by Fish Audio requests. */
 function fishAudioHeaders(apiKey: string): Record<string, string> {
   return { authorization: `Bearer ${apiKey}` };
 }
 
+/**
+ * `FISH_ASR_MODEL` when it is a model id, otherwise transcribe-1-pro. A deployment that
+ * pins another speech model keeps it; anything unparseable falls back rather than
+ * sending a header Fish would reject.
+ */
 /**
  * `FISH_ASR_MODEL` when it is a model id, otherwise transcribe-1-pro. A deployment that
  * pins another speech model keeps it; anything unparseable falls back rather than
@@ -245,6 +292,14 @@ function resolveFishTranscriptionModel(): string {
 }
 
 /**
+ * The lowercase ISO 639-1 code Fish expects in `language`, or undefined when the value is
+ * not a tag we can honor ("es-ES" and "es" both ask for Spanish).
+ */
+export function asrLanguageHint(language: string | undefined): string | undefined {
+  return voiceLanguageHint(language);
+}
+
+/**
  * `transcribe-1-pro` marks speaker turns inline (`<|speaker:0|>`) on every response.
  * Dictation wants the words only, so drop the control markers.
  */
@@ -256,12 +311,14 @@ export function stripFishAsrTags(text: string): string {
 }
 
 /** Connection override, then `FISH_TTS_MODEL`, then s2.1-pro. */
+/** Connection override, then `FISH_TTS_MODEL`, then s2.1-pro. */
 function resolveFishSpeechModel(override?: string | null): string {
   const requested = override?.trim() ?? "";
   if (requested && isSpeechModelId(requested)) return requested;
   return deploymentFishSpeechModel();
 }
 
+/** `FISH_TTS_MODEL` when it is a single model id; otherwise s2.1-pro. */
 /** `FISH_TTS_MODEL` when it is a single model id; otherwise s2.1-pro. */
 function deploymentFishSpeechModel(): string {
   const configured = process.env.FISH_TTS_MODEL?.trim() ?? "";
@@ -286,7 +343,9 @@ async function readFishResponse(res: Response): Promise<unknown> {
   }
 }
 
-function fishUnreadBody(error: unknown): { message: string } {
+function fishUnreadBody(error: unknown): {
+  message: string;
+} {
   if (error instanceof ResponseTooLargeError) {
     return { message: error.message };
   }
@@ -333,9 +392,17 @@ function upstreamMessage(body: unknown): string {
     if (
       value &&
       typeof value === "object" &&
-      typeof (value as { message?: unknown }).message === "string"
+      typeof (
+        value as {
+          message?: unknown;
+        }
+      ).message === "string"
     ) {
-      const message = (value as { message: string }).message.trim();
+      const message = (
+        value as {
+          message: string;
+        }
+      ).message.trim();
       if (message) return message;
     }
   }
@@ -357,9 +424,14 @@ function scrubSecret(text: string, apiKey: string): string {
   return text.split(secret).join("[Redacted]");
 }
 
+/** Extract object-shaped model entries from a Fish Audio list response. */
 function modelsFrom(body: unknown): Array<Record<string, unknown>> {
   if (!body || typeof body !== "object") return [];
-  const items = (body as { items?: unknown }).items;
+  const items = (
+    body as {
+      items?: unknown;
+    }
+  ).items;
   return Array.isArray(items)
     ? items.filter((item): item is Record<string, unknown> =>
         Boolean(item && typeof item === "object"),
@@ -367,6 +439,7 @@ function modelsFrom(body: unknown): Array<Record<string, unknown>> {
     : [];
 }
 
+/** Convert a Fish Audio model into the provider-neutral voice shape. */
 function modelToVoice(model: Record<string, unknown>): VoiceInfo | null {
   if (model.dmca_taken_down === true || model.state === "failed") return null;
   const id = asText(model._id) || asText(model.id);
@@ -378,10 +451,12 @@ function modelToVoice(model: Record<string, unknown>): VoiceInfo | null {
   return { id, label, description };
 }
 
+/** Read a trimmed string field from an untyped provider response. */
 function asText(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+/** Format the model language list for the voice picker description. */
 function languageLabel(value: unknown): string {
   if (!Array.isArray(value)) return "";
   return value
@@ -391,6 +466,7 @@ function languageLabel(value: unknown): string {
 
 export const fishAudioVoice: VoiceProviderDefinition = {
   catalog: {
+    logo: "fishaudio",
     name: "Fish Audio",
     description: "Voice models, cloning, and expressive speech with optional transcription.",
     transcribe: true,

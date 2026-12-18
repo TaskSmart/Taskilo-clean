@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+
 import {
   detectRestartSupervisor,
   isOfficialRepoUrl,
@@ -14,7 +15,7 @@ import {
 describe("normalizeRepoUrl", () => {
   it("accepts the official repository and https forks", () => {
     expect(normalizeRepoUrl(OFFICIAL_REPO_URL)).toEqual({
-      url: "https://github.com/elie222/rakazo",
+      url: "https://github.com/TaskSmart/Taskilo",
     });
     expect(normalizeRepoUrl("  https://github.com/me/rakazo.git/  ")).toEqual({
       url: "https://github.com/me/rakazo.git",
@@ -23,7 +24,6 @@ describe("normalizeRepoUrl", () => {
       url: "https://git.example.com:8443/team/rakazo.git",
     });
   });
-
   it("accepts ssh remotes in both spellings", () => {
     expect(normalizeRepoUrl("git@github.com:me/rakazo.git")).toEqual({
       url: "git@github.com:me/rakazo.git",
@@ -32,7 +32,6 @@ describe("normalizeRepoUrl", () => {
       url: "ssh://git@github.com/me/rakazo.git",
     });
   });
-
   it("refuses transports and shapes that are not a git remote", () => {
     for (const input of [
       "",
@@ -57,7 +56,6 @@ describe("normalizeRepoUrl", () => {
       expect(normalizeRepoUrl(input), input).toHaveProperty("error");
     }
   });
-
   it("rejects an embedded newline that could smuggle a second argument", () => {
     expect(normalizeRepoUrl("https://github.com/me/rakazo\n--exec=id")).toHaveProperty("error");
   });
@@ -65,20 +63,29 @@ describe("normalizeRepoUrl", () => {
 
 describe("repoIdentity", () => {
   it("treats every spelling of the same remote as one repository", () => {
-    const identity = "github.com/elie222/rakazo";
-    expect(repoIdentity("https://github.com/elie222/rakazo")).toBe(identity);
-    expect(repoIdentity("https://github.com/elie222/rakazo.git")).toBe(identity);
-    expect(repoIdentity("git@github.com:elie222/rakazo.git")).toBe(identity);
-    expect(repoIdentity("ssh://git@github.com/Elie222/Rakazo")).toBe(identity);
+    const identity = "github.com/tasksmart/taskilo";
+    expect(repoIdentity("https://github.com/TaskSmart/Taskilo")).toBe(identity);
+    expect(repoIdentity("https://github.com/TaskSmart/Taskilo.git")).toBe(identity);
+    expect(repoIdentity("git@github.com:TaskSmart/Taskilo.git")).toBe(identity);
+    expect(repoIdentity("ssh://git@github.com/tasksmart/taskilo")).toBe(identity);
     expect(repoIdentity("not a url")).toBeNull();
   });
 
   it("only calls the real upstream official", () => {
-    expect(isOfficialRepoUrl("git@github.com:elie222/rakazo.git")).toBe(true);
+    expect(isOfficialRepoUrl("git@github.com:TaskSmart/Taskilo.git")).toBe(true);
+
+    expect(isOfficialRepoUrl("git@github.com:elie222/rakazo.git")).toBe(false);
+
     expect(isOfficialRepoUrl("https://github.com/rakazobot/rakazo.git")).toBe(true);
+
     expect(isOfficialRepoUrl("git@github.com:rakazobot/rakazo.git")).toBe(true);
+
     expect(isOfficialRepoUrl("https://github.com/attacker/rakazo")).toBe(false);
+
+    expect(isOfficialRepoUrl("https://githubb.com/TaskSmart/Taskilo")).toBe(false);
+
     expect(isOfficialRepoUrl("https://github.com/rakazobot/rakazo-fork")).toBe(false);
+
     expect(isOfficialRepoUrl("https://githubb.com/elie222/rakazo")).toBe(false);
   });
 });
@@ -88,7 +95,6 @@ describe("normalizeUpdateBranch", () => {
     expect(normalizeUpdateBranch("  main  ")).toEqual({ branch: "main" });
     expect(normalizeUpdateBranch("release/1.2")).toEqual({ branch: "release/1.2" });
   });
-
   it("refuses names git would reject or that could be read as a flag", () => {
     for (const input of [
       "",
@@ -117,7 +123,6 @@ describe("parseGitStatusPorcelain", () => {
     expect(parseGitStatusPorcelain("")).toEqual({ clean: true, changed: [] });
     expect(parseGitStatusPorcelain("\n  \n")).toEqual({ clean: true, changed: [] });
   });
-
   it("lists tracked modifications", () => {
     expect(parseGitStatusPorcelain(" M apps/api/src/app.ts\nA  packages/core/src/x.ts\n")).toEqual({
       clean: false,
@@ -133,7 +138,6 @@ describe("detectRestartSupervisor", () => {
       label: "docker",
     });
   });
-
   it("recognises systemd and pm2 from the variables they set", () => {
     expect(detectRestartSupervisor({ INVOCATION_ID: "abc" })).toEqual({
       kind: "systemd",
@@ -141,7 +145,6 @@ describe("detectRestartSupervisor", () => {
     });
     expect(detectRestartSupervisor({ pm_id: "0" })).toEqual({ kind: "pm2", label: "pm2" });
   });
-
   it("reports none for a bare checkout, and says how to fix it", () => {
     expect(detectRestartSupervisor({})).toEqual({ kind: "none", label: null });
     expect(detectRestartSupervisor({ [RESTART_SUPERVISOR_ENV]: "  " })).toEqual({

@@ -1,29 +1,55 @@
 import type { SpaceBot, SpaceGroup } from "@rakazo/contracts";
+
 import { useSyncExternalStore } from "react";
-import { currentApiBase } from "../api/api";
+
+import { currentApiBase, currentApiEndpointGeneration, subscribeApiBase } from "../api/api";
+
 import type { MobileBot, MobileGroup } from "../api/mobile-types";
+
 import { currentSessionGeneration, subscribeSessionGeneration } from "../api/session";
+
 import type { InboxSpace } from "../inbox/inbox-spaces";
 
 const empty: readonly InboxSpace[] = [];
+
 let snapshot = empty;
+
 let generation = -1;
+
+let endpointGeneration = -1;
+
 let apiBase = "";
+
 const listeners = new Set<() => void>();
 
-type InboxAddition = { kind: "bot"; bot: MobileBot } | { kind: "group"; group: MobileGroup };
+type InboxAddition =
+  | {
+      kind: "bot";
+      bot: MobileBot;
+    }
+  | {
+      kind: "group";
+      group: MobileGroup;
+    };
+
 // Bots and groups added before the inbox lists them (an archived bot never is). They outlast
 // the inbox's refreshes so an open chat's title keeps them.
 let additions: InboxAddition[] = [];
 
 const additionId = (item: InboxAddition) => (item.kind === "bot" ? item.bot.id : item.group.id);
+
 const additionSpaceId = (item: InboxAddition) =>
   item.kind === "bot" ? item.bot.spaceId : item.group.spaceId;
 
 // Share the home roster without another request or navigation payload.
-export function setSearchInbox(spaces: readonly InboxSpace[]): void {
-  const sameSession = generation === currentSessionGeneration() && apiBase === currentApiBase();
+export function setSearchInbox(spaces: readonly InboxSpace[], askedIn?: SearchInboxSession): void {
+  if (askedIn && !isSearchInboxSession(askedIn)) return;
+  const sameSession =
+    generation === currentSessionGeneration() &&
+    apiBase === currentApiBase() &&
+    endpointGeneration === currentApiEndpointGeneration();
   generation = currentSessionGeneration();
+  endpointGeneration = currentApiEndpointGeneration();
   apiBase = currentApiBase();
   const listed = new Set(
     spaces.flatMap((space) => [
@@ -45,7 +71,9 @@ export function setSearchInbox(spaces: readonly InboxSpace[]): void {
 }
 
 export function getSearchInbox(): readonly InboxSpace[] {
-  return generation === currentSessionGeneration() && apiBase === currentApiBase()
+  return generation === currentSessionGeneration() &&
+    apiBase === currentApiBase() &&
+    endpointGeneration === currentApiEndpointGeneration()
     ? snapshot
     : empty;
 }
@@ -53,21 +81,35 @@ export function getSearchInbox(): readonly InboxSpace[] {
 export function subscribeSearchInbox(listener: () => void): () => void {
   listeners.add(listener);
   const unsubscribe = subscribeSessionGeneration(listener);
+  const unsubscribeEndpoint = subscribeApiBase(listener);
   return () => {
     listeners.delete(listener);
     unsubscribe();
+    unsubscribeEndpoint();
   };
 }
 
 /** The session and server a request started in, so its answer can be matched to them. */
-export type SearchInboxSession = { generation: number; apiBase: string };
+export type SearchInboxSession = {
+  generation: number;
+  apiBase: string;
+  endpointGeneration: number;
+};
 
 export function searchInboxSession(): SearchInboxSession {
-  return { generation: currentSessionGeneration(), apiBase: currentApiBase() };
+  return {
+    generation: currentSessionGeneration(),
+    apiBase: currentApiBase(),
+    endpointGeneration: currentApiEndpointGeneration(),
+  };
 }
 
 export function isSearchInboxSession(askedIn: SearchInboxSession): boolean {
-  return askedIn.generation === currentSessionGeneration() && askedIn.apiBase === currentApiBase();
+  return (
+    askedIn.generation === currentSessionGeneration() &&
+    askedIn.apiBase === currentApiBase() &&
+    askedIn.endpointGeneration === currentApiEndpointGeneration()
+  );
 }
 
 /**

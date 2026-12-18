@@ -1,9 +1,15 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+
 import { createHmac } from "node:crypto";
+
 import { getLogger } from "@rakazo/logging";
+
 import type { Pool, PoolClient } from "pg";
+
 import type { PrismaClient } from "../generated/prisma/client.js";
+
 import { Prisma } from "../generated/prisma/client.js";
+
 import { withTransactionRetry } from "./transaction-retry.js";
 
 /**
@@ -17,17 +23,27 @@ import { withTransactionRetry } from "./transaction-retry.js";
  * Without a context, protected tables return no rows and reject writes.
  */
 export type DbContext =
-  | { kind: "tenant"; spaceId: string; userId: string }
-  | { kind: "system"; reason: string };
+  | {
+      kind: "tenant";
+      spaceId: string;
+      userId: string;
+    }
+  | {
+      kind: "system";
+      reason: string;
+    };
 
-const storage = new AsyncLocalStorage<DbContext>();
+const storage = new AsyncLocalStorage<DbContext | undefined>();
 
 export function currentDbContext(): DbContext | undefined {
   return storage.getStore();
 }
 
 export function runAsTenant<T>(
-  tenant: { spaceId: string; userId: string },
+  tenant: {
+    spaceId: string;
+    userId: string;
+  },
   fn: () => T | PromiseLike<T>,
 ): Promise<T> {
   return within({ kind: "tenant", spaceId: tenant.spaceId, userId: tenant.userId }, fn);
@@ -51,7 +67,7 @@ export function asSystem<T extends object>(client: T, reason = "test fixture"): 
     get(target, key) {
       const value = Reflect.get(target, key);
       // A synchronous accessor that reads no rows; wrapping it would hand back a promise.
-      if (key === "$contentEncryption") return value;
+      if (key === "$contentEncryption" || key === "$rowSecurityBypassKey") return value;
       if (typeof value === "function") {
         return (...args: unknown[]) =>
           runAsSystem(reason, () => Reflect.apply(value, target, args));
@@ -75,14 +91,20 @@ export async function runAsSystemInTransaction<T>(
   fn: () => Promise<T>,
 ): Promise<T> {
   const [previous] = await tx.$queryRaw<
-    Array<{ bypass: string | null; key: string | null; login: string }>
+    Array<{
+      bypass: string | null;
+      key: string | null;
+    }>
   >`SELECT current_setting('app.rls_bypass', true) AS bypass,
-      current_setting('app.rls_bypass_key', true) AS key, session_user AS login`;
-  const restore = () =>
-    tx.$queryRaw`SELECT set_config('app.rls_bypass', ${previous?.bypass ?? "off"}, true),
+      current_setting('app.rls_bypass_key', true) AS key`;
+  const restore =
+    () => tx.$queryRaw`SELECT set_config('app.rls_bypass', ${previous?.bypass ?? "off"}, true),
       set_config('app.rls_bypass_key', ${previous?.key ?? ""}, true)`;
+  const keyAccessor: unknown = Reflect.get(tx, "$rowSecurityBypassKey");
+  if (typeof keyAccessor !== "function") throw new Error("Transaction has no row-security context");
+  const bypassKey: string = Reflect.apply(keyAccessor, tx, []);
   await tx.$queryRaw`SELECT set_config('app.rls_bypass', 'on', true),
-    set_config('app.rls_bypass_key', ${bypassKeys.get(previous?.login ?? "") ?? ""}, true)`;
+    set_config('app.rls_bypass_key', ${bypassKey}, true)`;
   let result: T;
   try {
     result = await within({ kind: "system", reason }, fn);
@@ -148,6 +170,8 @@ export const ROW_SECURITY_MODELS: ReadonlySet<string> = new Set([
   "CapabilityInstall",
   "CapabilityInstallSpace",
   "AgentImport",
+  "CoachRecord",
+  "CoachReminder",
   "Bot",
   "Run",
   "Task",
@@ -175,6 +199,7 @@ export const ROW_SECURITY_MODELS: ReadonlySet<string> = new Set([
   "SteeringMessage",
   "UsageRecord",
   "SpeechCost",
+  "VoiceConnectionUsage",
   "ScratchpadItem",
   "BotEmailMessage",
   "BotEmailSend",
@@ -195,6 +220,38 @@ export const ROW_SECURITY_MODELS: ReadonlySet<string> = new Set([
   "PageComment",
   "PageReaderState",
   "PageRevisionRequest",
+  "UserDevice",
+  "UserDeviceConnection",
+  "PluginSubmission",
+  "ActionAutoReviewPreference",
+  "SpaceModelPreference",
+  "DashboardAdmin",
+  "DashboardReader",
+  "SpaceVoicePreference",
+  "BotSection",
+  "BotDeletion",
+  "ChatGroup",
+  "ChatGroupMember",
+  "LocalAgentDevice",
+  "LocalAgentFolderGrant",
+  "LocalAgentSession",
+  "LocalAgentRun",
+  "LocalAgentRunEvent",
+  "Attempt",
+  "CloudAgent",
+  "ExternalEffect",
+  "CapabilityInstall",
+  "AgentHome",
+  "BrowserProfile",
+  "ComputerUpdate",
+  "ComputerExecutionLease",
+  "NotificationPreference",
+  "SpaceMemoryConfig",
+  "MessagingChannel",
+  "MessagingChannelMember",
+  "MessagingLinkCode",
+  "AgentConnection",
+  "SpaceKey",
 ]);
 
 /**
@@ -204,13 +261,16 @@ export const ROW_SECURITY_MODELS: ReadonlySet<string> = new Set([
  * Derived from the runtime login's password, so it needs no setting of its own.
  */
 export function rlsBypassKey(connectionString: string | undefined): string {
-  const { password } = credentials(connectionString);
-  return password ? createHmac("sha256", password).update("rakazo rls bypass").digest("hex") : "";
+  const { password } = databaseCredentials(connectionString);
+  return password ? createHmac("sha256", password).update("taskilo rls bypass").digest("hex") : "";
 }
 
 // As pg-connection-string reads them: query parameters win over the URL's userinfo, and a
 // stray `%` is escaped first.
-function credentials(connectionString: string | undefined): { user: string; password: string } {
+export function databaseCredentials(connectionString: string | undefined): {
+  user: string;
+  password: string;
+} {
   let normalized = connectionString ?? "";
   if (/ |%[^a-f0-9]|%[a-f0-9][^a-f0-9]/i.test(normalized))
     normalized = encodeURI(normalized).replace(/%25(\d\d)/g, "%$1");
@@ -225,9 +285,6 @@ function credentials(connectionString: string | undefined): { user: string; pass
   }
 }
 
-// By login, for runAsSystemInTransaction, which only has the transaction's connection.
-const bypassKeys = new Map<string, string>();
-
 type Settings = [spaceId: string, userId: string, bypass: "on" | "off", bypassKey: string];
 
 function settingsFor(context: DbContext | undefined, bypassKey: string): Settings {
@@ -238,29 +295,21 @@ function settingsFor(context: DbContext | undefined, bypassKey: string): Setting
 
 const SET_SESSION =
   "SELECT set_config('app.space_id', $1, false), set_config('app.user_id', $2, false), set_config('app.rls_bypass', $3, false), set_config('app.rls_bypass_key', $4, false), set_config('app.vault_access_version', '1', false)";
-const applied = new WeakMap<PoolClient, string>();
 
 async function applySettings(client: PoolClient, settings: Settings): Promise<void> {
-  const key = settings.join("\u0000");
-  // A new connection has none of the settings yet, the version included.
-  if (applied.get(client) === key) return;
-  // Forget the old value first: if this fails, the next checkout sets it again.
-  applied.delete(client);
   await client.query(SET_SESSION, settings);
-  applied.set(client, key);
 }
 
 /**
  * Give every connection checked out of `pool` the settings of the context that
  * asked for it, captured when `connect` is called (the callback of a queued
  * checkout can run in whichever request released the connection). A
- * connection only gets a round trip when its settings change, and a checkout
- * with no context clears what an earlier one left behind.
+ * connection resets any settings a prior borrower changed, including when a
+ * checkout has no context.
  */
 export function installDbContext(pool: Pool): void {
   const { connectionString } = pool.options;
   const bypassKey = rlsBypassKey(connectionString);
-  if (bypassKey) bypassKeys.set(credentials(connectionString).user, bypassKey);
   type ConnectCallback = (
     err: Error | undefined,
     client: PoolClient | undefined,
@@ -270,11 +319,11 @@ export function installDbContext(pool: Pool): void {
     (): Promise<PoolClient>;
     (callback: ConnectCallback): void;
   };
-
   function connect(): Promise<PoolClient>;
   function connect(callback: ConnectCallback): void;
   function connect(callback?: ConnectCallback): Promise<PoolClient> | undefined {
-    const settings = settingsFor(storage.getStore(), bypassKey);
+    const context = storage.getStore();
+    const settings = settingsFor(context, bypassKey);
     if (!callback) {
       return originalConnect().then(async (client) => {
         try {
@@ -286,18 +335,19 @@ export function installDbContext(pool: Pool): void {
         }
       });
     }
-    originalConnect((err, client, done) => {
-      if (err || !client) return callback(err, client, done);
-      applySettings(client, settings).then(
-        () => callback(undefined, client, done),
-        (error: Error) => {
-          done(error);
-          callback(error, undefined, () => undefined);
-        },
-      );
-    });
+    originalConnect((err, client, done) =>
+      storage.run(context, () => {
+        if (err || !client) return callback(err, client, done);
+        applySettings(client, settings).then(
+          () => callback(undefined, client, done),
+          (error: Error) => {
+            done(error);
+            callback(error, undefined, () => undefined);
+          },
+        );
+      }),
+    );
   }
-
   pool.connect = connect as Pool["connect"];
 }
 
@@ -306,10 +356,26 @@ const LOCAL_SETTINGS = (settings: Settings) =>
 
 // A wrapped read keeps the pool's checkout timeout and no run limit it did not
 // have before, instead of Prisma's 2s/5s transaction defaults.
-export const WRAPPED_OPERATION_OPTIONS = { maxWait: 10_000, timeout: 300_000 };
+export const WRAPPED_OPERATION_OPTIONS = { maxWait: 10000, timeout: 300000 };
 
-type InternalParams = { transaction?: { kind?: string }; dataPath?: unknown[] };
-type RuntimeDataModel = { models: Record<string, { fields: Array<{ name: string }> }> };
+type InternalParams = {
+  transaction?: {
+    kind?: string;
+  };
+  dataPath?: unknown[];
+};
+
+type RuntimeDataModel = {
+  models: Record<
+    string,
+    {
+      fields: Array<{
+        name: string;
+      }>;
+    }
+  >;
+};
+
 type Where = Record<string, unknown>;
 
 const LOGICAL = new Set(["AND", "OR", "NOT"]);
@@ -334,6 +400,7 @@ function uniqueAsFilter(where: Where, fields: Set<string>): Where | undefined {
 }
 
 const reportedMissing = new Set<string>();
+
 const MAX_REPORTED = 500;
 
 // The database already returns nothing here, so log once per call site to point
@@ -375,8 +442,11 @@ export function drainUnscopedDatabaseAccess(): string[] {
  *   rejected inside a context; use an interactive transaction instead.
  */
 export function withRowLevelSecurity(prisma: PrismaClient, bypassKey = ""): PrismaClient {
-  const models = (prisma as unknown as { _runtimeDataModel?: RuntimeDataModel })._runtimeDataModel
-    ?.models;
+  const models = (
+    prisma as unknown as {
+      _runtimeDataModel?: RuntimeDataModel;
+    }
+  )._runtimeDataModel?.models;
   const fieldSets = new Map<string, Set<string>>();
   const fieldsOf = (model: string) => {
     const fields = models?.[model]?.fields;
@@ -389,9 +459,14 @@ export function withRowLevelSecurity(prisma: PrismaClient, bypassKey = ""): Pris
     return set;
   };
   return prisma.$extends({
+    client: { $rowSecurityBypassKey: () => bypassKey },
     query: {
       async $allOperations({ model, operation, args, query, ...rest }) {
-        const internal = (rest as { __internalParams?: InternalParams }).__internalParams;
+        const internal = (
+          rest as {
+            __internalParams?: InternalParams;
+          }
+        ).__internalParams;
         const transaction = internal?.transaction;
         // A lone statement that lost a deadlock changed nothing, so it can run again; a
         // transaction's statements are retried by whoever opened the transaction.
@@ -413,7 +488,11 @@ export function withRowLevelSecurity(prisma: PrismaClient, bypassKey = ""): Pris
         // run them all in whichever context came first. findFirst runs at once,
         // in this one, with the same plan.
         const fields = model ? fieldsOf(model) : undefined;
-        const where = (args as { where?: Where }).where;
+        const where = (
+          args as {
+            where?: Where;
+          }
+        ).where;
         const filter =
           fields && where && !internal?.dataPath?.length && uniqueAsFilter(where, fields);
         if (model && filter) {

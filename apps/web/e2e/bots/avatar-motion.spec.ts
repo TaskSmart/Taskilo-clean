@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
+
 import { avatarIdentitySeed, avatarPhaseMs } from "@rakazo/core";
+
 import { captureScreenshot } from "../helpers/helpers";
 
 test("photo working avatars show a visible ring while idle avatars stay plain", async ({
@@ -7,7 +9,6 @@ test("photo working avatars show a visible ring while idle avatars stay plain", 
 }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/e2e/fixtures/avatar-motion.html");
-
   const working = page.locator(".avatar-working");
   await expect(working).toBeVisible();
   await expect(working).toHaveAttribute("data-working", "true");
@@ -15,7 +16,6 @@ test("photo working avatars show a visible ring while idle avatars stay plain", 
   const ring = working.locator(".rakazo-bot-avatar-ring");
   await expect(picture).toBeVisible();
   await expect(ring).toBeVisible();
-
   const overflow = await working.evaluate((el) => getComputedStyle(el).overflowX);
   const pictureOverflow = await picture.evaluate((el) => getComputedStyle(el).overflowX);
   const ringAnimation = await ring.evaluate((el: SVGElement) => getComputedStyle(el).animationName);
@@ -38,7 +38,6 @@ test("photo working avatars show a visible ring while idle avatars stay plain", 
   await page.waitForTimeout(300);
   const secondPictureTransform = await picture.evaluate((el) => getComputedStyle(el).transform);
   expect(secondPictureTransform).not.toBe(firstPictureTransform);
-
   const idle = page.locator(".avatar-idle");
   await expect(idle).toHaveAttribute("data-working", "false");
   await expect(idle.locator(".rakazo-bot-avatar-ring")).toHaveCount(0);
@@ -49,11 +48,9 @@ test("photo working avatars show a visible ring while idle avatars stay plain", 
 test("photo avatar animations stay still when reduced motion is enabled", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/e2e/fixtures/avatar-motion.html");
-
   const avatar = page.locator(".avatar-working");
   await expect(avatar).toBeVisible();
   await expect(avatar).toHaveAttribute("data-working", "true");
-
   const ring = avatar.locator(".rakazo-bot-avatar-ring");
   const picture = avatar.locator(".rakazo-bot-avatar-picture");
   await expect(ring).toBeVisible();
@@ -71,10 +68,34 @@ test("photo avatar animations stay still when reduced motion is enabled", async 
   const first = await snapshot();
   await page.waitForTimeout(300);
   const second = await snapshot();
-
   expect(first[0]?.animationName).toBe("none");
   expect(first[1]?.animationName).toBe("none");
   expect(second).toEqual(first);
+  const companion = page.locator(".companion-working");
+  await expect(companion.locator(".taskilo-companion-character")).toHaveCSS(
+    "animation-name",
+    "none",
+  );
+  await expect(companion.locator(".taskilo-companion-writing")).toHaveCount(0);
+});
+
+test("working Taskilo companion stays steady and uses the status label", async ({
+  page,
+}, testInfo) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/e2e/fixtures/avatar-motion.html");
+  const companion = page.locator(".companion-working");
+  const character = companion.locator(".taskilo-companion-character");
+  await expect(companion).toHaveAttribute("data-state", "working");
+  await expect(character).toHaveCSS("animation-name", "none");
+  await expect(companion.locator(".taskilo-companion-writing")).toHaveCount(0);
+  const characterBefore = await character.evaluate(
+    (element) => getComputedStyle(element).transform,
+  );
+  await page.waitForTimeout(350);
+  const characterAfter = await character.evaluate((element) => getComputedStyle(element).transform);
+  expect(characterAfter).toBe(characterBefore);
+  await captureScreenshot(page, testInfo, "taskilo-companion-working");
 });
 
 test("working studio shapes move their body like organic avatars, with no ring", async ({
@@ -129,11 +150,9 @@ test("organic avatars hold still while idle and stop working motion while offscr
     working: ["paused"],
   });
   const clock = await avatar.evaluate((svg: SVGSVGElement) => svg.getCurrentTime());
-  await page.waitForTimeout(400);
-  expect(await avatar.evaluate((svg: SVGSVGElement) => svg.getCurrentTime())).toBeGreaterThan(
-    clock,
-  );
-
+  await expect
+    .poll(() => avatar.evaluate((svg: SVGSVGElement) => svg.getCurrentTime()))
+    .toBeGreaterThan(clock);
   // The working morph joins the shared avatar clock, so every copy of the bot morphs
   // together, and fades in.
   const handoff = await avatar.evaluate(
@@ -181,7 +200,6 @@ test("organic avatars hold still while idle and stop working motion while offscr
     idle: [],
     working: ["running"],
   });
-
   const stopped = {
     clockPaused: true,
     morphing: ["working"],
@@ -197,7 +215,6 @@ test("organic avatars hold still while idle and stop working motion while offscr
     svg.closest<HTMLElement>(".avatar-example")!.style.marginTop = "0";
   });
   await expect(avatar).toHaveAttribute("data-paused", "false");
-
   const setHidden = (hidden: boolean) =>
     page.evaluate((value) => {
       Object.defineProperty(document, "hidden", { configurable: true, get: () => value });

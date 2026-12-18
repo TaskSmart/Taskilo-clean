@@ -12,6 +12,9 @@ const catalogDir = path.join(mobileDir, "e2e", "ios-screenshots");
 
 /** Screens the catalog cannot reach yet, and why. Capture one and remove it here. */
 const UNCOVERED: Record<string, string> = {
+  "front-desk":
+    "requires the hosted HTTPS server and an enabled front desk, unavailable on the local fixture server",
+  "skill-draft/index": "the populated fixture does not create a pending skill draft for review",
   "integration-setup": "redirects to Integrations",
   "meeting-calendar": "the catalog fixtures do not enable a meeting calendar",
   "meeting-transcript": "the catalog fixtures produce no meeting transcripts",

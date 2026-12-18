@@ -5,19 +5,25 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 const repoRoot = path.resolve(import.meta.dirname, "../../../..");
+
 const COMPOSE = "docker compose --env-file .env -f infra/compose/docker-compose.prod.yml";
+
 const APP_IMAGE = "ghcr.example.test/rakazo/app:local";
+
 // Each rolled service gains a new container, which must pass its health check before the old
 // one stops; the rest of the stack is reconciled afterwards.
 const RESTART_POLICIES =
   "docker inspect --format {{.Id}} {{.HostConfig.RestartPolicy.Name}} {{.State.Running}}";
+
 const DRAIN_SIGNAL =
   'docker inspect --format {{index .Config.Labels "org.rakazo.run-drain-signal"}}';
+
 const startBeside = (service: string) => [
   `${COMPOSE} up -d --no-deps --no-recreate --scale ${service}=2 ${service}`,
   `${COMPOSE} ps --all --quiet ${service}`,
   `docker inspect --format {{.State.Status}}{{if .State.Health}} {{.State.Health.Status}}{{end}} ${service}-new`,
 ];
+
 const rolloutSteps = (revision: string) => [
   // The image the running API uses, restored if the deploy fails.
   `${COMPOSE} ps --all --quiet api`,
@@ -56,6 +62,7 @@ const rolloutSteps = (revision: string) => [
   "docker kill --signal SIGTERM worker-old",
   `${COMPOSE} up -d --no-deps --remove-orphans web`,
 ];
+
 // After a healthy deploy, the deploy waits for the old worker and API to finish and removes them.
 const finishDraining = [
   `${COMPOSE} ps --all --quiet worker`,
@@ -68,6 +75,7 @@ const finishDraining = [
   "docker stop --time 30 api-old",
   "docker rm api-old",
 ];
+
 const temporaryDirectories: string[] = [];
 
 afterEach(() => {
@@ -139,8 +147,14 @@ revision="$(<revision.txt)"
 echo "docker $* @ $revision" >> "$COMMAND_LOG"
 if [[ "$*" == *" build "* && "$revision" == "\${FAIL_BUILD:-}" ]]; then exit 1; fi
 if [[ "$1" == info ]]; then echo /var/lib/docker; fi
+if [[ "$1" == image && "$2" == inspect && -n "\${EXPECTED_IMAGE_REVISION:-}" ]]; then
+  echo "$EXPECTED_IMAGE_REVISION"
+  exit 0
+fi
+if [[ "$*" == *" ps --all --quiet admin" ]]; then echo admin-current; exit 0; fi
 if [[ "$*" == *" config" ]]; then printf "services:\\n  api:\\n    image: ${APP_IMAGE}\\n"; fi
 if [[ "$1" == inspect && "$*" == *"{{.Image}}"* ]]; then
+  if [[ "$4" == worker-* && -n "\${WORKER_IMAGE:-}" ]]; then echo "$WORKER_IMAGE"; exit 0; fi
   [[ -n "\${PREVIOUS_IMAGE-sha256:previous}" ]] || exit 1
   echo "\${PREVIOUS_IMAGE-sha256:previous}"
   exit 0
@@ -201,6 +215,11 @@ if [[ "$1" == inspect && "$*" == *run-drain-signal* ]]; then
   echo "\${API_DRAIN_SIGNAL-SIGUSR2}"
   exit 0
 fi
+if [[ "$1" == inspect && "$3" == '{{.HostConfig.RestartPolicy.Name}}' ]]; then
+  if [[ "$4" == worker-* && -n "\${ONLY_DRAINING_WORKERS:-}" ]]; then echo no; exit 0; fi
+  awk -v name="$4" '$1 == name { print $2 }' "$containers"
+  exit 0
+fi
 if [[ "$1" == inspect && "$*" == *RestartPolicy* ]]; then
   for name in "\${@:4}"; do
     grep "^$name " "$containers" | awk '{ print $1, $2, ($3 == "exited" ? "false" : "true") }'
@@ -239,12 +258,24 @@ echo "/dev/fake 104857600 0 \${FREE_KB:-52428800} 0% /"
     upstream,
     checkout,
     first,
-    run(overrides: Record<string, string> = {}) {
+    verify(overrides: Record<string, string>) {
+      return spawnSync(
+        "/bin/bash",
+        [path.join(repoRoot, "infra/management/verify-release.sh"), first],
+        {
+          cwd: checkout,
+          env: { ...env, EXPECTED_IMAGE_REVISION: first, ...overrides },
+          encoding: "utf8",
+        },
+      );
+    },
+    run(overrides: Record<string, string> = {}, input?: Buffer) {
       const result = spawnSync("/bin/bash", [path.join(repoRoot, "infra/compose/deploy-main.sh")], {
+        input,
         cwd: root,
         env: { ...env, ...overrides },
         encoding: "utf8",
-        timeout: 20_000,
+        timeout: 20000,
       });
       expect(result.error).toBeUndefined();
       return result;
@@ -260,6 +291,63 @@ echo "/dev/fake 104857600 0 \${FREE_KB:-52428800} 0% /"
     deployed: () => readFileSync(path.join(checkout, ".last-deployed-revision"), "utf8").trim(),
   };
 }
+
+describe("staging deploy bundle", () => {
+  it("rejects an active worker on a different image even if its revision label matches", () => {
+    const result = fixture().verify({ WORKER_IMAGE: "sha256:stale" });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("worker does not match the expected release");
+  });
+  it("does not count a draining worker as an active replica", () => {
+    const result = fixture().verify({ ONLY_DRAINING_WORKERS: "1" });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("No active replica for worker");
+  });
+  const staging = {
+    RAKAZO_DEPLOY_FROM_STDIN: "true",
+    RAKAZO_COMPOSE_FILE:
+      "infra/compose/docker-compose.prod.yml:infra/compose/docker-compose.hostinger.yml",
+  };
+  it("uses the bundled revision even after main advances and starts the static site", () => {
+    const deploy = fixture();
+    const next = commit(deploy.upstream, "next");
+    const bundle = path.join(deploy.upstream, "release.bundle");
+    git(deploy.upstream, "bundle", "create", bundle, "HEAD");
+    commit(deploy.upstream, "newer");
+    const verifier = "infra/management/verify-release.sh";
+    write(
+      path.join(deploy.checkout, verifier),
+      readFileSync(path.join(repoRoot, verifier), "utf8"),
+    );
+    const result = deploy.run(
+      {
+        ...staging,
+        RAKAZO_COMPOSE_FILE: `${staging.RAKAZO_COMPOSE_FILE}:infra/compose/docker-compose.admin.yml`,
+        RAKAZO_DEPLOY_REVISION: next,
+        EXPECTED_IMAGE_REVISION: next,
+      },
+      readFileSync(bundle),
+    );
+    expect(result.stdout).toContain("API, admin, web and worker healthy on the same image");
+    expect(result.status, result.stderr).toBe(0);
+    expect(deploy.head()).toBe(next);
+    expect(deploy.commands().join("\n")).not.toContain("--remove-orphans");
+    expect(deploy.commands()).toContainEqual(
+      expect.stringContaining("up -d --no-deps --wait www @ next"),
+    );
+  });
+  it("refuses a bundle whose HEAD differs from the requested revision", () => {
+    const deploy = fixture();
+    const next = commit(deploy.upstream, "next");
+    commit(deploy.upstream, "newer");
+    const bundle = path.join(deploy.upstream, "release.bundle");
+    git(deploy.upstream, "bundle", "create", bundle, "HEAD");
+    const result = deploy.run({ ...staging, RAKAZO_DEPLOY_REVISION: next }, readFileSync(bundle));
+    expect(result.status).toBe(1);
+    expect(deploy.head()).toBe(deploy.first);
+    expect(deploy.commands().some((line) => line.includes(" up "))).toBe(false);
+  });
+});
 
 describe("production deploy script", () => {
   it("fails instead of reporting success while another deploy holds the lock", () => {
@@ -282,6 +370,17 @@ describe("production deploy script", () => {
     ]);
   });
 
+  it("accepts the legacy host variable for existing deployments", () => {
+    const deploy = fixture();
+    write(path.join(deploy.checkout, ".env"), "RAKAZO_HOST=legacy.example.test\n");
+    write(path.join(deploy.checkout, ".last-deployed-revision"), `${deploy.first}\n`);
+    const result = deploy.run();
+    expect(result.status).toBe(0);
+    expect(deploy.commands().filter((line) => !/^(df|docker info) /.test(line))).toEqual([
+      "curl https://legacy.example.test/health",
+    ]);
+  });
+
   it("deploys when the checkout matches but that revision was never recorded", () => {
     const deploy = fixture();
     const result = deploy.run();
@@ -290,6 +389,48 @@ describe("production deploy script", () => {
     expect(deploy.head()).toBe(deploy.first);
     expect(deploy.deployed()).toBe(deploy.first);
     expect(rollout(deploy.commands())).toEqual([...rolloutSteps(deploy.first), ...finishDraining]);
+  });
+
+  it("deploys when the recorded revision is not the checkout", () => {
+    const deploy = fixture();
+    write(path.join(deploy.checkout, ".last-deployed-revision"), "outdated\n");
+    const result = deploy.run();
+    expect(result.status).toBe(0);
+    expect(result.stdout).not.toContain("already at");
+    expect(deploy.deployed()).toBe(deploy.first);
+    expect(rollout(deploy.commands())).toEqual([...rolloutSteps(deploy.first), ...finishDraining]);
+  });
+
+  it("builds, starts, and records the new revision under time limits", () => {
+    const deploy = fixture();
+    const next = commit(deploy.upstream, "next");
+    const result = deploy.run();
+    expect(result.status).toBe(0);
+    expect(deploy.head()).toBe(next);
+    expect(deploy.deployed()).toBe(next);
+    expect(rollout(deploy.commands())).toEqual([...rolloutSteps(next), ...finishDraining]);
+  });
+
+  it("rolls back to the previous revision when the build fails", () => {
+    const deploy = fixture();
+    commit(deploy.upstream, "broken");
+    write(path.join(deploy.checkout, ".last-deployed-revision"), deploy.first);
+    const result = deploy.run({ FAIL_BUILD: "broken" });
+    expect(result.status).toBe(1);
+    expect(deploy.head()).toBe(deploy.first);
+    expect(deploy.deployed()).toBe(deploy.first);
+    expect(deploy.commands()).toContainEqual(
+      expect.stringMatching(/ up -d --no-deps --remove-orphans web @ first$/),
+    );
+  });
+
+  it("rolls back when production never becomes healthy", () => {
+    const deploy = fixture();
+    commit(deploy.upstream, "unhealthy");
+    const result = deploy.run({ FAIL_HEALTH: "1" });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("did not recover");
+    expect(deploy.head()).toBe(deploy.first);
   });
 
   it("deploys the revision the launcher pinned even after main moves on", () => {
@@ -423,7 +564,6 @@ describe("production deploy script", () => {
     const published = (revision: string) => `${REGISTRY}:sha-${revision}`;
     const commandsOf = (deploy: ReturnType<typeof fixture>) =>
       deploy.commands().map((line) => line.split(" @ ")[0]!);
-
     it("pulls the image published for the commit instead of building", () => {
       const deploy = fixture();
       const next = commit(deploy.upstream, "next");
@@ -451,7 +591,6 @@ describe("production deploy script", () => {
         ...finishDraining,
       ]);
     });
-
     it("uses the GHCR image of the GitHub repository the checkout tracks by default", () => {
       const deploy = fixture();
       const next = commit(deploy.upstream, "next");
@@ -467,7 +606,6 @@ describe("production deploy script", () => {
         `docker pull --quiet ghcr.io/example/rakazo/app:sha-${next}`,
       );
     });
-
     it("builds on the host, loudly, when the image cannot be pulled", () => {
       const deploy = fixture();
       const next = commit(deploy.upstream, "next");
@@ -479,7 +617,6 @@ describe("production deploy script", () => {
       expect(commands).toContain(`${COMPOSE} build --build-arg GIT_SHA=${next}`);
       expect(commands).not.toContain(`docker tag ${published(next)} ${APP_IMAGE}`);
     });
-
     it("rolls back by retagging the previous image when production never becomes healthy", () => {
       const deploy = fixture();
       commit(deploy.upstream, "unhealthy");
@@ -491,7 +628,6 @@ describe("production deploy script", () => {
       expect(commands.filter((line) => line.startsWith("docker pull"))).toHaveLength(1);
       expect(commands).toContain(`docker tag sha256:previous ${APP_IMAGE}`);
     });
-
     it("pulls the previous commit image to roll back when the running image is unknown", () => {
       const deploy = fixture();
       const next = commit(deploy.upstream, "unhealthy");
@@ -531,7 +667,6 @@ describe("production deploy script", () => {
     git(deploy.upstream, "add", migrations);
     commit(deploy.upstream, "release-a");
     expect(deploy.run().status).toBe(0);
-
     write(
       path.join(deploy.upstream, migrations, "002_drop", "migration.sql"),
       "-- deferred\nSELECT 1;\n",
@@ -559,7 +694,6 @@ describe("production deploy script", () => {
     start = deploy.commands().length;
     expect(deploy.run().status).toBe(0);
     expect(migrationCommands()[0]).toContain("RAKAZO_DEPLOYED_MIGRATIONS=001_add migrate");
-
     commit(deploy.upstream, "release-d");
     start = deploy.commands().length;
     expect(deploy.run().status).toBe(0);
@@ -802,7 +936,6 @@ describe("production deploy launcher", () => {
   let checkout: string;
   let tested: string;
   let later: string;
-
   beforeAll(() => {
     root = mkdtempSync(path.join(os.tmpdir(), "rakazo-launcher-"));
     const upstream = path.join(root, "upstream");
@@ -819,9 +952,7 @@ describe("production deploy launcher", () => {
     tested = commit(upstream, "tested");
     later = commit(upstream, "merged after the green run");
   });
-
   afterAll(() => rmSync(root, { recursive: true, force: true }));
-
   function launch(command?: string, ...args: string[]) {
     return spawnSync("/bin/bash", [launcher, ...args], {
       cwd: root,
@@ -832,24 +963,21 @@ describe("production deploy launcher", () => {
         ...(command === undefined ? {} : { SSH_ORIGINAL_COMMAND: command }),
       },
       encoding: "utf8",
-      timeout: 20_000,
+      timeout: 20000,
     });
   }
-
   it("runs the deploy script from origin/main, not the checkout", () => {
     const result = launch(undefined, "--flag");
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
     expect(result.stdout.trim()).toBe(`deploy ${later} rakazo-deploy-main --flag`);
   });
-
   it("deploys the commit CI tested, not a newer main", () => {
     const result = launch(`deploy-main ${tested}`);
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
     expect(result.stdout.trim()).toBe(`deploy ${tested} rakazo-deploy-main`);
   });
-
   it("does not roll back to an older commit than production runs", () => {
     const recorded = path.join(checkout, ".last-deployed-revision");
     write(recorded, `${later}\n`);
@@ -862,7 +990,6 @@ describe("production deploy launcher", () => {
       rmSync(recorded);
     }
   });
-
   it("refuses a commit that is not on main or not a full SHA", () => {
     const offMain = launch(`deploy-main ${"a".repeat(40)}`);
     expect(offMain.status).toBe(1);
@@ -871,7 +998,6 @@ describe("production deploy launcher", () => {
     expect(short.status).toBe(1);
     expect(short.stderr).toContain("full commit SHA");
   });
-
   it("refuses a relative checkout path", () => {
     const result = spawnSync("/bin/bash", [launcher], {
       env: { PATH: process.env.PATH, RAKAZO_DEPLOY_DIR: "relative" },

@@ -60,3 +60,10 @@ it("asks for an OAuth client ID when the server cannot register one", () => {
   });
   expect(errorText(error, "Could not sign in")).toBe("Needs an OAuth client ID");
 });
+
+it("says the session expired for a bare refusal, and keeps a 401 the server worded", () => {
+  const refused = (message: string) => Object.assign(new Error(message), { status: 401 });
+  expect(errorText(refused("Unauthorized"))).toBe("Your session expired");
+  expect(errorText(refused("Invalid password"))).toBe("Invalid password");
+  expect(errorText(new Error("Unauthorized"))).toBe("Unauthorized");
+});

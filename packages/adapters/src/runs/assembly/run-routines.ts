@@ -30,6 +30,7 @@ import {
   endRoutinePastItsEnd,
   runBeforeEnd,
 } from "../../routines/routine-end.js";
+import { runBuiltInRoutine } from "../../routines/routine-handlers.js";
 import { routineGroupThreadId } from "../../routines/routine-thread.js";
 import {
   nextRoutineWatchAt,
@@ -192,6 +193,11 @@ export async function wakeRoutine(deps: ExecutorDeps, routineId: string, schedul
     return;
   }
   if (!bot?.thread) return;
+  // A built-in check runs the service's own check, never a model run with its prompt.
+  if (routine.handler) {
+    await runBuiltInRoutine(deps, routine, bot.thread.id, scheduledAt, scheduledFor);
+    return;
+  }
   const targetThreadId = await routineGroupThreadId(deps.prisma, routine, bot.id);
   const thread = targetThreadId ? { id: targetThreadId } : bot.thread;
   // A change trigger checks first, without a model; only news becomes a run.
@@ -245,7 +251,13 @@ export async function wakeRoutine(deps: ExecutorDeps, routineId: string, schedul
     // the already-loaded list.
     const current = await tx.routine.findUnique({
       where: { id: routine.id },
-      select: { prompt: true, modelProvider: true, modelId: true, thinkingLevel: true },
+      select: {
+        prompt: true,
+        modelProvider: true,
+        modelId: true,
+        modelCredentialId: true,
+        thinkingLevel: true,
+      },
     });
     if (!current) return null;
     const routinePrompt =

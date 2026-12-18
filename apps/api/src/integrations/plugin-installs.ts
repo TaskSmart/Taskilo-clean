@@ -1,17 +1,26 @@
 import { createHash } from "node:crypto";
+
 import { ORPCError } from "@orpc/server";
+
 import type { SecretStore } from "@rakazo/adapter-kit";
+
 import type { PluginMcpServerEntry, PluginRepoFetcher } from "@rakazo/adapters";
+
 import {
   buildMcpCredentialBlob,
   isPluginLoadFault,
+  parsePluginSource,
   persistPreparedSecret,
   pluginPreviewDto,
   previewPluginInstall,
 } from "@rakazo/adapters";
+
 import type { Actor, CapabilityInstall, PluginPart } from "@rakazo/contracts";
+
 import { ClientError, installedPluginParts } from "@rakazo/core";
+
 import type { Prisma, PrismaClient } from "@rakazo/db";
+
 import {
   AVAILABILITY_SELECT,
   assertNameFreeWhereAvailable,
@@ -27,6 +36,7 @@ import {
   runAsSystemInTransaction,
   spaceAvailability,
 } from "@rakazo/db";
+
 import { getLogger } from "@rakazo/logging";
 import { assertNotInOrganization } from "./mcp-servers.js";
 
@@ -39,6 +49,7 @@ export type PluginInstallDeps = {
 };
 
 type LoadedPlugin = Awaited<ReturnType<typeof previewPluginInstall>>;
+
 type PreparedServer = {
   server: PluginMcpServerEntry;
   stored: Awaited<ReturnType<SecretStore["put"]>> | null;
@@ -63,6 +74,9 @@ async function loadPlugin(
 ): Promise<LoadedPlugin> {
   let plugin: LoadedPlugin;
   try {
+    const parsed = parsePluginSource(source);
+    if (!parsed.ref || !/^[a-f0-9]{40}$/.test(parsed.ref))
+      throw new Error("Confirm an immutable plugin preview before installing");
     plugin = await previewPluginInstall({ source, fetcher: deps.fetcher, signal });
   } catch (error) {
     rethrowUnlessPluginSourceFailed(error, signal);
@@ -115,6 +129,8 @@ function withPreparedServers<T>(
   return prepare(0);
 }
 
+const scope = (actor: Actor) => ({ spaceId: actor.spaceId, userId: actor.userId });
+
 /** Where an install's skills and connectors live: wherever the install itself is available. */
 type InstallPlacement = {
   id: string;
@@ -122,7 +138,9 @@ type InstallPlacement = {
   spaceId: string | null;
   userId: string | null;
   allSpaces: boolean;
-  availableIn: Array<{ spaceId: string }>;
+  availableIn: Array<{
+    spaceId: string;
+  }>;
 };
 
 async function assertSkillNamesFree(
@@ -275,8 +293,15 @@ export function lockPluginInstalls(
  * warning). A change is planned from them and written back over them, so `"reject"` fails it.
  */
 export function installConfig(
-  install: { id: string; config: unknown },
-  onMismatch: "reject" | { fallback: Record<string, never> } = { fallback: {} },
+  install: {
+    id: string;
+    config: unknown;
+  },
+  onMismatch:
+    | "reject"
+    | {
+        fallback: Record<string, never>;
+      } = { fallback: {} },
 ): Record<string, unknown> {
   return readJsonColumn(
     JsonObject,
@@ -291,7 +316,9 @@ function installDto(row: {
   spaceId: string | null;
   organizationId?: string | null;
   allSpaces: boolean;
-  availableIn?: Array<{ spaceId: string }>;
+  availableIn?: Array<{
+    spaceId: string;
+  }>;
   name: string;
   source: string;
   version: string | null;
@@ -409,7 +436,7 @@ export async function installPlugin(
           await addServers(tx, actor, placed, plugin, prepared);
           return placed;
         },
-        { timeout: 60_000 },
+        { timeout: 60000 },
       );
       if (row.organizationId) await deps.onOrganizationChange?.(row.organizationId);
       return installDto(row);
@@ -422,10 +449,48 @@ export async function installPlugin(
   });
 }
 
-/** The pinned commit an install was made from, so a later part comes from the same content. */
-function pinnedSource(install: { source: string; version: string | null }): string {
+function pinnedSource(install: { source: string; version: string | null }) {
   const [repo, subdir] = install.source.split("#");
   return `${repo}@${install.version}${subdir ? `#${subdir}` : ""}`;
+}
+
+async function removeChildren(
+  deps: PluginInstallDeps & { removeServer: RemovePersonalServer },
+  tx: Prisma.TransactionClient,
+  actor: Actor,
+  id: string,
+  parts: readonly PluginPart[],
+) {
+  const owned = { ...scope(actor), installId: id };
+  if (parts.includes("connector")) {
+    const rows = await tx.mcpServer.findMany({
+      where: owned,
+      select: { id: true, secretId: true },
+    });
+    for (const server of rows) await deps.removeServer(tx, { ...server, organizationId: null });
+  }
+  if (parts.includes("skills")) await tx.agentSkill.deleteMany({ where: owned });
+}
+
+type RemovePersonalServer = (
+  tx: Prisma.TransactionClient,
+  server: { id: string; secretId: string | null; organizationId: string | null },
+) => Promise<unknown>;
+
+export async function removePlugin(
+  deps: PluginInstallDeps & { removeServer: RemovePersonalServer },
+  actor: Actor,
+  id: string,
+) {
+  return deps.prisma.$transaction(async (tx) => {
+    await lockPluginInstalls(tx, actor);
+    const install = await tx.capabilityInstall.findFirst({
+      where: { ...scope(actor), id, kind: "plugin" },
+    });
+    if (!install) return;
+    await removeChildren(deps, tx, actor, id, ["connector", "skills"]);
+    await tx.capabilityInstall.delete({ where: { id: install.id } });
+  });
 }
 
 /**
@@ -441,7 +506,10 @@ export async function setPluginParts(
     ) => Promise<unknown>;
   },
   actor: Actor,
-  input: { id: string; parts: PluginPart[] },
+  input: {
+    id: string;
+    parts: PluginPart[];
+  },
   signal?: AbortSignal,
 ): Promise<CapabilityInstall | null> {
   const existing = await deps.prisma.capabilityInstall.findFirst({
@@ -514,7 +582,7 @@ export async function setPluginParts(
           });
           return { ...updated, availableIn: install.availableIn };
         },
-        { timeout: 60_000 },
+        { timeout: 60000 },
       );
       if (row.organizationId) await deps.onOrganizationChange?.(row.organizationId);
       return installDto(row);

@@ -71,7 +71,11 @@ function recordingPrisma(models: Record<string, Record<string, unknown>>, calls:
   return prisma;
 }
 
-async function requestSecretWith(origin: string, extra: Record<string, unknown> = {}) {
+async function requestSecretWith(
+  origin: string,
+  extra: Record<string, unknown> = {},
+  allowRequest = true,
+) {
   const run = {
     id: "run-1",
     botId: "bot-1",
@@ -80,7 +84,7 @@ async function requestSecretWith(origin: string, extra: Record<string, unknown> 
     spaceId: "space-1",
     userId: "user-1",
     status: "queued",
-    trigger: "message",
+    trigger: "user",
     routineId: null,
     retryOfRunId: null,
     leaseFence: 0,
@@ -100,6 +104,13 @@ async function requestSecretWith(origin: string, extra: Record<string, unknown> 
   });
   const prisma = recordingPrisma(
     {
+      // Permission to ask never authorizes entry or changes what the person must supply.
+      userActionApprovalRule: {
+        findMany: async () =>
+          allowRequest
+            ? [{ effect: "always_allow", matchKind: "tool", matchValue: "request_secret" }]
+            : [],
+      },
       spaceMember: { findUnique: async () => ({ id: "member-1" }) },
       run: {
         findUnique: async () => run,
@@ -210,6 +221,11 @@ afterEach(() => {
 });
 
 describe("request_secret with a page URL", () => {
+  it("asks for approval without recording the private URL when no permission exists", async () => {
+    const { toolResults, everything } = await requestSecretWith(PAGE_URL, {}, false);
+    expect(toolResults).toMatchObject([{ details: { approval: "paused" } }]);
+    for (const canary of CANARIES) expect(everything).not.toContain(canary);
+  });
   it("asks for the login under the page's site and records nothing else from the URL", async () => {
     const { toolResults, everything } = await requestSecretWith(PAGE_URL);
     // The card is open and waiting, for the page's site only.

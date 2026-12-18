@@ -25,6 +25,8 @@ concurrency:
 
 jobs:
   ios:
+    env:
+      RAKAZO_EXPO_PROJECT_ID: ${{ vars.RAKAZO_EXPO_PROJECT_ID }}
     name: Build iOS and submit it for App Store review
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -43,11 +45,11 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: |
           missing=()
-          for name in EXPO_TOKEN ASC_APP_ID ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY; do
+          for name in RAKAZO_EXPO_PROJECT_ID EXPO_TOKEN ASC_APP_ID ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY; do
             [[ -n "${!name}" ]] || missing+=("$name")
           done
           if (( ${#missing[@]} )); then
-            echo "Add these repository secrets (see docs/mobile-release.md): ${missing[*]}" >&2
+            echo "Configure these release settings (see docs/mobile-release.md): ${missing[*]}" >&2
             exit 1
           fi
 
@@ -73,7 +75,7 @@ jobs:
           if [[ -n "$EXISTING_BUILD_ID" ]]; then
             pnpm exec eas build:view "$EXISTING_BUILD_ID" --json | jq '[.]' > "$RUNNER_TEMP/build.json"
             jq -e \
-              --arg project "$(node -p 'require("./app.json").expo.extra.eas.projectId')" \
+              --arg project "${RAKAZO_EXPO_PROJECT_ID:?Set the mobile release project}" \
               --arg identifier "$(node -p 'require("./app.json").expo.ios.bundleIdentifier')" \
               '.[0] | .status == "FINISHED" and .platform == "IOS" and .buildProfile == "production" and .app.id == $project and .appIdentifier == $identifier' \
               "$RUNNER_TEMP/build.json" > /dev/null

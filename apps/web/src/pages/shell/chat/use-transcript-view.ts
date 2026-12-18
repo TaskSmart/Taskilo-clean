@@ -17,6 +17,7 @@ import { resolveTranscriptMemberName as groupTranscriptMemberName } from "./tran
 /** What the open chat's transcript shows: its snapshot, the runs working in it, and who is who. */
 export function useTranscriptView({
   snapshot,
+  composingBots,
   inGroup,
   groupId,
   active,
@@ -26,6 +27,7 @@ export function useTranscriptView({
   meId,
 }: {
   snapshot: ThreadSnapshot | null;
+  composingBots: string;
   inGroup: boolean;
   groupId: string | undefined;
   active: Bot | undefined;
@@ -104,6 +106,7 @@ export function useTranscriptView({
       dismissableAskIds,
       running: workingRuns.length > 0,
       workingBots,
+      composingBots: activeSnapshot ? composingBots : "",
       workingRoutine: workingRoutineName(workingRuns),
       memberName: resolveMemberName,
       peerBot: resolveBot,

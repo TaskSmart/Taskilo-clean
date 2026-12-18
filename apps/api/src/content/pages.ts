@@ -9,7 +9,12 @@ import type {
   PageVisibility,
   SharedPage,
 } from "@rakazo/contracts";
-import { pageReviewPath, pageShareTokenFromSlug, pageShareUrl } from "@rakazo/contracts";
+import {
+  coachReportRecordId,
+  pageReviewPath,
+  pageShareTokenFromSlug,
+  pageShareUrl,
+} from "@rakazo/contracts";
 import { ClientError, escapeSearchWildcards } from "@rakazo/core";
 import type {
   PageShareSecret,
@@ -43,6 +48,8 @@ type PageDeps = {
   artifacts: ArtifactStore;
   webOrigin: string;
   events?: ThreadEvents;
+  /** Values an owner-only page reads for its owner each time it opens. */
+  ownerSources?: (actor: Actor, pageId: string) => Promise<Record<string, unknown> | undefined>;
 };
 
 const summarySelect = {
@@ -51,6 +58,7 @@ const summarySelect = {
   botId: true,
   groupId: true,
   visibility: true,
+  ownerOnly: true,
   currentVersion: true,
   pinnedAt: true,
   createdAt: true,
@@ -69,6 +77,7 @@ function pageSummary(row: SummaryRow): PageSummary {
       row.visibility === "link" || row.visibility === "people" ? row.visibility : "private",
     currentVersion: row.currentVersion,
     pinned: row.pinnedAt !== null,
+    ...(row.ownerOnly ? { ownerOnly: true } : {}),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -97,6 +106,12 @@ async function requirePage(prisma: PrismaClient, actor: Actor, pageId: string) {
   });
   if (!row) throw new IsolationError();
   return row;
+}
+
+export class OwnerOnlyPageError extends ClientError {
+  constructor() {
+    super("FORBIDDEN", "This page stays private to you.", "PAGE_OWNER_ONLY");
+  }
 }
 
 export class PageListCursorError extends ClientError {
@@ -194,7 +209,7 @@ export async function getPage(
   const row = await requirePage(deps.prisma, actor, input.pageId);
   const version = input.version ?? row.currentVersion;
   const latest = version === row.currentVersion;
-  const [stored, owner, readerState] = await Promise.all([
+  const [stored, owner, readerState, sources] = await Promise.all([
     deps.prisma.pageVersion.findUnique({
       where: { pageId_version: { pageId: row.id, version } },
       select: { id: true, code: true, images: true },
@@ -208,6 +223,7 @@ export async function getPage(
           readPageState(deps.prisma, row.id, actor.userId),
         )
       : undefined,
+    latest && row.ownerOnly ? deps.ownerSources?.(actor, row.id) : undefined,
   ]);
   if (!stored) throw new IsolationError();
   return {
@@ -224,6 +240,7 @@ export async function getPage(
         })
       : null,
     ...(readerState ? { readerState } : {}),
+    ...(sources ? { sources } : {}),
   };
 }
 
@@ -291,9 +308,10 @@ async function swapPageShare(
       prisma.$transaction(async (tx) => {
         const current = await tx.page.findUnique({
           where: { id: pageId, spaceId: scope.spaceId, userId: scope.userId },
-          select: { shareSecretId: true, visibility: true },
+          select: { shareSecretId: true, visibility: true, ownerOnly: true },
         });
         if (!current) throw new IsolationError();
+        if (current.ownerOnly && (next || visibility !== "private")) throw new OwnerOnlyPageError();
         if (next && current.shareSecretId && current.shareSecretId !== next.unreadable) {
           return { kept: true, replaced: null, revoked: [] };
         }
@@ -350,6 +368,7 @@ export async function setPageVisibility(
   signal: AbortSignal,
 ): Promise<{ visibility: PageVisibility; shareUrl: string | null }> {
   const row = await requirePage(deps.prisma, actor, input.pageId);
+  if (row.ownerOnly && input.visibility !== "private") throw new OwnerOnlyPageError();
   if (input.visibility !== "link") {
     const { replaced, revoked } = await swapPageShare(
       deps.prisma,
@@ -436,6 +455,14 @@ export async function removePage(deps: PageDeps, actor: Actor, pageId: string) {
             )
           : [];
         const imageKeys = await pageImageStorageKeys(tx, { id: row.id });
+        if (row.ownerOnly)
+          await tx.coachRecord.deleteMany({
+            where: {
+              spaceId: actor.spaceId,
+              userId: actor.userId,
+              recordId: coachReportRecordId(row.id),
+            },
+          });
         // The deleted row's link, not the one read before: a share may have swapped it since.
         const deleted = await stillThere(
           tx.page.delete({
@@ -473,11 +500,12 @@ async function sharedPageVersion(prisma: PrismaClient, token: string) {
         userId: true,
         spaceId: true,
         shareSecretId: true,
+        ownerOnly: true,
       },
     }),
   );
   // A link lives only while its sealed token does, whatever removed the token.
-  if (page?.visibility !== "link" || !page.shareSecretId) return null;
+  if (page?.visibility !== "link" || !page.shareSecretId || page.ownerOnly) return null;
   const version = await runAsSystem("page share link", () =>
     prisma.pageVersion.findUnique({
       where: { pageId_version: { pageId: page.id, version: page.currentVersion } },

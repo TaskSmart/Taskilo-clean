@@ -11,6 +11,10 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
+/** Internal links never pass through the external URL opener. */
+export const MarkdownPageLinksContext = createContext<((pageId: string) => void) | null>(null);
+export const MarkdownPageLinksProvider = MarkdownPageLinksContext.Provider;
+
 export type ChatMarkdownProps = {
   children: string;
   streaming?: boolean;

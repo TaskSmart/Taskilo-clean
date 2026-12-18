@@ -1,5 +1,5 @@
 import type { Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { RejectedProviderRequest } from "./provider-request-shape.js";
 import {
   attachRejectedRequests,
@@ -201,7 +201,7 @@ describe("tool definitions", () => {
           at: "input.2",
           tools: [
             `lookup ${byteLength({ ...strictTool, defer_loading: true })}B strict deferred ${uses}`,
-            expect.stringMatching(/^has spaces \d+B root=string$/),
+            expect.stringMatching(/^\(invalid name\) \d+B root=string$/),
           ],
         },
       ],
@@ -246,6 +246,15 @@ describe("tool definitions", () => {
   it("counts a name declared twice in one list", () => {
     const tool = { type: "function", name: "x", parameters: { type: "object" } };
     expect(summarizeProviderRequest({ tools: [tool, tool] })?.tools?.duplicateNames).toBe(1);
+  });
+
+  it("masks invalid tool names that can contain credentials or free text", () => {
+    const shape = summarizeProviderRequest({
+      tools: [{ type: "function", name: "Bearer TOKEN-secret", parameters: {} }],
+    });
+    expect(shape?.tools?.invalidNames).toBe(1);
+    expect(shape?.tools?.lists[0]?.tools[0]).toContain("(invalid name)");
+    expect(JSON.stringify(shape)).not.toContain("Bearer TOKEN-secret");
   });
 });
 
@@ -357,6 +366,113 @@ describe("withRejectedRequestCapture", () => {
     await options.onResponse?.({ status: 200, headers: {} }, model);
     expect(reported).toEqual([undefined]);
   });
+
+  it("preserves payload replacement and response hooks without recording arbitrary headers", async () => {
+    const replacement = { model: "fixture", messages: [] };
+    const response = {
+      status: 400,
+      headers: { authorization: "Bearer TOKEN-secret", "request-id": "not safe" },
+    };
+    const seen: unknown[] = [];
+    const rejected: unknown[] = [];
+    const options = withRejectedRequestCapture(
+      {
+        onPayload: async () => replacement,
+        onResponse: async (value: unknown) => {
+          seen.push(value);
+        },
+      } as SimpleStreamOptions,
+      (value) => {
+        rejected.push(value);
+      },
+    );
+    expect(await options.onPayload?.(responsesBody, model)).toBe(replacement);
+    await options.onResponse?.(response, model);
+    expect(seen).toEqual([response]);
+    expect(rejected).toEqual([
+      expect.objectContaining({ body: summarizeProviderRequest(replacement) }),
+    ]);
+    expect(JSON.stringify(rejected)).not.toContain("TOKEN-secret");
+    expect(JSON.stringify(rejected)).not.toContain("not safe");
+  });
+
+  it("still runs response hooks when a custom request body cannot be summarized", async () => {
+    const reported: unknown[] = [];
+    const seen: unknown[] = [];
+    const payload = Object.defineProperty({}, "tools", {
+      enumerable: true,
+      get() {
+        throw new Error("unreadable");
+      },
+    });
+    const options = withRejectedRequestCapture(
+      {
+        onResponse: (response: unknown) => {
+          seen.push(response);
+        },
+      } as SimpleStreamOptions,
+      (value) => {
+        reported.push(value);
+      },
+    );
+    await options.onPayload?.(payload, model);
+    const response = { status: 400, headers: {} };
+    await options.onResponse?.(response, model);
+    expect(seen).toEqual([response]);
+    expect(reported).toEqual([
+      { provider: model.provider, model: model.id, status: 400, transport: "auto" },
+    ]);
+  });
+
+  it("captures SDK rejections through the caller's fetch without consuming or duplicating them", async () => {
+    const response = new Response("fixture error body", {
+      status: 400,
+      headers: { "x-request-id": "fixture-request" },
+    });
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(response);
+    const onResponse = vi.fn();
+    const report = vi.fn();
+    const options = withRejectedRequestCapture<SimpleStreamOptions>(
+      { fetch: transport, onResponse },
+      report,
+    );
+    await options.onPayload?.(responsesBody, model);
+    const init = { method: "POST", body: "synthetic request" };
+    expect(await options.fetch?.("https://fixture.invalid/v1", init)).toBe(response);
+    expect(transport).toHaveBeenCalledWith("https://fixture.invalid/v1", init);
+    expect(response.bodyUsed).toBe(false);
+    expect(report).toHaveBeenCalledOnce();
+    await options.onResponse?.(
+      { status: 400, headers: { "x-request-id": "fixture-request" } },
+      model,
+    );
+    expect(report).toHaveBeenCalledOnce();
+    expect(report).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 400, requestId: "fixture-request" }),
+      model,
+    );
+    expect(onResponse).toHaveBeenCalledOnce();
+    expect(await response.text()).toBe("fixture error body");
+    const nativeOptions = withRejectedRequestCapture({} as SimpleStreamOptions, report);
+    expect(nativeOptions.fetch).toBeUndefined();
+  });
+
+  it("preserves global fetch interception when no dispatcher is attached", async () => {
+    const response = new Response(null, { status: 400 });
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(response);
+    vi.stubGlobal("fetch", transport);
+    try {
+      const options = withRejectedRequestCapture(
+        { fetch: globalThis.fetch } as SimpleStreamOptions,
+        () => {},
+      );
+      await options.onPayload?.(responsesBody, model);
+      expect(await options.fetch?.("https://fixture.invalid/v1")).toBe(response);
+      expect(transport).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("attachRejectedRequests", () => {
@@ -367,5 +483,15 @@ describe("attachRejectedRequests", () => {
     expect(rejectedRequestsOf(error)).toEqual([primary, backup]);
     expect(rejectedRequestsOf(new Error("Bad Request"))).toBeUndefined();
     expect(rejectedRequestsOf(attachRejectedRequests(new Error("x"), []))).toBeUndefined();
+  });
+
+  it("keeps metadata out of error serialization and copies the attempt list", () => {
+    const attempts = [{ provider: "p", model: "m", status: 400, transport: "auto" }];
+    const error = attachRejectedRequests(new Error("Bad request"), attempts);
+    attempts.length = 0;
+    expect(rejectedRequestsOf(error)).toHaveLength(1);
+    expect(Object.keys(error)).toEqual([]);
+    expect(JSON.stringify(error)).toBe("{}");
+    expect(rejectedRequestsOf({})).toBeUndefined();
   });
 });

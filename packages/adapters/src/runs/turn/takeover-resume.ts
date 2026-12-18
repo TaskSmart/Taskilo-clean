@@ -45,7 +45,10 @@ export function continueRunClaimFence(run: { status: string; checkpoint: string 
 /** If release stamped a checkpoint while this continue was held, rebuild the plan from it. */
 export function refreshTakeoverContinuePlan(
   plan: TakeoverContinuePlan,
-  current: { status: string; checkpoint: string | null },
+  current: {
+    status: string;
+    checkpoint: string | null;
+  },
 ): TakeoverContinuePlan {
   if (!plan.heldForTakeover) return plan;
   if (!takeoverCheckpointOf(current.checkpoint)) return plan;

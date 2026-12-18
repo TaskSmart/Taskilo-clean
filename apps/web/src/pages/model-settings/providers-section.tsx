@@ -11,6 +11,7 @@ import {
   cn,
   Input,
   ListSearchInput,
+  ModelProviderLogo,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -60,6 +61,7 @@ export function ProvidersSection({
               <SettingsListRow
                 disabled={disabled}
                 onClick={() => onOpen(credential)}
+                icon={<ModelProviderLogo provider={credential.provider} />}
                 label={nameOf(credential)}
                 labelTestId="provider-row-name"
               >
@@ -227,6 +229,7 @@ function AddProvider({
                     onPick(provider);
                   }}
                 >
+                  <ModelProviderLogo provider={provider.id} />
                   <span className="min-w-0 truncate">{provider.name}</span>
                 </CommandItem>
               ))}
@@ -240,6 +243,7 @@ function AddProvider({
 
 /** One row of a settings list that opens its own page. */
 export function SettingsListRow({
+  icon,
   label,
   labelTestId,
   disabled,
@@ -247,6 +251,7 @@ export function SettingsListRow({
   className,
   children,
 }: {
+  icon?: ReactNode;
   label: ReactNode;
   labelTestId?: string;
   disabled?: boolean;
@@ -264,6 +269,7 @@ export function SettingsListRow({
         className,
       )}
     >
+      {icon}
       <span
         data-testid={labelTestId}
         className="min-w-0 flex-1 truncate text-body-lg text-foreground"

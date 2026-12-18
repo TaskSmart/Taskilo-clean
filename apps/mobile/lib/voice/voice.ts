@@ -26,12 +26,19 @@ import { subscribeConfirmedSpaceSwitch } from "../api/api-server";
 import { fetchServer } from "../api/server-headers";
 import { subscribeSessionGeneration } from "../api/session";
 import { errorText, voiceAccountErrorText } from "../api/user-error";
+
 import { promptAiConsent } from "../settings/ai-consent";
+
 import { voiceForBot } from "./bot-voices";
+
 import { loadDeviceVoiceEnabled, subscribeDeviceVoiceChoice } from "./device-voice";
 
 /** Who is speaking, for the dock: it is mounted outside any one thread's bot list. */
-export type PlaybackSpeaker = { name?: string; color?: string };
+export type PlaybackSpeaker = {
+  name?: string;
+  color?: string;
+};
+
 /** Who started a speech, so their Stop call reaches only their own playback. */
 export type SpeechOwner = symbol;
 
@@ -53,10 +60,12 @@ type SpeechOptions = {
   owner?: SpeechOwner;
 };
 
+// --- Playback status: lets a persistent mini-player show what's speaking and
+// control it, without every screen re-deriving state from the speak calls below.
 // Playback status lets a persistent mini-player show and control what's speaking, without every
 // screen re-deriving state from the speak calls below.
-
 export type VoicePlaybackStatus = "idle" | "playing" | "paused";
+
 export type VoicePlaybackState = {
   status: VoicePlaybackStatus;
   botId?: string;
@@ -66,16 +75,29 @@ export type VoicePlaybackState = {
   canPause: boolean;
   speaker?: PlaybackSpeaker;
 };
-type VoiceControl = { pause(): void; resume(): void; stop(): void };
+
+type VoiceControl = {
+  pause(): void;
+  resume(): void;
+  stop(): void;
+};
 
 const IDLE_PLAYBACK: VoicePlaybackState = { status: "idle", canPause: false };
+
 let playback: VoicePlaybackState = IDLE_PLAYBACK;
+
 let activeControl: VoiceControl | null = null;
+
 const playbackListeners = new Set<() => void>();
 
 // The speaker is remembered per bot rather than threaded through every state
 // change below: pause, resume and the device-voice path all rebuild the state.
-let announcedSpeaker: { botId: string; speaker: PlaybackSpeaker } | undefined;
+let announcedSpeaker:
+  | {
+      botId: string;
+      speaker: PlaybackSpeaker;
+    }
+  | undefined;
 
 function setPlayback(next: VoicePlaybackState, control: VoiceControl | null) {
   playback =
@@ -111,6 +133,7 @@ export function stopVoicePlayback(): void {
   activeControl?.stop();
 }
 
+/** Cuts the reply off mid-sentence, for a caller who talked over it. */
 /** Cuts the reply off mid-sentence, for a caller who talked over it. */
 export function stopSpeaking(owner?: SpeechOwner): void {
   // An owner's stop reaches only its own speech: a hang-up must not cut unrelated
@@ -151,8 +174,11 @@ const CALL_AUDIO = {
 const DICTATION_AUDIO = { playsInSilentMode: true, allowsRecording: true } as const;
 
 let audioDisabled = false;
+
 let onCall = false;
+
 let dictating = false;
+
 let audioModeChange: Promise<void> = Promise.resolve();
 
 function changeAudioMode(change: () => Promise<void>): Promise<void> {
@@ -216,14 +242,21 @@ export function setDictationAudio(active: boolean): Promise<void> {
   });
 }
 
+// --- Sequential playback across several messages: speaking a message plays
+// it, then keeps going through the rest of the queue until Stop is pressed or
+// the last one finishes. Built on top of speakText, one call at a time, so a
+// single Stop (above) always reaches whatever is actually playing right now.
 // Queued playback runs speakText one call at a time, so a single Stop always reaches whatever is
 // actually playing right now.
-
-export type SpeechQueueItem = SpeechOptions & { text: string };
+export type SpeechQueueItem = SpeechOptions & {
+  text: string;
+};
 
 let speechQueue: SpeechQueueItem[] = [];
+
 /** Invalidates in-flight speak calls. Stop and a new speak or queue each bump it. */
 let playbackEpoch = 0;
+
 /** The owner of the speech holding the current epoch, replaced as each new speech begins. */
 let activeSpeechOwner: SpeechOwner | undefined;
 
@@ -248,6 +281,11 @@ function releasePlayback(epoch: number, stillOwner: boolean, keepForQueue: boole
   setPlayback(IDLE_PLAYBACK, null);
 }
 
+/**
+ * Speaks each item in order; stops early if stopVoicePlayback() clears the
+ * queue. Resolves to whether the first item was spoken, so a caller can tell
+ * the user when no voice is set up.
+ */
 /**
  * Speaks each item in order; stops early if stopVoicePlayback() clears the
  * queue. Resolves to whether the first item was spoken, so a caller can tell
@@ -347,7 +385,6 @@ async function speakPrepared(text: string, opts: SpeechOptions, epoch: number): 
       if (playback.status !== "idle") setPlayback(IDLE_PLAYBACK, null);
       return false;
     }
-
     const generation = startHostedSpeechSession();
     // The prepare control only owns the dock; stopping it would hide Stop.
     if (activeControl !== prepareControl) activeControl?.stop();
@@ -379,7 +416,15 @@ async function speakPrepared(text: string, opts: SpeechOptions, epoch: number): 
     );
     const utterances = prepared.utterances;
     // Render one clip ahead; failures ride as values so an abandoned prefetch never rejects unhandled.
-    type Rendered = { audio: Uint8Array; error?: never } | { audio?: never; error: unknown };
+    type Rendered =
+      | {
+          audio: Uint8Array;
+          error?: never;
+        }
+      | {
+          audio?: never;
+          error: unknown;
+        };
     const render = (text: string): Promise<Rendered> =>
       renderUtterance(text, opts, requestContext).then(
         (audio) => ({ audio }),
@@ -484,7 +529,12 @@ function openQueuedSpeech(opts: SpeechOptions): QueuedSpeech {
     ? Promise.resolve(opts.requestContext)
     : captureApiRequestContext();
   const session = new HostedSession(startHostedSpeechSession());
-  let engine: Promise<{ Speech: typeof ExpoSpeech; voice?: string }> | undefined;
+  let engine:
+    | Promise<{
+        Speech: typeof ExpoSpeech;
+        voice?: string;
+      }>
+    | undefined;
   const deviceEngine = () => {
     engine ??= loadExpoSpeech().then(async (Speech) => ({
       Speech,
@@ -567,7 +617,6 @@ async function speakOnDevice(
   if (!isCurrentDeviceSpeechSession(session) || !isCurrentSpeech(mine)) return true;
   await Speech.stop();
   if (!isCurrentDeviceSpeechSession(session) || !isCurrentSpeech(mine)) return true;
-
   // Android's TextToSpeech engine has no pause/resume, only stop; iOS's does.
   // Feature-detect rather than trust the platform alone: support has moved
   // across expo-speech versions, and a missing method must not throw here.
@@ -639,10 +688,12 @@ function speakOneUtterance(Speech: typeof ExpoSpeech, text: string, voice?: stri
 
 export async function speakUtterance(
   text: string,
-  opts: SpeechOptions & { requestContext?: ApiRequestContext } = {},
+  opts: SpeechOptions & {
+    requestContext?: ApiRequestContext;
+  } = {},
 ): Promise<Uint8Array> {
   const requestContext = opts.requestContext ?? (await captureApiRequestContext());
-  await ensureVoiceConsent(requestContext, opts.scope);
+  await ensureVoiceConsent(requestContext);
   return renderUtterance(text, opts, requestContext);
 }
 
@@ -713,9 +764,10 @@ async function renderUtterance(
   }
 }
 
+// --- Hosted (MP3) playback: one HostedSession per speakText call, shared across
+// its utterances, so Pause/Resume/Stop keep working across the gap between them.
 // Hosted playback shares one HostedSession across a speakText call's utterances, so
 // Pause/Resume/Stop keep working across the gap between them.
-
 let hostedSpeechSession = 0;
 
 function startHostedSpeechSession(): number {
@@ -726,38 +778,35 @@ function isCurrentHostedSpeechSession(session: number): boolean {
   return session === hostedSpeechSession;
 }
 
-type HostedPlayerHandle = { pause(): void; resume(): void; stopNow(): void };
+type HostedPlayerHandle = {
+  pause(): void;
+  resume(): void;
+  stopNow(): void;
+};
 
 class HostedSession {
   private paused = false;
   private stopped = false;
   private player: HostedPlayerHandle | null = null;
-
   constructor(private readonly generation: number) {}
-
   get isStopped(): boolean {
     return this.stopped || !isCurrentHostedSpeechSession(this.generation);
   }
-
   get isPaused(): boolean {
     return this.paused;
   }
-
   setPlayer(player: HostedPlayerHandle | null): void {
     this.player = player;
     if (player && this.paused) player.pause();
   }
-
   pause(): void {
     this.paused = true;
     this.player?.pause();
   }
-
   resume(): void {
     this.paused = false;
     this.player?.resume();
   }
-
   stop(): void {
     this.stopped = true;
     this.player?.stopNow();
@@ -765,7 +814,10 @@ class HostedSession {
 }
 
 /** Hosted voices send MP3; a server that renders speech itself (macOS) sends WAV. */
-export function speechClipType(bytes: Uint8Array): { mimeType: string; extension: string } {
+export function speechClipType(bytes: Uint8Array): {
+  mimeType: string;
+  extension: string;
+} {
   const ascii = (start: number, end: number) => String.fromCharCode(...bytes.subarray(start, end));
   return ascii(0, 4) === "RIFF" && ascii(8, 12) === "WAVE"
     ? { mimeType: "audio/wav", extension: "wav" }
@@ -773,7 +825,11 @@ export function speechClipType(bytes: Uint8Array): { mimeType: string; extension
 }
 
 export async function playSpeechClip(bytes: Uint8Array, session?: HostedSession): Promise<void> {
-  const AudioCtor = (globalThis as { Audio?: typeof Audio }).Audio;
+  const AudioCtor = (
+    globalThis as {
+      Audio?: typeof Audio;
+    }
+  ).Audio;
   if (typeof AudioCtor === "function") {
     await playWithHtmlAudio(AudioCtor, bytes, session);
     return;
@@ -836,7 +892,7 @@ async function playWithHtmlAudio(
  * How long a local clip may take to start. One that cannot (Android out of audio tracks) fails
  * by then, so a call moves on to listening instead of holding a silent line.
  */
-const CLIP_START_MS = 3_000;
+const CLIP_START_MS = 3000;
 
 async function playWithNativeAudio(bytes: Uint8Array, session?: HostedSession): Promise<void> {
   if (session?.isStopped) return;
@@ -886,7 +942,7 @@ async function playWithNativeAudio(bytes: Uint8Array, session?: HostedSession): 
           clearTimeout(timer);
           timer = setTimeout(
             () => finish(new Error(t`Could not play that clip.`)),
-            Math.min(120_000, Math.ceil(status.duration * 1000) + 8_000),
+            Math.min(120000, Math.ceil(status.duration * 1000) + 8000),
           );
         }
       });

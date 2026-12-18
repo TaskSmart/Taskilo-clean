@@ -1,0 +1,42 @@
+appId: ai.taskilo.app
+name: Account and bot tools
+---
+- runFlow:
+    file: ../subflows/sign-in.yaml
+    env:
+      RAKAZO_ACTIVE_EMAIL: ${RAKAZO_SCREENSHOT_EMAIL}
+- openLink: "taskilo:///organizations"
+- extendedWaitUntil:
+    visible: "Organizations"
+    timeout: 15000
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: 01-organizations
+- openLink: "taskilo:///credentials?botId=${RAKAZO_SCREENSHOT_BOT_ID}"
+- extendedWaitUntil:
+    visible: "Credentials"
+    timeout: 15000
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: 02-credentials
+- openLink: "taskilo:///import-bot"
+- extendedWaitUntil:
+    visible: "Choose a file"
+    timeout: 15000
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: 03-import-bot
+- openLink: "taskilo:///mcp-servers"
+- extendedWaitUntil:
+    visible: "MCP servers"
+    timeout: 15000
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: 04-mcp-servers
+- openLink: "taskilo:///plugin-marketplace"
+- extendedWaitUntil:
+    visible: "Search plugins"
+    timeout: 15000
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: 05-plugin-marketplace

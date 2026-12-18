@@ -1,23 +1,35 @@
-// Operator control: computer-allowance.js grant <organization-id> <extra-usd> | status <organization-id>
 import { contentKeyProviderFromEnv, unwrapEnvFromKeyManager } from "@rakazo/adapters";
-import { createDb, grantComputerAllowance, runAsSystem, sandboxAllowancePlan } from "@rakazo/db";
+import { SANDBOX_SIZE_HOURLY_COST_MICROS } from "@rakazo/contracts";
+import {
+  createDb,
+  grantComputerAllowance,
+  MICROS_PER_DOLLAR,
+  runAsSystem,
+  sandboxAllowancePlan,
+} from "@rakazo/db";
 import { loadEnv } from "../env.js";
 
-const [action, organizationId, dollars, ...extra] = process.argv.slice(2);
+const [action, organizationId, amount, ...extra] = process.argv.slice(2);
+const standardHourCents = SANDBOX_SIZE_HOURLY_COST_MICROS.standard / (MICROS_PER_DOLLAR / 100);
 const amountCents =
-  dollars !== undefined && /^(?:0|[1-9]\d{0,4})(?:\.\d{1,2})?$/.test(dollars)
-    ? Math.round(Number(dollars) * 100)
-    : null;
+  action === "grant-hours"
+    ? /^[1-9]\d{0,5}$/.test(amount ?? "")
+      ? Number(amount) * standardHourCents
+      : null
+    : /^(?:0|[1-9]\d{0,4})(?:\.\d{1,2})?$/.test(amount ?? "")
+      ? Math.round(Number(amount) * 100)
+      : null;
+const granting = action === "grant" || action === "grant-hours";
 if (
   !organizationId ||
   extra.length ||
-  (action !== "grant" && action !== "status") ||
-  (action === "grant"
+  (!granting && action !== "status") ||
+  (granting
     ? amountCents === null || amountCents <= 0 || amountCents > 1_000_000
-    : dollars !== undefined)
+    : amount !== undefined)
 ) {
   process.stderr.write(
-    "Usage: computer-allowance.js grant <organization-id> <extra-usd> | status <organization-id>\n",
+    "Usage: computer-allowance.js grant <organization-id> <extra-usd> | grant-hours <organization-id> <standard-hours> | status <organization-id>\n",
   );
   process.exit(2);
 }
@@ -37,14 +49,14 @@ try {
       process.stdout.write("Computers are not limited on this deployment.\n");
       return;
     }
-    if (action === "grant") {
-      await grantComputerAllowance(prisma, organizationId, amountCents!);
-      plan = (await sandboxAllowancePlan(prisma, organizationId, new Date()))!;
+    if (amountCents !== null) {
+      await grantComputerAllowance(prisma, organizationId, amountCents);
+      plan = (await sandboxAllowancePlan(prisma, organizationId))!;
     }
     // Hours left are what Billing shows; it prices runs with the provider, which this cannot.
     const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
     process.stdout.write(
-      `Allowance this period: ${usd(plan.limitCents)} (extra granted: ${usd(plan.extraCents)})\nPeriod began: ${plan.since.toISOString()}\nResets: ${plan.resetsAt?.toISOString() ?? "no scheduled reset"}\n`,
+      `Allowance this period: ${usd(plan.limitCents)} (extra granted: ${usd(plan.extraCents)})\nStandard-hour equivalents: ${plan.limitCents / standardHourCents}\nPeriod began: ${plan.since.toISOString()}\nResets: ${plan.resetsAt?.toISOString() ?? "no scheduled reset"}\n`,
     );
   });
 } finally {

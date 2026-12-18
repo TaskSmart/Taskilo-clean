@@ -1,10 +1,17 @@
 import type { JobPublisher, NotificationProvider } from "@rakazo/adapter-kit";
+
 import { STUCK_WORK_NOTICE, stuckWorkStatusMessage } from "@rakazo/core";
+
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
+
 import { ExpoPushProvider } from "../../notifications/expo-push.js";
+
 import { MemoryPushTokenStore } from "../../notifications/push-token-store.test-support.js";
+
 import { createJobReconciler } from "../wakeups/job-reconciler.js";
+
 import {
   expireWaitHoldingSecrets,
   reconcileStuckWork,
@@ -12,7 +19,8 @@ import {
 } from "./stuck-work.js";
 
 const now = new Date("2026-09-28T16:00:00.000Z");
-const budget = { timeout: 20_000 };
+
+const budget = { timeout: 20000 };
 
 afterEach(async () => {
   vi.unstubAllGlobals();
@@ -56,6 +64,24 @@ function notifications() {
 }
 
 describe("reconcileStuckWork", () => {
+  it.each(["waiting_takeover", "queued"] as const)(
+    "suppresses personally snoozed reminders and expiry notices (%s)",
+    async (status) => {
+      const run = {
+        ...candidate(status, status === "queued" ? 73 : 5),
+        thread: {
+          groupId: "group",
+          reads: [{ userId: "user-1", snoozedUntil: new Date(now.getTime() + 3600000) }],
+        },
+      };
+      const prisma = noticePrisma(run, []);
+      const { jobs } = publisher();
+      const { provider, send } = notifications();
+      await reconcileStuckWork({ prisma, jobs, notifications: provider, now, batchSize: 100 });
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
   it("ignores a young queue and a row the scan cannot classify", async () => {
     const eventFindMany = vi.fn(async () => []);
     const prisma = {
@@ -68,22 +94,22 @@ describe("reconcileStuckWork", () => {
       event: { findMany: eventFindMany },
     } as unknown as PrismaClient;
     const { jobs, enqueue } = publisher();
-
     await reconcileStuckWork({ prisma, jobs, now, batchSize: 100 });
-
     expect(eventFindMany).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
   });
 
   it("reminds once for a run that has been queued for hours", async () => {
     const run = candidate("queued", 5);
-    const stamps: Array<{ runId: string | null; payload: unknown }> = [];
+    const stamps: Array<{
+      runId: string | null;
+      payload: unknown;
+    }> = [];
     const prisma = noticePrisma(run, stamps);
     const { jobs } = publisher();
     const { provider, send } = notifications();
     const publishChatAlert = vi.fn(async () => undefined);
     const events = { publishChatAlert } as unknown as ThreadEvents;
-
     await reconcileStuckWork({
       prisma,
       jobs,
@@ -100,7 +126,6 @@ describe("reconcileStuckWork", () => {
       now,
       batchSize: 100,
     });
-
     expect(publishChatAlert).toHaveBeenCalledTimes(1);
     expect(publishChatAlert).toHaveBeenCalledWith("user-1", {
       kind: "help",
@@ -147,9 +172,7 @@ describe("reconcileStuckWork", () => {
     const prisma = noticePrisma(run, stamps);
     const { jobs } = publisher();
     const { provider, send } = notifications();
-
     await reconcileStuckWork({ prisma, jobs, notifications: provider, now, batchSize: 100 });
-
     expect(send).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
@@ -157,20 +180,19 @@ describe("reconcileStuckWork", () => {
   it("does not stamp a skipped reminder, so enabling notices later still sends", async () => {
     const run = candidate("queued", 5);
     run.bot.notifyOnFinish = false;
-    const stamps: Array<{ runId: string | null; payload: unknown }> = [];
+    const stamps: Array<{
+      runId: string | null;
+      payload: unknown;
+    }> = [];
     const prisma = noticePrisma(run, stamps);
     const { jobs } = publisher();
     const { provider, send } = notifications();
-
     await reconcileStuckWork({ prisma, jobs, notifications: provider, now, batchSize: 100 });
-
     expect(stamps).toHaveLength(0);
     expect(send).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
-
     run.bot.notifyOnFinish = true;
     await reconcileStuckWork({ prisma, jobs, notifications: provider, now, batchSize: 100 });
-
     expect(send).toHaveBeenCalledTimes(1);
     expect(stamps).toHaveLength(1);
   });
@@ -178,22 +200,21 @@ describe("reconcileStuckWork", () => {
   it("does not stamp a reminder until Expo has a token to deliver it", async () => {
     const tokens = new MemoryPushTokenStore();
     const run = candidate("queued", 5);
-    const stamps: Array<{ runId: string | null; payload: unknown }> = [];
+    const stamps: Array<{
+      runId: string | null;
+      payload: unknown;
+    }> = [];
     const prisma = noticePrisma(run, stamps);
     const { jobs } = publisher();
     const push = new ExpoPushProvider(tokens);
-
     await reconcileStuckWork({ prisma, jobs, notifications: push, now, batchSize: 100 });
-
     expect(stamps).toHaveLength(0);
-
     await tokens.save(run.userId, "ExponentPushToken[test]");
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => Response.json({ data: { status: "ok", id: "ticket" } })),
     );
     await reconcileStuckWork({ prisma, jobs, notifications: push, now, batchSize: 100 });
-
     expect(stamps).toEqual([
       expect.objectContaining({
         runId: run.id,
@@ -209,7 +230,11 @@ describe("reconcileStuckWork", () => {
   it("drops the claim when the token is removed before Expo accepts the push", async () => {
     const tokens = new MemoryPushTokenStore();
     const run = candidate("queued", 5);
-    const stamps: Array<{ id?: string; runId: string | null; payload: unknown }> = [];
+    const stamps: Array<{
+      id?: string;
+      runId: string | null;
+      payload: unknown;
+    }> = [];
     const prisma = noticePrisma(run, stamps);
     const { jobs } = publisher();
     const push = new ExpoPushProvider(tokens);
@@ -222,16 +247,12 @@ describe("reconcileStuckWork", () => {
       if (registered) await tokens.remove(userId);
       return registered;
     };
-
     await reconcileStuckWork({ prisma, jobs, notifications: push, now, batchSize: 100 });
-
     expect(fetchMock).not.toHaveBeenCalled();
     expect(stamps).toHaveLength(0);
-
     await tokens.save(run.userId, "ExponentPushToken[later]");
     push.hasPushRecipient = hasPushRecipient;
     await reconcileStuckWork({ prisma, jobs, notifications: push, now, batchSize: 100 });
-
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(stamps).toEqual([
       expect.objectContaining({
@@ -243,7 +264,10 @@ describe("reconcileStuckWork", () => {
   it("stops reminding once Expo reports the device unregistered", async () => {
     const tokens = new MemoryPushTokenStore();
     const run = candidate("queued", 5);
-    const stamps: Array<{ runId: string | null; payload: unknown }> = [];
+    const stamps: Array<{
+      runId: string | null;
+      payload: unknown;
+    }> = [];
     const prisma = noticePrisma(run, stamps);
     const { jobs } = publisher();
     const push = new ExpoPushProvider(tokens);
@@ -254,10 +278,8 @@ describe("reconcileStuckWork", () => {
       }),
     );
     vi.stubGlobal("fetch", fetchMock);
-
     await reconcileStuckWork({ prisma, jobs, notifications: push, now, batchSize: 100 });
     await reconcileStuckWork({ prisma, jobs, notifications: push, now, batchSize: 100 });
-
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(stamps).toHaveLength(0);
     await expect(push.hasPushRecipient(run.userId)).resolves.toBe(false);
@@ -265,17 +287,20 @@ describe("reconcileStuckWork", () => {
 
   it("retries a pending reminder left behind when the worker stops", async () => {
     const run = candidate("queued", 5);
+
     const otherEpisode = {
       id: "event-other-episode",
       runId: run.id,
       payload: {
         notice: STUCK_WORK_NOTICE,
-        updatedAt: new Date(run.updatedAt.getTime() - 60_000).toISOString(),
+        updatedAt: new Date(run.updatedAt.getTime() - 60000).toISOString(),
         state: "pending",
         claimedAt: now.toISOString(),
       },
     };
+
     const expectedOtherEpisode = structuredClone(otherEpisode);
+
     const stamps = [
       {
         runId: run.id,
@@ -283,18 +308,22 @@ describe("reconcileStuckWork", () => {
           notice: STUCK_WORK_NOTICE,
           updatedAt: run.updatedAt.toISOString(),
           state: "pending",
-          claimedAt: new Date(now.getTime() - STUCK_NOTICE_CLAIM_TTL_MS - 1_000).toISOString(),
+          claimedAt: new Date(now.getTime() - STUCK_NOTICE_CLAIM_TTL_MS - 1000).toISOString(),
         },
       },
       otherEpisode,
     ];
+
     const prisma = noticePrisma(run, stamps);
+
     const { jobs } = publisher();
+
     const { provider, send } = notifications();
 
     await reconcileStuckWork({ prisma, jobs, notifications: provider, now, batchSize: 100 });
 
     expect(send).toHaveBeenCalledTimes(1);
+
     expect(stamps).toEqual([
       expectedOtherEpisode,
       expect.objectContaining({
@@ -322,23 +351,23 @@ describe("reconcileStuckWork", () => {
     const prisma = noticePrisma(run, stamps);
     const { jobs } = publisher();
     const { provider, send } = notifications();
-
     await reconcileStuckWork({ prisma, jobs, notifications: provider, now, batchSize: 100 });
-
     expect(send).not.toHaveBeenCalled();
     expect(stamps).toEqual([pending]);
   });
 
   it("retries the four-hour reminder when the push fails", async () => {
     const run = candidate("queued", 5);
-    const stamps: Array<{ runId: string | null; payload: unknown }> = [];
+    const stamps: Array<{
+      runId: string | null;
+      payload: unknown;
+    }> = [];
     const prisma = noticePrisma(run, stamps);
     const { jobs } = publisher();
     const { provider, send } = notifications();
     send.mockRejectedValueOnce(new Error("push down"));
     const publishChatAlert = vi.fn(async () => undefined);
     const events = { publishChatAlert } as unknown as ThreadEvents;
-
     await reconcileStuckWork({
       prisma,
       jobs,
@@ -347,11 +376,9 @@ describe("reconcileStuckWork", () => {
       now,
       batchSize: 100,
     });
-
     expect(send).toHaveBeenCalledTimes(1);
     expect(stamps).toHaveLength(0);
     expect(publishChatAlert).not.toHaveBeenCalled();
-
     await reconcileStuckWork({
       prisma,
       jobs,
@@ -360,7 +387,6 @@ describe("reconcileStuckWork", () => {
       now,
       batchSize: 100,
     });
-
     expect(send).toHaveBeenCalledTimes(2);
     expect(publishChatAlert).toHaveBeenCalledTimes(1);
     expect(stamps).toEqual([
@@ -382,9 +408,7 @@ describe("reconcileStuckWork", () => {
     const prisma = noticePrisma(run, []);
     const { jobs } = publisher();
     const { provider, send } = notifications();
-
     await reconcileStuckWork({ prisma, jobs, notifications: provider, now, batchSize: 100 });
-
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "help", title: "Ada is still queued" }),
       expect.anything(),
@@ -393,7 +417,9 @@ describe("reconcileStuckWork", () => {
 
   it("does not record a reminder when nothing can deliver it", async () => {
     const run = candidate("queued", 5);
+
     const prisma = noticePrisma(run, []);
+
     const { jobs } = publisher();
 
     await reconcileStuckWork({ prisma, jobs, now, batchSize: 100 });
@@ -407,7 +433,6 @@ describe("reconcileStuckWork", () => {
     const { jobs, enqueue } = publisher();
     const { provider, send } = notifications();
     const notify = vi.fn(async () => undefined);
-
     const cursor = await reconcileStuckWork({
       prisma: client as unknown as PrismaClient,
       jobs,
@@ -416,7 +441,6 @@ describe("reconcileStuckWork", () => {
       now,
       batchSize: 100,
     });
-
     expect(cursor).toBeUndefined();
     expect(client.message.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -446,7 +470,6 @@ describe("reconcileStuckWork", () => {
     const run = { ...candidate("queued", 25), thread: { groupId: "group-1" } };
     const publishChatAlert = vi.fn(async () => undefined);
     const { jobs } = publisher();
-
     await reconcileStuckWork({
       prisma: expireClient(run) as unknown as PrismaClient,
       jobs,
@@ -454,7 +477,6 @@ describe("reconcileStuckWork", () => {
       now,
       batchSize: 100,
     });
-
     expect(publishChatAlert).toHaveBeenCalledWith("user-1", {
       kind: "failure",
       title: "Ada stopped",
@@ -477,7 +499,6 @@ describe("reconcileStuckWork", () => {
       batchSize: 100,
     });
     expect(youngClient.$transaction).not.toHaveBeenCalled();
-
     const run = candidate("waiting_takeover", 0.5);
     const client = expireClient(run);
     const { provider, send } = notifications();
@@ -489,7 +510,6 @@ describe("reconcileStuckWork", () => {
       now,
       batchSize: 100,
     });
-
     expect(client.message.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         role: "system",
@@ -507,9 +527,7 @@ describe("reconcileStuckWork", () => {
     const findMany = vi.fn(async () => []);
     const prisma = { run: { findMany } } as unknown as PrismaClient;
     const { jobs } = publisher();
-
     await reconcileStuckWork({ prisma, jobs, now, batchSize: 100 });
-
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -531,7 +549,6 @@ describe("reconcileStuckWork", () => {
     const client = expireClient(run, { cancelled: 0 });
     const { jobs } = publisher();
     const { provider, send } = notifications();
-
     await reconcileStuckWork({
       prisma: client as unknown as PrismaClient,
       jobs,
@@ -539,7 +556,6 @@ describe("reconcileStuckWork", () => {
       now,
       batchSize: 100,
     });
-
     expect(client.message.create).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
@@ -550,11 +566,17 @@ describe("reconcileStuckWork", () => {
     const seen: unknown[] = [];
     const prisma = {
       run: {
-        findMany: vi.fn(async (args: { where?: { AND?: unknown[] } }) => {
-          seen.push(args.where);
-          const paged = JSON.stringify(args.where).includes(first.id);
-          return paged ? [second] : [first];
-        }),
+        findMany: vi.fn(
+          async (args: {
+            where?: {
+              AND?: unknown[];
+            };
+          }) => {
+            seen.push(args.where);
+            const paged = JSON.stringify(args.where).includes(first.id);
+            return paged ? [second] : [first];
+          },
+        ),
       },
       event: {
         findMany: vi.fn(async () => [
@@ -571,7 +593,6 @@ describe("reconcileStuckWork", () => {
     } as unknown as PrismaClient;
     const { jobs } = publisher();
     const { provider, send } = notifications();
-
     const cursor = await reconcileStuckWork({
       prisma,
       jobs,
@@ -588,7 +609,6 @@ describe("reconcileStuckWork", () => {
       batchSize: 1,
       cursor,
     });
-
     expect(send).not.toHaveBeenCalled();
     expect(seen[1]).toMatchObject({
       AND: [
@@ -618,19 +638,26 @@ describe("reconcileStuckWork", () => {
       messagingOutbound: { findFirst: vi.fn(async () => null) },
     } as unknown as PrismaClient;
     const { jobs } = publisher();
-
     await createJobReconciler({ prisma, jobs }).reconcileOnce();
-
     expect(prisma.routine.findMany).toHaveBeenCalled();
   });
 });
 
-type NoticeStamp = { id?: string; runId: string | null; payload: unknown };
+type NoticeStamp = {
+  id?: string;
+  runId: string | null;
+  payload: unknown;
+};
 
 type NoticeDeleteWhere = {
   id?: string;
   runId?: string;
-  AND?: Array<{ payload?: { path?: string[]; equals?: unknown } }>;
+  AND?: Array<{
+    payload?: {
+      path?: string[];
+      equals?: unknown;
+    };
+  }>;
 };
 
 function payloadValue(payload: unknown, path: string[]): unknown {
@@ -669,22 +696,38 @@ function noticePrisma(run: ReturnType<typeof candidate>, stamps: NoticeStamp[]) 
     event: {
       findMany: vi.fn(async () => stamps.map((stamp) => stamp)),
       findFirst: vi.fn(async () => stamps.find((stamp) => stamp.runId === run.id) ?? null),
-      create: vi.fn(async (args: { data: { runId?: string; payload: unknown } }) => {
-        nextId += 1;
-        const stamp = {
-          id: `event-${nextId}`,
-          runId: args.data.runId ?? null,
-          payload: args.data.payload,
-        };
-        stamps.push(stamp);
-        return { id: stamp.id, seq: stamps.length };
-      }),
-      update: vi.fn(async (args: { where: { id: string }; data: { payload: unknown } }) => {
-        const stamp = stamps.find((item) => item.id === args.where.id);
-        if (!stamp) throw new Error("missing notice");
-        stamp.payload = args.data.payload;
-        return stamp;
-      }),
+      create: vi.fn(
+        async (args: {
+          data: {
+            runId?: string;
+            payload: unknown;
+          };
+        }) => {
+          nextId += 1;
+          const stamp = {
+            id: `event-${nextId}`,
+            runId: args.data.runId ?? null,
+            payload: args.data.payload,
+          };
+          stamps.push(stamp);
+          return { id: stamp.id, seq: stamps.length };
+        },
+      ),
+      update: vi.fn(
+        async (args: {
+          where: {
+            id: string;
+          };
+          data: {
+            payload: unknown;
+          };
+        }) => {
+          const stamp = stamps.find((item) => item.id === args.where.id);
+          if (!stamp) throw new Error("missing notice");
+          stamp.payload = args.data.payload;
+          return stamp;
+        },
+      ),
       deleteMany: vi.fn(async (args?: { where?: NoticeDeleteWhere }) => {
         const before = stamps.length;
         for (let index = stamps.length - 1; index >= 0; index -= 1) {
@@ -699,11 +742,19 @@ function noticePrisma(run: ReturnType<typeof candidate>, stamps: NoticeStamp[]) 
     $queryRaw: vi.fn(async () => []),
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
   };
-  return prisma as unknown as PrismaClient & { $transaction: ReturnType<typeof vi.fn> };
+  return prisma as unknown as PrismaClient & {
+    $transaction: ReturnType<typeof vi.fn>;
+  };
 }
 
-function expireClient(run: ReturnType<typeof candidate>, options?: { cancelled?: number }) {
+function expireClient(
+  run: ReturnType<typeof candidate>,
+  options?: {
+    cancelled?: number;
+  },
+) {
   const client = {
+    $rowSecurityBypassKey: () => "test-only",
     externalEffect: { deleteMany: vi.fn(async () => ({ count: 0 })) },
     run: {
       findMany: vi.fn(async () => [run]),
@@ -776,19 +827,16 @@ describe("expireWaitHoldingSecrets", () => {
       { prisma: prisma as unknown as PrismaClient, jobs: publisher().jobs, now },
       "run-1",
     );
-
   it("looks again at the expiry while the question is younger", async () => {
     const prisma = waitingPrisma(1, true);
     await expect(expire(prisma)).resolves.toEqual(age(1 - 24));
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
-
   it("leaves an old question open when its run holds no login or code of its own", async () => {
     const prisma = waitingPrisma(30, false);
     await expect(expire(prisma)).resolves.toBeUndefined();
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
-
   it("ends an old question whose run still holds a login or code of its own", async () => {
     const prisma = waitingPrisma(30, true);
     await expect(expire(prisma)).resolves.toBeUndefined();

@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
+
 import path from "node:path";
+
 import { describe, expect, it } from "vitest";
+
 import { parse } from "yaml";
 
 interface ComposeService {
@@ -21,17 +24,23 @@ interface ComposeService {
 }
 
 const repoRoot = path.resolve(import.meta.dirname, "../../..");
+
 const composeFile = path.resolve(repoRoot, "infra/compose/docker-compose.images.yml");
+
 const publishWorkflowFile = path.resolve(repoRoot, ".github/workflows/publish-server-image.yml");
+
 const compose = parse(readFileSync(composeFile, "utf8"), { merge: true }) as {
   services: Record<string, ComposeService>;
 };
+
 const publishWorkflow = parse(readFileSync(publishWorkflowFile, "utf8")) as {
   jobs?: {
     publish?: {
       strategy?: {
         matrix?: {
-          include?: Array<{ name?: string }>;
+          include?: Array<{
+            name?: string;
+          }>;
         };
       };
     };
@@ -41,7 +50,8 @@ const publishWorkflow = parse(readFileSync(publishWorkflowFile, "utf8")) as {
 const interpolated = (name: string, fallback = "") => `\${${name}:-${fallback}}`;
 
 const appServices = ["api", "worker", "web", "supervisor", "migrate"] as const;
-const FIRST_PARTY_IMAGE = /ghcr\.io\/elie222\/rakazo\/([a-z0-9][a-z0-9._-]*)/g;
+
+const FIRST_PARTY_IMAGE = /ghcr\.io\/tasksmart\/taskilo\/([a-z0-9][a-z0-9._-]*)/g;
 
 function firstPartyImageNames(value: unknown): string[] {
   if (typeof value !== "string") return [];
@@ -68,10 +78,10 @@ describe("the images compose file", () => {
       "worker",
     ]);
     for (const service of appServices) {
-      expect(compose.services[service]?.image).toContain("ghcr.io/elie222/rakazo/app");
+      expect(compose.services[service]?.image).toContain("ghcr.io/tasksmart/taskilo/app");
       expect(compose.services[service]?.image).toContain("RAKAZO_IMAGE_TAG");
     }
-    expect(compose.services.computer?.image).toContain("ghcr.io/elie222/rakazo/computer");
+    expect(compose.services.computer?.image).toContain("ghcr.io/tasksmart/taskilo/computer");
     expect(compose.services.computer?.pull_policy).toBe("missing");
     expect(compose.services.computer?.image).toContain("RAKAZO_COMPUTER_IMAGE_TAG");
     expect(compose.services.postgres?.image).toMatch(
@@ -84,7 +94,7 @@ describe("the images compose file", () => {
     expect(firstPartyImageNames(null)).toEqual([]);
     expect(firstPartyImageNames(true)).toEqual([]);
     expect(firstPartyImageNames(7091)).toEqual([]);
-    expect(firstPartyImageNames("ghcr.io/elie222/rakazo/computer:edge")).toEqual(["computer"]);
+    expect(firstPartyImageNames("ghcr.io/tasksmart/taskilo/computer:edge")).toEqual(["computer"]);
   });
 
   it("defaults application and computer images to stable releases", () => {
@@ -101,7 +111,7 @@ describe("the images compose file", () => {
     const updater = compose.services.updater;
     expect(updater?.profiles).toEqual(["updater"]);
     expect(updater?.environment?.RAKAZO_COMPUTER_IMAGE).toBe(
-      interpolated("RAKAZO_COMPUTER_IMAGE", "ghcr.io/elie222/rakazo/computer"),
+      interpolated("RAKAZO_COMPUTER_IMAGE", "ghcr.io/tasksmart/taskilo/computer"),
     );
     expect(updater?.ports).toBeUndefined();
     expect(updater?.env_file).toBeUndefined();
@@ -177,6 +187,15 @@ describe("the images compose file", () => {
   it("never builds from a checkout", () => {
     for (const service of Object.values(compose.services)) {
       expect(service.build).toBeUndefined();
+    }
+  });
+
+  it("uses the restricted runtime login and reserves database ownership for migrations", () => {
+    const migrate = compose.services.migrate?.environment;
+    expect(migrate?.DATABASE_MIGRATION_URL).toContain("POSTGRES_PASSWORD");
+    expect(migrate?.DATABASE_URL).toContain("postgres://rakazo_app:");
+    for (const service of ["api", "worker"]) {
+      expect(compose.services[service]?.environment?.DATABASE_URL).toBe(migrate?.DATABASE_URL);
     }
   });
 

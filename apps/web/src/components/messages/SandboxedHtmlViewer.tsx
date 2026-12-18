@@ -1,4 +1,5 @@
-import { HTML_VIEWER_PATH } from "@rakazo/contracts/content-security-policy";
+const HTML_VIEWER_PATH = "/html-viewer.html";
+
 import { useEffect, useRef, useState } from "react";
 import { useEventListener } from "../../lib/use-event-listener";
 

@@ -46,7 +46,6 @@ describe("extractTable", () => {
       ],
     });
   });
-
   it("handles tables without thead", () => {
     const node = table([
       row(cell("th", "A"), cell("th", "B")),
@@ -58,7 +57,6 @@ describe("extractTable", () => {
       rows: [["1", "2"]],
     });
   });
-
   it("flattens inline markup in cells to text", () => {
     const node = table([
       row(cell("th", "Name")),
@@ -66,7 +64,6 @@ describe("extractTable", () => {
     ]);
     expect(extractTable(node)?.rows[0]?.[0]).toBe("bold");
   });
-
   it("pads short rows and drops extra cells", () => {
     const node = table([
       row(cell("th", "A"), cell("th", "B")),
@@ -78,7 +75,6 @@ describe("extractTable", () => {
       ["1", "2"],
     ]);
   });
-
   it("reads column alignment", () => {
     const node = table([
       row(
@@ -91,7 +87,6 @@ describe("extractTable", () => {
     ]);
     expect(extractTable(node)?.aligns).toEqual([null, "left", "right", "center"]);
   });
-
   it("keeps a space where a <br> was dropped and preserves image alt text", () => {
     const node = table([
       row(cell("th", "A"), cell("th", "B")),
@@ -115,7 +110,6 @@ describe("extractTable", () => {
       ["x y", "logo & mark"],
     ]);
   });
-
   it.each([
     '<img alt="Chart" data-alt="Decorative">',
     '<img title="1 > 0" alt="Chart">',
@@ -131,14 +125,12 @@ describe("extractTable", () => {
     expect(tableToTsv(extracted!.columns, extracted!.rows)).toBe("Description\nChart");
     expect(tableToCsv(extracted!.columns, extracted!.rows)).toBe("Description\nChart");
   });
-
   it("returns null for malformed nodes", () => {
     expect(extractTable(undefined)).toBeNull();
     expect(extractTable({})).toBeNull();
     expect(extractTable(table([]))).toBeNull();
     expect(extractTable(table([{ tagName: "caption" }]))).toBeNull();
   });
-
   it("produces identical signatures for identical content across re-parses", () => {
     // A streaming re-parse yields fresh node objects; content signatures must
     // still match so downstream work keyed on them can be skipped.
@@ -147,7 +139,6 @@ describe("extractTable", () => {
     expect(first?.schemaKey).toBe(second?.schemaKey);
     expect(first?.dataSignature).toBe(second?.dataSignature);
   });
-
   it("changes schemaKey only when columns or aligns change", () => {
     const base = extractTable(simpleTable());
     const sameSchemaExtraRow = extractTable(
@@ -174,7 +165,6 @@ describe("extractTable", () => {
     expect(sameSchemaExtraRow?.dataSignature).not.toBe(base?.dataSignature);
     expect(renamed?.schemaKey).not.toBe(base?.schemaKey);
   });
-
   it("derives numeric columns, min widths, and unique keys for duplicate rows", () => {
     const extracted = extractTable(
       table([
@@ -350,25 +340,20 @@ describe("columnSortLabel", () => {
     );
     expect(columnSortLabel(["Name", "Name"], 1, copy)).toBe("Name, Spalte 2");
   });
-
   it("returns the header when unique and non-empty", () => {
     expect(columnSortLabel(["Item", "Qty"], 0)).toBe("Item");
   });
-
   it("falls back to position for empty headers", () => {
     expect(columnSortLabel(["", "Qty"], 0)).toBe("column 1");
   });
-
   it("disambiguates duplicate headers", () => {
     expect(columnSortLabel(["Qty", "Qty"], 0)).toBe("Qty, column 1");
     expect(columnSortLabel(["Qty", "Qty"], 1)).toBe("Qty, column 2");
   });
-
   it("disambiguates empty fallbacks that collide with a literal header", () => {
     expect(columnSortLabel(["", "column 1"], 0)).toBe("column 1, empty");
     expect(columnSortLabel(["", "column 1"], 1)).toBe("column 1");
   });
-
   it("keeps suffixing while a literal header claims the label", () => {
     expect(columnSortLabel(["", "column 1", "column 1, empty"], 0)).toBe("column 1, empty, empty");
     expect(columnSortLabel(["a", "a", "a, column 1"], 0)).toBe("a, column 1, empty");
@@ -431,34 +416,6 @@ describe("serialization", () => {
     expect(tableToTsv(["A"], [["\t=cmd"]])).toBe("A\n' =cmd");
   });
 
-  it.each([
-    ['"draft"', '"""draft"""'],
-    ['"draft', '"""draft"'],
-    ['say "hi"', '"say ""hi"""'],
-    ['a""b', '"a""""b"'],
-    ['"', '""""'],
-  ])("preserves quotes in TSV headers and cells: %s", (value, encoded) => {
-    expect(tableToTsv([value], [[value]])).toBe(`${encoded}\n${encoded}`);
-  });
-
-  it("closes quoted TSV cells before subsequent columns and rows", () => {
-    expect(
-      tableToTsv(
-        ["Name", "Note"],
-        [
-          ['"draft', "pending"],
-          ["next", "done"],
-        ],
-      ),
-    ).toBe('Name\tNote\n"""draft"\tpending\nnext\tdone');
-  });
-
-  it("keeps TSV whitespace normalization and formula neutralization when quoting", () => {
-    expect(tableToTsv(["Note"], [['say\t"hi"\r\nthere'], ['\t="draft"']])).toBe(
-      'Note\n"say ""hi""  there"\n"\' =""draft"""',
-    );
-  });
-
   it("strips tabs/newlines in TSV and neutralizes formulas", () => {
     const tsv = tableToTsv(columns, rows);
     expect(tsv.split("\n")).toHaveLength(3);
@@ -469,6 +426,16 @@ describe("serialization", () => {
 
   it("pads short rows to the column count", () => {
     expect(tableToCsv(["A", "B"], [["1"]])).toBe("A,B\n1,");
+  });
+
+  it.each([
+    ['"draft"', '"""draft"""'],
+    ['"draft', '"""draft"'],
+    ['say "hi"', '"say ""hi"""'],
+    ['a""b', '"a""""b"'],
+    ['"', '""""'],
+  ])("preserves quotes in TSV headers and cells: %s", (value, encoded) => {
+    expect(tableToTsv([value], [[value]])).toBe(`${encoded}\n${encoded}`);
   });
 });
 

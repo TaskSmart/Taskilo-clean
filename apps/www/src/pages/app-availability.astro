@@ -1,0 +1,15 @@
+---
+import Button from "../components/Button.astro";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { DOWNLOAD_PATH } from "../site";
+---
+
+<BaseLayout title="Taskilo App availability" description="Taskilo App availability" index={false}>
+  <main id="main" class="container privacy-copy">
+    <h1>Taskilo isn’t open here yet</h1>
+    <div class="cta-actions">
+      <Button href="/">Home</Button>
+      <Button href={DOWNLOAD_PATH} variant="secondary">Download Taskilo</Button>
+    </div>
+  </main>
+</BaseLayout>

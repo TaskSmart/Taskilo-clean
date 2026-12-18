@@ -1,10 +1,9 @@
-import { t } from "@lingui/core/macro";
 import { requireNativeModule } from "expo-modules-core";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import { apiBaseWarning, normalizeApiBase } from "../api/endpoint";
 import { serverHeaders } from "../api/server-headers";
-import { getActiveUiLocale } from "../i18n/i18n";
+import { getActiveUiLocale, t as translate } from "../i18n/i18n";
 
 export interface LiveNotificationSettings {
   liveConnection: boolean;
@@ -22,6 +21,19 @@ export const DEFAULT_LIVE_NOTIFICATION_SETTINGS: LiveNotificationSettings = {
 
 type NativeNotifications = {
   getSettings(): Promise<LiveNotificationSettings>;
+  setSettingsWithHeaders?(
+    settings: LiveNotificationSettings,
+    endpoint: string,
+    token: string,
+    spaceId: string,
+    headers: Record<string, string>,
+  ): Promise<void>;
+  resumeWithHeaders?(
+    endpoint: string,
+    token: string,
+    spaceId: string,
+    headers: Record<string, string>,
+  ): Promise<void>;
   setSettings(
     settings: LiveNotificationSettings,
     endpoint: string,
@@ -37,6 +49,14 @@ type NativeNotifications = {
     locale: string,
     headers: string,
   ): Promise<void>;
+  stop(clearSession: boolean): Promise<void>;
+  setOpenThread(botId: string | null, threadId: string | null): Promise<void>;
+  openSettings(): Promise<void>;
+  canPostPromotedNotifications(): Promise<boolean>;
+  openPromotedSettings(): Promise<void>;
+  /** Missing on native builds that predate the check. */
+  hasPromotedSettings?: () => boolean;
+
   /** Missing on native builds that predate pending reply invalidation. */
   resumeAfterMute?(
     endpoint: string,
@@ -46,13 +66,6 @@ type NativeNotifications = {
     headers: string,
     botId: string,
   ): Promise<void>;
-  stop(clearSession: boolean): Promise<void>;
-  setOpenThread(botId: string | null, threadId: string | null): Promise<void>;
-  openSettings(): Promise<void>;
-  canPostPromotedNotifications(): Promise<boolean>;
-  openPromotedSettings(): Promise<void>;
-  /** Missing on native builds that predate the check. */
-  hasPromotedSettings?: () => boolean;
 };
 
 const nativeNotifications =
@@ -60,13 +73,22 @@ const nativeNotifications =
     ? requireNativeModule<NativeNotifications>("RakazoNotifications")
     : null;
 
-export type NotificationThreadTarget = { botId?: string; threadId?: string; groupId?: string };
+export type NotificationThreadTarget = {
+  botId?: string;
+  threadId?: string;
+  groupId?: string;
+};
 
 let openThread: NotificationThreadTarget | null = null;
+
 let lastConfirmed: NotificationThreadTarget | null = null;
+
 let hasConfirmed = false;
+
 let pendingReports = 0;
+
 let reportSeq = 0;
+
 let foregroundHandlerConfigured = false;
 
 export function notificationTargetsThread(
@@ -123,7 +145,24 @@ export async function setLiveNotificationSettings(
   if (settings.liveConnection) {
     const existing = await Notifications.getPermissionsAsync();
     const granted = existing.granted || (await Notifications.requestPermissionsAsync()).granted;
-    if (!granted) throw new Error(t`Android blocked notifications.`);
+    if (!granted) throw new Error(translate("Android blocked notifications."));
+  }
+  // New builds accept both locale and serialized headers. Older builds expose
+  // a separate header method or have no custom header transport at all.
+  if (!nativeNotifications.resumeAfterMute) {
+    const headers = serverHeaders(parsed.url);
+    if (nativeNotifications.setSettingsWithHeaders)
+      return nativeNotifications.setSettingsWithHeaders(
+        settings,
+        parsed.url,
+        token,
+        spaceId,
+        headers,
+      );
+    if (Object.keys(headers).length) {
+      await nativeNotifications.stop(true);
+      throw new Error(translate("Update the app to use this server with live notifications."));
+    }
   }
   await nativeNotifications.setSettings(
     settings,
@@ -144,6 +183,17 @@ export async function resumeLiveNotifications(
   if (!nativeNotifications || !token) return false;
   const parsed = normalizeApiBase(endpoint);
   if (!parsed.ok || apiBaseWarning(parsed.url)) return false;
+  if (!nativeNotifications.resumeAfterMute) {
+    const custom = serverHeaders(parsed.url);
+    if (nativeNotifications.resumeWithHeaders) {
+      await nativeNotifications.resumeWithHeaders(parsed.url, token, spaceId, custom);
+      return true;
+    }
+    if (Object.keys(custom).length) {
+      await nativeNotifications.stop(true);
+      return false;
+    }
+  }
   const headers = nativeServerHeaders(parsed.url);
   if (mutedBotId && nativeNotifications.resumeAfterMute) {
     await nativeNotifications.resumeAfterMute(
@@ -158,12 +208,6 @@ export async function resumeLiveNotifications(
     await nativeNotifications.resume(parsed.url, token, spaceId, getActiveUiLocale(), headers);
   }
   return true;
-}
-
-/** The Android poller calls the server itself, so it needs the server's headers too. */
-function nativeServerHeaders(apiBase: string): string {
-  const headers = serverHeaders(apiBase);
-  return Object.keys(headers).length ? JSON.stringify(headers) : "";
 }
 
 export async function stopLiveNotifications(clearSession = false): Promise<void> {
@@ -223,7 +267,11 @@ export async function afterChatNotifyChange(
   endpoint: string,
   token: string,
   spaceId: string,
-  change: { botId: string; threadId?: string; notify: boolean },
+  change: {
+    botId: string;
+    threadId?: string;
+    notify: boolean;
+  },
 ): Promise<void> {
   // Android also discards replies retained before this bot's own chat was muted.
   await resumeLiveNotifications(
@@ -259,4 +307,10 @@ export function hasLiveUpdateSettings(): boolean {
 
 export async function openPromotedNotificationSettings(): Promise<void> {
   await nativeNotifications?.openPromotedSettings();
+}
+
+/** The Android poller calls the server itself, so it needs the server's headers too. */
+function nativeServerHeaders(apiBase: string): string {
+  const headers = serverHeaders(apiBase);
+  return Object.keys(headers).length ? JSON.stringify(headers) : "";
 }

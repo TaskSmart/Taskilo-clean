@@ -1,4 +1,7 @@
-import { createHash } from "node:crypto";
+import { requestDigest } from "./agent-import-digest.js";
+
+export { requestDigest } from "./agent-import-digest.js";
+
 import { ORPCError } from "@orpc/server";
 import type { SecretStore } from "@rakazo/adapter-kit";
 import type { AgentImportSettings, ImportedMcpServer } from "@rakazo/adapters";
@@ -22,8 +25,7 @@ import type {
   AgentImportSetupState,
   AgentImportWarning,
   Bot,
-  BotAvatarSet,
-  CreateRoutineInput as CreateRoutineInputType,
+  TemplateRoutineInput as CreateRoutineInputType,
   McpServerConfigInput,
   MessageBlock,
 } from "@rakazo/contracts";
@@ -53,7 +55,6 @@ import {
 import type { McpServer as McpServerRow, Prisma, PrismaClient, Routine } from "@rakazo/db";
 import {
   appendEventInTransaction,
-  availableInSpace,
   createThreadMessageInTransaction,
   isUniqueViolation,
   JsonColumnMismatchError,
@@ -80,7 +81,7 @@ export type AgentImportServices<PreparedKey = unknown> = {
       instructions: string;
       notifyOnFinish: boolean;
       color?: string;
-      avatarSet?: BotAvatarSet;
+      avatarSet?: AgentImportCreateInput["avatarSet"];
       computerMode: AgentImportCreateInput["computerMode"];
       modelProvider: string | null;
       modelId: string | null;
@@ -173,11 +174,11 @@ async function takenNames(db: Reader, actor: Actor) {
   });
   // Names already taken here include the owner's items from other spaces that reach this one.
   const skills = await db.agentSkill.findMany({
-    where: availableInSpace(actor),
+    where: { spaceId: actor.spaceId, userId: actor.userId },
     select: { name: true },
   });
   const servers = await db.mcpServer.findMany({
-    where: availableInSpace(actor),
+    where: { spaceId: actor.spaceId, userId: actor.userId },
     select: { slug: true },
   });
   return {
@@ -198,8 +199,8 @@ export type Built = {
 };
 
 /** Key values stay in `settings.keyValues` and never enter the plan. */
-async function buildPlan(
-  services: AgentImportServices,
+async function buildPlan<PreparedKey>(
+  services: AgentImportServices<PreparedKey>,
   actor: Actor,
   input: { files: AgentImportFile[]; includeSecrets: boolean; skillFiles: SkillFiles },
 ): Promise<Built> {
@@ -358,8 +359,8 @@ export async function savedTimeZone(prisma: PrismaClient, actor: Actor): Promise
   return saved && isValidTimeZone(saved) ? saved : "UTC";
 }
 
-export async function previewAgentImport(
-  services: AgentImportServices,
+export async function previewAgentImport<PreparedKey>(
+  services: AgentImportServices<PreparedKey>,
   actor: Actor,
   input: { files: AgentImportFile[]; includeSecrets: boolean; skillFiles: SkillFiles },
 ): Promise<AgentImportPlan> {
@@ -402,7 +403,7 @@ export async function createImportedBot<PreparedKey>(
     {
       ...input,
       digest: requestDigest(request),
-      build: () => buildPlan(services as AgentImportServices, actor, input),
+      build: () => buildPlan(services, actor, input),
     },
     signal,
   );
@@ -683,9 +684,12 @@ export async function writeImportedBot<PreparedKey>(
       select: { id: true },
     });
     const slugs = new Set(
-      (await tx.mcpServer.findMany({ where: availableInSpace(actor), select: { slug: true } })).map(
-        (row) => row.slug,
-      ),
+      (
+        await tx.mcpServer.findMany({
+          where: { spaceId: actor.spaceId, userId: actor.userId },
+          select: { slug: true },
+        })
+      ).map((row) => row.slug),
     );
     for (const prepared of preparedServers) {
       const slug = freeSlug(prepared.config.slug, slugs);
@@ -848,8 +852,8 @@ export async function writeImportedBot<PreparedKey>(
 }
 
 /** Only the actor's own rows are read; unknown ids are not done. */
-export async function agentImportSetupState(
-  services: AgentImportServices,
+export async function agentImportSetupState<PreparedKey>(
+  services: AgentImportServices<PreparedKey>,
   actor: Actor,
   input: { botId: string; providers: string[]; serverIds: string[]; routineIds: string[] },
 ): Promise<AgentImportSetupState> {
@@ -928,26 +932,6 @@ export async function agentImportSetupState(
       input.routineIds.map((id) => [id, routines.some((row) => row.id === id && row.active)]),
     ),
   };
-}
-
-/** Every list in a create request is a set, so keys and lists are sorted before hashing. */
-export function requestDigest(request: unknown): string {
-  const canonical = (value: unknown): unknown =>
-    Array.isArray(value)
-      ? value
-          .map((item) => JSON.stringify(canonical(item)))
-          .sort()
-          .map((item) => JSON.parse(item) as unknown)
-      : value && typeof value === "object"
-        ? Object.fromEntries(
-            Object.keys(value)
-              .sort()
-              .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
-          )
-        : value;
-  return createHash("sha256")
-    .update(JSON.stringify(canonical(request)))
-    .digest("hex");
 }
 
 /** The provider's own error text is never passed on: it can echo details of the request. */

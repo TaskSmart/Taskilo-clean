@@ -1,8 +1,12 @@
 import type { BotAvatarSet } from "@rakazo/contracts";
+
 import { splitPeerLabel } from "@rakazo/core";
+
 import type { GroupAvatarMember } from "@rakazo/ui-web";
+
 import { BotAvatar, GroupAvatar } from "@rakazo/ui-web";
 
+/** Lightweight peer event shown without exposing the exchanged message body. */
 export function CollaborationMarker({
   color,
   avatarSet,

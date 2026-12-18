@@ -3,10 +3,11 @@ import type { PathLike } from "node:fs";
 import path from "node:path";
 import type { Deferred } from "@rakazo/core/test-async";
 import { deferred } from "@rakazo/core/test-async";
+import { net } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { desktop } from "../desktop-state.js";
-import { sessionPartitionForServerUrl } from "../setup/setup-config.js";
-import { PROBE_TIMEOUT_MS, resolveSessionForTarget } from "./app-window.js";
+import { DEFAULT_TASKILO_SERVER_URL, sessionPartitionForServerUrl } from "../setup/setup-config.js";
+import { PROBE_TIMEOUT_MS, resolveAppDocumentUrl, resolveSessionForTarget } from "./app-window.js";
 
 /** A hidden probe window whose navigation never finishes. */
 type ProbeWindow = EventEmitter & {
@@ -84,6 +85,17 @@ vi.mock("electron", () => ({
   dialog: {},
 }));
 vi.mock("../system/monitoring.js", () => ({ reportDesktopError: vi.fn() }));
+
+it("opens Taskilo Cloud sign-in when the deployment does not yet serve the welcome page", async () => {
+  const welcome = `${DEFAULT_TASKILO_SERVER_URL}/welcome`;
+  const signIn = `${DEFAULT_TASKILO_SERVER_URL}/sign-in`;
+  const fetch = vi.mocked(net.fetch);
+  fetch.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  fetch.mockResolvedValueOnce(new Response(null));
+
+  await expect(resolveAppDocumentUrl(welcome)).resolves.toBe(signIn);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([welcome, signIn]);
+});
 
 function track(pending: Promise<unknown>) {
   let settled = false;

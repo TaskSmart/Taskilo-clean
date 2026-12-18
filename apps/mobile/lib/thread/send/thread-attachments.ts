@@ -1,21 +1,32 @@
 import type { MenuAction } from "@expo/ui/community/menu";
-import { ph, t } from "@lingui/core/macro";
-import { useLingui } from "@lingui/react/macro";
 import { attachmentMaxBytes, attachmentMaxCount } from "@rakazo/contracts";
 import { attachmentsForThread } from "@rakazo/core";
-import type { RefObject } from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ThreadComposerHandle } from "../../../components/composer/thread-composer";
-import { registerSessionDiskCache } from "../../api/session";
-import { errorText } from "../../api/user-error";
-import type { ComposerDraftScope } from "../../composer/composer-draft";
+import { bestEffort } from "@rakazo/logging/best-effort";
+import { useMutation } from "@tanstack/react-query";
+import type { RefObject, SetStateAction } from "react";
 import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { ThreadComposerHandle } from "../../../components/composer/thread-composer";
+import { captureApiRequestContext, rpc } from "../../api/api";
+import { registerSessionDiskCache } from "../../api/session";
+import { mobileRequestOwner, subscribeMobileRequestOwner } from "../../api-request-owner";
+import { releaseDroppedFile } from "../../composer/file-drop";
+import {
+  getIncomingShare,
   isIncomingShareCurrent,
   releaseIncomingShareFiles,
   retryIncomingShare,
+  subscribeIncomingShare,
   takeIncomingShare,
 } from "../../composer/incoming-share";
-import type { PickedAttachment } from "../../composer/pick-attachments";
+import type { PickedAttachment, PickSkip } from "../../composer/pick-attachments";
 import {
   pickDocuments,
   pickFromLibrary,
@@ -23,19 +34,26 @@ import {
   readSharedFiles,
   takePhoto,
 } from "../../composer/pick-attachments";
-import { attachmentCountSkipReason } from "../../composer/pick-attachments-filter";
 import { useFileDrop } from "../../composer/use-file-drop";
-import { reportMobileError } from "../../platform/monitoring";
+import { t as translate, useI18n } from "../../i18n/i18n";
+import { queryClient } from "../../query/query";
 
-export type PendingAttachment = PickedAttachment & { threadKey: string };
+export type PendingAttachment = PickedAttachment & {
+  threadKey: string;
+};
+
+type Picker = (
+  count: number,
+  maxBytes: number,
+  maxCount: number,
+) => Promise<{
+  attachments: PickedAttachment[];
+  skipped: PickSkip[];
+}>;
 
 /** Retained drafts for inactive chats stay within this many full messages' worth of bytes;
  * past that the least recently saved chat's draft is dropped, releasing its share copies. */
 const RETAINED_DRAFT_BUDGET_MESSAGES = 2;
-
-function retainedScopeKey(scope: ComposerDraftScope): string {
-  return `${scope.apiBase}\n${scope.userId}\n${scope.threadKey}`;
-}
 
 /** A chat's unsent attachments, kept while its screen is away so leaving without sending does
  * not lose them. The text draft persists on disk; attachment bytes do not fit that file. */
@@ -49,12 +67,6 @@ function releaseShareCopy(uri: string) {
   releaseIncomingShareFiles([{ uri, name: "", mimeType: null }]);
 }
 
-function retainedDraftBytes(list: readonly PendingAttachment[]): number {
-  let total = 0;
-  for (const item of list) total += Math.floor((item.contentBase64.length * 3) / 4);
-  return total;
-}
-
 /** Every session change (sign-in, sign-out, server switch) deletes retained drafts and their
  * share copies, so another account inherits none of them. */
 function clearRetainedAttachments() {
@@ -64,182 +76,325 @@ function clearRetainedAttachments() {
     releaseShareCopy(uri);
   }
 }
+
 registerSessionDiskCache(clearRetainedAttachments);
 
 function formatAttachmentSkip(item: { name: string; reason: string }): string {
-  const name = item.name === "camera" ? t`Camera` : item.name;
-  if (item.reason === "permission denied") return t`${name} (permission denied)`;
+  const name = item.name === "camera" ? translate("Camera") : item.name;
+  if (item.reason === "permission denied") return translate("{name} (permission denied)", { name });
   if (item.reason.startsWith("over "))
-    return t`${name} (over ${ph({ limit: item.reason.slice(5) })})`;
-  if (item.reason === "unsupported type") return t`${name} (unsupported type)`;
+    return translate("{name} (over {limit})", { name, limit: item.reason.slice(5) });
+  if (item.reason === "could not read") return translate("{name} (could not read)", { name });
+  if (item.reason === "unsupported type") return translate("{name} (unsupported type)", { name });
   const maxMatch = /^max (\d+) attachments$/.exec(item.reason);
   if (maxMatch) {
-    return t`${name} (max ${ph({ count: maxMatch[1] ?? "" })} attachments)`;
+    return translate("{name} (max {count} attachments)", { name, count: maxMatch[1] ?? "" });
   }
-  if (item.reason === "could not read") return t`${name} (could not read)`;
   return `${name} (${item.reason})`;
 }
 
-/** The composer's draft attachments, kept per chat, from the picker menu or a file drop. */
-export function useThreadAttachments({
-  botId,
-  groupId,
-  readOnly,
-  uploadConfig,
-  draftScope,
-}: {
+/** Picker and drop results belong to the exact chat visit and authenticated request owner. */
+type AttachmentOptions = {
   botId?: string;
   groupId?: string;
   readOnly: boolean;
   uploadConfig?: { maxUploadSizeBytes?: number; maxAttachmentsPerMessage?: number };
-  /** The chat's draft key; unsent attachments stay under it between visits to the chat. */
-  draftScope?: ComposerDraftScope;
-}) {
-  const { t } = useLingui();
-  const threadKey = groupId ?? botId;
-  const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>(() =>
-    draftScope ? (retainedDraftAttachments.get(retainedScopeKey(draftScope)) ?? []) : [],
-  );
-  const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
-  const activePendingAttachments = attachmentsForThread(pendingAttachments, threadKey);
-  // Read by a second drop that starts before the first one commits.
-  const pendingAttachmentsRef = useRef(pendingAttachments);
-  pendingAttachmentsRef.current = pendingAttachments;
-  const importingShare = useRef(false);
-  const [shareImporting, setShareImporting] = useState(false);
-  // The chat whose draft this state holds; a warm link to another chat reuses the screen, so
-  // the state swaps to that chat's draft instead of writing this chat's over it.
-  const liveScopeKey = useRef<string | null | undefined>(undefined);
+  draftScope?: { apiBase: string; userId: string; threadKey: string };
+};
 
+export function useThreadAttachments(
+  input: AttachmentOptions | string | undefined,
+  legacyReadOnly = false,
+) {
+  const options = typeof input === "object" ? input : undefined;
+  const threadKey = options
+    ? (options.groupId ?? options.botId)
+    : typeof input === "string"
+      ? input
+      : undefined;
+  const readOnly = options?.readOnly ?? legacyReadOnly;
+  const draftScope = options?.draftScope;
+  useI18n();
+  const owner = useSyncExternalStore(
+    subscribeMobileRequestOwner,
+    mobileRequestOwner,
+    mobileRequestOwner,
+  );
+  const scopeKey = draftScope
+    ? JSON.stringify([owner, draftScope.apiBase, draftScope.userId, draftScope.threadKey])
+    : null;
+  const stateKey = scopeKey ?? owner;
+  const [stored, store] = useState(() => ({
+    key: stateKey,
+    files: scopeKey ? (retainedDraftAttachments.get(scopeKey) ?? []) : [],
+  }));
+  const pendingAttachments =
+    stored.key === stateKey
+      ? stored.files
+      : scopeKey
+        ? (retainedDraftAttachments.get(scopeKey) ?? [])
+        : [];
+  const pending = useRef({ key: stateKey, files: pendingAttachments });
+  useLayoutEffect(() => {
+    pending.current = { key: stateKey, files: pendingAttachments };
+  }, [stateKey, pendingAttachments]);
+  const [notice, setNotice] = useState<{
+    identity: object;
+    text: string | null;
+  }>();
+  const [config, setConfig] = useState<{
+    owner: string;
+    maxUploadSizeBytes?: number;
+    maxAttachmentsPerMessage?: number;
+  }>();
+  const uploadConfig = options?.uploadConfig ?? (config?.owner === owner ? config : undefined);
+  const maxBytes = attachmentMaxBytes(uploadConfig);
+  const maxCount = attachmentMaxCount(uploadConfig);
+  const policy = useMemo(() => ({ maxBytes, maxCount }), [maxBytes, maxCount]);
+  const committedPolicy = useRef(policy);
+  useLayoutEffect(() => {
+    committedPolicy.current = policy;
+  }, [policy]);
+  const visit = useMemo(
+    () => ({ key: threadKey, owner, readOnly, scopeKey }),
+    [threadKey, owner, readOnly, scopeKey],
+  );
+  const active = useRef(visit);
+  useLayoutEffect(() => {
+    active.current = visit;
+  }, [visit]);
+  const mounted = useRef(true);
+  const sequence = useRef(0);
   useEffect(() => {
-    const key = draftScope ? retainedScopeKey(draftScope) : null;
-    if (liveScopeKey.current !== key) {
-      liveScopeKey.current = key;
-      if (key !== null) setPendingAttachments(retainedDraftAttachments.get(key) ?? []);
-      return;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const isCurrent = (expected = visit) =>
+    mounted.current && active.current === expected && mobileRequestOwner() === expected.owner;
+  const importingShare = useRef<object | null>(null);
+  const shareImport = useMutation(
+    {
+      mutationFn: ({ work }: { visit: object; work: Promise<void> }) => work,
+      gcTime: 0,
+      retry: false,
+      networkMode: "always",
+    },
+    queryClient,
+  );
+  function importIncomingShare(generation: number, onText: (text: string) => void) {
+    if (importingShare.current === visit) return Promise.resolve();
+    // Take the share synchronously on focus, before another screen can claim it.
+    const work = readIncomingShare(generation, onText);
+    return importingShare.current === visit ? shareImport.mutateAsync({ visit, work }) : work;
+  }
+  useEffect(() => {
+    if (options?.uploadConfig) return;
+    let cancelled = false;
+    void bestEffort(
+      "thread attachments use thread attachments",
+      captureApiRequestContext().then(async (requestContext) => {
+        if (cancelled || mobileRequestOwner() !== owner) return;
+        const me = await rpc<{
+          maxUploadSizeBytes?: number;
+          maxAttachmentsPerMessage?: number;
+        }>("me", undefined, {
+          requestContext,
+          skipSpaceAuthRecovery: true,
+        });
+        if (!cancelled && mobileRequestOwner() === owner)
+          setConfig({ owner, maxUploadSizeBytes: me.maxUploadSizeBytes });
+      }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [owner, options?.uploadConfig]);
+  function setPendingAttachments(update: SetStateAction<PendingAttachment[]>) {
+    if (!isCurrent()) return;
+    const current = pending.current.key === stateKey ? pending.current.files : [];
+    const files = typeof update === "function" ? update(current) : update;
+    pending.current = { key: stateKey, files };
+    store(pending.current);
+  }
+  function setAttachmentNotice(text: string | null) {
+    if (isCurrent()) setNotice({ identity: visit, text });
+  }
+  async function addAttachments(
+    picker: Picker,
+    acceptsResult = () => true,
+    onAccepted: (files: PendingAttachment[]) => void = () => undefined,
+  ): Promise<boolean> {
+    if (!threadKey || readOnly || !isCurrent()) return false;
+    const count = attachmentsForThread(pending.current.files, threadKey).length;
+    let result: Awaited<ReturnType<Picker>>;
+    try {
+      result = await picker(count, maxBytes, maxCount);
+    } catch {
+      result = { attachments: [], skipped: [{ name: "file", reason: "permission denied" }] };
     }
-    if (key !== null) {
-      // Re-save at the end, so the bound below drops the oldest chats' drafts first.
-      retainedDraftAttachments.delete(key);
-      if (pendingAttachments.length) retainedDraftAttachments.set(key, pendingAttachments);
-      const budget =
-        RETAINED_DRAFT_BUDGET_MESSAGES *
-        attachmentMaxBytes(uploadConfig) *
-        attachmentMaxCount(uploadConfig);
+    if (!isCurrent() || !acceptsResult()) return false;
+    // Concurrent reads reserve capacity when they settle, before another callback can append.
+    const room = Math.max(
+      0,
+      committedPolicy.current.maxCount -
+        attachmentsForThread(pending.current.files, threadKey).length,
+    );
+    const accepted = result.attachments.slice(0, room).map((file) => ({
+      ...file,
+      id: pending.current.files.some((existing) => existing.id === file.id)
+        ? `${file.id}-${++sequence.current}`
+        : file.id,
+      threadKey,
+    }));
+    if (accepted.length) {
+      onAccepted(accepted);
+      setPendingAttachments([...pending.current.files, ...accepted]);
+    }
+    const skipped = [
+      ...result.skipped,
+      ...result.attachments.slice(room).map((file) => ({
+        name: file.name,
+        reason: `max ${committedPolicy.current.maxCount} attachments`,
+      })),
+    ];
+    setAttachmentNotice(
+      skipped.length
+        ? translate("Skipped {items}", { items: skipped.map(formatAttachmentSkip).join(", ") })
+        : null,
+    );
+    return true;
+  }
+  async function readIncomingShare(generation: number, onText: (text: string) => void) {
+    if (!uploadConfig || !threadKey || readOnly || !isCurrent() || importingShare.current === visit)
+      return;
+    const shares = {
+      takeIncomingShare,
+      isIncomingShareCurrent,
+      retryIncomingShare,
+      releaseIncomingShareFiles,
+    };
+    const share = shares.takeIncomingShare({ generation, target: threadKey, owner });
+    if (!share) return;
+    importingShare.current = visit;
+
+    let failedFiles: typeof share.files = [];
+    let requeued = false;
+    let sources: string[] = [];
+    try {
+      const accepted = await addAttachments(
+        async (count, limit) => {
+          const result = await readSharedFiles(share.files, count, limit, maxCount);
+          sources = result.sources;
+          failedFiles = result.failedFiles;
+          return result;
+        },
+        () => shares.isIncomingShareCurrent(share) && committedPolicy.current === policy,
+        (accepted) => {
+          accepted.forEach((file, index) => {
+            const uri = sources[index];
+            if (uri) retainedShareCopies.set(file.id, uri);
+          });
+        },
+      );
+      if (!accepted || !isCurrent() || !shares.isIncomingShareCurrent(share)) {
+        if (mobileRequestOwner() === owner && shares.isIncomingShareCurrent(share)) {
+          requeued = true;
+          shares.retryIncomingShare(share);
+        }
+        return;
+      }
+      if (share.text) onText(share.text);
+      if (failedFiles.length) shares.retryIncomingShare({ ...share, text: "", files: failedFiles });
+    } finally {
+      const owned = new Set(retainedShareCopies.values());
+      shares.releaseIncomingShareFiles(
+        requeued
+          ? []
+          : share.files.filter(
+              (file) =>
+                !owned.has(file.uri) && !failedFiles.some((failed) => failed.uri === file.uri),
+            ),
+      );
+      if (importingShare.current === visit) importingShare.current = null;
+    }
+  }
+  useEffect(() => {
+    if (!isCurrent()) return;
+    if (scopeKey !== null) {
+      retainedDraftAttachments.delete(scopeKey);
+      if (pendingAttachments.length) retainedDraftAttachments.set(scopeKey, pendingAttachments);
+      const budget = RETAINED_DRAFT_BUDGET_MESSAGES * maxBytes * maxCount;
       let total = 0;
-      for (const list of retainedDraftAttachments.values()) total += retainedDraftBytes(list);
-      for (const [oldest, list] of retainedDraftAttachments) {
-        // This chat's own draft never goes; only the inactive chats' do.
-        if (total <= budget || oldest === key) break;
-        retainedDraftAttachments.delete(oldest);
-        total -= retainedDraftBytes(list);
+      const bytes = (files: PendingAttachment[]) =>
+        files.reduce((sum, file) => sum + Math.floor((file.contentBase64.length * 3) / 4), 0);
+      for (const files of retainedDraftAttachments.values()) total += bytes(files);
+      for (const [key, files] of retainedDraftAttachments) {
+        if (total <= budget || key === scopeKey) break;
+        retainedDraftAttachments.delete(key);
+        total -= bytes(files);
       }
     }
-    // A share copy goes only once its attachment does: sent, removed, or dropped for another chat.
-    const unsent = new Set(pendingAttachments.map((item) => item.id));
-    for (const list of retainedDraftAttachments.values())
-      for (const item of list) unsent.add(item.id);
+    const unsent = new Set(pendingAttachments.map((file) => file.id));
+    for (const files of retainedDraftAttachments.values())
+      for (const file of files) unsent.add(file.id);
     for (const [id, uri] of retainedShareCopies) {
       if (unsent.has(id)) continue;
       retainedShareCopies.delete(id);
       releaseShareCopy(uri);
     }
-  }, [pendingAttachments, draftScope, uploadConfig]);
-
+  }, [pendingAttachments, scopeKey, maxBytes, maxCount, visit]);
   const attachActions: MenuAction[] = [
-    { id: "library", title: t`Photo library`, image: "photo.on.rectangle" },
-    { id: "camera", title: t`Camera`, image: "camera" },
-    { id: "file", title: t`File`, image: "doc" },
+    { id: "library", title: translate("Photo library"), image: "photo.on.rectangle" },
+    { id: "camera", title: translate("Camera"), image: "camera" },
+    { id: "file", title: translate("File"), image: "doc" },
   ];
-
   function attachFrom(source: string) {
-    if (importingShare.current) return;
-    if (source === "library") void addAttachments(pickFromLibrary);
-    else if (source === "camera") void addAttachments(takePhoto);
-    else if (source === "file") void addAttachments(pickDocuments);
+    const picker =
+      source === "library"
+        ? pickFromLibrary
+        : source === "camera"
+          ? takePhoto
+          : source === "file"
+            ? pickDocuments
+            : undefined;
+    if (picker) void addAttachments(picker);
   }
-
-  async function addAttachments(
-    picker: (
-      existingCount: number,
-      maxBytes: number,
-      maxCount: number,
-    ) => Promise<{
-      attachments: PickedAttachment[];
-      skipped: Array<{ name: string; reason: string }>;
-    }>,
-  ) {
-    const targetKey = groupId ?? botId;
-    if (!targetKey) return;
-    let result: Awaited<ReturnType<typeof picker>>;
-    try {
-      result = await picker(
-        activePendingAttachments.length,
-        attachmentMaxBytes(uploadConfig),
-        attachmentMaxCount(uploadConfig),
-      );
-    } catch (error) {
-      // A picker that fails to open reports it instead of rejecting unhandled.
-      setAttachmentNotice(errorText(error, t`Could not attach files`));
-      return;
-    }
-    if ((groupId ?? botId) !== targetKey) return;
-    // Two drops can overlap, so the room left is settled against the draft as it
-    // is now, not as it was when this read began.
-    const room = Math.max(
-      0,
-      attachmentMaxCount(uploadConfig) -
-        attachmentsForThread(pendingAttachmentsRef.current, targetKey).length,
-    );
-    const accepted = result.attachments
-      .slice(0, room)
-      .map((attachment) => ({ ...attachment, threadKey: targetKey }));
-    if (accepted.length) {
-      // The ref moves now, not only at the next render, so another read that settles
-      // before that render sees the room this one has already taken.
-      pendingAttachmentsRef.current = [...pendingAttachmentsRef.current, ...accepted];
-      setPendingAttachments((current) => [...current, ...accepted]);
-    }
-    const skipped = [
-      ...result.skipped,
-      ...result.attachments.slice(room).map((attachment) => ({
-        name: attachment.name,
-        reason: attachmentCountSkipReason(attachmentMaxCount(uploadConfig)),
-      })),
-    ];
-    setAttachmentNotice(
-      skipped.length
-        ? t`Skipped ${ph({ items: skipped.map((item) => formatAttachmentSkip(item)).join(", ") })}`
-        : null,
-    );
-  }
-
   useFileDrop(
-    threadKey ?? null,
+    threadKey ? JSON.stringify([owner, threadKey]) : null,
     ({ files, skipped }) => {
-      void addAttachments((count, maxBytes, maxCount) =>
-        readDroppedFiles(files, count, maxBytes, skipped, maxCount),
+      if (readOnly || !isCurrent()) {
+        for (const file of files)
+          if (file.uri)
+            void bestEffort(
+              "thread attachments release dropped file",
+              releaseDroppedFile(file.uri),
+            );
+        return;
+      }
+      void addAttachments((count, limit) =>
+        readDroppedFiles(files, count, limit, skipped, maxCount),
       );
     },
-    {
-      enabled: !readOnly && Boolean(groupId ?? botId),
-      maxBytes: attachmentMaxBytes(uploadConfig),
-      maxFiles: attachmentMaxCount(uploadConfig),
-    },
+    { enabled: !readOnly && Boolean(threadKey), maxBytes, maxFiles: maxCount },
   );
-
   return {
     pendingAttachments,
-    pendingAttachmentsRef,
+    pendingAttachmentsRef: {
+      get current() {
+        return pending.current.files;
+      },
+    },
     setPendingAttachments,
-    activePendingAttachments,
-    attachmentNotice,
+    activePendingAttachments: attachmentsForThread(pendingAttachments, threadKey),
+    attachmentNotice: notice?.identity === visit ? notice.text : null,
     setAttachmentNotice,
     attachActions,
     attachFrom,
-    importingShare,
-    shareImporting,
-    setShareImporting,
+    importIncomingShare,
+    shareReady: Boolean(uploadConfig),
+    shareImporting: shareImport.isPending && shareImport.variables?.visit === visit,
   };
 }
 
@@ -257,99 +412,18 @@ export function useIncomingShareImport({
   focused: boolean;
   readOnly: boolean;
   threadKey: string | undefined;
-  uploadConfig?: { maxUploadSizeBytes?: number; maxAttachmentsPerMessage?: number };
+  uploadConfig?: {
+    maxUploadSizeBytes?: number;
+    maxAttachmentsPerMessage?: number;
+  };
 }) {
-  const {
-    importingShare,
-    pendingAttachmentsRef,
-    setShareImporting,
-    setPendingAttachments,
-    setAttachmentNotice,
-  } = attachments;
-  const [retryTick, setRetryTick] = useState(0);
-  // A warm link to another chat commits before this effect's cleanup runs; a read that settles
-  // in between must not land in the state the new chat is about to replace. Set at commit, so a
-  // render of another chat that React discards leaves the committed chat's read in place.
-  const committedThread = useRef(threadKey);
-  useLayoutEffect(() => {
-    committedThread.current = threadKey;
-  }, [threadKey]);
+  const share = useSyncExternalStore(subscribeIncomingShare, getIncomingShare, getIncomingShare);
+  const importShare = useEffectEvent((generation: number) =>
+    attachments.importIncomingShare(generation, (text) => composerRef.current?.insert(text)),
+  );
   useEffect(() => {
-    if (!focused || !threadKey || readOnly || !uploadConfig || importingShare.current) return;
-    const share = takeIncomingShare(threadKey);
-    if (!share) return;
-    let active = true;
-    importingShare.current = true;
-    setShareImporting(true);
-    void (async () => {
-      try {
-        const result = await readSharedFiles(
-          share.files,
-          attachments.activePendingAttachments.length,
-          attachmentMaxBytes(uploadConfig),
-          attachmentMaxCount(uploadConfig),
-        );
-        if (!active || committedThread.current !== threadKey || !isIncomingShareCurrent(share)) {
-          retryIncomingShare(share);
-          return;
-        }
-        if (result.failedFiles.length) {
-          reportMobileError(new Error("Shared files could not be read"), "mobile.share", {
-            action: "import",
-          });
-          retryIncomingShare({ ...share, text: "", files: result.failedFiles });
-        }
-        // A drop or a picker opened before the import can add files while it reads, so the
-        // room left is settled against the draft as it is now, as in addAttachments.
-        const maxCount = attachmentMaxCount(uploadConfig);
-        const room = Math.max(
-          0,
-          maxCount - attachmentsForThread(pendingAttachmentsRef.current, threadKey).length,
-        );
-        const accepted = result.attachments
-          .slice(0, room)
-          .map((attachment) => ({ ...attachment, threadKey }));
-        if (accepted.length) {
-          pendingAttachmentsRef.current = [...pendingAttachmentsRef.current, ...accepted];
-          setPendingAttachments((current) => [...current, ...accepted]);
-        }
-        const skipped = [
-          ...result.skipped,
-          ...result.attachments.slice(room).map((attachment) => ({
-            name: attachment.name,
-            reason: attachmentCountSkipReason(maxCount),
-          })),
-        ];
-        setAttachmentNotice(
-          skipped.length
-            ? t`Skipped ${ph({ items: skipped.map((item) => formatAttachmentSkip(item)).join(", ") })}`
-            : null,
-        );
-        if (share.text) composerRef.current?.insert(share.text);
-        // A file that became an attachment keeps its share copy until that attachment is sent
-        // or removed; the rest are done (a retried one stays with its share).
-        const sources = result.sources.slice(0, accepted.length);
-        sources.forEach((uri, index) => {
-          const id = accepted[index]?.id;
-          if (id) retainedShareCopies.set(id, uri);
-        });
-        // A copy an unsent attachment still owns stays, even when this share left its file out:
-        // the share extension reuses a file's name for its copy.
-        const owned = new Set(retainedShareCopies.values());
-        releaseIncomingShareFiles(share.files.filter((file) => !owned.has(file.uri)));
-      } finally {
-        importingShare.current = false;
-        setShareImporting(false);
-        // Only a pass that settings cancelled is tried again; a file the reader
-        // rejected is reported once instead of looping until the share expires.
-        if (!active && isIncomingShareCurrent(share)) {
-          retryIncomingShare(share);
-          setRetryTick((tick) => tick + 1);
-        }
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [focused, threadKey, readOnly, uploadConfig, retryTick]);
+    if (focused && !readOnly && threadKey && share && attachments.shareReady) {
+      void importShare(share.generation);
+    }
+  }, [focused, readOnly, threadKey, share, attachments.shareReady, uploadConfig]);
 }

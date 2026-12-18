@@ -1,9 +1,15 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+
 import type { RakazoDesktopSpeechEvent } from "@rakazo/contracts";
-import { secureHttpOrigin } from "@rakazo/contracts/network-host";
+
+import { secureHttpOrigin } from "@rakazo/contracts";
+
 import type { WebContents } from "electron";
+
 import { isLanguageTag } from "../i18n.js";
+
 import type { IpcCaller } from "../ipc/ipc.js";
+
 import type { AppTarget } from "../windows/app-frame.js";
 
 export const SPEECH_EVENT_CHANNEL = "desktop.speech.event";
@@ -18,9 +24,11 @@ const ERROR_CODES = new Set([
   "not-allowed",
   "service-not-allowed",
 ]);
+
 const MAX_LINE_CHARS = 64 * 1024;
 
 type InvokeEvent = Pick<IpcCaller, "sender">;
+
 type Listening = {
   sender: WebContents;
   session: number;
@@ -40,17 +48,14 @@ export function createSystemSpeech(
   let active: Listening | null = null;
   // Calls restart the recognizer at every pause, so each window is watched once, not per session.
   const watched = new WeakSet<WebContents>();
-
   const owner = (event: InvokeEvent, session: unknown) =>
     active !== null && active.session === session && active.sender === event.sender ? active : null;
-
   /** A page that is gone gets no more events; a replaced or aborted session still ends. */
   function close(listening: Listening, pageGone = false) {
     if (active === listening) active = null;
     if (pageGone) listening.cancel();
     listening.child.kill();
   }
-
   return {
     start(event: InvokeEvent, language: unknown, session: unknown): boolean {
       if (
@@ -100,7 +105,6 @@ export function createSystemSpeech(
           if (active?.sender === sender) close(active, true);
         });
       }
-
       let pending = "";
       const read = (line: string) => {
         let message: unknown;
@@ -145,11 +149,9 @@ export function createSystemSpeech(
       child.on("close", () => end());
       return true;
     },
-
     stop(event: InvokeEvent, session: unknown) {
       owner(event, session)?.child.stdin.write("stop\n");
     },
-
     abort(event: InvokeEvent, session: unknown) {
       const listening = owner(event, session);
       if (listening) close(listening);

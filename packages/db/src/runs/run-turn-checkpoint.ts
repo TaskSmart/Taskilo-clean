@@ -1,15 +1,25 @@
+import { Buffer } from "node:buffer";
+import { ACTIVE_RUN_STATUSES } from "@rakazo/core";
 import { z } from "zod";
+
 import type { PrismaClient } from "../database/client.js";
+
 import type { JsonColumnRow } from "../database/json-column.js";
+
 import { readJsonColumn } from "../database/json-column.js";
+
 import { ciphertextKeyId, decryptText, encryptText } from "../encryption/content-crypto.js";
+
 import { contentEncryptionOf } from "../encryption/content-encryption.js";
+
 import { Prisma } from "../generated/prisma/client.js";
 
 // A reserved effect kind/status keeps transcripts out of approval queues and
 // client events while reusing run/space cascades and latest-only upsert storage.
 export const RUN_TURN_CHECKPOINT_KIND = "runtime_checkpoint";
+
 const keyOf = (runId: string) => JSON.stringify([RUN_TURN_CHECKPOINT_KIND, runId]);
+
 const locationOf = (runId: string) => ({
   table: "external_effects",
   column: "result",
@@ -39,12 +49,21 @@ const checkpointRequest = z.object({
 
 export async function loadRunTurnCheckpoint(
   prisma: PrismaClient,
-  run: { id: string; spaceId: string },
+  run: {
+    id: string;
+    spaceId: string;
+  },
 ): Promise<string | undefined> {
   return (await loadRunTurnState(prisma, run)).turnCheckpoint;
 }
 
-export async function loadRunTurnState(prisma: PrismaClient, run: { id: string; spaceId: string }) {
+export async function loadRunTurnState(
+  prisma: PrismaClient,
+  run: {
+    id: string;
+    spaceId: string;
+  },
+) {
   const rows = await prisma.externalEffect.findMany({
     where: checkpointWhere(run),
     select: { result: true, request: true },
@@ -55,6 +74,15 @@ export async function loadRunTurnState(prisma: PrismaClient, run: { id: string; 
     { ...runTurnCheckpointRow(run.id), column: "request" },
     "reject",
   );
+  // compat-shim(after v0.16.0): preserve turns saved before effect-backed checkpoints.
+  // A current row with no result is a tombstone, never a reason to revive an older turn.
+  if (rows.length === 0) {
+    const legacy = await prisma.run.findUnique({
+      where: { id: run.id, spaceId: run.spaceId, status: { in: [...ACTIVE_RUN_STATUSES] } },
+      select: { turnCheckpoint: true },
+    });
+    return { turnCheckpoint: legacy?.turnCheckpoint ?? undefined, introEffects };
+  }
   const blob = rows[0]?.result;
   return {
     turnCheckpoint: typeof blob === "string" ? await openCheckpoint(prisma, run, blob) : undefined,
@@ -64,7 +92,10 @@ export async function loadRunTurnState(prisma: PrismaClient, run: { id: string; 
 
 async function openCheckpoint(
   prisma: PrismaClient,
-  run: { id: string; spaceId: string },
+  run: {
+    id: string;
+    spaceId: string;
+  },
   blob: string,
 ): Promise<string> {
   const keyId = ciphertextKeyId(blob);
@@ -76,6 +107,7 @@ async function openCheckpoint(
   return decryptText(key, locationOf(run.id), blob);
 }
 
+/** The update's row lock serializes with cancellation and lease reclamation. */
 export async function saveRunTurnCheckpoint(
   prisma: PrismaClient,
   run: { id: string; spaceId: string },
@@ -83,6 +115,9 @@ export async function saveRunTurnCheckpoint(
   leaseFence: number,
   blob: string,
 ): Promise<void> {
+  if (Buffer.byteLength(blob, "utf8") > 32 * 1024 * 1024) {
+    throw new Error("Turn checkpoint exceeds the size limit");
+  }
   const encryption = contentEncryptionOf(prisma);
   const result = encryption?.ring.encryptWrites
     ? encryptText(await encryption.ring.current(run.spaceId), locationOf(run.id), blob)
@@ -92,7 +127,7 @@ export async function saveRunTurnCheckpoint(
     // follow this write and remove it, or win first and reject it.
     const locked = await tx.run.updateMany({
       where: { id: run.id, spaceId: run.spaceId, status: "running", leaseOwner, leaseFence },
-      data: { leaseFence },
+      data: { leaseFence, turnCheckpoint: null },
     });
     if (locked.count !== 1) throw new Error("Run lease expired before checkpoint");
     await tx.externalEffect.upsert({
@@ -114,14 +149,17 @@ export async function saveRunTurnCheckpoint(
 /** Drop a running run's saved turn, only while this worker still holds its lease. */
 export async function dropRunTurnCheckpoint(
   prisma: PrismaClient,
-  run: { id: string; spaceId: string },
+  run: {
+    id: string;
+    spaceId: string;
+  },
   leaseOwner: string,
   leaseFence: number,
 ): Promise<void> {
   await prisma.$transaction(async (tx) => {
     const locked = await tx.run.updateMany({
       where: { id: run.id, spaceId: run.spaceId, status: "running", leaseOwner, leaseFence },
-      data: { leaseFence },
+      data: { leaseFence, turnCheckpoint: null },
     });
     if (locked.count !== 1) throw new Error("Run lease expired before checkpoint");
     // Keep the intro receipts when a later pause has no resumable transcript.
@@ -138,8 +176,15 @@ export async function dropRunTurnCheckpoint(
 /** Snapshot the receipt identities before the run can start executing the user's task. */
 export async function retireIntroTurnCheckpoint(
   tx: Prisma.TransactionClient,
-  run: { id: string; spaceId: string },
+  run: {
+    id: string;
+    spaceId: string;
+  },
 ): Promise<void> {
+  await tx.run.updateMany({
+    where: { id: run.id, spaceId: run.spaceId },
+    data: { turnCheckpoint: null },
+  });
   const introEffects = await tx.externalEffect.findMany({
     where: { runId: run.id, spaceId: run.spaceId, kind: { not: RUN_TURN_CHECKPOINT_KIND } },
     select: { id: true, kind: true, idempotencyKey: true },
@@ -158,10 +203,14 @@ export async function retireIntroTurnCheckpoint(
 
 /** Call after the terminal status write; its fence rejects later checkpoint writes. */
 export async function clearRunTurnCheckpoints(
-  prisma: Pick<PrismaClient, "externalEffect">,
+  prisma: Pick<PrismaClient, "externalEffect" | "run">,
   runIds: readonly string[],
 ): Promise<void> {
   if (runIds.length === 0) return;
+  await prisma.run.updateMany({
+    where: { id: { in: [...runIds] } },
+    data: { turnCheckpoint: null },
+  });
   await prisma.externalEffect.deleteMany({
     where: {
       runId: { in: [...runIds] },

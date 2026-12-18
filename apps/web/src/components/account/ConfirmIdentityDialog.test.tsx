@@ -48,14 +48,19 @@ vi.mock("@rakazo/ui-web", () => {
     DialogTitle: Plain,
     Input: (props: ComponentProps<"input">) => <input {...props} />,
     Field: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-    FieldLabel: ({ htmlFor, children, ...props }: ComponentProps<"label">) => (
+    Label: ({ htmlFor, children, ...props }: ComponentProps<"label">) => (
       <label htmlFor={htmlFor} {...props}>
         {children}
       </label>
     ),
   };
 });
-vi.mock("../../lib/auth/auth", () => ({ authClient: { signIn: { social: vi.fn() } } }));
+vi.mock("../../lib/auth/auth", () => ({
+  authClient: {
+    useSession: () => ({ data: { user: { id: "user-1" }, session: { id: "session-1" } } }),
+    signIn: { social: vi.fn() },
+  },
+}));
 vi.mock("../../lib/auth/account-security", async (importActual) => ({
   ...(await importActual<typeof AccountSecurityLib>()),
   fetchAccountSecurity: vi.fn(),
@@ -131,10 +136,10 @@ it("asks for the password, then retries the action", async () => {
   await act(async () => root.render(<Reveal action={action} />));
   await act(async () => button("Reveal").click());
   expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Confirm it's you");
-  expect(host.querySelector("#confirm-identity-code")).toBeNull();
-  await act(async () => type(host.querySelector("#confirm-identity-password")!, "pass-value"));
+  expect(host.querySelector("input[autocomplete=one-time-code]")).toBeNull();
+  await act(async () => type(host.querySelector("input[type=password]")!, "pass-value"));
   await act(async () => button("Continue").click());
-  expect(confirmIdentity).toHaveBeenCalledWith({ password: "pass-value" });
+  expect(confirmIdentity).toHaveBeenCalledWith({ password: "pass-value" }, expect.any(AbortSignal));
   expect(action).toHaveBeenCalledTimes(2);
   expect(host.querySelector("output")?.textContent).toBe("revealed");
   expect(host.querySelector('[role="dialog"]')).toBeNull();
@@ -145,12 +150,12 @@ it("emails a code to an account without a password", async () => {
   const action = needsConfirmationOnce();
   await act(async () => root.render(<Reveal action={action} />));
   await act(async () => button("Reveal").click());
-  expect(host.querySelector("#confirm-identity-password")).toBeNull();
-  await act(async () => button("Email me a code").click());
+  expect(host.querySelector("input[type=password]")).toBeNull();
+  await act(async () => button("Send confirmation code").click());
   expect(requestIdentityCode).toHaveBeenCalledTimes(1);
-  await act(async () => type(host.querySelector("#confirm-identity-code")!, " 123456 "));
+  await act(async () => type(host.querySelector("input[autocomplete=one-time-code]")!, " 123456 "));
   await act(async () => button("Continue").click());
-  expect(confirmIdentity).toHaveBeenCalledWith({ code: "123456" });
+  expect(confirmIdentity).toHaveBeenCalledWith({ code: "123456" }, expect.any(AbortSignal));
   expect(host.querySelector("output")?.textContent).toBe("revealed");
 });
 
@@ -160,7 +165,7 @@ it("keeps the dialog open and shows the error when confirmation fails", async ()
   const action = needsConfirmationOnce();
   await act(async () => root.render(<Reveal action={action} />));
   await act(async () => button("Reveal").click());
-  await act(async () => type(host.querySelector("#confirm-identity-password")!, "wrong"));
+  await act(async () => type(host.querySelector("input[type=password]")!, "wrong"));
   await act(async () => button("Continue").click());
   expect(host.querySelector('[role="alert"]')?.textContent).toBe("Invalid password");
   expect(action).toHaveBeenCalledTimes(1);
@@ -173,7 +178,7 @@ it("offers SSO to a linked account without a password", async () => {
   await act(async () => root.render(<Reveal action={needsConfirmationOnce()} />));
   await act(async () => button("Reveal").click());
   expect(button("Sign in again")).toBeDefined();
-  expect(button("Email me a code")).toBeUndefined();
+  expect(button("Send confirmation code")).toBeUndefined();
 });
 
 it("gives the caller the server's error when the dialog is dismissed", async () => {
@@ -197,7 +202,7 @@ it("ignores a confirmation that finishes after its dialog was dismissed", async 
   const second = needsConfirmationOnce();
   await act(async () => root.render(<Reveal action={first} />));
   await act(async () => button("Reveal").click());
-  await act(async () => type(host.querySelector("#confirm-identity-password")!, "pass-value"));
+  await act(async () => type(host.querySelector("input[type=password]")!, "pass-value"));
   await act(async () => button("Continue").click());
   await act(async () => button("Close").click());
   await act(async () => root.render(<Reveal action={second} />));
@@ -212,11 +217,11 @@ it("lets an account without a password request another code", async () => {
   vi.mocked(fetchAccountSecurity).mockResolvedValue(security({ hasPassword: false }));
   await act(async () => root.render(<Reveal action={needsConfirmationOnce()} />));
   await act(async () => button("Reveal").click());
-  await act(async () => button("Email me a code").click());
-  await act(async () => type(host.querySelector("#confirm-identity-code")!, "000000"));
-  await act(async () => button("Email me a code").click());
+  await act(async () => button("Send confirmation code").click());
+  await act(async () => type(host.querySelector("input[autocomplete=one-time-code]")!, "000000"));
+  await act(async () => button("Send confirmation code").click());
   expect(requestIdentityCode).toHaveBeenCalledTimes(2);
-  expect(host.querySelector<HTMLInputElement>("#confirm-identity-code")?.value).toBe("");
+  expect(host.querySelector<HTMLInputElement>("input[autocomplete=one-time-code]")?.value).toBe("");
 });
 
 it.each(["google", "apple"])(
@@ -232,7 +237,7 @@ it.each(["google", "apple"])(
     await act(async () => root.render(<Reveal action={needsConfirmationOnce()} />));
     await act(async () => button("Reveal").click());
     expect(button("Continue with Provider")).toBeUndefined();
-    expect(button("Email me a code")).toBeUndefined();
+    expect(button("Send confirmation code")).toBeUndefined();
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
   },
 );

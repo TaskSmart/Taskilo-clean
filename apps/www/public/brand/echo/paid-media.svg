@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 -14 112 112">
+  <defs>
+    <g id="bot-body" fill="#8b5cf6">
+      <path d="M5 46C5 19 20 10 48 10C78 10 95 17 95 47C95 74 81 84 53 84C40 84 36 86 23 95C20 97 17 96 18.5 91C21 81 20 79 15 75C7 68 5 59 5 46Z"/>
+    </g>
+    <g id="bot-details" fill="black">
+      <path d="M13 33Q27 30 43 34L48 34Q65 30 79 33L77 43Q75 55 63 55Q52 55 49 42Q46 37 43 42Q40 55 29 55Q16 55 15 43Z"/>
+      <path d="M4 36L14 38M78 38L97 34" stroke="black" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g id="bot-mouth" fill="black">
+      <path d="M39 63h14q-1 9 -7 9t-7 -9Z"/>
+    </g>
+    <g id="bot-eyes">
+      <path d="M22 41L26 37M56 41L60 37" stroke="white" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <mask id="face" maskUnits="userSpaceOnUse" x="-6" y="-14" width="112" height="112">
+      <rect x="-6" y="-14" width="112" height="112" fill="white"/>
+      <use href="#bot-details"/>
+      <use href="#bot-mouth"/>
+      <use href="#bot-eyes"/>
+    </mask>
+  </defs>
+  <use href="#bot-body" mask="url(#face)"/>
+</svg>

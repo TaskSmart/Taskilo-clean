@@ -26,13 +26,20 @@ import {
   ModelCreditAmountSchema,
 } from "@rakazo/contracts";
 import { readBoundedJsonResponse } from "@rakazo/core";
+
 import { z } from "zod";
+
+import { planAdjustments } from "./plan-adjustments.js";
 import { stripeInvoiceRefund } from "./stripe-invoice-refund.js";
 
 export const STRIPE_API_VERSION = "2026-09-30.endive";
+
 const WEBHOOK_TOLERANCE_SECONDS = 300;
+
 const MAX_RETRIES = 2;
-const MAX_RETRY_DELAY_MS = 5_000;
+
+const MAX_RETRY_DELAY_MS = 5000;
+
 // Room for a 100-item list page with expanded objects.
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 
@@ -54,9 +61,13 @@ const priceSchema = z.object({
     interval_count: z.number().int(),
   }),
 });
+
 const idSchema = z.object({ id: z.string().min(1) });
+
 const urlSchema = z.object({ url: z.string().min(1) });
+
 const checkoutSessionSchema = z.object({ id: z.string().min(1), url: z.string().min(1) });
+
 const subscriptionSchema = z.object({
   id: z.string(),
   status: z.string(),
@@ -106,14 +117,17 @@ const subscriptionSchema = z.object({
     ),
   }),
 });
+
 const subscriptionListSchema = z.object({
   data: z.array(subscriptionSchema),
   has_more: z.boolean(),
 });
+
 const checkoutListSchema = z.object({
   data: z.array(z.object({ id: z.string().min(1) })),
   has_more: z.boolean(),
 });
+
 const errorSchema = z.object({
   error: z.object({
     type: z.string().optional(),
@@ -122,6 +136,7 @@ const errorSchema = z.object({
     message: z.string().optional(),
   }),
 });
+
 type StripeSubscription = z.infer<typeof subscriptionSchema>;
 
 class StripeRequestError extends Error {
@@ -138,10 +153,15 @@ class StripeRequestError extends Error {
 /** Stripe REST wire format and credentials stay inside this adapter. */
 export class StripeBillingProvider implements BillingProvider {
   private readonly config: StripeBillingConfig;
+
   private readonly fetchImpl: typeof fetch;
+
   private readonly apiBase: string;
+
   private readonly now: () => number;
+
   private readonly sleep: (ms: number) => Promise<void>;
+
   private readonly recurringPrices = new Map<string, string>();
 
   constructor(config: StripeBillingConfig) {
@@ -254,7 +274,7 @@ export class StripeBillingProvider implements BillingProvider {
                 price: await this.recurringPrice(
                   `rakazo_monthly_credits_${input.amountCents}`,
                   input.amountCents,
-                  "Rakazo monthly model credits",
+                  "Taskilo monthly model credits",
                 ),
               }
             : {
@@ -262,7 +282,7 @@ export class StripeBillingProvider implements BillingProvider {
                 price_data: {
                   currency: "usd",
                   unit_amount: input.amountCents,
-                  product_data: { name: "Rakazo model credits" },
+                  product_data: { name: "Taskilo model credits" },
                 },
               },
         ],
@@ -297,7 +317,7 @@ export class StripeBillingProvider implements BillingProvider {
           price: await this.recurringPrice(
             `rakazo_monthly_credits_${amountCents}`,
             amountCents,
-            "Rakazo monthly model credits",
+            "Taskilo monthly model credits",
           ),
           quantity: 1,
         },
@@ -351,7 +371,13 @@ export class StripeBillingProvider implements BillingProvider {
   async changeByokPlan(
     customerId: string,
     subscriptionId: string,
-    { from, to }: { from: BillingByokPlan; to: BillingByokPlan },
+    {
+      from,
+      to,
+    }: {
+      from: BillingByokPlan;
+      to: BillingByokPlan;
+    },
   ) {
     // Re-read just before charging: a credit checkout may have completed since the caller checked.
     const subscriptions = await this.listSubscriptions(customerId);
@@ -397,8 +423,8 @@ export class StripeBillingProvider implements BillingProvider {
         : `${BYOK_PRICE_KEY_PREFIX}${tier}_${period}_${amountCents}`,
       amountCents,
       tier === "standard"
-        ? "Rakazo own-key plan"
-        : `Rakazo own-key plan (${BYOK_TIERS[tier].name})`,
+        ? "Taskilo own-key plan"
+        : `Taskilo own-key plan (${BYOK_TIERS[tier].name})`,
       interval,
     );
   }
@@ -548,7 +574,13 @@ export class StripeBillingProvider implements BillingProvider {
     );
     // `disputed` stays set after a dispute is won, so each dispute's own status decides.
     // One at a time, so an account with many disputes cannot burst the rate limit.
-    const disputes = new Map<string, Array<{ amount: number; status: string }>>();
+    const disputes = new Map<
+      string,
+      Array<{
+        amount: number;
+        status: string;
+      }>
+    >();
     for (const charge of settled.filter((charge) => charge.disputed))
       disputes.set(
         charge.id,
@@ -654,7 +686,7 @@ export class StripeBillingProvider implements BillingProvider {
   async listPlanPayments(customerId: string, since: Date): Promise<BillingPlanPayment[]> {
     const customer = encodeURIComponent(customerId);
     const created = Math.floor(since.getTime() / 1000);
-    const [invoices, charges] = await Promise.all([
+    const [invoices, adjustments] = await Promise.all([
       this.listPages(
         `/v1/invoices?customer=${customer}&status=paid&created[gte]=${created}`,
         z.object({
@@ -672,37 +704,8 @@ export class StripeBillingProvider implements BillingProvider {
             .nullish(),
         }),
       ),
-      this.listPages(
-        `/v1/charges?customer=${customer}&created[gte]=${created}`,
-        z.object({
-          payment_intent: z.string().nullable(),
-          disputed: z.boolean(),
-          refunded: z.boolean(),
-        }),
-      ),
+      planAdjustments(customer, created, this.listPages.bind(this)),
     ]);
-    // A dispute counts once lost: one the business wins keeps the payment, and the program
-    // cannot take back a withdrawal.
-    const lostDisputeIntents = new Set<string>();
-    for (const intent of new Set(
-      charges.filter((charge) => charge.disputed).map((charge) => charge.payment_intent),
-    )) {
-      if (!intent) continue;
-      const disputes = await this.listPages(
-        `/v1/disputes?payment_intent=${encodeURIComponent(intent)}`,
-        z.object({ status: z.string() }),
-      );
-      if (disputes.some((dispute) => dispute.status === "lost")) lostDisputeIntents.add(intent);
-    }
-    const reversedIntents = new Set(
-      charges
-        .filter(
-          (charge) =>
-            charge.payment_intent &&
-            (charge.refunded || lostDisputeIntents.has(charge.payment_intent)),
-        )
-        .map((charge) => charge.payment_intent),
-    );
     const payments: BillingPlanPayment[] = [];
     for (const invoice of invoices) {
       if (
@@ -711,20 +714,12 @@ export class StripeBillingProvider implements BillingProvider {
       )
         continue;
       const tax = (invoice.total_taxes ?? []).reduce((sum, item) => sum + item.amount, 0);
-      const intents = reversedIntents.size
-        ? await this.listPages(
-            `/v1/invoice_payments?invoice=${encodeURIComponent(invoice.id)}&status=paid`,
-            z.object({ payment: z.object({ payment_intent: z.string().optional() }) }),
-          )
-        : [];
       payments.push({
         invoiceId: invoice.id,
         amountCents: Math.max(0, invoice.amount_paid - tax),
         currency: invoice.currency,
         createdAt: fromSeconds(invoice.created)!,
-        reversed:
-          intents.length > 0 &&
-          intents.every((paid) => reversedIntents.has(paid.payment.payment_intent ?? null)),
+        ...(await adjustments(invoice.id)),
       });
     }
     return payments;
@@ -821,16 +816,19 @@ export class StripeBillingProvider implements BillingProvider {
   }
 
   async cancelCustomerSubscriptions(customerId: string) {
-    // First, so an abandoned checkout cannot start a subscription after the cancel.
-    await this.expireOpenCheckouts(customerId).catch(ignoreDeletedCustomer);
-    for (const subscription of await this.listLiveSubscriptions(customerId)) {
-      // Only terminal states; unpaid and paused subscriptions can still resume and charge.
-      if (mapStripeSubscriptionStatus(subscription.status) === "canceled") continue;
-      try {
-        await this.request("DELETE", `/v1/subscriptions/${encodeURIComponent(subscription.id)}`);
-      } catch (error) {
-        await this.rethrowUnlessEnded(error, customerId, subscription.id);
+    try {
+      await this.expireOpenCheckouts(customerId);
+      for (const subscription of await this.listSubscriptions(customerId)) {
+        // Only terminal states; unpaid and paused subscriptions can still resume and charge.
+        if (subscription.status === "canceled" || subscription.status === "incomplete_expired")
+          continue;
+        await this.request(
+          "DELETE",
+          `/v1/subscriptions/${encodeURIComponent(subscription.id)}`,
+        ).catch((error) => this.rethrowUnlessEnded(error, customerId, subscription.id));
       }
+    } catch (error) {
+      ignoreDeletedCustomer(error);
     }
   }
 
@@ -949,7 +947,7 @@ export class StripeBillingProvider implements BillingProvider {
       const response = await this.fetchImpl(`${this.apiBase}${path}`, {
         method,
         redirect: "error",
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(30000),
         headers: {
           Authorization: `Bearer ${this.config.secretKey}`,
           "Stripe-Version": STRIPE_API_VERSION,
@@ -1001,6 +999,7 @@ function retryDelayMs(response: Response, attempt: number): number {
   return Math.min(delay, MAX_RETRY_DELAY_MS);
 }
 
+/** Stripe statuses collapse onto the provider-neutral set. */
 /** Stripe statuses collapse onto the provider-neutral set; `incomplete_expired` is terminal. */
 export function mapStripeSubscriptionStatus(status: string): BillingSubscriptionStatus {
   if (
@@ -1015,12 +1014,16 @@ export function mapStripeSubscriptionStatus(status: string): BillingSubscription
   return "canceled";
 }
 
+/** Prefers the newest subscription that grants access, else the newest overall. */
 /**
  * Prefers the newest subscription that grants access, then one that can still resume and charge
  * (so a later ended one cannot hide it), else the newest overall.
  */
 export function pickBillingSubscription<
-  T extends { status: BillingSubscriptionStatus; created: number },
+  T extends {
+    status: BillingSubscriptionStatus;
+    created: number;
+  },
 >(subscriptions: T[]): T | undefined {
   const newestFirst = [...subscriptions].sort((a, b) => b.created - a.created);
   return (
@@ -1143,10 +1146,16 @@ const syncEventTypes = new Set([
   "charge.dispute.funds_reinstated",
 ]);
 
-type NetPayment = { paid: number; disputed: number };
+type NetPayment = {
+  paid: number;
+  disputed: number;
+};
+
 const NOTHING_PAID: NetPayment = { paid: 0, disputed: 0 };
+
 // Inquiries (`warning_*`) withdraw no money, and a won dispute returns it.
 const OPEN_DISPUTE = ["needs_response", "under_review"] as const;
+
 const LOST_DISPUTE = ["lost"] as const;
 
 /** `disputedCents` is what open disputes hold back: the grant minus the grant without them. */
@@ -1166,7 +1175,15 @@ export function parseStripeWebhook(
   rawBody: string,
   headers: Headers,
   nowMs: number,
-): { customerId: string } | { paymentId: string } | "ignored" | null {
+):
+  | {
+      customerId: string;
+    }
+  | {
+      paymentId: string;
+    }
+  | "ignored"
+  | null {
   const parts = (headers.get("stripe-signature") ?? "").split(",").map((part) => part.split("="));
   const timestamp = Number(parts.find(([key]) => key === "t")?.[1]);
   if (!Number.isFinite(timestamp)) return null;
@@ -1180,8 +1197,12 @@ export function parseStripeWebhook(
     return candidate.length === expected.length && timingSafeEqual(candidate, expected);
   });
   if (!valid) return null;
-
-  let event: { type?: unknown; data?: { object?: Record<string, unknown> } };
+  let event: {
+    type?: unknown;
+    data?: {
+      object?: Record<string, unknown>;
+    };
+  };
   try {
     event = JSON.parse(rawBody);
   } catch {
@@ -1194,8 +1215,18 @@ export function parseStripeWebhook(
   const customerId =
     typeof customer === "string"
       ? customer
-      : typeof (customer as { id?: unknown } | undefined)?.id === "string"
-        ? (customer as { id: string }).id
+      : typeof (
+            customer as
+              | {
+                  id?: unknown;
+                }
+              | undefined
+          )?.id === "string"
+        ? (
+            customer as {
+              id: string;
+            }
+          ).id
         : undefined;
   if (customerId) return { customerId };
   // A dispute names only its charge.
@@ -1228,6 +1259,7 @@ export function stripeBillingConfigFromEnv(env: {
 }
 
 const BYOK_PLAN_METADATA = "rakazo_plan";
+
 const BALANCE_REFERENCE_METADATA = "rakazo_reference";
 
 const BYOK_PRICE_KEY_PREFIX = "rakazo_byok_";

@@ -9,7 +9,9 @@ import type { AudioRecorder } from "expo-audio";
 import { File } from "expo-file-system";
 import { Platform } from "react-native";
 import type { ApiRequestContext } from "../api/api";
+import { currentApiEndpointGeneration } from "../api/api";
 import { fetchServer } from "../api/server-headers";
+import { currentSessionGeneration } from "../api/session";
 import { errorText, voiceAccountErrorText } from "../api/user-error";
 import { deviceLanguage, getActiveUiLocale } from "../i18n/i18n";
 import { ensureVoiceConsent, setDictationAudio } from "./voice";
@@ -163,11 +165,20 @@ export async function transcribeClip(
   requestContext: ApiRequestContext,
   { callId, autoLanguage = false }: { callId?: string; autoLanguage?: boolean } = {},
 ): Promise<string> {
+  const current = () =>
+    !signal.aborted &&
+    (requestContext.sessionGeneration === undefined ||
+      requestContext.sessionGeneration === currentSessionGeneration()) &&
+    (requestContext.endpointGeneration === undefined ||
+      requestContext.endpointGeneration === currentApiEndpointGeneration());
+  if (!current()) return "";
   await ensureVoiceConsent(requestContext);
+  if (!current()) return "";
   const { apiBase, headers } = requestContext;
   const language = autoLanguage
     ? undefined
     : recognitionLocaleTag(getActiveUiLocale(), await deviceLanguage());
+  if (!current()) return "";
   const res = await fetchServer(
     `${apiBase}/api/voice/transcribe`,
     {
@@ -193,5 +204,5 @@ export async function transcribeClip(
       voiceAccountErrorText(body) ?? errorText(body.error ?? "", t`Could not transcribe that.`),
     );
   }
-  return body.text ?? "";
+  return current() ? (body.text ?? "") : "";
 }

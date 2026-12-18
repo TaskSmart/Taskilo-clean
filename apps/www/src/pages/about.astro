@@ -1,0 +1,41 @@
+---
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
+import { fetchGithubStars, formatStarCount } from "../github";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { SELF_HOST_GUIDE_PATH } from "../site";
+
+const stars = await fetchGithubStars();
+const starsLabel = stars === null ? "Star" : formatStarCount(stars);
+---
+
+<BaseLayout
+  title="About · Taskilo"
+  description="How Taskilo is building understandable, controllable AI companions for practical work."
+>
+  <div class="container">
+    <Header starsLabel={starsLabel} />
+    <main id="main" class="privacy-copy">
+      <h1>About Taskilo</h1>
+      <p>
+        Taskilo is a platform for persistent AI companions that can use a browser and shell,
+        remember the work around a job, run routines on a schedule, and ask for approval when they reach a
+        boundary. It is designed for practical operational work rather than one-off chat.
+      </p>
+      <h2>Why we are building it</h2>
+      <p>
+        Useful agents should be understandable and controllable by the people who run them. Taskilo keeps
+        routines in readable Markdown, supports multiple model providers, records actions in an audit log, and
+        lets operators keep model keys, browser sessions, and deployment infrastructure under their own
+        control. The same bots and routines work across the web, desktop, and mobile clients.
+      </p>
+      <h2>Availability</h2>
+      <p>
+        Taskilo is maintained by TaskSmart. A supported self-hosted edition is coming soon;
+        see <a href={SELF_HOST_GUIDE_PATH}>self-hosting updates</a> for availability. For product or account help,
+        email <a href="mailto:hello@taskilo.ai">hello@taskilo.ai</a>.
+      </p>
+    </main>
+    <Footer />
+  </div>
+</BaseLayout>

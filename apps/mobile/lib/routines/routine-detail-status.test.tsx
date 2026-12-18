@@ -29,11 +29,18 @@ vi.mock("./routine-store", () => ({
 }));
 vi.mock("../native/native-controls", () => ({ iosAtLeast: () => false }));
 vi.mock("../api/api", () => ({
+  currentApiEndpointGeneration: () => 1,
+  currentSpaceSelectionGeneration: () => 1,
+  subscribeApiBase: () => () => {},
+  subscribeSpaceSelection: () => () => {},
   rpc: vi.fn(),
   currentApiBase: () => "http://api.test",
   selectedSpaceId: () => "space-1",
 }));
-vi.mock("../api/session", () => ({ currentSessionGeneration: () => 1 }));
+vi.mock("../api/session", () => ({
+  currentSessionGeneration: () => 1,
+  subscribeSessionGeneration: () => () => undefined,
+}));
 vi.mock("../native/native", () => ({ native: {}, useMobileTokens: () => ({}) }));
 vi.mock("./cron", () => ({ cronLabels: () => ({}) }));
 vi.mock("../layout/side-insets", () => ({ useSideInsets: () => ({}) }));
@@ -75,6 +82,7 @@ vi.mock("../../components/routines/routine-schedule-editor", () => ({
 vi.mock("../../components/native/glass-icon-button", () => ({ GlassIconButton: () => null }));
 vi.mock("../../components/native/native-action-button", () => ({ NativeActionButton: () => null }));
 vi.mock("../../components/routines/routine-run-history", () => ({ RoutineRunHistory: () => null }));
+vi.mock("../query/screen-query", () => ({ useScreenQuery: () => ({ isLoading: false }) }));
 vi.mock("expo-router", () => ({
   Stack: { Screen: () => null },
   useLocalSearchParams: () => state.params,

@@ -1,0 +1,44 @@
+services:
+  api:
+    environment:
+      ADMIN_DASHBOARD_ORIGIN: ${ADMIN_DASHBOARD_ORIGIN:?Set ADMIN_DASHBOARD_ORIGIN to the admin HTTPS origin}
+      ADMIN_DASHBOARD_PROXY_TOKEN: ${ADMIN_DASHBOARD_PROXY_TOKEN:?Set a dedicated random admin proxy token}
+  admin:
+    # Both bundles ship in the API image. Require an explicit release for either base stack.
+    image: ${RAKAZO_IMAGE:-ghcr.io/tasksmart/taskilo/app}:${RAKAZO_IMAGE_TAG:?Set the same release tag for the API and admin}
+    restart: unless-stopped
+    init: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    depends_on:
+      api:
+        condition: service_healthy
+    working_dir: /app/apps/web
+    command: ["node", "dist-server/standalone-server.js"]
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:5173/admin', {redirect: 'error', headers: {accept: 'text/html'}})
+          .then(async response => {
+            if (!response.ok || !(await response.text()).includes('<title>Taskilo Admin</title>')) process.exit(1)
+          })
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    environment:
+      NODE_ENV: production
+      WEB_SURFACE: admin
+      WEB_HOST: 0.0.0.0
+      WEB_PORT: 5173
+      RAKAZO_HOST: ${TASKILO_ADMIN_HOST:?Set TASKILO_ADMIN_HOST to the admin hostname}
+      ADMIN_DASHBOARD_ORIGIN: ${ADMIN_DASHBOARD_ORIGIN}
+      ADMIN_DASHBOARD_PROXY_TOKEN: ${ADMIN_DASHBOARD_PROXY_TOKEN}
+      API_PROXY_TARGET: http://api:3100
+    ports:
+      - "127.0.0.1:${TASKILO_ADMIN_PORT:-5174}:5173"
+    networks:
+      - app

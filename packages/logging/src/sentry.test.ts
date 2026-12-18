@@ -1,5 +1,5 @@
 import * as Sentry from "@sentry/node";
-import { afterEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { createRootLogger } from "./axiom.js";
 import { createLogger } from "./logger.js";
 import { monitoringUserId } from "./pseudonym.js";
@@ -22,8 +22,16 @@ function recordingTransport() {
   return { events, transport };
 }
 
-afterEach(async () => {
-  await Sentry.close();
+beforeEach(() => {
+  // Closing a client leaves the SDK's uncaught exception handler attached.
+  const existing = new Set(process.listeners("uncaughtException"));
+  return async () => {
+    await Sentry.close();
+    for (const listener of process.listeners("uncaughtException")) {
+      if (!existing.has(listener) && "_errorHandler" in listener && listener._errorHandler === true)
+        process.off("uncaughtException", listener);
+    }
+  };
 });
 
 describe("sentry sink", () => {

@@ -290,6 +290,79 @@ describePostgres("shared space content (PostgreSQL)", () => {
     ).toBe(403);
   });
 
+  it("allows group messages only within the shared Space and keeps roster writes with the creator", async () => {
+    const home = await person("group-owner");
+    const owner = { ...home, spaceId: randomUUID() };
+    await system.space.create({
+      data: {
+        id: owner.spaceId,
+        organizationId: home.spaceId,
+        name: "Shared",
+        createdByUserId: home.userId,
+      },
+    });
+    await join(owner.spaceId, home.spaceId, owner.userId, "owner");
+    const partnerHome = await person("group-partner");
+    await join(owner.spaceId, home.spaceId, partnerHome.userId, "member");
+    const partner = { ...partnerHome, spaceId: owner.spaceId };
+    const group = await runAsTenant(owner, async () => {
+      const repos = createRepos(prisma);
+      const botIds = [];
+      for (const name of ["Alpha", "Beta"]) {
+        const bot = await repos.createBot(owner, {
+          name,
+          description: "",
+          instructions: "",
+          notifyOnFinish: false,
+        });
+        botIds.push(bot.id);
+      }
+      return createGroupRepos(prisma).createGroup(owner, { name: "Team", botIds });
+    });
+    expect((await call(partnerHome, "groups/list")).json).toEqual([]);
+    await runAsTenant(partner, async () => {
+      expect(await prisma.chatGroupMember.deleteMany({ where: { groupId: group.id } })).toEqual({
+        count: 0,
+      });
+      expect(
+        await prisma.chatGroup.updateMany({
+          where: { id: group.id },
+          data: { name: "Disallowed" },
+        }),
+      ).toEqual({ count: 0 });
+      expect(
+        await prisma.chatGroup.updateMany({
+          where: { id: group.id },
+          data: { userId: partner.userId },
+        }),
+      ).toEqual({ count: 0 });
+      expect(await prisma.chatGroup.deleteMany({ where: { id: group.id } })).toEqual({ count: 0 });
+      const target = await resolveThreadTarget(prisma, partner, { groupId: group.id });
+      await sendThreadMessage(
+        {
+          prisma,
+          events: { notify: vi.fn().mockResolvedValue(undefined) } as never,
+          jobs: { enqueue: vi.fn().mockResolvedValue(undefined) } as never,
+          sandbox: {} as never,
+        },
+        partner,
+        target,
+        { text: "Plan the week", clientNonce: randomUUID() },
+      );
+      const runs = await prisma.run.findMany({
+        where: { threadId: target.threadId },
+        select: { userId: true },
+      });
+      expect(runs).toEqual([{ userId: partner.userId }, { userId: partner.userId }]);
+    });
+    await system.spaceMember.delete({
+      where: { spaceId_userId: { spaceId: owner.spaceId, userId: partner.userId } },
+    });
+    expect(
+      await runAsTenant(partner, () => prisma.chatGroup.findMany({ where: { id: group.id } })),
+    ).toEqual([]);
+  });
+
   it("keeps simultaneous file edits to an account skill owned by one member", async () => {
     const owner = await person("skill-owner");
     const other = await person("skill-other");

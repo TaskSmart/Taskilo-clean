@@ -916,6 +916,7 @@ describe("model disconnect", () => {
   function disconnectDeps() {
     const connections = [connection("personal"), connection("work")];
     const tx = {
+      $rowSecurityBypassKey: () => "test-only",
       $queryRaw: vi.fn(async () => [{ bypass: null }]),
       userModelRoleChoice: { deleteMany: vi.fn(async () => ({ count: 1 })) },
       spaceModelRoleChoice: { deleteMany: vi.fn(async () => ({ count: 1 })) },

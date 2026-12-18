@@ -638,8 +638,14 @@ describe("routines.update", () => {
 
 describe("routines.remove", () => {
   function fixture() {
-    const routine = { id: "routine-1", botId: "bot-1", spaceId: "space-1", userId: "user-a" };
-    const remove = vi.fn(async () => routine);
+    const routine = {
+      id: "routine-1",
+      botId: "bot-1",
+      spaceId: "space-1",
+      userId: "user-a",
+      handler: null,
+    };
+    const remove = vi.fn(async () => ({ count: 1 }));
     const cancel = vi.fn(async () => undefined);
     const router = createRouter({
       prisma: {
@@ -651,7 +657,7 @@ describe("routines.remove", () => {
               ? routine
               : null,
           ),
-          delete: remove,
+          deleteMany: remove,
         },
       },
       env: { sandboxProvider: "fake" },
@@ -681,7 +687,16 @@ describe("routines.remove", () => {
     await expect(as("user-a").routines.remove({ routineId: "routine-1" })).resolves.toEqual({
       ok: true,
     });
-    expect(remove).toHaveBeenCalledWith({ where: { id: "routine-1" } });
+    expect(remove).toHaveBeenCalledWith({
+      where: {
+        id: "routine-1",
+        spaceId: "space-1",
+        userId: "user-a",
+        botId: "bot-1",
+        handler: null,
+        bot: { archivedAt: null },
+      },
+    });
     expect(cancel).toHaveBeenCalledOnce();
   });
 });

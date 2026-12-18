@@ -3,6 +3,7 @@ import { z } from "zod";
 export const signInProviderSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  systemBrowser: z.literal(true).optional(),
   presentation: z
     .object({
       variant: z.enum(["solid", "outline"]),
@@ -26,6 +27,7 @@ export const signInProviderSchema = z.object({
     })
     .optional(),
 });
+
 export type SignInProvider = z.infer<typeof signInProviderSchema>;
 
 /** Readable by the sign-in page; set only after a sign-in succeeds. Holds a provider id or `email`. */
@@ -69,6 +71,7 @@ export const authCapabilitiesSchema = z.object({
     .nullable()
     .optional(),
 });
+
 export type AuthCapabilities = z.infer<typeof authCapabilitiesSchema>;
 
 /**
@@ -76,7 +79,9 @@ export type AuthCapabilities = z.infer<typeof authCapabilitiesSchema>;
  * Older servers only had `sso`.
  */
 export function signInProviders(capabilities: {
-  sso: { name: string } | null;
+  sso: {
+    name: string;
+  } | null;
   providers?: SignInProvider[] | undefined;
 }): SignInProvider[] {
   if (capabilities.providers) return capabilities.providers;
@@ -102,6 +107,7 @@ export const accountSecuritySchema = z.object({
   emailDeletion: z.boolean(),
   sso: z.object({ name: z.string().min(1) }).nullable(),
 });
+
 export type AccountSecurity = z.infer<typeof accountSecuritySchema>;
 
 /** Only a complete pre-SSO shape may opt into password-only compatibility. */
@@ -120,10 +126,6 @@ export const legacyAccountSecurity: AccountSecurity = {
   sso: null,
 };
 
-/**
- * The RPC error code for a sensitive action the session must confirm its
- * identity for first. Clients confirm, then retry the action once.
- */
 export const IDENTITY_CONFIRMATION_REQUIRED = "IDENTITY_CONFIRMATION_REQUIRED";
 
 export function isIdentityConfirmationRequired(error: unknown): boolean {

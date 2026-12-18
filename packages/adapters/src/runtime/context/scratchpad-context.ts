@@ -1,7 +1,11 @@
 import { byteLength, escapePromptData, truncateUtf8 } from "@rakazo/core";
+
 import type { PrismaClient } from "@rakazo/db";
+
 import type { ScratchpadToolDeps } from "../../tasks/scratchpad-tools.js";
+
 import { listScratchpadItems } from "../../tasks/scratchpad-tools.js";
+
 import {
   SCRATCHPAD_CLOSING,
   SCRATCHPAD_CUT_HINT,
@@ -11,13 +15,23 @@ import {
 } from "./scratchpad-context.prompt.js";
 
 const MAX_SCRATCHPAD_CONTEXT_BYTES = 4 * 1024;
+
 const MAX_OPEN_ITEMS = 40;
+
 const NOTES_SEPARATOR = " — ";
+
 const CUT = "…";
 
 export async function loadAgentScratchpadContext(
-  deps: ScratchpadToolDeps | { prisma: PrismaClient },
-  input: { spaceId: string; botId: string },
+  deps:
+    | ScratchpadToolDeps
+    | {
+        prisma: PrismaClient;
+      },
+  input: {
+    spaceId: string;
+    botId: string;
+  },
   maxBytes = MAX_SCRATCHPAD_CONTEXT_BYTES,
 ): Promise<string | undefined> {
   // Parked work is set aside: it is counted here and read on demand, so it never crowds out open work.
@@ -28,11 +42,9 @@ export async function loadAgentScratchpadContext(
     }),
   ]);
   if (items.length === 0 && parked === 0) return undefined;
-
   const fixedBytes = byteLength(SCRATCHPAD_PREAMBLE) + byteLength(SCRATCHPAD_CLOSING);
   if (maxBytes <= fixedBytes)
     return truncateUtf8(`${SCRATCHPAD_PREAMBLE}${SCRATCHPAD_CLOSING}`, maxBytes);
-
   const entries = items.slice(0, MAX_OPEN_ITEMS).map((item, index) => ({
     head: `${index === 0 ? "" : "\n"}- [${item.status}] ${escapePromptData(item.title)}`,
     notes: escapePromptData(item.notes.trim()),
@@ -48,7 +60,6 @@ export async function loadAgentScratchpadContext(
   if (byteLength(withoutNotes) >= bodyBytes) {
     return `${SCRATCHPAD_PREAMBLE}${keepEnding(titles, more, bodyBytes)}${SCRATCHPAD_CLOSING}`;
   }
-
   // Every item keeps its title, so one long note cannot hide the other open work.
   const wanted = entries.map((entry) =>
     entry.notes ? byteLength(NOTES_SEPARATOR) + byteLength(entry.notes) : 0,

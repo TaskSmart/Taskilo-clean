@@ -62,10 +62,9 @@ export function secretStoreOptionsFromEnv(
 
 const heldNotifications = new AsyncLocalStorage<Array<() => Promise<void>>>();
 
-/** Sends change notifications from writes inside `work` once it settles. A write
- * inside a database transaction would otherwise wait on a second pooled
- * connection to notify while its own transaction holds the first. */
+/** Publish after a credential transaction releases its pooled connection. */
 export async function holdSecretNotifications<T>(work: () => Promise<T>): Promise<T> {
+  if (heldNotifications.getStore()) return work();
   const held: Array<() => Promise<void>> = [];
   try {
     return await heldNotifications.run(held, work);

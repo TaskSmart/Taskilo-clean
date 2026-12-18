@@ -7,43 +7,207 @@ import {
   inboundRoutinePrompts,
   SITE_SENDING_TOOLS,
   siteAlwaysAllowed,
+  toolResultTaintsRun,
 } from "@rakazo/core";
-import { sitesInText, urlSite } from "@rakazo/core/egress";
+import { normalizedHttpUrl, sitesInText, urlSite } from "@rakazo/core/egress";
+import type { PrismaClient } from "@rakazo/db";
 import {
   findAutoReviewPreference,
   listApprovalRules,
+  readJsonColumn,
   readMessageBlocks,
   storedBatchActions,
   storedMessageBlocks,
 } from "@rakazo/db";
+import { z } from "zod";
 import {
   boundDirectApprovalDetails,
   catalogApprovalDetails,
 } from "../../approvals/approval-effect.js";
+import { deploymentAutoReviewDefault } from "../../approvals/auto-review.js";
+
+const savedFetch = z.object({ url: z.string().optional() });
+function savedFetchUrl(row: { id: string; request: unknown }) {
+  return readJsonColumn(
+    savedFetch,
+    row.request,
+    { table: "external_effects", column: "request", id: row.id },
+    { fallback: {} },
+  ).url;
+}
+const CATALOG_MARKER = "__rakazoCatalogTool";
+
+const PASSED_STATUSES = new Set(["approved", "executing", "uncertain", "completed"]);
+
 import {
   REVIEW_OWNER_MESSAGES,
   REVIEW_OWNER_MESSAGES_WINDOW_MS,
 } from "../../approvals/review-owner-messages.js";
+
 import type { EffectiveModelRole } from "../../models/model-roles.js";
+
 import { effectiveModelRole } from "../../models/model-roles.js";
+
 import { routineTaskInstructions } from "../../routines/routine-watch.js";
+
 import type { ExecutorDeps } from "../executor/executor-deps.js";
+
 import { CATALOG_APPROVAL_TOOL, PASSED_EFFECT_STATUSES } from "../lifecycle/run-effects.js";
+
 import { loadRunOrigin } from "../lifecycle/run-origin.js";
+
 import { BUILTIN_AGENT_TOOL_NAMES } from "../tools/run-tool-selection.js";
+
 import { modelCreditBillingEnabled } from "../turn/run-model.js";
 
-/**
- * The connection a connector call reaches, for read trust. Installed APIs are told apart by their
- * resource, since their tool names share a prefix; other connectors by their tool-name kind.
- */
-function connectorTrustKey(
-  route: { connectorId?: string; resourceId?: string } | undefined,
-  connectorKind: string,
+/** Read trust belongs to a bound connection resource, never its display name or tool alias. */
+export function connectorTrustKey(
+  route:
+    | {
+        connectorId: string;
+        resourceId?: string;
+        resourceRevision?: string | number;
+      }
+    | undefined,
+  kind: string,
 ): string {
   return route?.connectorId && route.resourceId
-    ? `resource:${route.connectorId}:${route.resourceId}`
-    : `kind:${connectorKind}`;
+    ? `resource:${route.connectorId}:${route.resourceId}:${JSON.stringify(route.resourceRevision ?? null)}`
+    : `connector:${route?.connectorId ?? ""}:kind:${kind.toLowerCase()}`;
+}
+
+export function ownerMessageWords(
+  source: {
+    id?: string;
+    role: string;
+    threadId: string;
+    blocks: unknown;
+  } | null,
+  threadId: string,
+): string {
+  if (source?.role !== "user" || source.threadId !== threadId || !Array.isArray(source.blocks))
+    return "";
+  const read = readMessageBlocks({ id: source.id ?? source.threadId, blocks: source.blocks });
+  if (
+    !read.intact ||
+    !read.blocks.every((block) =>
+      block.kind === "text"
+        ? typeof block.text === "string"
+        : block.kind === "file" || block.kind === "image",
+    )
+  )
+    return "";
+  return read.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n");
+}
+
+/** Run-local trust. A later lease is conservative even before durable raw replay is available. */
+export function createRunTrust(input: {
+  prisma: Pick<PrismaClient, "externalEffect">;
+  run: {
+    id: string;
+    userId: string;
+    spaceId: string;
+    trigger: string;
+    threadId: string;
+  };
+  fence: number;
+  source: {
+    id?: string;
+    role: string;
+    threadId: string;
+    blocks: unknown;
+  } | null;
+  taskPrompt: string;
+  connectorProviders: string[];
+  builtinNames: ReadonlySet<string>;
+}) {
+  const { run, source } = input;
+  const ownerStarted =
+    run.trigger === "user" ||
+    run.trigger === "call_end" ||
+    (run.trigger === "follow_up" && source?.role === "user");
+  let tainted = !ownerStarted || input.fence > 1;
+  const sourceWords = ["user", "follow_up"].includes(run.trigger)
+    ? ownerMessageWords(source, run.threadId)
+    : "";
+  // Only saved owner instructions can authorize destinations; watch evidence is external.
+  const ownerWords =
+    sourceWords ||
+    (run.trigger === "routine" && input.fence === 1
+      ? routineTaskInstructions(input.taskPrompt)
+      : "");
+  const sites = sitesInText(ownerWords);
+  const connectors = new Set<string>();
+  const searchUrls = new Set<string>();
+  let restored: Promise<void> | undefined;
+  const restore = () =>
+    (restored ??= input.prisma.externalEffect
+      .findMany({
+        where: { runId: run.id, spaceId: run.spaceId, run: { userId: run.userId } },
+        select: { id: true, kind: true, status: true, request: true },
+      })
+      .then((rows) => {
+        for (const row of rows) {
+          if (!PASSED_STATUSES.has(row.status)) continue;
+          if (row.kind === "web_fetch") {
+            const url = savedFetchUrl(row);
+            const site = url ? urlSite(url) : undefined;
+            if (site) sites.add(site);
+          } else if (!input.builtinNames.has(row.kind)) {
+            const route =
+              boundDirectApprovalDetails(row.request, CATALOG_MARKER)?.route ??
+              catalogApprovalDetails(row.request, CATALOG_MARKER)?.route;
+            // Old unbound installed tools cannot establish trust in a current resource.
+            if (route)
+              connectors.add(
+                connectorTrustKey(
+                  route,
+                  connectorKindFromToolName(row.kind, input.connectorProviders),
+                ),
+              );
+          }
+        }
+      }));
+  return {
+    ownerWords,
+    isTainted: () => tainted,
+    markOutside: () => {
+      tainted = true;
+    },
+    noteResult: (name: string) => {
+      if (toolResultTaintsRun(name)) tainted = true;
+    },
+    async trustsSite(url: string) {
+      await restore();
+      const normalized = normalizedHttpUrl(url),
+        site = urlSite(url);
+      return Boolean(normalized && site && (searchUrls.has(normalized) || sites.has(site)));
+    },
+    async trustsConnector(key: string) {
+      await restore();
+      return connectors.has(key);
+    },
+    allowSite: (site: string) => {
+      sites.add(site);
+    },
+    allowConnector: (key: string) => {
+      connectors.add(key);
+    },
+    noteSearchResults(result: unknown) {
+      if (
+        !result ||
+        typeof result !== "object" ||
+        !("results" in result) ||
+        !Array.isArray(result.results)
+      )
+        return;
+      for (const hit of result.results.slice(0, 10)) {
+        if (!hit || typeof hit.url !== "string") continue;
+        const url = normalizedHttpUrl(hit.url);
+        if (url) searchUrls.add(url);
+      }
+    },
+  };
 }
 
 /**
@@ -53,7 +217,12 @@ function connectorTrustKey(
  */
 export function connectorTrustKeys(
   batchActions: readonly string[] | undefined,
-  route: { connectorId?: string; resourceId?: string } | undefined,
+  route:
+    | {
+        connectorId: string;
+        resourceId?: string;
+      }
+    | undefined,
   connectorKind: string,
   providers: string[],
 ): string[] {
@@ -86,10 +255,16 @@ export function createRunTrustLoaders(
     taskPrompt: string;
     ownerStartedRun: boolean;
     messagingChannelRun: boolean;
-    sourceMessage: { id: string; role: string; blocks: unknown } | null;
+    sourceMessage: {
+      id: string;
+      role: string;
+      blocks: unknown;
+    } | null;
     /** The owner's own chat-app message that started a messaging run; absent for anyone else. */
     ownerChatMessageBlocks?: MessageBlock[];
-    connectedPlugins: readonly { provider: string }[];
+    connectedPlugins: readonly {
+      provider: string;
+    }[];
   },
 ) {
   const {
@@ -119,14 +294,17 @@ export function createRunTrustLoaders(
       }),
     ));
   let autoReviewPreferencePromise:
-    | Promise<{ enabled: boolean; skipApprovals: boolean }>
+    | Promise<{
+        enabled: boolean;
+        skipApprovals: boolean;
+      }>
     | undefined;
   const loadAutoReviewPreference = () => {
     autoReviewPreferencePromise ??= findAutoReviewPreference(deps.prisma, {
       userId: run.userId,
       spaceId: run.spaceId,
     }).then((row) => ({
-      enabled: row?.enabled ?? true,
+      enabled: row?.enabled ?? deploymentAutoReviewDefault(),
       skipApprovals: row?.skipApprovals ?? false,
     }));
     return autoReviewPreferencePromise;
@@ -250,14 +428,14 @@ export function createRunTrustLoaders(
           kind: { in: [...SITE_SENDING_TOOLS] },
           status: { in: PASSED_EFFECT_STATUSES },
         },
-        select: { request: true, reviewDecision: true },
+        select: { id: true, request: true, reviewDecision: true },
       })
       .then(async (rows) => {
         const sites = sitesInText(await loadOwnerWords());
         for (const row of rows) {
           // Auto Review passed that one URL on what it carried; the owner never gave the site.
           if (row.reviewDecision === "pass") continue;
-          const url = (row.request as { url?: unknown } | null)?.url;
+          const url = savedFetchUrl(row);
           const site = typeof url === "string" ? urlSite(url) : undefined;
           if (site) sites.add(site);
         }

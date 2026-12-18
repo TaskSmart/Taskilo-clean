@@ -121,7 +121,7 @@ export function capabilitiesRoutes(ctx: RouterContext) {
       }),
       review: authed.marketplace.review.handler(async ({ context, input }) => {
         await requireAdmin(deps, context.actor.userId);
-        return reviewPluginSubmission(deps, input, context.signal);
+        return reviewPluginSubmission(deps, input, context.actor.userId, context.signal);
       }),
     },
     capabilities: {
@@ -342,8 +342,9 @@ export function capabilitiesRoutes(ctx: RouterContext) {
             fetcher: deps.pluginRepoFetcher,
             onOrganizationChange,
             assertEndpoint: (endpoint) => assertMcpRemoteEndpoint(endpoint, deps),
-            removeServer: async (tx, server) =>
-              notify.push(...(await removeMcpServerInTransaction(tx, context.actor, server))),
+            removeServer: async (tx, server) => {
+              notify.push(...(await removeMcpServerInTransaction(tx, context.actor, server)));
+            },
           },
           context.actor,
           input,

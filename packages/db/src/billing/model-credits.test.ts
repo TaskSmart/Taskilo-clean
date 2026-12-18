@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "../database/client.js";
-import { Prisma } from "../generated/prisma/client.js";
+import { Prisma } from "../database/client.js";
 import { creditAccount, hasFinalModelCost } from "./model-credits.js";
 
 describe("creditAccount", () => {

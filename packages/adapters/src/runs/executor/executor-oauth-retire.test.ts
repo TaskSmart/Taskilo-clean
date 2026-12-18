@@ -218,7 +218,7 @@ function oauthExecutor(
     ciphertext.startsWith("sealed:") ? ciphertext.slice("sealed:".length) : expiredOAuthPlaintext(),
 ) {
   const secretStore = {
-    load: vi.fn(load),
+    load: vi.fn(async (ciphertext: string, secretId: string) => load(ciphertext, secretId)),
     put: vi.fn(async (plaintext: string) => ({
       id: "secret-codex",
       ref: `sealed:${plaintext}`,

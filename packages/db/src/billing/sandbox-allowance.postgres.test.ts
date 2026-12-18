@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "../database/client.js";
 import { createDb } from "../database/client.js";
 import { asSystem, runAsTenant } from "../database/row-security.js";
@@ -107,6 +107,32 @@ describePostgres("computer allowance hours (PostgreSQL)", () => {
       ]),
     );
     expect(byComputer).toHaveLength(3);
+  });
+
+  it("keeps an operator-funded pool across months and grants nothing to other organizations", async () => {
+    vi.stubEnv("COMPUTER_ALLOWANCE_MODE", "operator");
+    try {
+      await grantComputerAllowance(prisma, otherOrganizationId, 500);
+      const firstPlan = await sandboxAllowancePlan(prisma, otherOrganizationId);
+      expect(firstPlan).toMatchObject({ limitCents: 500, resetsAt: null });
+
+      await grantComputerAllowance(prisma, otherOrganizationId, 125);
+      const nextMonth = new Date(Date.now() + 32 * 24 * 60 * 60 * 1000);
+      expect(await sandboxAllowancePlan(prisma, otherOrganizationId, nextMonth)).toEqual({
+        limitCents: 625,
+        extraCents: 625,
+        since: firstPlan?.since,
+        resetsAt: null,
+      });
+      expect(await sandboxAllowancePlan(prisma, organizationId, nextMonth)).toMatchObject({
+        limitCents: 0,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      await prisma.computerAllowanceGrant.deleteMany({
+        where: { organizationId: otherOrganizationId },
+      });
+    }
   });
 
   it("adds a grant to the period it was made in and not to the next one", async () => {

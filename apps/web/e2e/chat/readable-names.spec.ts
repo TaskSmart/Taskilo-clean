@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createDb } from "../../../../packages/db/src/index";
+import { createDb } from "@rakazo/db";
 import {
   captureScreenshot,
   completeOnboarding,

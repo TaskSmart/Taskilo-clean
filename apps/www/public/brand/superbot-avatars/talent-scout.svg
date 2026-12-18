@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- SuperBot peanut avatar, copyright (c) 2026 David Ondrej. MIT, see LICENSE.txt.
+       Source https://github.com/davidondrej/superbot/blob/652e100fc3412239fd5a07ca7bb8566213c5b6fa/web/app.js -->
+  <g id="bot-body">
+    <rect x="22.7" y="7" width="2.6" height="6" rx="1.3" fill="#4fb5a5"/>
+    <circle cx="24" cy="7" r="3" fill="#4fb5a5"/>
+    <circle cx="15" cy="26" r="12" fill="#4fb5a5"/>
+    <circle cx="33" cy="26" r="12" fill="#4fb5a5"/>
+    <rect x="15" y="17" width="18" height="18" rx="0" fill="#4fb5a5"/>
+    <rect x="11" y="19" width="26" height="12" rx="6" fill="#141414"/>
+  </g>
+  <g id="bot-eyes">
+    <rect x="16.78" y="22.1" width="3" height="5.8" rx="1.5" fill="#4fb5a5"/>
+    <rect x="28.22" y="22.1" width="3" height="5.8" rx="1.5" fill="#4fb5a5"/>
+  </g>
+</svg>

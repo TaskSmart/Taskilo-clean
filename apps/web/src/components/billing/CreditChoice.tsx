@@ -3,7 +3,7 @@ import type { BillingStatus, ByokInterval } from "@rakazo/contracts";
 import {
   DEFAULT_MONTHLY_CREDIT_AMOUNT,
   ModelCreditAmountSchema,
-  SELF_HOST_URL,
+  taskiloWebsiteOrigin,
 } from "@rakazo/contracts";
 import { formatBillingAmount, formatMonthlyPrice } from "@rakazo/i18n/billing";
 import { bestEffort } from "@rakazo/logging/best-effort";
@@ -163,16 +163,16 @@ export function CreditChoice({
       )}
       <div className="flex flex-col gap-2">
         <h1 className="text-heading1 font-medium">
-          <Trans>Choose how to use Rakazo</Trans>
+          <Trans>Choose how to use Taskilo</Trans>
         </h1>
         {status.freePeriodEnded ? (
           <p className="text-body text-muted-foreground">
             <Trans>
-              Thanks for being an early user. Running Rakazo in the cloud has real costs, so it's
+              Thanks for being an early user. Running Taskilo in the cloud has real costs, so it's
               now paid. It's still free if you{" "}
               <a
                 className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
-                href={SELF_HOST_URL}
+                href={`${taskiloWebsiteOrigin(window.location.origin)}/docs/self-host/`}
                 target="_blank"
                 rel="noreferrer"
               >
@@ -247,7 +247,7 @@ export function CreditChoice({
             />
           }
           detail={<Trans>All {credit} goes to model usage.</Trans>}
-          features={[...features, t`Models at provider cost`]}
+          features={[...features, t`Usage priced by model`]}
           action={
             <Button
               className="w-full"

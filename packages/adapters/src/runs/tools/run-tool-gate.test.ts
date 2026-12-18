@@ -109,10 +109,10 @@ describe("gateToolCall: a login that asks first", () => {
     }
   });
 
-  it("runs it without asking in Never ask", async () => {
+  it("still asks for a login marked ask first in Never ask", async () => {
     plans.length = 0;
-    await gate({ neverAsk: true });
-    expect(plans).toEqual(["allow"]);
+    expect(await gate({ neverAsk: true })).toBe("asks the user");
+    expect(plans).toEqual(["ask"]);
   });
 
   it("asks in a webhook run too, where the card expires if nobody answers", async () => {

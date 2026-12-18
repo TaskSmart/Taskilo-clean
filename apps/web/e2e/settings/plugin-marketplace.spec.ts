@@ -5,8 +5,10 @@ import type {
   CapabilityInstall,
   McpServer,
   OrganizationList,
+  PluginPreview,
 } from "@rakazo/contracts";
 import { MCP_OAUTH_CLIENT_REQUIRED } from "@rakazo/contracts";
+
 import {
   activeBotId,
   captureScreenshot,
@@ -15,6 +17,195 @@ import {
   rpc,
   signup,
 } from "../helpers/helpers";
+
+const source = "https://github.com/example/planning-notes";
+
+const sha = "e".repeat(40);
+
+const preview: PluginPreview = {
+  format: "agent-plugins",
+  name: "Planning notes",
+  version: "1.0.0",
+  description: "Turn project notes into clear plans and review checklists.",
+  author: "Example",
+  homepage: null,
+  repository: source,
+  license: "MIT",
+  keywords: [],
+  resolvedSha: sha,
+  pinnedSource: `${source}@${sha}`,
+  installedSource: source,
+  digest: `sha256:${"b".repeat(64)}`,
+  skills: [
+    {
+      name: "planning-notes",
+      description: "Plan work from project notes.",
+      files: ["references/review-checklist.md"],
+    },
+  ],
+  mcpServers: [
+    {
+      name: "Notes tools",
+      transport: "streamable_http",
+      endpoint: "https://mcp.example.test/notes",
+      staticHeaderKeys: ["Authorization"],
+    },
+  ],
+  skipped: [{ kind: "editor_only", name: "hooks/", reason: "Editor hooks are not supported" }],
+  builtinNames: ["web-search"],
+};
+
+for (const viewport of [
+  { name: "desktop", width: 1440, height: 1000, theme: "light" },
+  { name: "narrow-dark", width: 390, height: 844, theme: "dark" },
+]) {
+  test(`preview, install and independently remove plugin parts (${viewport.name})`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize(viewport);
+    let install: CapabilityInstall | null = null;
+    const mutations: string[] = [];
+    const external: string[] = [];
+    page.on("request", (request) => {
+      if (!request.url().startsWith("http://127.0.0.1:") && /^https?:/.test(request.url()))
+        external.push(request.url());
+    });
+    await page.route("**/api/auth/get-session*", (route) =>
+      route.fulfill({
+        json: {
+          user: {
+            id: "fixture-user",
+            email: "fixture@example.test",
+            name: "Fixture",
+            emailVerified: true,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+          session: {
+            id: "fixture-session",
+            userId: "fixture-user",
+            token: "fixture-token",
+            expiresAt: "2099-01-01T00:00:00Z",
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+        },
+      }),
+    );
+    await page.route("/rpc/**", async (route) => {
+      const procedure = new URL(route.request().url()).pathname.slice(5);
+      expect(route.request().headers()["x-rakazo-space-id"]).toBe("fixture-space");
+      const input = route.request().postDataJSON()?.json;
+      let result: unknown;
+      switch (procedure) {
+        case "marketplace/catalog":
+          result = {
+            entries: [
+              {
+                id: "planning-notes",
+                name: "planning-notes",
+                displayName: preview.name,
+                description: preview.description,
+                keywords: [],
+                category: "productivity",
+                logo: null,
+                homepage: null,
+                domains: [],
+                registry: "fixture",
+                source,
+                installedSource: source,
+                hasConnector: true,
+                skillCount: 1,
+              },
+            ],
+            unavailableRegistries: [],
+            skippedEntries: 0,
+          };
+          break;
+        case "capabilities/list":
+          result = install ? [install] : [];
+          break;
+        case "mcp/servers/list":
+          result = [];
+          break;
+        case "mcp/assignments/list":
+          result = [];
+          break;
+        case "capabilities/pluginPreview":
+          expect(input.source).toBe(source);
+          result = preview;
+          break;
+        case "capabilities/install":
+          expect(input.source).toBe(preview.pinnedSource);
+          expect(input.pluginDigest).toBe(preview.digest);
+          mutations.push(procedure);
+          install = {
+            id: "fixture-install",
+            kind: "plugin",
+            name: preview.name,
+            source,
+            version: "1.0.0",
+            digest: preview.digest,
+            secretConfigured: true,
+            config: { ...preview, parts: input.pluginParts },
+            createdAt: new Date().toISOString(),
+          };
+          result = install;
+          break;
+        case "capabilities/pluginParts":
+          mutations.push(procedure);
+          expect(input.id).toBe("fixture-install");
+          install = input.parts.length
+            ? { ...install!, config: { ...preview, parts: input.parts } }
+            : null;
+          result = { install };
+          break;
+        case "agentSkills/list":
+          result = [{ id: "fixture-skill", name: "planning-notes", source: "plugin" }];
+          break;
+        case "agentSkills/get":
+          result = {
+            content:
+              "# Planning notes\n\nRead references/review-checklist.md before reviewing a plan.",
+          };
+          break;
+        default:
+          throw new Error(`Unexpected RPC ${procedure}`);
+      }
+      await route.fulfill({ json: { json: result } });
+    });
+    await page.goto(`/e2e/fixtures/plugin-marketplace.html?theme=${viewport.theme}`);
+    await page.getByRole("button", { name: /Planning notes/ }).click();
+    await expect(page.getByText("references/review-checklist.md", { exact: true })).toBeVisible();
+    await expect(page.getByText("Editor hooks are not supported", { exact: false })).toBeVisible();
+    await captureScreenshot(page, testInfo, `plugin-preview-${viewport.name}`);
+    await page.getByRole("button", { name: "Add skills", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Remove skills", exact: true })).toBeEnabled();
+    await page.getByRole("button", { name: "Connect tools", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Remove tools", exact: true })).toBeEnabled();
+    await page.getByRole("button", { name: "View skill", exact: true }).click();
+    await expect(page.locator("pre")).toContainText("# Planning notes");
+    await captureScreenshot(page, testInfo, `plugin-installed-${viewport.name}`);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+    await page.getByRole("button", { name: "Remove tools", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm removal", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Remove skills", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Connect tools", exact: true })).toBeEnabled();
+    await page.getByRole("button", { name: "Remove plugin", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm removal", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Plugin marketplace" })).toBeVisible();
+    expect(install).toBeNull();
+    expect(mutations).toEqual([
+      "capabilities/install",
+      "capabilities/pluginParts",
+      "capabilities/pluginParts",
+      "capabilities/pluginParts",
+    ]);
+    expect(external).toEqual([]);
+  });
+}
 
 test("Integrations installs a plugin, completes real broker OAuth against a fake provider, and removes its children", async ({
   page,
@@ -34,7 +225,6 @@ test("Integrations installs a plugin, completes real broker OAuth against a fake
     redirect.searchParams.set("code", "fake-marketplace-code");
     return route.fulfill({ status: 302, headers: { location: redirect.toString() } });
   });
-
   await page.getByRole("button", { name: "Connect apps", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Integrations", exact: true });
   const section = dialog.getByTestId("plugin-section").filter({ hasText: "Productivity" });
@@ -54,7 +244,6 @@ test("Integrations installs a plugin, completes real broker OAuth against a fake
   await expect(dialog.getByRole("button", { name: "Add custom", exact: true })).toBeInViewport();
   await captureScreenshot(page, testInfo, "integrations-plugins-phone");
   await captureScreenshot(page, testInfo, "integrations-narrow-header");
-
   await page.setViewportSize({ width: 900, height: 800 });
   const dialogBox = (await dialog.boundingBox())!;
   expect(dialogBox.x).toBeGreaterThanOrEqual(0);
@@ -65,7 +254,6 @@ test("Integrations installs a plugin, completes real broker OAuth against a fake
   await expect(close).toBeInViewport();
   await captureScreenshot(page, testInfo, "integrations-dialog-narrow-window");
   if (originalViewport) await page.setViewportSize(originalViewport);
-
   await dialog.getByRole("textbox", { name: "Search apps", exact: true }).fill("planning");
   const row = dialog.getByTestId("plugin-results").getByTestId("plugin-row");
   await expect(row).toHaveCount(1);
@@ -81,7 +269,6 @@ test("Integrations installs a plugin, completes real broker OAuth against a fake
     dialog.getByRole("checkbox", { name: "Install for organization" }),
   ).not.toBeChecked();
   await captureScreenshot(page, testInfo, "integrations-plugin-detail");
-
   // Connecting adds only the connector; the skills are a separate choice.
   await dialog.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(dialog.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
@@ -103,18 +290,16 @@ test("Integrations installs a plugin, completes real broker OAuth against a fake
   const server = servers.find((row) => row.installId === install.id)!;
   expect(server.oauthStatus).toBe("none");
   expect(await rpc(page, "mcp/assignments/list", { botId })).toEqual([]);
-
   // Closing the provider must not claim Connected or lose the install.
-  const cancelledPopup = page.waitForEvent("popup", { timeout: 30_000 });
+  const cancelledPopup = page.waitForEvent("popup", { timeout: 30000 });
   await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
   const first = await cancelledPopup;
   await expect(first.getByRole("heading", { name: "Fixture provider sign-in" })).toBeVisible();
   await first.close();
   await expect(dialog.getByRole("alert")).toContainText("Sign-in cancelled");
   await expect(dialog.getByRole("button", { name: "Reconnect", exact: true })).toBeEnabled();
-
   cancel = false;
-  const popupPromise = page.waitForEvent("popup", { timeout: 30_000 });
+  const popupPromise = page.waitForEvent("popup", { timeout: 30000 });
   await dialog.getByRole("button", { name: "Reconnect", exact: true }).click();
   const popup = await popupPromise;
   await expect(dialog.getByRole("img", { name: "Connected", exact: true })).toBeVisible();
@@ -130,7 +315,6 @@ test("Integrations installs a plugin, completes real broker OAuth against a fake
     expect.objectContaining({ serverId: server.id }),
   );
   await captureScreenshot(page, testInfo, "integrations-plugin-connected");
-
   await dialog.getByRole("button", { name: "Close integrations", exact: true }).click();
   await page.reload();
   await page.getByRole("button", { name: "Connect apps", exact: true }).click();
@@ -142,7 +326,6 @@ test("Integrations installs a plugin, completes real broker OAuth against a fake
   // Skills are managed in the Skills dialog; the Connected view lists apps only.
   await expect(dialog.getByTestId("connected-skills")).toHaveCount(0);
   await captureScreenshot(page, testInfo, "integrations-manage");
-
   // Removing the connector keeps the skills; removing the last part removes the plugin.
   await apps.getByRole("button", { name: /Planning Notes/ }).click();
   await dialog.getByRole("button", { name: "Remove", exact: true }).click();
@@ -229,7 +412,9 @@ test("shows directly registered MCP servers in Integrations without catalog conn
   };
   await page.route("**/rpc/mcp/servers/list", async (route) => {
     const response = await route.fetch();
-    const body = (await response.json()) as { json: McpServer[] };
+    const body = (await response.json()) as {
+      json: McpServer[];
+    };
     const [first] = body.json;
     const copies = Object.keys(states)
       .filter((name) => !body.json.some((server) => server.name === name))
@@ -254,7 +439,9 @@ test("shows directly registered MCP servers in Integrations without catalog conn
   });
   await page.route("**/rpc/capabilities/list", async (route) => {
     const response = await route.fetch();
-    const body = (await response.json()) as { json: CapabilityInstall[] };
+    const body = (await response.json()) as {
+      json: CapabilityInstall[];
+    };
     const plugins = ["notes", "docs", "empty"].map(
       (name): CapabilityInstall => ({
         id: `install-${name}`,
@@ -338,7 +525,6 @@ test("shows directly registered MCP servers in Integrations without catalog conn
   await expect(page.getByRole("button", { name: "2 connected", exact: true })).toBeVisible();
   await expect(marks("2 connected")).toHaveText("D");
   await page.getByRole("button", { name: "Close integrations", exact: true }).click();
-
   // With nothing connected, the count still opens the saved apps.
   phase = "down";
   await page.getByRole("button", { name: "Connect apps", exact: true }).click();

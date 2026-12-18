@@ -1,6 +1,9 @@
 import { ph } from "@lingui/core/macro";
+
 import { useLingui } from "@lingui/react/macro";
+
 import { artifactTypeLabel } from "@rakazo/core";
+
 import {
   useFocusEffect,
   useIsFocused,
@@ -8,9 +11,21 @@ import {
   useNavigation,
   useRouter,
 } from "expo-router";
+
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+
 import type { LayoutChangeEvent, ScrollViewInstance } from "react-native";
+
 import {
   ActivityIndicator,
   Alert,
@@ -22,31 +37,40 @@ import {
   Text,
   View,
 } from "react-native";
+
 import { BotAvatar } from "../components/bots/bot-avatar";
+
 import { NativeSegmentedControl } from "../components/native/native-segmented-control";
+
 import { NativeSymbol } from "../components/native/native-symbol";
+import { captureApiRequestContext } from "../lib/api/api";
 import type { MobileBot } from "../lib/api/mobile-types";
 import { useSpaceChanges } from "../lib/api/roster-signals";
+
 import { errorText } from "../lib/api/user-error";
+import { mobileRequestOwner, subscribeMobileRequestOwner } from "../lib/api-request-owner";
 import { mobileTokens } from "../lib/appearance/appearance";
 import { isMediaArtifact, mediaArtifactGallery } from "../lib/artifacts/artifact-gallery";
 import type { MobileArtifactSummary } from "../lib/artifacts/artifacts";
-import {
-  listSpaceArtifacts,
-  matchesArtifactQuery,
-  removeArtifact,
-} from "../lib/artifacts/artifacts";
+import { listSpaceArtifacts, matchesArtifactQuery } from "../lib/artifacts/artifacts";
 import { formatActivityRelativeTime } from "../lib/inbox/activity";
 import { useContentBottomInset } from "../lib/layout/content-bottom-inset";
 import { useSideInsets } from "../lib/layout/side-insets";
 import { native, useThemedStyles } from "../lib/native/native";
-import { rpcQuery } from "../lib/query/query";
+import { rpcQuery, useSave } from "../lib/query/query";
+
 import { useScreenQuery } from "../lib/query/screen-query";
+
 import { useBackToSettings } from "../lib/settings/back-to-settings";
 
 const PAGE_SIZE = 30;
 
 export default function ArtifactsScreen() {
+  const owner = useSyncExternalStore(subscribeMobileRequestOwner, mobileRequestOwner);
+  return <SpaceArtifacts key={owner} owner={owner} />;
+}
+
+function SpaceArtifacts({ owner }: { owner: string }) {
   useBackToSettings();
   const sideInsets = useSideInsets();
   const navigation = useNavigation();
@@ -55,19 +79,22 @@ export default function ArtifactsScreen() {
   const { t } = useLingui();
   const styles = useThemedStyles(createStyles);
   const contentBottomInset = useContentBottomInset();
-
   const bots = useScreenQuery(rpcQuery("bots/list")).data;
-  const { botId } = useLocalSearchParams<{ botId?: string }>();
+  const { botId } = useLocalSearchParams<{
+    botId?: string;
+  }>();
   const [activeBotId, setActiveBotId] = useState<string | null>(botId || null);
   const [madeByBots, setMadeByBots] = useState(false);
   const chipsScrollRef = useRef<ScrollViewInstance>(null);
   const initialChipLayout = useRef({
     viewportWidth: 0,
     contentWidth: 0,
-    chip: null as { x: number; width: number } | null,
+    chip: null as {
+      x: number;
+      width: number;
+    } | null,
     revealed: false,
   });
-
   function revealInitialChip() {
     const layout = initialChipLayout.current;
     if (layout.revealed || !layout.viewportWidth || !layout.chip) return;
@@ -79,7 +106,6 @@ export default function ArtifactsScreen() {
     });
     layout.revealed = true;
   }
-
   const [items, setItems] = useState<MobileArtifactSummary[] | null>(null);
   const [next, setNext] = useState<{
     cursor: string;
@@ -106,21 +132,22 @@ export default function ArtifactsScreen() {
   const didFocusRef = useRef(false);
   activeBotIdRef.current = activeBotId;
   madeByBotsRef.current = madeByBots;
-
   useLayoutEffect(() => {
     navigation.setOptions({
       headerSearchBarOptions: {
         placeholder: t`Search artifacts…`,
         hideWhenScrolling: false,
         autoCapitalize: "none",
-        onChangeText: (event: { nativeEvent: { text: string } }) =>
-          setQuery(event.nativeEvent.text),
+        onChangeText: (event: {
+          nativeEvent: {
+            text: string;
+          };
+        }) => setQuery(event.nativeEvent.text),
         onCancelButtonPress: () => setQuery(""),
         onClose: () => setQuery(""),
       },
     });
   }, [navigation, t]);
-
   const load = useCallback(
     async (botId: string | null, madeByBots: boolean, mode: "replace" | "refresh" | "live") => {
       // A read that starts during a pull-to-refresh supersedes it, so it reports its failure.
@@ -146,11 +173,18 @@ export default function ArtifactsScreen() {
           madeByBots,
           limit: PAGE_SIZE,
         };
-        let page = await listSpaceArtifacts(input);
+        const context = await captureApiRequestContext();
+        if (owner !== mobileRequestOwner() || generation !== generationRef.current) return;
+        let page = await listSpaceArtifacts(input, context);
         const nextItems = [...page.items];
         let loaded = 1;
-        while (loaded < pageCount && page.nextCursor && generation === generationRef.current) {
-          page = await listSpaceArtifacts({ ...input, cursor: page.nextCursor });
+        while (
+          loaded < pageCount &&
+          page.nextCursor &&
+          generation === generationRef.current &&
+          owner === mobileRequestOwner()
+        ) {
+          page = await listSpaceArtifacts({ ...input, cursor: page.nextCursor }, context);
           nextItems.push(...page.items);
           loaded++;
         }
@@ -171,9 +205,8 @@ export default function ArtifactsScreen() {
         }
       }
     },
-    [t],
+    [t, owner],
   );
-
   useFocusEffect(
     useCallback(() => {
       if (!didFocusRef.current) {
@@ -188,19 +221,23 @@ export default function ArtifactsScreen() {
     () => load(activeBotIdRef.current, madeByBotsRef.current, "live"),
     focused,
   );
-
   const loadMore = useCallback(async () => {
     if (!nextCursor || loadingMoreRef.current || loadingPageRef.current) return;
     const generation = generationRef.current;
     loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
-      const page = await listSpaceArtifacts({
-        botId: activeBotId ?? undefined,
-        madeByBots,
-        cursor: nextCursor,
-        limit: PAGE_SIZE,
-      });
+      const context = await captureApiRequestContext();
+      if (owner !== mobileRequestOwner() || generation !== generationRef.current) return;
+      const page = await listSpaceArtifacts(
+        {
+          botId: activeBotId ?? undefined,
+          madeByBots,
+          cursor: nextCursor,
+          limit: PAGE_SIZE,
+        },
+        context,
+      );
       if (generation !== generationRef.current) return;
       loadedPagesRef.current++;
       setItems((current) => (current ?? []).concat(page.items));
@@ -214,8 +251,7 @@ export default function ArtifactsScreen() {
         setLoadingMore(false);
       }
     }
-  }, [activeBotId, madeByBots, nextCursor]);
-
+  }, [activeBotId, madeByBots, nextCursor, owner]);
   async function refresh() {
     if (pullingRef.current) return;
     setRefreshing(true);
@@ -227,7 +263,16 @@ export default function ArtifactsScreen() {
       setRefreshing(false);
     }
   }
-
+  const deletion = useSave({
+    save: (artifactId: string, send) =>
+      send("artifacts/remove", { artifactId }, { skipSpaceAuthRecovery: true }),
+    onSaved: (_, artifactId) => {
+      setItems((current) => current?.filter((row) => row.id !== artifactId) ?? current);
+      void load(activeBotIdRef.current, madeByBotsRef.current, "refresh");
+    },
+    onFailed: (error) =>
+      Alert.alert(t`Could not delete this artifact`, errorText(error, t`Try again.`)),
+  });
   function confirmDelete(item: MobileArtifactSummary) {
     Alert.alert(
       t`Delete "${ph({ name: item.name })}"?`,
@@ -239,20 +284,13 @@ export default function ArtifactsScreen() {
         {
           text: t`Delete`,
           style: "destructive",
-          onPress: () =>
-            void removeArtifact(item.id)
-              .then(() => {
-                setItems((current) => current?.filter((row) => row.id !== item.id) ?? current);
-                void load(activeBotIdRef.current, madeByBotsRef.current, "refresh");
-              })
-              .catch((error: unknown) =>
-                Alert.alert(t`Could not delete this artifact`, errorText(error, t`Try again.`)),
-              ),
+          onPress: () => {
+            if (owner === mobileRequestOwner()) deletion.run(item.id);
+          },
         },
       ],
     );
   }
-
   const queryActive = query.trim().length > 0;
   const filtered = useMemo(() => {
     if (!items) return null;
@@ -265,12 +303,10 @@ export default function ArtifactsScreen() {
     [mediaGallery],
   );
   const botsById = useMemo(() => new Map((bots ?? []).map((bot) => [bot.id, bot])), [bots]);
-
   useEffect(() => {
     autoFetchedCursorRef.current = null;
     setSearchPageFailed(false);
   }, [query, activeBotId, madeByBots]);
-
   useEffect(() => {
     if (
       loadingPage ||
@@ -295,11 +331,9 @@ export default function ArtifactsScreen() {
     queryActive,
     searchPageFailed,
   ]);
-
   useEffect(() => {
     void load(activeBotId, madeByBots, "replace");
   }, [activeBotId, madeByBots, load]);
-
   return (
     <View style={[styles.screen, { paddingBottom: contentBottomInset }]}>
       <FlatList<MobileArtifactSummary>
@@ -540,9 +574,9 @@ function ArtifactRow({
 function createStyles() {
   const tokens = mobileTokens();
   return StyleSheet.create({
+    sourceControl: { paddingHorizontal: 16, paddingTop: 10 },
     screen: { flex: 1, backgroundColor: native.page },
     centered: { alignItems: "center", justifyContent: "center", paddingTop: 40 },
-    sourceControl: { paddingHorizontal: 16, paddingTop: 10 },
     chipsScroll: { flexGrow: 0, flexShrink: 0 },
     chipsRow: {
       flexDirection: "row",

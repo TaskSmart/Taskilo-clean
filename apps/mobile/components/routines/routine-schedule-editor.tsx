@@ -1,5 +1,5 @@
-import { useLingui } from "@lingui/react/macro";
 import type { CronFreq, CronPreset, CronUnit } from "@rakazo/core";
+
 import {
   CRON_FREQS,
   clampIntervalAmount,
@@ -7,11 +7,19 @@ import {
   cronIntervalAmounts,
   localizedClock,
 } from "@rakazo/core";
-import { useUiLocale } from "../../lib/i18n/i18n";
-import { SettingsGroup, SettingsInputRow } from "../settings/settings-group";
+
+import { TextInput } from "react-native";
+
+import { useI18n } from "../../lib/i18n/i18n";
+
+import { native } from "../../lib/native/native";
+
+import { SettingsGroup } from "../settings/settings-group";
+
 import { MenuPicker } from "../ui/menu-picker";
 
 const UNITS: CronUnit[] = ["minutes", "hours", "days"];
+
 const TIMES = [
   "6:00 AM",
   "7:00 AM",
@@ -22,7 +30,9 @@ const TIMES = [
   "6:00 PM",
   "9:00 PM",
 ];
-const TIMED: CronFreq[] = ["Every day", "Weekdays", "Every week", "Every month"];
+
+const TIMED: CronFreq[] = ["Every day", "Weekdays", "Every week", "Every Sunday", "Every month"];
+
 const REMOVE = "remove";
 
 /** One schedule of a routine, as native menus. Removing it is the last choice of its first menu. */
@@ -35,21 +45,21 @@ export function RoutineScheduleEditor({
   onChange: (next: CronPreset) => void;
   onRemove: () => void;
 }) {
-  const { t } = useLingui();
-  const locale = useUiLocale();
+  const { t, locale } = useI18n();
   const freqLabel: Record<CronFreq, string> = {
-    "Every hour": t`Every hour`,
-    "Every day": t`Every day`,
-    Weekdays: t`Weekdays`,
-    "Every week": t`Every Monday`,
-    "Every month": t`Monthly on the 1st`,
-    Interval: t`Interval`,
-    Advanced: t`Advanced`,
+    "Every hour": t("Every hour"),
+    "Every day": t("Every day"),
+    Weekdays: t("Weekdays"),
+    "Every week": t("Every Monday"),
+    "Every Sunday": t("Every Sunday"),
+    "Every month": t("Monthly on the 1st"),
+    Interval: t("Interval"),
+    Advanced: t("Advanced"),
   };
   const unitLabel: Record<CronUnit, string> = {
-    minutes: t`minutes`,
-    hours: t`hours`,
-    days: t`days`,
+    minutes: t("minutes"),
+    hours: t("hours"),
+    days: t("days"),
   };
   const times = TIMES.includes(value.time) ? TIMES : [...TIMES, value.time];
   const patch = (partial: Partial<CronPreset>) => onChange({ ...value, ...partial });
@@ -57,11 +67,11 @@ export function RoutineScheduleEditor({
     <SettingsGroup>
       <MenuPicker
         key="freq"
-        label={t`How often`}
+        label={t("How often")}
         value={value.freq}
         choices={[
           ...CRON_FREQS.map((freq) => ({ key: freq, label: freqLabel[freq] })),
-          { key: REMOVE, label: t`Remove schedule`, destructive: true },
+          { key: REMOVE, label: t("Remove schedule"), destructive: true },
         ]}
         onChange={(key) => {
           if (key === REMOVE) {
@@ -76,7 +86,7 @@ export function RoutineScheduleEditor({
       {value.freq === "Interval" ? (
         <MenuPicker
           key="amount"
-          label={t`Every`}
+          label={t("Every")}
           value={String(value.n)}
           choices={cronIntervalAmounts(value.unit, value.n).map((n) => ({
             key: String(n),
@@ -88,7 +98,7 @@ export function RoutineScheduleEditor({
       {value.freq === "Interval" ? (
         <MenuPicker
           key="unit"
-          label={t`Unit`}
+          label={t("Unit")}
           value={value.unit}
           choices={UNITS.map((unit) => ({ key: unit, label: unitLabel[unit] }))}
           onChange={(key) => {
@@ -100,16 +110,17 @@ export function RoutineScheduleEditor({
       {TIMED.includes(value.freq) ? (
         <MenuPicker
           key="time"
-          label={t`Time of day`}
+          label={t("Time of day")}
           value={value.time}
           choices={times.map((time) => ({ key: time, label: localizedClock(time, locale) }))}
           onChange={(time) => patch({ time })}
         />
       ) : null}
       {value.freq === "Advanced" ? (
-        <SettingsInputRow
+        <TextInput
+          style={{ color: native.label, padding: 16 }}
           key="cron"
-          accessibilityLabel={t`Cron expression`}
+          accessibilityLabel={t("Cron expression")}
           autoCapitalize="none"
           autoCorrect={false}
           placeholder="*/3 * * * *"

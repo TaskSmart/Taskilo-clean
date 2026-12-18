@@ -20,7 +20,14 @@ export function incompressibleBytes(size: number, seed = 0x12345678n): Uint8Arra
     value = ((value ^ (value >> 30n)) * 0xbf58476d1ce4e5b9n) & 0xffffffffffffffffn;
     value = ((value ^ (value >> 27n)) * 0x94d049bb133111ebn) & 0xffffffffffffffffn;
     value ^= value >> 31n;
-    view.setBigUint64(offset, value, true);
+    if (offset + 8 <= size) {
+      view.setBigUint64(offset, value, true);
+    } else {
+      for (let tail = offset; tail < size; tail++) {
+        bytes[tail] = Number(value & 0xffn);
+        value >>= 8n;
+      }
+    }
   }
   return bytes;
 }

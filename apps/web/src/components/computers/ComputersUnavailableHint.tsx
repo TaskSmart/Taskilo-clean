@@ -1,13 +1,17 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useTimeout } from "@rakazo/chat-ui/hooks";
 import { Button, buttonVariants, Spinner } from "@rakazo/ui-web";
+
 import { useEffect, useRef, useState } from "react";
+
 import type { SandboxAvailabilityPhase } from "../../lib/computers/computer-sandbox";
+
 import {
   computersAreUnavailable,
   refreshSandboxFromServer,
   sandboxCheckFailureMessage,
 } from "../../lib/computers/computer-sandbox";
+
 import { SuccessPop } from "../ai/primitives";
 
 export { computersAreUnavailable } from "../../lib/computers/computer-sandbox";
@@ -41,11 +45,9 @@ export function ComputersUnavailableHint({
   onRecoveredRef.current = onRecovered;
   const onRecoveryDismissedRef = useRef(onRecoveryDismissed);
   onRecoveryDismissedRef.current = onRecoveryDismissed;
-
   useEffect(() => {
     setProvider(initialProvider);
   }, [initialProvider]);
-
   useTimeout(
     () => {
       onRecoveryDismissedRef.current?.();
@@ -53,9 +55,7 @@ export function ComputersUnavailableHint({
     },
     phase === "recovered" ? 4000 : null,
   );
-
   const unavailable = computersAreUnavailable(provider);
-
   async function handleCheckAgain() {
     if (phase === "loading") return;
     setPhase("loading");
@@ -76,11 +76,9 @@ export function ComputersUnavailableHint({
       setProvider(null);
     }
   }
-
   const showUnavailableCopy =
     phase === "failure" || (unavailable && (phase === "idle" || phase === "unavailable"));
   if (!showUnavailableCopy && phase !== "loading" && phase !== "recovered") return null;
-
   return (
     <div
       data-testid="computers-unavailable-hint"

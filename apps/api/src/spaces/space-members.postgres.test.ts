@@ -1188,8 +1188,6 @@ describePostgres("shared spaces: invites and membership (PostgreSQL)", () => {
         allSpaces: true,
         mcpServers: {
           create: {
-            spaceId: home,
-            userId: invitee.id,
             slug: "calendar",
             name: "Calendar",
             transport: "http",

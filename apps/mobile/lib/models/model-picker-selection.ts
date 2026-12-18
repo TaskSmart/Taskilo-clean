@@ -1,5 +1,6 @@
 import type { ChatModelChoice } from "@rakazo/core";
 import type { Href } from "expo-router";
+import { mobileRequestOwner } from "../api-request-owner";
 
 export type ModelPickerRequest = {
   title?: string;
@@ -15,18 +16,39 @@ export type ModelPickerRequest = {
   continueTo?: (choice: ChatModelChoice) => Href | undefined;
 };
 
-let nextId = 0;
-const requests = new Map<string, ModelPickerRequest>();
+type Entry = {
+  owner: string;
+  expiresAt: number;
+  request: ModelPickerRequest;
+};
 
-/** Ephemeral, owner-scoped picker requests; never serialized into links or storage. */
+let nextId = 0;
+
+const MAX_REQUESTS = 32;
+
+const TTL_MS = 15 * 60000;
+
+const requests = new Map<string, Entry>();
+
+/** Picker callbacks stay in memory and expire with their account/server/Space context. */
 export function openModelPicker(request: ModelPickerRequest): string {
+  for (const [id, entry] of requests) {
+    if (entry.owner !== mobileRequestOwner() || entry.expiresAt <= Date.now()) requests.delete(id);
+  }
+  while (requests.size >= MAX_REQUESTS) requests.delete(requests.keys().next().value!);
   const id = String(++nextId);
-  requests.set(id, request);
+  requests.set(id, { owner: mobileRequestOwner(), expiresAt: Date.now() + TTL_MS, request });
   return id;
 }
 
 export function modelPickerRequest(id: string): ModelPickerRequest | undefined {
-  return requests.get(id);
+  const entry = requests.get(id);
+  if (!entry) return undefined;
+  if (entry.owner !== mobileRequestOwner() || entry.expiresAt <= Date.now()) {
+    requests.delete(id);
+    return undefined;
+  }
+  return entry.request;
 }
 
 export function closeModelPicker(id: string): void {
@@ -34,7 +56,7 @@ export function closeModelPicker(id: string): void {
 }
 
 export function selectPickerModel(id: string, key: string): Href | boolean {
-  const request = requests.get(id);
+  const request = modelPickerRequest(id);
   const choice = [...(request?.choices ?? []), ...(request?.connectChoices ?? [])].find(
     (entry) => entry.key === key,
   );

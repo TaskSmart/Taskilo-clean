@@ -37,6 +37,14 @@ function rootUnionKey(schema: Record<string, unknown>) {
  * between variants is lost on the wire, so the executor must keep validating
  * arguments against the original schema.
  */
+/**
+ * Merge root-level variants into one object schema: every variant's fields stay
+ * visible, and only fields required by all oneOf/anyOf variants (any allOf
+ * variant) stay required. Differing specs for the same field become a nested
+ * anyOf, or a nested allOf when the root combinator is allOf. Exclusivity
+ * between variants is lost on the wire, so the executor must keep validating
+ * arguments against the original schema.
+ */
 function flattenRootUnion(
   schema: Record<string, unknown>,
   root = schema,
@@ -71,7 +79,6 @@ function flattenRootUnion(
       ]),
     );
   };
-
   const groups = (["allOf", "anyOf", "oneOf"] as const).flatMap((key) => {
     if (!Array.isArray(schema[key])) return [];
     const variants = schema[key]

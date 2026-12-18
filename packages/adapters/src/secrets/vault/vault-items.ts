@@ -1,11 +1,7 @@
 import type { SecretStore } from "@rakazo/adapter-kit";
-import type {
-  CardSecretValue,
-  LoginSecretValue,
-  VaultPolicy,
-  VaultPreview,
-} from "@rakazo/contracts";
+import type { VaultPolicy, VaultPreview, VaultRevealed } from "@rakazo/contracts";
 import {
+  authenticatorKey,
   BotSecretAuth,
   cardExpiry,
   cardSummary,
@@ -22,6 +18,7 @@ import {
   canonicalSecretValue,
   normalizeSecretDestination,
 } from "../bot-secret-destination.js";
+import { totpCode, totpCodeEnd } from "./totp.js";
 import type { BotSecretScope, VaultItemBots } from "./vault-access.js";
 import {
   alsoOnField,
@@ -169,7 +166,11 @@ async function itemPreview(
     if (type === "contact") return { contact: decodeContactSecret(plaintext) };
     const { fields, otp } = decodeLoginSecret(plaintext);
     const username = fields.find((field) => !field.hidden)?.value;
-    return { ...(username ? { username } : {}), ...(otp ? { otp: true as const } : {}) };
+    return {
+      loginFields: fields.map(({ label, hidden }) => ({ label, hidden })),
+      ...(username ? { username } : {}),
+      ...(otp ? { otp: true as const } : {}),
+    };
   } catch {
     getLogger().warn("vault item could not be read for its preview", { itemId: row.id });
     return undefined;
@@ -351,14 +352,23 @@ export async function revealBotSecret(input: {
   secretStore: Pick<SecretStore, "load">;
   scope: BotSecretScope;
   name: string;
-}): Promise<LoginSecretValue | { card: CardSecretValue } | { value: string } | null> {
+}): Promise<VaultRevealed | null> {
   const row = await input.prisma.vaultCredential.findFirst({
-    where: { ...(await vaultFields(input.prisma, input.scope)), name: input.name },
+    where: { ...(await usableVaultFields(input.prisma, input.scope)), name: input.name },
   });
   if (!row) return null;
   const plaintext = await openVaultValue(input.prisma, input.secretStore, row);
   const type = BotSecretAuth.safeParse(row.auth).data?.type;
-  if (type === "login") return decodeLoginSecret(plaintext);
+  if (type === "login") {
+    const login = decodeLoginSecret(plaintext);
+    const key = login.otp ? authenticatorKey(login.otp) : undefined;
+    const now = Date.now();
+    return {
+      fields: login.fields,
+      ...(!input.scope.botId && login.otp ? { otp: login.otp } : {}),
+      ...(key ? { code: { value: totpCode(key, now), endsAt: totpCodeEnd(key, now) } } : {}),
+    };
+  }
   if (type === "card") return { card: decodeCardSecret(plaintext) };
   return { value: plaintext };
 }

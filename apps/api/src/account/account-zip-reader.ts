@@ -29,7 +29,7 @@ const ZIP64_EXTRA_TAG = 0x0001;
 
 /** An entry failed to parse or to verify; the caller reports it as unreadable. */
 export class ZipFormatError extends Error {
-  constructor(message = "The file is not a readable Rakazo export.") {
+  constructor(message = "The file is not a readable Taskilo export.") {
     super(message);
     this.name = "ZipFormatError";
   }
@@ -84,9 +84,14 @@ export function crc32(data: Uint8Array, previous = 0): number {
   return ~crc >>> 0;
 }
 
+const MAX_SAFE_U64 = BigInt(Number.MAX_SAFE_INTEGER);
 const u16 = (view: DataView, offset: number) => view.getUint16(offset, true);
 const u32 = (view: DataView, offset: number) => view.getUint32(offset, true);
-const u64 = (view: DataView, offset: number) => Number(view.getBigUint64(offset, true));
+const u64 = (view: DataView, offset: number): number => {
+  const value = view.getBigUint64(offset, true);
+  if (value > MAX_SAFE_U64) throw new ZipFormatError();
+  return Number(value);
+};
 
 /** Reads exactly `buffer.length` bytes from `position`, or throws.
  * Exported so the importer can stream a spilled entry back to its sink. */
@@ -95,6 +100,12 @@ export async function readExact(
   position: number,
   buffer: Uint8Array,
 ): Promise<void> {
+  if (
+    !Number.isSafeInteger(position) ||
+    position < 0 ||
+    !Number.isSafeInteger(position + buffer.byteLength)
+  )
+    throw new ZipFormatError();
   let read = 0;
   while (read < buffer.byteLength) {
     const { bytesRead } = await handle.read(
@@ -185,6 +196,7 @@ async function readCentralDirectory(
   const disk = u16(view, end + 4);
   const directoryDisk = u16(view, end + 6);
   let entries = u16(view, end + 10);
+  const diskEntries = u16(view, end + 8);
   let size = u32(view, end + 12);
   let offset = u32(view, end + 16);
   const zip64 =
@@ -192,7 +204,9 @@ async function readCentralDirectory(
     u16(view, end + 8) === 0xffff ||
     size === 0xffffffff ||
     offset === 0xffffffff;
-  if (disk !== 0 || directoryDisk !== 0) throw new ZipFormatError();
+  if (disk !== 0 || directoryDisk !== 0 || (!zip64 && diskEntries !== entries))
+    throw new ZipFormatError();
+  let metadataOffset = endOffset;
   if (zip64) {
     // The plain values are sentinels; the real ones live in the ZIP64
     // record the locator points at, directly before this record.
@@ -201,28 +215,41 @@ async function readCentralDirectory(
     await readExact(handle, endOffset - 20, locator);
     const locatorView = new DataView(locator.buffer, locator.byteOffset, locator.byteLength);
     if (u32(locatorView, 0) !== ZIP64_END_OF_CENTRAL_DIRECTORY_LOCATOR) throw new ZipFormatError();
+    if (u32(locatorView, 4) !== 0 || u32(locatorView, 16) !== 1) throw new ZipFormatError();
     const recordOffset = u64(locatorView, 8);
+    if (
+      !Number.isSafeInteger(recordOffset) ||
+      recordOffset < 0 ||
+      recordOffset + 56 > endOffset - 20
+    )
+      throw new ZipFormatError();
+    metadataOffset = recordOffset;
     const record = new Uint8Array(56);
     await readExact(handle, recordOffset, record);
     const recordView = new DataView(record.buffer, record.byteOffset, record.byteLength);
     if (u32(recordView, 0) !== ZIP64_END_OF_CENTRAL_DIRECTORY) throw new ZipFormatError();
+    const recordSize = u64(recordView, 4);
+    if (
+      !Number.isSafeInteger(recordSize) ||
+      recordSize < 44 ||
+      recordOffset + 12 + recordSize !== endOffset - 20 ||
+      u32(recordView, 16) !== 0 ||
+      u32(recordView, 20) !== 0 ||
+      u64(recordView, 24) !== u64(recordView, 32)
+    )
+      throw new ZipFormatError();
     entries = u64(recordView, 32);
     size = u64(recordView, 40);
     offset = u64(recordView, 48);
   }
-  if (
-    !Number.isSafeInteger(entries) ||
-    !Number.isSafeInteger(size) ||
-    !Number.isSafeInteger(offset)
-  )
-    throw new ZipFormatError();
   // Enforce the metadata budget before any record is accumulated: an
   // archive over either bound is refused here, not after its records have
   // been read, sorted, and validated.
   if (entries > MAX_ARCHIVE_ENTRIES || size > MAX_CENTRAL_DIRECTORY_BYTES) {
     throw new ZipFormatError();
   }
-  if (offset + size > fileSize) throw new ZipFormatError();
+  if (!Number.isSafeInteger(offset + size) || offset + size > metadataOffset)
+    throw new ZipFormatError();
   return { entries, size, offset };
 }
 
@@ -267,6 +294,12 @@ function parseCentralRecord(
     if (values.compressed !== undefined) compressedSize = values.compressed;
     if (values.offset !== undefined) localHeaderOffset = values.offset;
   }
+  if (
+    ![compressedSize, uncompressedSize, localHeaderOffset].every(
+      (value) => Number.isSafeInteger(value) && value >= 0,
+    )
+  )
+    throw new ZipFormatError();
   if (disk !== 0 || (flags & 1) !== 0 || (method !== 0 && method !== 8)) throw new ZipFormatError();
   return {
     entry: {

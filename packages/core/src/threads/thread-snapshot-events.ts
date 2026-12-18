@@ -1,5 +1,7 @@
 import type { Run, RunStatus, RunTrigger, ThreadMessage } from "@rakazo/contracts";
+
 import { RUN_TRIGGERS } from "@rakazo/contracts";
+
 import {
   isRunTerminalEvent,
   progressMessageId,
@@ -10,14 +12,18 @@ import {
   stopsRunHelpers,
   subagentBlockFromPayload,
 } from "../messages/events.js";
+
 import { mergeThreadHistory, upsertMessageById } from "../messages/message-pages.js";
+
 import { payloadAuthor, replyMetadata } from "../messages/message-replies.js";
+
 import {
   BACKGROUND_HELPER_TRIGGER,
   isActive,
   isBackgroundRunTrigger,
   QUEUE_HOLDING_RUN_STATUSES,
 } from "../runs/run-state.js";
+
 import { takeLiveMessage, updateCloudAgentMessages } from "./thread-message-updates.js";
 
 /** A thread event as a client receives it from the live stream. */
@@ -198,7 +204,9 @@ function reduce(prev: LiveThreadSnapshot, event: ThreadSnapshotEvent): LiveThrea
         ...(userId ? { userId } : {}),
         status,
         trigger:
-          payload.trigger === BACKGROUND_HELPER_TRIGGER ? BACKGROUND_HELPER_TRIGGER : "bot_message",
+          payload.trigger === BACKGROUND_HELPER_TRIGGER || payload.trigger === "background_helper"
+            ? BACKGROUND_HELPER_TRIGGER
+            : "bot_message",
         routineId: null,
         modelProvider: null,
         modelId: null,

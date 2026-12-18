@@ -2107,6 +2107,40 @@ describe("PiOAuthLogins", () => {
     await control.logins.abortAll();
   });
 
+  it("keeps renewals and disconnects isolated by named connection", async () => {
+    const actor = { userId: "owner", spaceId: "workspace" };
+    const control = createControlledOAuthLogins();
+    const persisted = vi.fn(async (connected: PiOAuthConnected) => connected.credentialId ?? "");
+    const first = await control.logins.begin({
+      ...actor,
+      provider: CHATGPT_OAUTH_PROVIDER,
+      persist: persisted,
+      credentialId: "connection-a",
+    });
+    const second = await control.logins.begin({
+      ...actor,
+      provider: CHATGPT_OAUTH_PROVIDER,
+      persist: persisted,
+      credentialId: "connection-b",
+    });
+    expect(control.startedCount).toBe(2);
+    await control.logins.cancelProvider({
+      userId: actor.userId,
+      provider: CHATGPT_OAUTH_PROVIDER,
+      credentialId: "connection-a",
+    });
+    expect((await control.logins.complete(first.loginId, actor)).status).toBe("error");
+    expect((await control.logins.complete(second.loginId, actor)).status).toBe("pending");
+    control.resolve(1);
+    await flushMicrotasks();
+    await expect(control.logins.finish(second.loginId, actor)).resolves.toMatchObject({
+      status: "connected",
+      value: "connection-b",
+    });
+    expect(persisted).toHaveBeenCalledOnce();
+    control.logins.abortAll();
+  });
+
   it("keeps replacement scopes isolated by workspace", async () => {
     const ownerWorkspace = { userId: "owner", spaceId: "workspace-a" };
     const otherWorkspace = { userId: "owner", spaceId: "workspace-b" };

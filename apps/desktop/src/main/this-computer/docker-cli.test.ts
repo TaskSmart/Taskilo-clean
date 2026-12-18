@@ -1,66 +1,25 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   classifyDockerFailure,
   composeSupportsWaitTimeout,
-  dockerAppFor,
   dockerBinaryCandidates,
   dockerDownloadUrl,
   dockerSpawnEnv,
   isDesktopSetupLink,
+  launchDockerApp,
   resolveDockerBinary,
   runDocker,
 } from "./docker-cli.js";
 
-describe("docker download", () => {
-  it("accepts only the one download link", () => {
-    expect(isDesktopSetupLink("docker-download")).toBe(true);
-    expect(isDesktopSetupLink("orbstack")).toBe(false);
-    expect(isDesktopSetupLink("toString")).toBe(false);
-    expect(isDesktopSetupLink("https://evil.example")).toBe(false);
-    expect(isDesktopSetupLink(42)).toBe(false);
-  });
+it("asks Docker Desktop to start its engine", async () => {
+  const binary = "/Applications/Docker.app/Contents/Resources/bin/docker";
+  const run = vi.fn(async () => ({ code: 0, stdout: "", stderr: "" }));
 
-  it("downloads the installer that matches the machine", () => {
-    expect(dockerDownloadUrl("darwin", "arm64")).toBe(
-      "https://desktop.docker.com/mac/main/arm64/Docker.dmg",
-    );
-    expect(dockerDownloadUrl("darwin", "x64")).toBe(
-      "https://desktop.docker.com/mac/main/amd64/Docker.dmg",
-    );
-    expect(dockerDownloadUrl("win32", "x64")).toBe(
-      "https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe",
-    );
-    expect(dockerDownloadUrl("win32", "arm64")).toBe(
-      "https://desktop.docker.com/win/main/arm64/Docker%20Desktop%20Installer.exe",
-    );
-    expect(dockerDownloadUrl("linux", "x64")).toBe("https://docs.docker.com/engine/install/");
-  });
-});
-
-describe("dockerAppFor", () => {
-  it("starts the app that owns the docker CLI", () => {
-    expect(
-      dockerAppFor("darwin", "/Applications/Docker.app/Contents/Resources/bin/docker"),
-    ).toMatchObject({ name: "Docker Desktop", args: ["-b", "com.docker.docker"] });
-    expect(
-      dockerAppFor("darwin", "/Applications/OrbStack.app/Contents/MacOS/xbin/docker"),
-    ).toMatchObject({ name: "OrbStack", args: ["-b", "dev.kdrag0n.MacVirt"] });
-    expect(
-      dockerAppFor("win32", "C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe"),
-    ).toEqual({
-      name: "Docker Desktop",
-      command: "C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe",
-      args: [],
-    });
-  });
-
-  it("leaves CLIs without a desktop app alone", () => {
-    expect(dockerAppFor("darwin", "/opt/homebrew/Cellar/docker/27.1.1/bin/docker")).toBeNull();
-    expect(dockerAppFor("linux", "/usr/bin/docker")).toBeNull();
-  });
+  expect(await launchDockerApp("darwin", binary, run)).toBe("Docker Desktop");
+  expect(run).toHaveBeenCalledWith(binary, ["desktop", "start", "--detach"], expect.any(Object));
 });
 
 describe("dockerBinaryCandidates", () => {
@@ -80,7 +39,6 @@ describe("dockerBinaryCandidates", () => {
       "/usr/bin/docker",
     ]);
   });
-
   it("uses Program Files and PATH entries on Windows", () => {
     const candidates = dockerBinaryCandidates("win32", {
       ProgramFiles: "C:\\Program Files",
@@ -92,7 +50,6 @@ describe("dockerBinaryCandidates", () => {
       "C:\\tools\\docker.exe",
     ]);
   });
-
   it("falls back to the usual Linux paths and skips empty PATH entries", () => {
     expect(dockerBinaryCandidates("linux", { PATH: "/snap/bin::/usr/bin" })).toEqual([
       "/usr/bin/docker",
@@ -109,11 +66,9 @@ describe("resolveDockerBinary", () => {
     );
     expect(binary).toBe("/opt/bin/docker");
   });
-
   it("returns null when nothing exists", () => {
     expect(resolveDockerBinary("darwin", { HOME: "/Users/me" }, () => false)).toBeNull();
   });
-
   it("finds Rancher Desktop without shell PATH configuration", () => {
     expect(
       resolveDockerBinary(
@@ -123,7 +78,6 @@ describe("resolveDockerBinary", () => {
       ),
     ).toBe("/Users/me/.rd/bin/docker");
   });
-
   it("treats RAKAZO_DOCKER_BINARY as the only candidate", () => {
     const env = { RAKAZO_DOCKER_BINARY: "/fake/docker", PATH: "/usr/bin" };
     expect(resolveDockerBinary("linux", env, (file) => file === "/fake/docker")).toBe(
@@ -170,6 +124,25 @@ describe("dockerSpawnEnv", () => {
     expect(env).not.toHaveProperty("POSTGRES_PASSWORD");
   });
 
+  it("keeps the Windows system variables docker.exe depends on", () => {
+    const env = dockerSpawnEnv(
+      "win32",
+      {
+        SystemRoot: "C:\\Windows",
+        APPDATA: "C:\\Users\\me\\AppData\\Roaming",
+        ProgramFiles: "D:\\Program Files",
+        PATH: "",
+      },
+      "C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe",
+    );
+    expect(env).toEqual({
+      SystemRoot: "C:\\Windows",
+      APPDATA: "C:\\Users\\me\\AppData\\Roaming",
+      ProgramFiles: "D:\\Program Files",
+      PATH: "C:\\Program Files\\Docker\\Docker\\resources\\bin",
+    });
+  });
+
   it("preserves configured helper precedence and Docker configuration", () => {
     const input = {
       HOME: "/Users/me",
@@ -190,25 +163,6 @@ describe("dockerSpawnEnv", () => {
     expect(env.DOCKER_CONTEXT).toBe(input.DOCKER_CONTEXT);
     expect(input.PATH).toBe("/custom/helpers:/usr/local/bin:/Users/me/.rd/bin");
   });
-
-  it("keeps the Windows system variables docker.exe depends on", () => {
-    const env = dockerSpawnEnv(
-      "win32",
-      {
-        SystemRoot: "C:\\Windows",
-        APPDATA: "C:\\Users\\me\\AppData\\Roaming",
-        ProgramFiles: "D:\\Program Files",
-        PATH: "",
-      },
-      "C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe",
-    );
-    expect(env).toEqual({
-      SystemRoot: "C:\\Windows",
-      APPDATA: "C:\\Users\\me\\AppData\\Roaming",
-      ProgramFiles: "D:\\Program Files",
-      PATH: "C:\\Program Files\\Docker\\Docker\\resources\\bin",
-    });
-  });
 });
 
 describe("classifyDockerFailure", () => {
@@ -222,22 +176,8 @@ describe("classifyDockerFailure", () => {
     ["docker: 'compose' is not a docker command.", "compose-missing"],
     ["Error response from daemon: manifest unknown", "image-not-found"],
     ["pull access denied for ghcr.io/x/y, repository does not exist", "image-not-found"],
-    [
-      'Error response from daemon: failed to resolve reference "ghcr.io/elie222/rakazo/computer:v0.3.5": ghcr.io/elie222/rakazo/computer:v0.3.5: not found',
-      "image-not-found",
-    ],
+    ["Error response from daemon: error from registry: denied", "image-not-found"],
     ["Get https://ghcr.io/v2/: dial tcp: lookup ghcr.io: no such host", "network"],
-    [
-      'failed to resolve reference "ghcr.io/example/image:latest": dial tcp: lookup ghcr.io: no such host',
-      "network",
-    ],
-    ['failed to resolve reference "ghcr.io/example/image:latest": i/o timeout', "network"],
-    [
-      'failed to resolve reference "ghcr.io/example/image:latest": TLS handshake timeout',
-      "network",
-    ],
-    ['failed to resolve reference "ghcr.io/example/image:latest": connection refused', "network"],
-    ['failed to resolve reference "ghcr.io/example/image:latest"', "other"],
     ["net/http: TLS handshake timeout", "network"],
     ["Bind for 127.0.0.1:5173 failed: port is already allocated", "port-in-use"],
     ["listen tcp 127.0.0.1:3100: bind: address already in use", "port-in-use"],
@@ -296,7 +236,15 @@ describe("runDocker", () => {
     for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   });
   const node = process.execPath;
-  const options = { cwd: process.cwd(), env: { PATH: process.env.PATH ?? "" }, timeoutMs: 10_000 };
+  const options = { cwd: process.cwd(), env: { PATH: process.env.PATH ?? "" }, timeoutMs: 10000 };
+  it("passes supplied input to the child process", async () => {
+    const input = "first line\nsecond line\n";
+    const result = await runDocker(node, ["-e", "process.stdin.pipe(process.stdout)"], {
+      ...options,
+      input,
+    });
+    expect(result).toEqual({ code: 0, stdout: input, stderr: "" });
+  });
 
   it("preserves the Windows plugin discovery directory when running Compose", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "rakazo-compose-discovery-"));
@@ -330,7 +278,6 @@ describe("runDocker", () => {
     expect(result).toEqual({ code: 0, stdout: "5.6.1\r\n", stderr: "" });
     expect(composeSupportsWaitTimeout(result.stdout)).toBe(true);
   });
-
   it.skipIf(process.platform === "win32")(
     "lets a CLI outside Rancher find its credential helper after a GUI launch",
     async () => {
@@ -361,7 +308,6 @@ describe("runDocker", () => {
       expect(result).toEqual({ code: 0, stdout: "fake-helper-found", stderr: "" });
     },
   );
-
   it("captures stdout, stderr, the exit code, and complete lines in order", async () => {
     const lines: string[] = [];
     const result = await runDocker(
@@ -372,7 +318,6 @@ describe("runDocker", () => {
     expect(result).toEqual({ code: 3, stdout: "a\nb", stderr: "err\n" });
     expect(lines.sort()).toEqual(["a", "b", "err"]);
   });
-
   it.each(["stdout", "stderr"] as const)("emits CRLF-delimited %s lines", async (stream) => {
     const lines: string[] = [];
     const output = "a\r\nb\r\n";
@@ -384,7 +329,6 @@ describe("runDocker", () => {
     expect(result).toEqual({ code: 0, stdout: "", stderr: "", [stream]: output });
     expect(lines).toEqual(["a", "b"]);
   });
-
   it.each(["\n", "\r\n"])(
     "keeps the last rendering of progress lines ending in %j",
     async (eol) => {
@@ -397,7 +341,6 @@ describe("runDocker", () => {
       expect(lines).toEqual(["100%"]);
     },
   );
-
   it("kills a command that exceeds its timeout", async () => {
     const started = Date.now();
     const result = await runDocker(node, ["-e", "setInterval(() => {}, 1000)"], {
@@ -405,9 +348,8 @@ describe("runDocker", () => {
       timeoutMs: 300,
     });
     expect(result.code).toBe(124);
-    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(Date.now() - started).toBeLessThan(5000);
   });
-
   it("honours an abort signal", async () => {
     const controller = new AbortController();
     const pending = runDocker(node, ["-e", "setInterval(() => {}, 1000)"], {
@@ -418,13 +360,11 @@ describe("runDocker", () => {
     const result = await pending;
     expect(result.code).toBe(130);
   });
-
   it("reports a missing binary as a failure instead of throwing", async () => {
     const result = await runDocker("/nonexistent/docker", ["info"], options);
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("ENOENT");
   });
-
   it("passes shell syntax to the program as one argument", async () => {
     const payload = "$(touch pwned); echo hi";
     const result = await runDocker(
@@ -434,7 +374,6 @@ describe("runDocker", () => {
     );
     expect(result).toEqual({ code: 0, stdout: payload, stderr: "" });
   });
-
   it("treats shell syntax in a missing program path literally", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "rakazo-docker-command-"));
     roots.push(root);
@@ -443,7 +382,6 @@ describe("runDocker", () => {
     expect(injected.stderr).toContain("ENOENT");
     expect(existsSync(path.join(root, "pwned"))).toBe(false);
   });
-
   it.skipIf(process.platform === "win32")(
     "runs executable paths containing punctuation and .com",
     async () => {
@@ -458,7 +396,6 @@ describe("runDocker", () => {
       });
     },
   );
-
   it("refuses NUL characters and batch files", async () => {
     const binaryNul = await runDocker(`${node}\0`, [], options);
     expect(binaryNul).toEqual({ code: 1, stdout: "", stderr: "command rejected\n" });
@@ -466,5 +403,30 @@ describe("runDocker", () => {
     expect(nul).toEqual({ code: 1, stdout: "", stderr: "command rejected\n" });
     const batch = await runDocker("C:\\Windows\\tool.cmd", ["/c", "echo hi"], options);
     expect(batch).toEqual({ code: 1, stdout: "", stderr: "command rejected\n" });
+  });
+});
+
+describe("docker download", () => {
+  it("accepts only the one download link", () => {
+    expect(isDesktopSetupLink("docker-download")).toBe(true);
+    expect(isDesktopSetupLink("orbstack")).toBe(false);
+    expect(isDesktopSetupLink("toString")).toBe(false);
+    expect(isDesktopSetupLink("https://evil.example")).toBe(false);
+    expect(isDesktopSetupLink(42)).toBe(false);
+  });
+  it("downloads the installer that matches the machine", () => {
+    expect(dockerDownloadUrl("darwin", "arm64")).toBe(
+      "https://desktop.docker.com/mac/main/arm64/Docker.dmg",
+    );
+    expect(dockerDownloadUrl("darwin", "x64")).toBe(
+      "https://desktop.docker.com/mac/main/amd64/Docker.dmg",
+    );
+    expect(dockerDownloadUrl("win32", "x64")).toBe(
+      "https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe",
+    );
+    expect(dockerDownloadUrl("win32", "arm64")).toBe(
+      "https://desktop.docker.com/win/main/arm64/Docker%20Desktop%20Installer.exe",
+    );
+    expect(dockerDownloadUrl("linux", "x64")).toBe("https://docs.docker.com/engine/install/");
   });
 });

@@ -91,7 +91,7 @@ export type EmailLocaleOf = (
 export function emailText(locale: string) {
   const catalog = CATALOGS[locale];
   return (text: string, values?: Record<string, string | number>) =>
-    translate(catalog, text, values);
+    translate(catalog, text, values).replaceAll("Rakazo", "Taskilo");
 }
 
 export function greeting(say: ReturnType<typeof emailText>, name: string): string {
@@ -160,7 +160,7 @@ export async function message(
                   letterSpacing: "-0.5px",
                 }}
               >
-                rakazo
+                taskilo
               </Text>
             )}
             {content}

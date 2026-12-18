@@ -18,7 +18,7 @@ import type {
   AiRecipient,
   SettingsScope,
 } from "@rakazo/contracts";
-import { AI_DISCLOSURE_VERSION, AI_PRIVACY_URL } from "@rakazo/contracts";
+import { AI_DISCLOSURE_VERSION, taskiloWebsiteOrigin } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import {
   findDefaultVoiceCredential,
@@ -29,10 +29,15 @@ import {
   modelRoleTarget,
   voicePreferenceTarget,
 } from "@rakazo/db";
+import { liveVoiceRecipient } from "../calls/live-voice.js";
 import { includedVoice, voiceCredentialServer } from "../calls/voice.js";
+
 import { getPageRevisionRecipient } from "../content/page-revisions.js";
+
 import type { RouterDeps } from "../router.js";
+
 import { resolveThreadTarget } from "../threads/thread-target.js";
+
 import { deploymentVoiceRecipients } from "../voice/deployment-consent.js";
 
 export async function aiConsentStatus(
@@ -40,6 +45,8 @@ export async function aiConsentStatus(
   actor: Actor,
   query: AiConsentQuery = {},
 ): Promise<AiConsentStatus> {
+  const privacyUrl =
+    deps.env.privacyPolicyUrl ?? `${taskiloWebsiteOrigin(deps.env.webOrigin)}/privacy/`;
   if (query.pageId) {
     const recipient = await getPageRevisionRecipient(deps, actor, query.pageId);
     const allowed =
@@ -56,7 +63,7 @@ export async function aiConsentStatus(
     return {
       scope: consentScope(actor, query.pageId),
       version: AI_DISCLOSURE_VERSION,
-      privacyUrl: deps.env.privacyPolicyUrl ?? AI_PRIVACY_URL,
+      privacyUrl,
       recipients: recipient ? [{ ...recipient, allowed: Boolean(allowed) }] : [],
     };
   }
@@ -273,6 +280,7 @@ export async function aiConsentStatus(
       for (const recipient of deploymentVoiceRecipients(included.deployment, included))
         add(recipient);
   }
+  if (uses.includes("voice")) add(liveVoiceRecipient(deps));
   for (const voice of voices) {
     // A self-hosted server is disclosed by its own origin, like a custom model endpoint.
     const server = await voiceCredentialServer(deps, actor, voice.credential);
@@ -328,7 +336,7 @@ export async function aiConsentStatus(
   return {
     scope: consentScope(actor),
     version: AI_DISCLOSURE_VERSION,
-    privacyUrl: deps.env.privacyPolicyUrl ?? AI_PRIVACY_URL,
+    privacyUrl,
     recipients: [...recipients.values()],
   };
 }

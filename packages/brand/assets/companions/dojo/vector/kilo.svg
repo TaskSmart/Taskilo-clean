@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" class="taskilo-dojo theme-light state-idle">
+  <title>Kilo — Taskilo Dojo vector master</title>
+  <style>
+    .taskilo-dojo { --fur:#2474f5; --fur-dark:#1558c7; --gi:#f7f4ee; --line:#172033; --cheek:#ff8191; --shadow:#1720331f }
+    .theme-dark { --gi:#d9dce3; --line:#172033; --shadow:#00000052 }
+    .expression { display:none }
+    .state-idle #expression-idle,.state-working #expression-working,.state-listening #expression-listening,.state-speaking #expression-speaking,.state-celebrating #expression-celebrating { display:block }
+  </style>
+  <ellipse id="shadow" cx="128" cy="224" rx="74" ry="13" fill="var(--shadow)"/>
+  <g id="silhouette" stroke="var(--line)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path id="hair" d="M91 55c5-21 22-35 46-37-7 11-5 19 3 25 12-11 27-14 42-8-13 6-21 15-22 27" fill="var(--fur)"/>
+    <rect id="body" x="51" y="47" width="154" height="166" rx="72" fill="var(--fur)"/>
+    <path id="left-arm" d="M60 127c-22 7-28 24-15 35 10 8 22 1 30-14" fill="var(--fur-dark)"/>
+    <path id="right-arm" d="M196 127c22 7 28 24 15 35-10 8-22 1-30-14" fill="var(--fur-dark)"/>
+    <path id="left-foot" d="M79 198c-23 11-25 28 8 28 19 0 23-10 15-27" fill="var(--fur-dark)"/>
+    <path id="right-foot" d="M177 198c23 11 25 28-8 28-19 0-23-10-15-27" fill="var(--fur-dark)"/>
+  </g>
+  <g id="gi" fill="var(--gi)" stroke="var(--line)" stroke-width="4" stroke-linejoin="round">
+    <path d="M60 117 91 92l37 39 37-39 31 25-12 72H72z"/>
+    <path d="m91 92 37 39-30 28-27-48z"/>
+    <path d="m165 92-37 39 30 28 27-48z"/>
+    <path d="M77 188h102l-4 24-47-3-47 3z"/>
+  </g>
+  <g id="t-belt" fill="#151519" stroke="#151519" stroke-linejoin="round">
+    <rect x="66" y="169" width="124" height="15" rx="7"/>
+    <rect x="112" y="164" width="32" height="25" rx="5"/>
+    <path d="M121 184h14v35h-14z"/>
+  </g>
+  <g id="expression-idle" class="expression" fill="none" stroke="var(--line)" stroke-width="5" stroke-linecap="round">
+    <ellipse cx="101" cy="91" rx="18" ry="22" fill="#fff"/><ellipse cx="155" cy="91" rx="18" ry="22" fill="#fff"/>
+    <ellipse cx="104" cy="96" rx="7" ry="10" fill="var(--line)"/><ellipse cx="158" cy="96" rx="7" ry="10" fill="var(--line)"/>
+    <path d="M112 119c9 8 23 8 32 0"/><path d="M76 112h12m80 0h12" stroke="var(--cheek)"/>
+  </g>
+  <g id="expression-working" class="expression" fill="none" stroke="var(--line)" stroke-width="5" stroke-linecap="round">
+    <ellipse cx="101" cy="91" rx="18" ry="22" fill="#fff"/><ellipse cx="155" cy="91" rx="18" ry="22" fill="#fff"/>
+    <ellipse cx="104" cy="99" rx="7" ry="10" fill="var(--line)"/><ellipse cx="158" cy="99" rx="7" ry="10" fill="var(--line)"/><path d="M119 121h18"/>
+  </g>
+  <g id="expression-listening" class="expression" fill="none" stroke="var(--line)" stroke-width="5" stroke-linecap="round">
+    <ellipse cx="101" cy="91" rx="18" ry="22" fill="#fff"/><ellipse cx="155" cy="91" rx="18" ry="22" fill="#fff"/>
+    <ellipse cx="101" cy="86" rx="7" ry="10" fill="var(--line)"/><ellipse cx="155" cy="86" rx="7" ry="10" fill="var(--line)"/><path d="M116 120c7 5 17 5 24 0"/>
+  </g>
+  <g id="expression-speaking" class="expression" fill="none" stroke="var(--line)" stroke-width="5">
+    <ellipse cx="101" cy="91" rx="18" ry="22" fill="#fff"/><ellipse cx="155" cy="91" rx="18" ry="22" fill="#fff"/>
+    <ellipse cx="104" cy="94" rx="7" ry="10" fill="var(--line)"/><ellipse cx="158" cy="94" rx="7" ry="10" fill="var(--line)"/><ellipse cx="128" cy="121" rx="12" ry="9" fill="var(--line)"/>
+  </g>
+  <g id="expression-celebrating" class="expression" fill="none" stroke="var(--line)" stroke-width="5" stroke-linecap="round">
+    <path d="M84 91c10-9 24-9 34 0m20 0c10-9 24-9 34 0"/><path d="M108 118c11 14 29 14 40 0"/>
+  </g>
+</svg>

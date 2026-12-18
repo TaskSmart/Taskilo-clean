@@ -7,7 +7,6 @@ import {
   messageUnreadFor,
   needsThreadSnapshotAfterEvent,
   reconnectDelayMs,
-  reduceThreadSnapshot,
   rememberTerminalRun,
   retryDelayMs,
 } from "@rakazo/core";
@@ -22,6 +21,7 @@ import { errorText } from "../api/user-error";
 import { getHapticsEnabled, hapticSuccess } from "../native/haptics";
 import { noteRunCompleted } from "../platform/store-review";
 import type { ThreadJumpAnchor } from "./thread-jump";
+import { applyMobileThreadEvent } from "./thread-snapshot";
 import type { PinnedThreadWindow } from "./thread-window";
 
 type FeedbackBoundary = {
@@ -258,7 +258,7 @@ export function useThreadLiveSubscription({
                   historyEpoch.current += 1;
                 }
                 const previous = snapRef.current;
-                const reduced = reduceThreadSnapshot(previous, event);
+                const reduced = applyMobileThreadEvent(previous, event);
                 if (reduced !== previous) commitSnap(reduced);
               }
               if (event.type === "bot.updated") {

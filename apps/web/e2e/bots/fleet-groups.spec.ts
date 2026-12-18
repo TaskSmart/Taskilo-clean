@@ -77,6 +77,7 @@ test(
     const composer = page.getByPlaceholder("Message Chief");
     await composer.fill("spawn a bot named Scout to research venues");
     await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Allow once", exact: true }).click();
     await expect(page.locator("[data-roster-bot-name]").filter({ hasText: /^Scout$/ })).toBeVisible(
       {
         timeout: 30_000,
@@ -147,6 +148,7 @@ test("the instruction rewrite approval says what approving does, and approving a
   const composer = page.getByPlaceholder("Message Chief");
   await composer.fill("spawn a bot named Scout to research venues");
   await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Allow once", exact: true }).click();
   await expect(page.locator("[data-roster-bot-name]").filter({ hasText: /^Scout$/ })).toBeVisible({
     timeout: 30_000,
   });

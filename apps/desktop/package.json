@@ -1,9 +1,9 @@
 {
   "name": "@rakazo/desktop",
-  "productName": "Rakazo",
+  "productName": "Taskilo",
   "version": "0.16.0",
   "author": {
-    "name": "Rakazo"
+    "name": "Taskilo"
   },
   "license": "Apache-2.0",
   "type": "module",
@@ -16,7 +16,15 @@
     "check": "tsrs --noEmit -p tsconfig.json && tsrs --noEmit -p tsconfig.jsdom.json && tsrs --noEmit -p e2e/tsconfig.json && tsrs --noEmit -p scripts/tsconfig.json",
     "test": "vitest run --root ../.. apps/desktop/src",
     "test:e2e": "pnpm build && playwright test --config e2e/playwright.config.ts",
-    "release": "pnpm --filter @rakazo/web build && pnpm build && electron-builder --publish never"
+    "release": "pnpm --filter @rakazo/web build && pnpm build && electron-builder --publish never",
+    "dev:local": "pnpm dev",
+    "dev:managed": "cross-env TASKILO_DISTRIBUTION=managed TASKILO_MANAGED_SERVER_URL=https://staging.taskilo.ai pnpm build && electron .",
+    "dev:managed:local": "cross-env TASKILO_DISTRIBUTION=managed TASKILO_MANAGED_SERVER_URL=http://127.0.0.1:5173 pnpm build && electron .",
+    "build:managed": "cross-env TASKILO_DISTRIBUTION=managed pnpm build",
+    "build:staging": "cross-env TASKILO_DISTRIBUTION=managed TASKILO_MANAGED_SERVER_URL=https://staging.taskilo.ai pnpm build",
+    "preview:managed:mac": "pnpm --filter @rakazo/web build && cross-env TASKILO_DISTRIBUTION=managed pnpm build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg --universal --publish never -c.mac.notarize=false -c.directories.output=out/unsigned-managed-preview",
+    "preview:staging:mac": "pnpm --filter @rakazo/web build && cross-env TASKILO_DISTRIBUTION=managed TASKILO_MANAGED_SERVER_URL=https://staging.taskilo.ai pnpm build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg --universal --publish never -c.mac.notarize=false -c.directories.output=out/unsigned-staging-preview",
+    "preview:local:mac": "pnpm --filter @rakazo/web build && pnpm build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg --universal --publish never -c.mac.notarize=false -c.directories.output=out/unsigned-local-preview"
   },
   "dependencies": {
     "@sentry/electron": "8.3.0",
@@ -38,10 +46,10 @@
     "yaml": "2.9.1"
   },
   "build": {
-    "appId": "dev.rakazo.desktop",
+    "appId": "ai.taskilo.desktop",
     "protocols": [
       {
-        "name": "Rakazo",
+        "name": "Taskilo",
         "schemes": [
           "rakazo"
         ]
@@ -74,23 +82,27 @@
       }
     ],
     "extraMetadata": {
-      "name": "rakazo",
+      "name": "taskilo",
       "main": "dist/launch.js"
     },
     "mac": {
-      "icon": "../../packages/ui-tokens/assets/Rakazo.icon",
+      "icon": "assets/Taskilo.icon",
       "category": "public.app-category.productivity",
       "x64ArchFiles": "{**/node_modules/@koromix/koffi-darwin-*/darwin_*/koffi.node,**/node_modules/@oxc-parser/binding-darwin-*/parser.darwin-*.node}",
       "entitlements": "assets/entitlements.mac.plist",
       "entitlementsInherit": "assets/entitlements.mac.plist",
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Rakazo uses the microphone for dictation and voice calls with your bots.",
-        "NSSpeechRecognitionUsageDescription": "Rakazo turns what you say into text for dictation and voice calls with your bots."
+        "CFBundleDevelopmentRegion": "en",
+        "CFBundleLocalizations": [
+          "en"
+        ],
+        "NSMicrophoneUsageDescription": "Taskilo uses the microphone for dictation and voice calls with your bots.",
+        "NSSpeechRecognitionUsageDescription": "Taskilo turns what you say into text for dictation and voice calls with your bots."
       },
       "extraResources": [
         {
-          "from": "build/speech/rakazo-speech",
-          "to": "speech/rakazo-speech"
+          "from": "build/speech/taskilo-speech",
+          "to": "speech/taskilo-speech"
         },
         {
           "from": "assets/es.lproj",
@@ -103,13 +115,31 @@
         {
           "from": "build/server-bundle.json",
           "to": "server-bundle.json"
+        },
+        {
+          "from": "build/server-bundle.tar.xz",
+          "to": "server-bundle.tar.xz"
         }
       ],
       "target": [
-        "dmg",
-        "zip"
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
+        }
       ],
-      "notarize": true
+      "notarize": true,
+      "artifactName": "Taskilo-mac-universal.${ext}",
+      "binaries": [
+        "Contents/Resources/speech/taskilo-speech"
+      ]
     },
     "dmg": {
       "title": "${productName}",
@@ -137,24 +167,29 @@
     },
     "win": {
       "icon": "assets/icon.ico",
+      "artifactName": "Taskilo-windows-x64.${ext}",
       "target": [
         "nsis"
       ],
       "verifyUpdateCodeSignature": true
     },
     "linux": {
-      "executableName": "rakazo",
+      "executableName": "taskilo",
       "icon": "assets/icon.png",
+      "artifactName": "Taskilo-linux-x64.${ext}",
       "target": [
         "AppImage"
       ]
     },
     "publish": [
       {
-        "provider": "github",
-        "owner": "elie222",
-        "repo": "rakazo"
+        "provider": "generic",
+        "url": "https://downloads.taskilo.ai/desktop"
       }
+    ],
+    "asarUnpack": [
+      "dist/native/taskilo-computer"
     ]
-  }
+  },
+  "description": "Taskilo is a cross-platform personal AI companion."
 }

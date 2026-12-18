@@ -1,14 +1,32 @@
 // @vitest-environment jsdom
 import type { Deferred } from "@rakazo/core/test-async";
+
 import { deferred } from "@rakazo/core/test-async";
+
 import type { ReactNode } from "react";
+
 import { act, useEffect } from "react";
+
 import type { Root } from "react-dom/client";
+
 import { createRoot } from "react-dom/client";
+
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
 import SearchSheet from "../../app/search";
+
 import { selectSpace } from "../api/api-server";
+
 import type { InboxSpace } from "../inbox/inbox-spaces";
+
+const t = (text: string) => text;
+
+vi.mock("../i18n/i18n", () => ({
+  useUiLocale: () => "en",
+  t: (text: string) => text,
+  useI18n: () => ({ t, locale: "en" }),
+}));
+
 import type * as Search from "./search";
 
 const state = vi.hoisted(() => ({
@@ -16,18 +34,26 @@ const state = vi.hoisted(() => ({
   replace: vi.fn(),
   back: vi.fn(),
   lifecycle: new Map<string, () => void>(),
-  transitionStart: undefined as undefined | ((event: { data: { closing: boolean } }) => void),
+  transitionStart: undefined as
+    | undefined
+    | ((event: {
+        data: {
+          closing: boolean;
+        };
+      }) => void),
   selectSpace: vi.fn(),
   selectionSeq: 0,
   spaceId: "space-a" as string | null,
   persistedSpaceId: "space-a",
   generation: 1,
+  endpointGeneration: 1,
   apiBase: "https://example.test",
   dismiss: vi.fn(),
   alert: vi.fn(),
   announce: vi.fn(),
   platform: { OS: "ios" },
 }));
+
 const bot = {
   id: "bot-a",
   name: "Scout",
@@ -37,6 +63,7 @@ const bot = {
   color: "gray",
   status: "idle",
 };
+
 const group = {
   id: "group-a",
   name: "Team",
@@ -44,11 +71,14 @@ const group = {
   spaceId: "space-b",
   members: [],
 };
+
 // An archived bot sits in the roster while its read-only chat opens; search must skip it.
 const archived = { ...bot, id: "bot-archived", name: "Old helper", archivedAt: "2026-01-02" };
+
 const spaces = [
   { id: "space-a", bots: [bot, archived], groups: [group] },
 ] as unknown as InboxSpace[];
+
 const message = {
   kind: "message" as const,
   botId: "bot-a",
@@ -57,6 +87,7 @@ const message = {
   snippet: "A **matching** line",
   messageId: "message-a",
 };
+
 const navigation = {
   addListener: (_event: string, listener: typeof state.transitionStart) => {
     state.transitionStart = listener;
@@ -65,6 +96,7 @@ const navigation = {
     };
   },
 };
+
 vi.mock("expo-router", () => ({
   useRouter: () => state,
   useNavigation: () => navigation,
@@ -75,45 +107,69 @@ vi.mock("expo-router", () => ({
       return cleanup;
     }, [effect]),
 }));
+
 vi.mock("../api/api-server", () => ({
   selectSpace: (id: string) => {
     state.selectionSeq++;
     return state.selectSpace(id);
   },
 }));
+
 vi.mock("../api/api", () => ({
   spaceSelectionSeq: () => state.selectionSeq,
+  currentApiEndpointGeneration: () => state.endpointGeneration,
+  captureApiRequestContext: async () => ({
+    apiBase: state.apiBase,
+    headers: {},
+    sessionGeneration: state.generation,
+  }),
   selectedSpaceId: () => state.spaceId,
   currentApiBase: () => state.apiBase,
 }));
+
 vi.mock("../api/session", () => ({ currentSessionGeneration: () => state.generation }));
+vi.mock("../api-request-owner", () => ({
+  mobileRequestOwner: () =>
+    JSON.stringify([state.apiBase, state.endpointGeneration, state.generation, state.spaceId]),
+  subscribeMobileRequestOwner: () => () => {},
+}));
+
 vi.mock("./search", async (importOriginal) => ({
   ...(await importOriginal<typeof Search>()),
   querySpaceSearch: state.search,
 }));
+
 vi.mock("./search-inbox", () => ({
   getSearchInbox: () => spaces,
   subscribeSearchInbox: () => () => {},
 }));
+
 vi.mock("../appearance/appearance", () => ({
   mobileTokens: () => ({}),
   resolveMobileAppearance: () => "dark",
 }));
+
 vi.mock("../native/native", () => ({
   native: {},
   useThemedStyles: (factory: () => unknown) => factory(),
 }));
+
 vi.mock("react-native-keyboard-controller", () => ({
   KeyboardController: { dismiss: state.dismiss },
 }));
+
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
+
 vi.mock("../../components/bots/bot-avatar", () => ({ BotAvatar: () => <span>bot avatar</span> }));
+
 vi.mock("../../components/bots/group-avatar", () => ({
   GroupAvatar: () => <span>group avatar</span>,
 }));
+
 vi.mock("../../components/native/native-symbol", () => ({ NativeSymbol: () => null }));
+
 vi.mock("../../components/native/native-action-button", () => ({
   NativeActionButton: ({ label, onPress }: { label: string; onPress: () => void }) => (
     <button type="button" onClick={onPress}>
@@ -121,6 +177,7 @@ vi.mock("../../components/native/native-action-button", () => ({
     </button>
   ),
 }));
+
 vi.mock("../../components/native/glass-icon-button", () => ({
   GlassIconButton: ({ testID, onPress }: { testID: string; onPress: () => void }) => (
     <button type="button" data-testid={testID} onClick={onPress}>
@@ -128,6 +185,7 @@ vi.mock("../../components/native/glass-icon-button", () => ({
     </button>
   ),
 }));
+
 vi.mock("react-native", () => ({
   AccessibilityInfo: { announceForAccessibility: state.announce },
   Platform: state.platform,
@@ -177,7 +235,9 @@ vi.mock("react-native", () => ({
     ListEmptyComponent,
     ListFooterComponent,
   }: {
-    data: { key: string }[];
+    data: {
+      key: string;
+    }[];
     renderItem: (info: { item: unknown }) => ReactNode;
     ListEmptyComponent: ReactNode;
     ListFooterComponent?: ReactNode;
@@ -190,8 +250,11 @@ vi.mock("react-native", () => ({
     </div>
   ),
 }));
+
 let root: Root;
+
 let container: HTMLDivElement;
+
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
@@ -203,6 +266,7 @@ beforeEach(() => {
   state.selectionSeq = 0;
   state.persistedSpaceId = "space-a";
   state.generation = 1;
+  state.endpointGeneration = 1;
   state.apiBase = "https://example.test";
   state.selectSpace.mockImplementation(async (id: string) => {
     state.spaceId = id || null;
@@ -214,17 +278,20 @@ beforeEach(() => {
   root = createRoot(container);
   act(() => root.render(<SearchSheet />));
 });
+
 afterEach(() => {
   act(() => root.unmount());
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+
 /** A button by its label; a result row's label starts with its title and kind, then the preview. */
 function row(label: string) {
   return container.querySelector<HTMLButtonElement>(
     `button[aria-label="${label}"], button[aria-label^="${label}, "]`,
   )!;
 }
+
 async function type(text: string) {
   await act(async () => {
     const field = container.querySelector("input")!;
@@ -232,6 +299,7 @@ async function type(text: string) {
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+
 it("renders inbox chats before typing and closes with the close button", async () => {
   expect(row("Scout, Bot").textContent).toContain("Latest reply");
   expect(row("Team, Group").textContent).toContain("Team reply");
@@ -241,9 +309,11 @@ it("renders inbox chats before typing and closes with the close button", async (
   );
   expect(state.back).toHaveBeenCalledOnce();
 });
+
 it("leaves out an archived bot that is only in the roster while its chat opens", () => {
   expect(row("Old helper, Bot")).toBeNull();
 });
+
 it("debounces typing, renders server hits and preserves the message jump destination", async () => {
   state.search.mockResolvedValue([message, message]);
   await type("matching");
@@ -251,7 +321,10 @@ it("debounces typing, renders server hits and preserves the message jump destina
   await act(async () => vi.advanceTimersByTime(199));
   expect(state.search).not.toHaveBeenCalled();
   await act(async () => vi.advanceTimersByTime(1));
-  expect(state.search).toHaveBeenCalledWith("matching", expect.any(AbortSignal));
+  expect(state.search).toHaveBeenCalledWith(
+    "matching",
+    expect.objectContaining({ signal: expect.any(AbortSignal), skipSpaceAuthRecovery: true }),
+  );
   expect(container.querySelectorAll('button[aria-label^="Found note, Message, "]')).toHaveLength(1);
   expect(row("Found note, Message").textContent).toContain("Scout: A matching line");
   await act(async () => row("Found note, Message").click());
@@ -265,6 +338,7 @@ it("debounces typing, renders server hits and preserves the message jump destina
     state.replace.mock.invocationCallOrder[0]!,
   );
 });
+
 it("keeps local name matching and does not duplicate conversation hits", async () => {
   state.search.mockResolvedValue([{ ...message, kind: "conversation", title: "Scout" }]);
   await type("Scout");
@@ -272,6 +346,7 @@ it("keeps local name matching and does not duplicate conversation hits", async (
   expect(container.querySelectorAll('button[aria-label^="Scout, Bot, "]')).toHaveLength(1);
   expect(row("Team, Group")).toBeNull();
 });
+
 it("opens a group after switching spaces and keeps the sheet on switch failure", async () => {
   state.selectSpace.mockResolvedValueOnce(false);
   await act(async () => row("Team, Group").click());
@@ -284,6 +359,7 @@ it("opens a group after switching spaces and keeps the sheet on switch failure",
     params: { groupId: "group-a", name: "Team" },
   });
 });
+
 it("ignores stale server responses and restores chats when cleared", async () => {
   let held!: Deferred<(typeof message)[]>;
   state.search.mockImplementationOnce(() => {
@@ -301,6 +377,7 @@ it("ignores stale server responses and restores chats when cleared", async () =>
   await type("");
   expect(row("Scout, Bot")).not.toBeNull();
 });
+
 it("announces No results once when a finished query has no rows", async () => {
   await type("nothing");
   await act(async () => vi.advanceTimersByTime(200));
@@ -372,17 +449,18 @@ it("says the search failed instead of no results, ignoring superseded and cleare
     "Search is unavailable right now",
   );
   expect(container.textContent).not.toContain("No results");
-
   await act(async () =>
     [...container.querySelectorAll("button")].find((b) => b.textContent === "Try again")!.click(),
   );
   expect(container.textContent).toBe("CloseSearching…");
   await act(async () => vi.advanceTimersByTime(200));
-  expect(state.search).toHaveBeenLastCalledWith("first", expect.any(AbortSignal));
+  expect(state.search).toHaveBeenLastCalledWith(
+    "first",
+    expect.objectContaining({ signal: expect.any(AbortSignal), skipSpaceAuthRecovery: true }),
+  );
   await act(async () => pending[1]!.resolve([]));
   expect(container.textContent).toBe("CloseNo results");
   expect(state.announce).toHaveBeenCalledExactlyOnceWith("No results");
-
   await search("Scout");
   expect(container.textContent).not.toContain("Search is unavailable right now");
   await act(async () => pending[2]!.reject(new Error("Search is unavailable right now")));
@@ -390,7 +468,6 @@ it("says the search failed instead of no results, ignoring superseded and cleare
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
     "Search is unavailable right now",
   );
-
   await search("third");
   await search("fourth");
   await act(async () => pending[3]!.reject(new Error("Search is unavailable right now")));
@@ -398,7 +475,6 @@ it("says the search failed instead of no results, ignoring superseded and cleare
   await act(async () => pending[4]!.resolve([message]));
   expect(row("Found note, Message")).not.toBeNull();
   expect(container.textContent).not.toContain("Search is unavailable right now");
-
   await search("fifth");
   await type("");
   await act(async () => pending[5]!.reject(new Error("Search is unavailable right now")));
@@ -406,6 +482,7 @@ it("says the search failed instead of no results, ignoring superseded and cleare
   expect(container.textContent).not.toContain("Search is unavailable right now");
   expect(state.search).toHaveBeenCalledTimes(6);
 });
+
 it("retries focus after the sheet attaches and keeps the native search keyboard options", () => {
   const field = container.querySelector("input")!;
   const focus = vi.spyOn(field, "focus");
@@ -546,7 +623,6 @@ it.each(["space-c", "space-b"])(
     await act(async () =>
       container.querySelector<HTMLButtonElement>('[data-testid="search-sheet-close"]')!.click(),
     );
-
     let finishCleanup!: Deferred;
     state.selectSpace.mockImplementationOnce(async (id: string) => {
       finishCleanup = deferred();
@@ -590,7 +666,6 @@ it.each(
       state.dismiss.mockReturnValueOnce(pending.promise);
     }
     await act(async () => row("Team, Group").click());
-
     let finishCleanup!: Deferred;
     state.selectSpace.mockImplementationOnce(async (id: string) => {
       finishCleanup = deferred();
@@ -613,7 +688,6 @@ it.each(
     });
     expect(state.spaceId).toBe(nextSpace);
     expect(state.persistedSpaceId).toBe(nextSpace);
-
     // The focused sheet must allow another row tap after aborting the stale open.
     await act(async () => row("Team, Group").click());
     expect(state.replace).toHaveBeenCalledOnce();
@@ -634,5 +708,44 @@ it.each(["session", "server", "selection"])(
     await act(async () => held.resolve());
     expect(state.replace).not.toHaveBeenCalled();
     expect(state.selectSpace).toHaveBeenCalledOnce();
+  },
+);
+
+it("contains keyboard failures and allows a later result open", async () => {
+  state.dismiss.mockRejectedValueOnce(new Error("Keyboard unavailable"));
+  await act(async () => row("Scout, Bot").click());
+  expect(state.replace).not.toHaveBeenCalled();
+  expect(state.alert).toHaveBeenCalledWith("Could not open chat", "Keyboard unavailable");
+  await act(async () => row("Scout, Bot").click());
+  expect(state.replace).toHaveBeenCalledOnce();
+});
+
+it("rejects navigation after a server switch away and back during keyboard dismissal", async () => {
+  let finish!: () => void;
+  const finishGate = deferred();
+  finish = finishGate.resolve;
+  state.dismiss.mockReturnValueOnce(finishGate.promise);
+  await act(async () => row("Scout, Bot").click());
+  state.endpointGeneration += 2;
+  await act(async () => finish());
+  expect(state.replace).not.toHaveBeenCalled();
+});
+
+it.each(["session", "endpoint", "space"] as const)(
+  "hides old query results when its %s owner changes",
+  async (kind) => {
+    state.search.mockResolvedValueOnce([message]);
+    await type("matching");
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    expect(row("Found note, Message")).not.toBeNull();
+    state.search.mockReturnValue(new Promise(() => {}));
+    if (kind === "session") state.generation++;
+    else if (kind === "endpoint") state.endpointGeneration++;
+    else {
+      state.selectionSeq++;
+      state.spaceId = "space-c";
+    }
+    act(() => root.render(<SearchSheet />));
+    expect(row("Found note, Message")).toBeNull();
   },
 );

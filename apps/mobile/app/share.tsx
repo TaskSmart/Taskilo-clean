@@ -4,20 +4,30 @@ import { useTimeout } from "@rakazo/chat-ui/hooks";
 import { useIsFocused, useNavigation, usePreventRemove } from "expo-router";
 import { StackActions } from "expo-router/react-navigation";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+
 import { Image, Text, View } from "react-native";
+
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
 import { GlassIconButton } from "../components/native/glass-icon-button";
+
 import { NativeSymbol } from "../components/native/native-symbol";
+
 import type { MobileBot } from "../lib/api/mobile-types";
+
 import {
   cancelIncomingShare,
   chooseIncomingShareThread,
   getIncomingShare,
   subscribeIncomingShare,
 } from "../lib/composer/incoming-share";
+
 import { sharePreview } from "../lib/composer/share-preview";
+
 import { useMobileTokens } from "../lib/native/native";
+
 import { recordMobileShareAction, reportMobileError } from "../lib/platform/monitoring";
+
 import { HomeSession } from "./index";
 
 type LeaveAttempt = {
@@ -26,7 +36,7 @@ type LeaveAttempt = {
   releaseChoice?: () => void;
 };
 
-const TRANSITION_TIMEOUT_MS = 2_000;
+const TRANSITION_TIMEOUT_MS = 2000;
 
 export default function ShareRoute() {
   const navigation = useNavigation();
@@ -88,11 +98,9 @@ export default function ShareRoute() {
     });
   };
   const closeOnce = useEffectEvent(close);
-
   useEffect(() => {
     if (!share && focused) closeOnce();
   }, [share, focused]);
-
   const open = (bot: Pick<MobileBot, "id" | "name">) => {
     if (leaving.current) return;
     const releaseChoice = chooseIncomingShareThread(bot.id);
@@ -114,7 +122,6 @@ export default function ShareRoute() {
     });
   };
   const preview = share ? sharePreview(share) : null;
-
   return (
     <View
       style={{

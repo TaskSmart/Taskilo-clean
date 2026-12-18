@@ -41,10 +41,9 @@ describe("avatar attention", () => {
   });
 
   it.each([
-    { ...bot, avatarSet: "organic" },
     { color: "orange" },
     { ...bot, color: "data:image/png;base64,fixture" },
-    { ...bot, color: "orange::shape_3" },
+    { ...bot, color: "companion:cloud" },
     { ...bot, archivedAt: "2026-01-01T00:00:00.000Z" },
   ])("excludes avatars without a visible waiting state: %j", (avatar) => {
     expect(logoAvatarNeedsAttention(botAvatarActivity(avatar, "waiting"))).toBe(false);
@@ -71,7 +70,8 @@ describe("avatar attention", () => {
   });
 
   it("uses the same avatar selection as rendering", () => {
-    expect(usesLogoAvatar(bot)).toBe(true);
-    expect(botAvatarActivity(bot, "waiting")).toBe("waiting");
+    const original = { avatarSet: "organic", color: "companion:cloud" };
+    expect(usesLogoAvatar(original)).toBe(true);
+    expect(botAvatarActivity(original, "waiting")).toBe("waiting");
   });
 });

@@ -1,14 +1,19 @@
 import { I18nProvider } from "@lingui/react";
 import type { ThreadMessage } from "@rakazo/contracts";
-import { QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { composerDraftKey, subscribeComposerOffer } from "../../src/lib/composer/composer-draft";
+import {
+  composerDraftKey,
+  composerOfferScope,
+  subscribeComposerOffer,
+} from "../../src/lib/composer/composer-draft";
 import { bootstrapI18n, i18n } from "../../src/lib/locale/i18n";
 import { applyResolvedAppearance } from "../../src/lib/preferences/ui-appearance";
-import { queryClient } from "../../src/lib/query/query";
+
 import "../../src/styles.css";
-import { BOT, FixtureTranscript } from "./thread-fixture";
+import { McpAppCard } from "../../src/components/messages/McpAppCard";
+
+const BOT = { botId: "bot-1" };
 
 // A chat where a weather MCP server's tool answered with its app. The spec serves the app's
 // HTML (mcp-app-forecast.html) for the artifact read, as the API would.
@@ -76,7 +81,11 @@ const messages: ThreadMessage[] = [
 /** Stands in for the composer: shows what the app offered to it. */
 function Offered() {
   const [text, setText] = useState("");
-  useEffect(() => subscribeComposerOffer(composerDraftKey({ botId: BOT.botId }), setText), []);
+  useEffect(
+    () =>
+      subscribeComposerOffer(composerOfferScope(composerDraftKey({ botId: BOT.botId })), setText),
+    [],
+  );
   return text ? (
     <output data-testid="composer-offer" className="m-4 block text-body">
       {text}
@@ -85,12 +94,15 @@ function Offered() {
 }
 
 void bootstrapI18n("en").then(() => {
+  const block = messages[1]!.blocks.find((block) => block.kind === "app")!;
   createRoot(document.getElementById("root")!).render(
-    <QueryClientProvider client={queryClient}>
-      <I18nProvider i18n={i18n}>
-        <FixtureTranscript messages={messages} running={false} showToolActivity={false} />
+    <I18nProvider i18n={i18n}>
+      <main className="mx-auto max-w-2xl p-4">
+        <p>What's the weather in Lisbon this week?</p>
+        <McpAppCard block={block} target={{ botId: BOT.botId }} />
+        <p>A wet Friday, then a sunny weekend. Saturday is the warmest at 23°.</p>
         <Offered />
-      </I18nProvider>
-    </QueryClientProvider>,
+      </main>
+    </I18nProvider>,
   );
 });

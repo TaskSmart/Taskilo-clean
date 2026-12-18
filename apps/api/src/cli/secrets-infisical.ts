@@ -45,37 +45,39 @@ const controller = new AbortController();
 process.once("SIGINT", () => controller.abort());
 process.once("SIGTERM", () => controller.abort());
 const repository = createSecretMigrationRepository(prisma);
-try {
-  await encrypted.start();
-  await infisical.start();
-  // Migrates every tenant's secrets.
-  const result = await runAsSystem("secret store migration", () =>
-    migrateSecrets(
-      repository,
-      encrypted,
-      infisical,
-      {
-        operationId: "secret-migration",
-        traceId: "secret-migration",
-        userId: "migration",
-        spaceId: "migration",
-        signal: controller.signal,
-      },
-      {
-        direction: args.includes("--reverse") ? "reverse" : "forward",
-        dryRun: args.includes("--dry-run"),
-        report: (row, status) => process.stdout.write(`${row.label} ${row.id}: ${status}\n`),
-      },
-    ),
-  );
-  if (result.failed || controller.signal.aborted) process.exitCode = 1;
-} catch {
-  process.stderr.write("Secret migration failed\n");
-  process.exitCode = 1;
-} finally {
-  await infisical.close();
-  await encrypted.close();
-  await bestEffort("close realtime connection", realtime.close());
-  await bestEffort("disconnect database client", prisma.$disconnect());
-  await bestEffort("close database pool", pool.end());
-}
+await runAsSystem("operator secret-store migration", async () => {
+  try {
+    await encrypted.start();
+    await infisical.start();
+    // Migrates every tenant's secrets.
+    const result = await runAsSystem("secret store migration", () =>
+      migrateSecrets(
+        repository,
+        encrypted,
+        infisical,
+        {
+          operationId: "secret-migration",
+          traceId: "secret-migration",
+          userId: "migration",
+          spaceId: "migration",
+          signal: controller.signal,
+        },
+        {
+          direction: args.includes("--reverse") ? "reverse" : "forward",
+          dryRun: args.includes("--dry-run"),
+          report: (row, status) => process.stdout.write(`${row.label} ${row.id}: ${status}\n`),
+        },
+      ),
+    );
+    if (result.failed || controller.signal.aborted) process.exitCode = 1;
+  } catch {
+    process.stderr.write("Secret migration failed\n");
+    process.exitCode = 1;
+  } finally {
+    await infisical.close();
+    await encrypted.close();
+    await bestEffort("close realtime connection", realtime.close());
+    await bestEffort("disconnect database client", prisma.$disconnect());
+    await bestEffort("close database pool", pool.end());
+  }
+});

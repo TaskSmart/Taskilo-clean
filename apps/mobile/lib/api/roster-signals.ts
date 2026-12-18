@@ -13,6 +13,35 @@ import { subscribeSessionGeneration } from "./session";
 
 // One stream for the whole app, open while any screen holds it.
 const rosterListeners = new Set<() => void>();
+export function refreshCoachReads() {
+  for (const path of [
+    "coach/reminders",
+    "coach/status",
+    "coach/today",
+    "coach/activePlan",
+    "coach/preferences",
+    "coach/reviewPlan",
+    "coach/reviewLog",
+    "coach/entries",
+    "coach/entry",
+    "coach/progress",
+    "coach/foods",
+    "coach/exerciseRecords",
+    "coach/recipeShopping",
+    "coach/pantryRecipes",
+    "coach/training/runs",
+    "coach/training/routes",
+    "coach/training/route",
+    "coach/training/workoutTrends",
+    "coach/nutrition/recipesShopping",
+    "coach/nutrition/reviewMenu",
+    "coach/health/day",
+    "coach/health/trends",
+  ] as const) {
+    void refreshRpcQueries(path);
+  }
+}
+
 function refreshCapabilities() {
   for (const path of CAPABILITY_READ_PATHS) void refreshRpcQueries(path);
 }
@@ -59,6 +88,7 @@ async function follow(signal: AbortSignal) {
           if (connection.signal.aborted) return;
           opened = true;
           refreshCapabilities();
+          refreshCoachReads();
           invalidateWatchChat("roster");
           // Each connection opens with a signal, so a reconnect catches up on what it missed.
           for (const listener of rosterListeners) listener();
@@ -67,6 +97,7 @@ async function follow(signal: AbortSignal) {
         (kind) => {
           if (connection.signal.aborted) return;
           if (kind === "capabilities") refreshCapabilities();
+          if (kind === "coach") refreshCoachReads();
           if (kind === "runs") invalidateWatchChat();
           if (kind === "preferences") {
             void refreshRpcQueries("me");

@@ -1,5 +1,6 @@
 import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
 import { hasValidBearerToken } from "@rakazo/core/node/secrets-guard";
+import { runAsSystem } from "@rakazo/db";
 import type { Hono } from "hono";
 import { readBoundedBytes } from "../http/http-body.js";
 import { formatWebhookPrompt } from "../messaging/inbound-delivery.prompt.js";
@@ -32,6 +33,9 @@ export {
 } from "./webhook-inbound.js";
 
 export function mountWebhookHttpRoutes(app: Hono, deps: WebhookDeps) {
+  app.use("/api/v1/bots/:botId/webhook", (_c, next) =>
+    runAsSystem("process authenticated bot webhook", next),
+  );
   const secretCache: WebhookSecretCache = new Map();
 
   app.post("/api/v1/bots/:botId/webhook", async (c) => {

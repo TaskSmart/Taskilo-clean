@@ -20,6 +20,7 @@ import {
   useState,
 } from "react";
 import type { ListViewToken } from "react-native";
+
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -29,16 +30,27 @@ import {
   Text,
   View,
 } from "react-native";
+
 import { CallKeyboardContext } from "../../lib/calls/call-keyboard-context";
+
 import { useContentBottomInset } from "../../lib/layout/content-bottom-inset";
+
 import { useFloatingHeaderInset } from "../../lib/layout/floating-header";
+
 import { useSideInsets } from "../../lib/layout/side-insets";
+
 import { native, useThemedStyles } from "../../lib/native/native";
+
 import { SettingsLabel, SettingsRow } from "../settings/settings-group";
+
 import { ListSearchInput } from "../ui/list-search-input";
+
 import { Checkmark } from "../ui/row-accessories";
+
 import { TextOnlyMark } from "../ui/text-only-mark";
+
 import { ModelMarkIcon } from "./model-mark";
+import { ModelIdentityLogo } from "./provider-logo";
 
 /** Searchable grouped model cells shared by chat and connection settings. */
 export function ModelPickerList({
@@ -79,7 +91,11 @@ export function ModelPickerList({
     handled: false,
     cancelled: false,
     retried: false,
-    target: null as { sectionIndex: number; itemIndex: number; key: string } | null,
+    target: null as {
+      sectionIndex: number;
+      itemIndex: number;
+      key: string;
+    } | null,
   });
   const [retryingScroll, setRetryingScroll] = useState(false);
   const cancelInitialScroll = useCallback(() => {
@@ -126,15 +142,17 @@ export function ModelPickerList({
             hideWhenScrolling: false,
             hideNavigationBar: false,
             autoCapitalize: "none",
-            onChangeText: (event: { nativeEvent: { text: string } }) =>
-              changeQuery(event.nativeEvent.text),
+            onChangeText: (event: {
+              nativeEvent: {
+                text: string;
+              };
+            }) => changeQuery(event.nativeEvent.text),
             onCancelButtonPress: () => changeQuery(""),
             onClose: () => changeQuery(""),
           }
         : undefined,
     });
   }, [navigation, t, changeQuery, showSearch]);
-
   // Older versions of each model wait behind Show more, one provider at a time.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const sections = useMemo(() => {
@@ -184,7 +202,6 @@ export function ModelPickerList({
       }
     }
   }, [choices, sections, selectedKey, opensAtTop]);
-
   // Viewability is reported after layout, including when an async catalog arrives.
   const revealInitialSelection = useCallback(
     ({ viewableItems }: { viewableItems: ListViewToken[] }) => {
@@ -211,7 +228,6 @@ export function ModelPickerList({
     },
     [],
   );
-
   const retryInitialSelection = useCallback(
     ({ averageItemLength, index }: { averageItemLength: number; index: number }) => {
       const state = initialScroll.current;
@@ -225,15 +241,12 @@ export function ModelPickerList({
     },
     [],
   );
-
   const noMatchesMessage = emptyMessage ?? t`No matching models`;
   const noMatches = choices !== null && sections.length === 0;
-
   // The search field keeps focus, so tell screen readers once when the results run out.
   useEffect(() => {
     if (noMatches) AccessibilityInfo.announceForAccessibility(noMatchesMessage);
   }, [noMatches, noMatchesMessage]);
-
   return (
     <SectionList
       ref={list}
@@ -327,6 +340,9 @@ export function ModelPickerList({
               accessibilityHint={item.images === false ? t`Can't read images` : undefined}
               accessibilityState={{ selected }}
               onPress={() => onSelect(item)}
+              leading={
+                item.modelId || item.provider ? <ModelIdentityLogo model={item} /> : undefined
+              }
               title={item.title ?? item.label}
               detail={item.detail}
               value={section.connect ? t`Connect` : undefined}

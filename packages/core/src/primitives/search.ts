@@ -1,4 +1,5 @@
 import type { SearchHit } from "@rakazo/contracts";
+
 import { textBoundary, truncatePlainText } from "../messages/markdown-plain.js";
 
 // A bare link never contains CJK or typographic punctuation, or the quotes and guillemets that wrap
@@ -36,7 +37,6 @@ function linkUrl(text: string, start: number, end: number): string | null {
     url.at(-3) !== "\\" &&
     !(beforeOpener === "`" && text[end] === "`");
   if (!hasBoldWrapper) return url;
-
   const unwrapped = url.slice(0, -2);
   return /^https?:\/\/$/i.test(unwrapped) ? null : unwrapped;
 }
@@ -125,8 +125,14 @@ export function snippetAroundMatch(text: string, query: string, maxLen = 120): s
 }
 
 export type SearchThreadTarget =
-  | { botId: string; groupId?: undefined }
-  | { groupId: string; botId?: undefined };
+  | {
+      botId: string;
+      groupId?: undefined;
+    }
+  | {
+      groupId: string;
+      botId?: undefined;
+    };
 
 export function searchHitThreadTarget(hit: {
   botId?: string;

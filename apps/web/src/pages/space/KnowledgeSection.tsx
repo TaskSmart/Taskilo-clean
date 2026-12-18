@@ -2,7 +2,11 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { ORPCError } from "@orpc/client";
 import type { AgentSkill, AgentSkillCatalogEntry, MemoryDocument } from "@rakazo/contracts";
 import { isDeletableMemoryDocument, isEmptyBotMemory } from "@rakazo/contracts";
-import { activeOrganizationForSpace, canShareWithOrganization } from "@rakazo/core";
+import {
+  activeOrganizationForSpace,
+  canShareWithOrganization,
+  DEFAULT_AGENT_SKILL_TEMPLATE,
+} from "@rakazo/core";
 import { fetchFresh, writeSaved } from "@rakazo/core/query";
 import {
   Badge,
@@ -12,25 +16,39 @@ import {
   FieldLabel,
   SectionHeading,
   Skeleton,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
   Textarea,
 } from "@rakazo/ui-web";
+
 import { Tooltip, TooltipContent, TooltipTrigger } from "@rakazo/ui-web/components/ui/tooltip";
+
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Plus } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+
+import { Download } from "lucide-react";
+
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+
 import {
   AvailabilityControl,
   AvailabilityLabel,
-  reachesOtherSpaces,
-  useOwnSpaces,
 } from "../../components/integrations/space-availability";
+import { authClient } from "../../lib/auth/auth";
+
 import { downloadArtifactBytes } from "../../lib/pages/artifact-open";
-import { useSave, useSpaceQueries } from "../../lib/query/query";
-import { useSpaceRpc } from "../../lib/query/space-rpc";
+import { spaceQueries, useQueryUserId, useSave, useSpaceQueries } from "../../lib/query/query";
+import {
+  createSpaceRpc,
+  currentSpaceSelectionGeneration,
+  selectedSpaceId,
+  subscribeSpaceSelection,
+} from "../../lib/query/rpc";
+import { useBoundSpaceId } from "../../lib/query/space-rpc";
 import { useOrganizations } from "../../lib/spaces/organizations";
 
 const NO_DOCS: MemoryDocument[] = [];
-const NO_SKILLS: AgentSkillCatalogEntry[] = [];
 
 const fieldClass = "mt-2 w-full font-mono text-body-sm leading-relaxed";
 
@@ -39,17 +57,49 @@ function rowClass(open: boolean): string {
 }
 
 /**
- * Bot memory. Skills belong to the person in a space, not to one bot, so they live in
- * the Skills dialog; memory shared across bots lives in the Memory settings overlay.
+ * Bot memory and the current user's skills in this space.
+ * User-scoped memory shared across bots lives in the Memory settings overlay.
  */
-export function KnowledgeSection({ botId }: { botId: string }) {
+export function KnowledgeSection({
+  botId,
+  onSkillsChange,
+}: {
+  botId: string;
+  onSkillsChange?: (skills: AgentSkillCatalogEntry[]) => void;
+}) {
+  const { t } = useLingui();
+  if (!onSkillsChange)
+    return (
+      <MemoryDocumentList
+        compact
+        key={botId}
+        input={{ botId, scope: "bot" }}
+        testId="bot-knowledge-memory"
+      />
+    );
   return (
-    <MemoryDocumentList
-      key={botId}
-      input={{ botId, scope: "bot" }}
-      testId="bot-knowledge-memory"
-      compact
-    />
+    <section className="mt-6" data-testid="bot-knowledge">
+      <Tabs defaultValue="memory">
+        <TabsList aria-label={t`Knowledge`}>
+          <TabsTrigger value="memory">
+            <Trans>Memory</Trans>
+          </TabsTrigger>
+          <TabsTrigger value="skills">
+            <Trans>Shared skills</Trans>
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="memory">
+          <MemoryDocumentList
+            key={botId}
+            input={{ botId, scope: "bot" }}
+            testId="bot-knowledge-memory"
+          />
+        </TabsContent>
+        <TabsContent value="skills">
+          <AgentSkills onSkillsChange={onSkillsChange} />
+        </TabsContent>
+      </Tabs>
+    </section>
   );
 }
 
@@ -71,21 +121,44 @@ export function SpaceMemorySection() {
   );
 }
 
-type MemoryChange = { kind: "save" | "remove" | "download"; doc: MemoryDocument };
+type MemoryChange = {
+  kind: "save" | "remove" | "download";
+  doc: MemoryDocument;
+};
 
 function isConflict(error: unknown): boolean {
   return error instanceof ORPCError && error.code === "CONFLICT";
 }
 
-function MemoryDocumentList({
+type MemoryListProps = {
+  input: {
+    botId?: string;
+    scope: "bot" | "user";
+  };
+  testId: string;
+  compact?: boolean;
+};
+
+function MemoryDocumentList(props: MemoryListProps) {
+  const userId = useQueryUserId();
+  const bound = useBoundSpaceId();
+  const selected = useSyncExternalStore(subscribeSpaceSelection, selectedSpaceId, () => null);
+  const spaceId = bound === undefined ? selected : bound;
+  return (
+    <ScopedMemoryDocumentList
+      key={JSON.stringify([userId, spaceId, props.input.botId])}
+      {...props}
+      isCurrent={() => bound !== undefined || selectedSpaceId() === spaceId}
+    />
+  );
+}
+
+function ScopedMemoryDocumentList({
   input,
   testId,
   compact = false,
-}: {
-  input: { botId?: string; scope: "bot" | "user" };
-  testId: string;
-  compact?: boolean;
-}) {
+  isCurrent,
+}: MemoryListProps & { isCurrent: () => boolean }) {
   const { t } = useLingui();
   const queries = useSpaceQueries();
   const queryClient = useQueryClient();
@@ -119,6 +192,7 @@ function MemoryDocumentList({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const change = useSave({
     save: async ({ kind, doc }: MemoryChange, rpc) => {
+      if (!isCurrent()) throw new Error("Space changed");
       if (kind === "download") {
         const latest = (await fetchFresh(queryClient, list)).find((entry) => entry.id === doc.id);
         if (!latest) throw new Error("Document unavailable");
@@ -170,12 +244,10 @@ function MemoryDocumentList({
           : t`Could not load`
       : null;
   const error = actionError ?? (listQuery.isError ? t`Could not load` : null);
-
   /** What the save confirmed shows at once, even when the list cannot be read again. */
   function setDocs(update: (current: MemoryDocument[]) => MemoryDocument[]) {
     return writeSaved(queryClient, list.queryKey, (current) => update(current ?? []));
   }
-
   function openDoc(doc: MemoryDocument) {
     setLoadedRevision(doc.revision);
     setConflicted(false);
@@ -184,18 +256,15 @@ function MemoryDocumentList({
     change.reset();
     setConfirmingDelete(false);
   }
-
   function closeDoc() {
     setOpenId(null);
     setConflicted(false);
     setConfirmingDelete(false);
   }
-
   function remove(doc: MemoryDocument) {
     if (confirmingDelete) change.run({ kind: "remove", doc });
     else setConfirmingDelete(true);
   }
-
   if (compact && !memoryVisible && !error) return null;
   return (
     <section className={compact ? "mt-6" : undefined}>
@@ -332,53 +401,114 @@ function SkillSourceBadge({ source }: { source: AgentSkillCatalogEntry["source"]
   );
 }
 
-const NEW_SKILL_TEMPLATE = `---
-name: my-skill
-description: What this skill does and when the agent should use it.
----
+export function AgentSkills(props: {
+  onSkillsChange?: (skills: AgentSkillCatalogEntry[]) => void;
+}) {
+  const session = authClient.useSession();
+  const owner = `${session.data?.user.id ?? ""}/${session.data?.session.id ?? ""}`;
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
+  const generation = useSyncExternalStore(
+    subscribeSpaceSelection,
+    currentSpaceSelectionGeneration,
+    () => 0,
+  );
+  if (session.isPending || !session.data) return null;
+  return (
+    <ScopedAgentSkills
+      key={`${owner}/${generation}`}
+      {...props}
+      userId={session.data.user.id}
+      spaceGeneration={generation}
+      ownsSession={() => ownerRef.current === owner}
+    />
+  );
+}
 
-Steps the agent should follow.
-`;
-
-/** Your own skills in this space, plus the built-in ones; plugin skills are listed by plugin. */
-export function AgentSkills() {
+function ScopedAgentSkills({
+  onSkillsChange,
+  userId,
+  spaceGeneration,
+  ownsSession,
+}: {
+  onSkillsChange?: (skills: AgentSkillCatalogEntry[]) => void;
+  userId: string;
+  spaceGeneration: number;
+  ownsSession: () => boolean;
+}) {
+  const lifetime = useRef(new AbortController());
+  const ownerRef = useRef(ownsSession);
+  ownerRef.current = ownsSession;
+  const [spaceId] = useState(selectedSpaceId),
+    [origin] = useState(() => window.location.origin);
+  const currentOwner = () =>
+    !lifetime.current.signal.aborted &&
+    ownerRef.current() &&
+    currentSpaceSelectionGeneration() === spaceGeneration &&
+    selectedSpaceId() === spaceId &&
+    window.location.origin === origin;
+  const [rpc] = useState(() =>
+    createSpaceRpc(spaceId, {
+      origin,
+      getSignal: () => lifetime.current.signal,
+      isCurrent: currentOwner,
+    }),
+  );
   const organizationList = useOrganizations();
   const canShare = canShareWithOrganization(activeOrganizationForSpace(organizationList));
   const organizationScopeId = useId();
   const [forOrganization, setForOrganization] = useState(false);
-
-  const rpc = useSpaceRpc();
   const { t } = useLingui();
-  const queries = useSpaceQueries();
-  const queryClient = useQueryClient();
-  // The same list the composer offers as skill mentions, so a change here shows there at once.
-  const list = queries.agentSkills.list.queryOptions();
-  const listQuery = useQuery({ ...list, refetchOnMount: "always" });
-  const skills = (listQuery.data ?? NO_SKILLS).filter((skill) => skill.source !== "plugin");
-  const loading = listQuery.isPending;
+  const client = useQueryClient();
+  const [listKey] = useState(() => spaceQueries(userId, spaceId).agentSkills.list.queryKey());
+  const [skills, setSkills] = useState(() => client.getQueryData(listKey));
+  const loading = skills === undefined;
+  const visibleSkills = (skills ?? []).filter(
+    (entry) => onSkillsChange || entry.source !== "plugin",
+  );
   const [open, setOpen] = useState<AgentSkill | null>(null);
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
-  const [actionError, setError] = useState<string | null>(null);
-  const error = actionError ?? (listQuery.isError ? t`Could not load` : null);
+  const [error, setError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const generation = useRef(0);
   const selection = useRef(0);
-  const spaceCount = useOwnSpaces().length;
-
+  const mutation = useRef(false);
   async function refresh() {
-    return fetchFresh(queryClient, list);
+    if (!currentOwner()) return [];
+    const current = ++generation.current;
+    const list = await rpc.agentSkills.list();
+    if (current !== generation.current || !currentOwner()) return [];
+    client.setQueryData(listKey, list);
+    setSkills(list);
+    onSkillsChange?.(list);
+    return list;
   }
-
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const attempt = new AbortController();
+    lifetime.current = attempt;
+    const current = ++generation.current;
+    void rpc.agentSkills
+      .list()
+      .then((list) => {
+        if (current !== generation.current || !currentOwner()) return;
+        client.setQueryData(listKey, list);
+        setSkills(list);
+      })
+      .catch(() => {
+        if (current !== generation.current || !currentOwner()) return;
+        setSkills([]);
+        setError(t`Could not load`);
+      });
+    return () => {
+      attempt.abort();
+      generation.current += 1;
       selection.current += 1;
-    },
-    [],
-  );
-
+    };
+  }, [client, listKey, t]);
   async function openSkill(entry: AgentSkillCatalogEntry) {
-    if (busy) return;
+    if (busy || mutation.current || !currentOwner()) return;
     const current = ++selection.current;
     setCreating(false);
     setConfirmingDelete(false);
@@ -394,9 +524,9 @@ export function AgentSkills() {
       setError(t`Could not load skill`);
     }
   }
-
   async function save() {
-    if (busy || !draft.trim()) return;
+    if (busy || mutation.current || !currentOwner() || !draft.trim()) return;
+    mutation.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -419,16 +549,17 @@ export function AgentSkills() {
     } catch {
       setError(t`Could not save skill`);
     } finally {
+      mutation.current = false;
       setBusy(false);
     }
   }
-
   async function remove(skill: AgentSkill) {
-    if (busy) return;
+    if (busy || mutation.current || !currentOwner()) return;
     if (!confirmingDelete) {
       setConfirmingDelete(true);
       return;
     }
+    mutation.current = true;
     const skillId = skill.id;
     setBusy(true);
     setError(null);
@@ -446,32 +577,32 @@ export function AgentSkills() {
     } catch {
       setError(t`Could not delete skill`);
     } finally {
+      mutation.current = false;
       setBusy(false);
     }
   }
-
   const editorOpen = creating || open;
   return (
     <div data-testid="bot-knowledge-skills">
       {error ? <div className="px-2.5 pb-2 text-body-sm text-destructive">{error}</div> : null}
       {loading ? <Skeleton className="h-10 w-full" /> : null}
-      {!loading && skills.length === 0 && !editorOpen && !error ? (
+      {!loading && visibleSkills.length === 0 && !editorOpen && !error ? (
         <div className="px-2.5 py-1 text-body text-muted-foreground">
           <Trans>No skills yet</Trans>
         </div>
       ) : null}
       {!editorOpen
-        ? skills.map((entry) => (
+        ? visibleSkills.map((entry) => (
             <Button
               variant="ghost"
               key={entry.id}
               type="button"
               disabled={busy}
               onClick={() => void openSkill(entry)}
-              className={`${rowClass(false)} -mx-2.5 w-[calc(100%+1.25rem)] block`}
+              className={`${rowClass(false)} block`}
             >
               <span className="flex w-full items-center justify-between gap-3">
-                <span className="min-w-0 truncate text-body font-normal text-foreground" dir="auto">
+                <span className="min-w-0 truncate text-body text-foreground" dir="auto">
                   {entry.name}
                 </span>
                 <span className="flex shrink-0 items-center gap-2">
@@ -503,10 +634,10 @@ export function AgentSkills() {
         </Field>
       ) : null}
       {editorOpen ? (
-        <div className="pb-2">
+        <div className="px-2.5 pb-2">
           {open ? (
-            <div className="flex min-h-7 items-center gap-2">
-              <div className="min-w-0 truncate text-body font-normal text-foreground" dir="auto">
+            <div className="flex items-center gap-2 pb-1">
+              <div className="min-w-0 truncate text-body text-foreground" dir="auto">
                 {open.name}
               </div>
               {open.organization ? (
@@ -556,7 +687,7 @@ export function AgentSkills() {
                 type="button"
                 disabled={busy || !draft.trim() || (!creating && draft === open?.content)}
                 onClick={() => void save()}
-                className="bg-muted px-3 py-1.5 text-body-sm text-foreground disabled:opacity-50"
+                className="rounded-lg bg-muted px-3 py-1.5 text-body-sm text-foreground disabled:opacity-50"
               >
                 <Trans>Save</Trans>
               </Button>
@@ -571,7 +702,7 @@ export function AgentSkills() {
                 setCreating(false);
                 setConfirmingDelete(false);
               }}
-              className="px-3 py-1.5 text-body-sm text-muted-foreground"
+              className="rounded-lg px-3 py-1.5 text-body-sm text-muted-foreground"
             >
               {open?.readOnly ? <Trans>Close</Trans> : <Trans>Cancel</Trans>}
             </Button>
@@ -581,19 +712,9 @@ export function AgentSkills() {
                 type="button"
                 disabled={busy}
                 onClick={() => void remove(open)}
-                className={`ms-auto px-3 py-1.5 text-body-sm ${
-                  confirmingDelete ? "bg-destructive/10 text-destructive" : "text-destructive"
-                }`}
+                className={`ms-auto rounded-lg px-3 py-1.5 text-body-sm ${confirmingDelete ? "bg-destructive/10 text-destructive" : "text-destructive"}`}
               >
-                {confirmingDelete ? (
-                  reachesOtherSpaces(open.availability, spaceCount) ? (
-                    <Trans>Remove from every space?</Trans>
-                  ) : (
-                    <Trans>Confirm delete</Trans>
-                  )
-                ) : (
-                  <Trans>Delete</Trans>
-                )}
+                {confirmingDelete ? <Trans>Confirm delete</Trans> : <Trans>Delete</Trans>}
               </Button>
             ) : null}
           </div>
@@ -609,13 +730,12 @@ export function AgentSkills() {
             setForOrganization(false);
             setCreating(true);
             setConfirmingDelete(false);
-            setDraft(NEW_SKILL_TEMPLATE);
+            setDraft(DEFAULT_AGENT_SKILL_TEMPLATE);
             setError(null);
           }}
-          className="-mx-2.5 mt-2 h-auto min-h-11 w-[calc(100%+1.25rem)] justify-between px-2.5 py-2.5 text-body font-normal text-foreground"
+          className="mt-2 px-2.5 text-body-sm text-muted-foreground hover:text-foreground"
         >
           <Trans>New skill</Trans>
-          <Plus aria-hidden="true" className="size-4 text-muted-foreground" />
         </Button>
       )}
     </div>

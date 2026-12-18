@@ -85,7 +85,8 @@ function sourceMessage(raw: readonly string[], args: unknown[]) {
 
 function translate(message: string, values: Record<string, unknown>, fallback: string): string {
   if (!i18n.locale) return fallback;
-  return i18n._({ id: generateMessageId(message), message, values });
+  const id = Object.hasOwn(i18n.messages, message) ? message : generateMessageId(message);
+  return i18n._({ id, message, values });
 }
 
 function render(strings: TemplateStringsArray | Descriptor, args: unknown[]): string {

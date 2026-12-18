@@ -1,6 +1,6 @@
 import { ph } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
-import type { MessageBlock } from "@rakazo/contracts";
+import type { Connection, MessageBlock } from "@rakazo/contracts";
 import { appConnectedInput, appConnectRequest, appConnectState, waitForSignIn } from "@rakazo/core";
 import { fontWeight, typeScale } from "@rakazo/ui-tokens";
 import { useEffect, useRef, useState } from "react";
@@ -60,7 +60,7 @@ export function AppConnectCard({
       if (started.authorizationUrl) await Linking.openURL(started.authorizationUrl);
       const result = await waitForSignIn(
         started.connectionId,
-        (input) => rpc("connections/complete", input, { signal: controller.signal }),
+        (input) => rpc<Connection>("connections/complete", input, { signal: controller.signal }),
         {
           signal: controller.signal,
           onSlow: () => setBusy(false),

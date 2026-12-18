@@ -260,6 +260,11 @@ describe.skipIf(!enabled)("history retrieval through executor", () => {
         contextWindow: 160_000,
         maxTokens: 4096,
       });
+      await rpc("approvalRules/set", {
+        effect: "always_allow",
+        matchKind: "tool",
+        matchValue: "write_file",
+      });
       const bot = await rpc<{ id: string }>("bots/create", {
         name: "History fixture",
         title: "",

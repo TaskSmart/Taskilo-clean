@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment-options {"url":"https://staging.taskilo.ai"}
 import type { DesktopUpdateState } from "@rakazo/contracts";
 import { Toaster } from "@rakazo/ui-web";
 import type { ReactNode } from "react";
@@ -159,13 +160,15 @@ it("omits Board when unavailable", async () => {
   );
 });
 
-it("offers Google Play on Android", async () => {
+it("keeps mobile downloads and docs on staging", async () => {
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Android");
   await render();
   const mobile = [...document.querySelectorAll("a")].find(
     (link) => link.textContent === "Get the mobile app",
   )!;
-  expect(mobile.href).toBe("https://play.google.com/store/apps/details?id=com.rakazo.app");
+  const docs = [...document.querySelectorAll("a")].find((link) => link.textContent === "Docs")!;
+  expect(mobile.href).toBe("https://staging.taskilo.ai/download/#android");
+  expect(docs.href).toBe("https://staging.taskilo.ai/docs/self-host/");
 });
 
 it("falls back when app artwork fails and accepts replacement artwork", async () => {
@@ -227,6 +230,18 @@ it.each([
   [200, 3],
 ])("fits marks into %ipx without consuming label or padding space", (width, count) => {
   expect(sidebarMarkCount(width)).toBe(count);
+});
+
+it("shows the bundled app logos when the catalog supplies no marks", async () => {
+  await render("Demo User", undefined, undefined, undefined, []);
+  const button = [...host.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes("Connect apps"),
+  );
+  expect([...button!.querySelectorAll("img")].map((image) => image.getAttribute("src"))).toEqual([
+    "/assets/integration-logos/gmail.svg",
+    "/assets/integration-logos/github.png",
+    "/assets/integration-logos/google-calendar.svg",
+  ]);
 });
 
 it("keeps at most three marks with the same tile and a missing-logo fallback", async () => {

@@ -8,6 +8,7 @@ const updates = vi.hoisted(() => ({
   fetchUpdateAsync: vi.fn(async () => ({ isNew: true })),
   reloadAsync: vi.fn(async () => {}),
 }));
+const currentApiBase = vi.hoisted(() => vi.fn(() => "https://app.taskilo.ai"));
 const rn = vi.hoisted(() => {
   const listeners: Array<(state: string) => void> = [];
   return {
@@ -27,10 +28,10 @@ const rn = vi.hoisted(() => {
 
 vi.mock("expo-updates", () => updates);
 vi.mock("react-native", () => rn);
-vi.mock("./api", () => ({ configureClientBuild: vi.fn() }));
+vi.mock("./api", () => ({ configureClientBuild: vi.fn(), currentApiBase }));
 
-import { IOS_APP_STORE_URL } from "@rakazo/contracts";
 import {
+  applyRequiredUpdate,
   clientBuildHeaders,
   FOREGROUND_UPDATE_CHECK_MS,
   mobileClientBuild,
@@ -79,15 +80,21 @@ describe("update required", () => {
     expect(rn.Linking.openURL).not.toHaveBeenCalled();
   });
 
-  it("opens the store when no over-the-air update can fix it, and asks again next time", async () => {
+  it("opens production downloads when no over-the-air update can fix it, and asks again next time", async () => {
     noteClientUpdateRequired();
     pressUpdate();
     await flush();
     expect(updates.reloadAsync).not.toHaveBeenCalled();
-    expect(rn.Linking.openURL).toHaveBeenCalledWith(IOS_APP_STORE_URL);
+    expect(rn.Linking.openURL).toHaveBeenCalledWith("https://taskilo.ai/download/#ios");
     noteClientUpdateRequired();
     expect(rn.Alert.alert).toHaveBeenCalledTimes(2);
   });
+});
+
+it("opens the staging download page for a staging update", async () => {
+  currentApiBase.mockReturnValueOnce("https://staging.taskilo.ai");
+  await applyRequiredUpdate();
+  expect(rn.Linking.openURL).toHaveBeenCalledWith("https://staging.taskilo.ai/download/#ios");
 });
 
 describe("foreground update checks", () => {

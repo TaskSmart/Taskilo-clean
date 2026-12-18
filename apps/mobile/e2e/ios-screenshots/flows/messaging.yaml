@@ -1,11 +1,11 @@
-appId: com.rakazo.app
+appId: ai.taskilo.app
 name: Messaging
 ---
 - runFlow:
     file: ../subflows/sign-in.yaml
     env:
       RAKAZO_ACTIVE_EMAIL: ${RAKAZO_SCREENSHOT_EMAIL}
-- openLink: "rakazo:///messaging"
+- openLink: "taskilo:///messaging"
 - extendedWaitUntil:
     visible: ".*#launch.*"
     timeout: 15000

@@ -1,3 +1,4 @@
+import { bestEffort } from "@rakazo/logging/best-effort";
 import * as SecureStore from "expo-secure-store";
 import { useSyncExternalStore } from "react";
 import { useWindowDimensions } from "react-native";
@@ -9,9 +10,11 @@ import { useFoldRegions } from "./fold-regions";
 const SPLIT_MIN_WIDTH = 600;
 const INBOX_MIN_WIDTH = 240;
 const CONTENT_MIN_WIDTH = 360;
-const INBOX_WIDTH_KEY = "rakazo.inbox-width";
+const INBOX_WIDTH_KEY = "taskilo.inbox-width";
 
 type SplitState = { hidden: boolean; chosenWidth: number | null };
+let writeGeneration = 0;
+let persistWidth: Promise<unknown> = Promise.resolve();
 let state: SplitState = { hidden: false, chosenWidth: null };
 const listeners = new Set<() => void>();
 
@@ -24,19 +27,23 @@ function update(next: Partial<SplitState>) {
 export function closesSplitPane(
   pathname: string,
   paneSpaceId: string | null,
-  selectedSpaceId: string,
+  selectedSpaceId: string | null,
 ): boolean {
   return pathname !== "/" && paneSpaceId !== selectedSpaceId;
 }
 
 export function splitsWindow(windowWidth: number): boolean {
-  return windowWidth >= SPLIT_MIN_WIDTH;
+  return Number.isFinite(windowWidth) && windowWidth >= SPLIT_MIN_WIDTH;
 }
 
 /** The list keeps the width it was dragged to, within what leaves the chat readable. */
 export function inboxPaneWidth(windowWidth: number, chosenWidth: number | null = null): number {
-  const preferred = chosenWidth ?? Math.min(380, Math.max(300, windowWidth / 3));
-  const widest = Math.max(INBOX_MIN_WIDTH, windowWidth - CONTENT_MIN_WIDTH);
+  const width = Number.isFinite(windowWidth) && windowWidth > 0 ? windowWidth : SPLIT_MIN_WIDTH;
+  const preferred =
+    chosenWidth !== null && Number.isFinite(chosenWidth)
+      ? chosenWidth
+      : Math.min(380, Math.max(300, width / 3));
+  const widest = Math.max(INBOX_MIN_WIDTH, width - CONTENT_MIN_WIDTH);
   return Math.round(Math.min(widest, Math.max(INBOX_MIN_WIDTH, preferred)));
 }
 
@@ -56,15 +63,25 @@ export function setInboxHidden(hidden: boolean) {
 }
 
 export function chooseInboxWidth(width: number) {
+  if (!Number.isFinite(width) || width <= 0) return;
   const chosenWidth = Math.round(width);
+  writeGeneration += 1;
   update({ chosenWidth });
-  void SecureStore.setItemAsync(INBOX_WIDTH_KEY, String(chosenWidth)).catch(() => undefined);
+  persistWidth = bestEffort("split view persist width", persistWidth)
+    .then(() => SecureStore.setItemAsync(INBOX_WIDTH_KEY, String(chosenWidth)))
+    .catch(() => undefined);
 }
 
 export async function loadInboxWidth() {
+  const generation = writeGeneration;
   try {
     const stored = Number(await SecureStore.getItemAsync(INBOX_WIDTH_KEY));
-    if (Number.isFinite(stored) && stored > 0 && state.chosenWidth === null) {
+    if (
+      generation === writeGeneration &&
+      Number.isFinite(stored) &&
+      stored > 0 &&
+      state.chosenWidth === null
+    ) {
       update({ chosenWidth: stored });
     }
   } catch {

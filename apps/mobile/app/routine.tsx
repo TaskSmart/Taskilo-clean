@@ -10,12 +10,21 @@ import {
   emptyRoutineDraft,
   formatRoutineEnd,
   isOneShotRoutineCrons,
+  newClientId,
   routineCanEnd,
   routineCopy,
   wallClock,
 } from "@rakazo/core";
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { ActivityIndicator, Alert, BackHandler, ScrollView, Text, View } from "react-native";
 import { useBotEmail } from "../components/bots/bot-email";
 import { GlassIconButton } from "../components/native/glass-icon-button";
@@ -32,14 +41,41 @@ import {
 } from "../components/settings/settings-group";
 import { GrowingTextInput } from "../components/ui/growing-text-input";
 import { MenuPickerMenu } from "../components/ui/menu-picker";
+import {
+  currentApiBase,
+  currentSpaceSelectionGeneration,
+  subscribeApiBase,
+  subscribeSpaceSelection,
+} from "../lib/api/api.js";
 import { errorText } from "../lib/api/user-error";
+import { deviceTimeZone, routineTriggerRows } from "../lib/routines/routine";
+
+export default function RoutineScreen() {
+  const params = useLocalSearchParams<{
+    botId?: string;
+    botName?: string;
+    routineId?: string;
+  }>();
+  const endpoint = useSyncExternalStore(subscribeApiBase, currentApiBase);
+  const space = useSyncExternalStore(subscribeSpaceSelection, currentSpaceSelectionGeneration);
+  const session = useSyncExternalStore(subscribeSessionGeneration, currentSessionGeneration);
+  return (
+    <RoutineDetail
+      key={`${endpoint}:${space}:${session}:${params.botId}:${params.routineId}`}
+      {...params}
+    />
+  );
+}
+
+import { currentSessionGeneration, subscribeSessionGeneration } from "../lib/api/session";
 import { CallKeyboardContext } from "../lib/calls/call-keyboard-context";
 import { useDateLocale } from "../lib/i18n/i18n";
 import { useSideInsets } from "../lib/layout/side-insets";
 import { native, useMobileTokens } from "../lib/native/native";
 import { iosAtLeast } from "../lib/native/native-controls";
-import { useSave } from "../lib/query/query";
-import { deviceTimeZone, routineTriggerRows, routineWebTriggers } from "../lib/routines/routine";
+import { accountRpcQuery, useSave } from "../lib/query/query";
+import { useScreenQuery } from "../lib/query/screen-query";
+import { routineWebTriggers } from "../lib/routines/routine";
 import type { MobileRoutineDraft } from "../lib/routines/routine-draft";
 import {
   routineDraftChanged,
@@ -48,6 +84,7 @@ import {
   routineScheduleLocked,
   routineWithDraftTriggers,
 } from "../lib/routines/routine-draft";
+
 import {
   removeBotRoutine,
   saveBotRoutine,
@@ -55,7 +92,7 @@ import {
   useBotRoutines,
 } from "../lib/routines/routine-store";
 
-export default function RoutineDetail() {
+function RoutineDetail() {
   const rootAvoidsKeyboard = useContext(CallKeyboardContext);
   const sideInsets = useSideInsets();
   const tokens = useMobileTokens();
@@ -105,7 +142,6 @@ export default function RoutineDetail() {
           : null;
   const loading = !creating && !routine && !error;
   const editable = creating || (routine !== null && routine.editable !== false);
-
   return (
     <ScrollView
       style={[{ flex: 1, backgroundColor: native.groupedPage }, sideInsets]}
@@ -176,8 +212,18 @@ function RoutineView({
   const { t } = useLingui();
   const dateLocale = useDateLocale();
   const router = useRouter();
+  const openHistory = () =>
+    router.push({ pathname: "/routine-runs", params: { routineId: routine.id, botName } });
+  const attempt = useRef<string | null>(null);
   const testRun = useSave({
-    save: (_, send) => send("routines/testRun", { routineId: routine.id }),
+    save: (_, send) => {
+      attempt.current ??= newClientId();
+      return send("routines/testRun", { routineId: routine.id, clientNonce: attempt.current });
+    },
+    onSaved: () => {
+      attempt.current = null;
+      openHistory();
+    },
     onFailed: (cause) => Alert.alert(t`Could not run routine`, errorText(cause, t`Try again.`)),
   });
   const triggers = routineTriggerRows(routine, deviceTimeZone());
@@ -193,7 +239,6 @@ function RoutineView({
             hour: "numeric",
             minute: "2-digit",
           });
-
   return (
     <>
       <Stack.Screen
@@ -206,29 +251,32 @@ function RoutineView({
           headerRight: undefined,
           unstable_headerLeftItems: undefined,
           unstable_headerRightItems: undefined,
-          ...(iosAtLeast(26)
-            ? {
-                unstable_headerRightItems: () => [
-                  {
-                    type: "button" as const,
-                    label: t`Run now`,
-                    icon: { type: "sfSymbol" as const, name: "play" },
-                    disabled: testRun.pending,
-                    onPress: () => testRun.run(),
-                  },
-                ],
-              }
-            : {
-                headerRight: () => (
-                  <GlassIconButton
-                    accessibilityLabel={t`Run now`}
-                    ios="play"
-                    android="play"
-                    disabled={testRun.pending}
-                    onPress={() => testRun.run()}
-                  />
-                ),
-              }),
+          // A built-in check runs only on its schedule.
+          ...(routine.builtIn
+            ? {}
+            : iosAtLeast(26)
+              ? {
+                  unstable_headerRightItems: () => [
+                    {
+                      type: "button" as const,
+                      label: t`Run now`,
+                      icon: { type: "sfSymbol" as const, name: "play" },
+                      disabled: testRun.pending,
+                      onPress: () => testRun.run(),
+                    },
+                  ],
+                }
+              : {
+                  headerRight: () => (
+                    <GlassIconButton
+                      accessibilityLabel={t`Run now`}
+                      ios="play"
+                      android="play"
+                      disabled={testRun.pending}
+                      onPress={() => testRun.run()}
+                    />
+                  ),
+                }),
         }}
       />
       <SettingsGroup>
@@ -246,24 +294,26 @@ function RoutineView({
           <SettingsRow key="owner" title={t`Owner`} value={routine.runsAs.name} />
         ) : null}
       </SettingsGroup>
-      <View style={{ gap: 7 }}>
-        <SettingsLabel>{t`Instruction`}</SettingsLabel>
-        <Text
-          selectable
-          style={{
-            color: tokens.foreground,
-            fontSize: 17,
-            lineHeight: 24,
-            borderRadius: 16,
-            borderCurve: "continuous",
-            overflow: "hidden",
-            backgroundColor: native.groupedCell,
-            padding: 16,
-          }}
-        >
-          {routine.prompt}
-        </Text>
-      </View>
+      {routine.builtIn ? null : (
+        <View style={{ gap: 7 }}>
+          <SettingsLabel>{t`Instruction`}</SettingsLabel>
+          <Text
+            selectable
+            style={{
+              color: tokens.foreground,
+              fontSize: 17,
+              lineHeight: 24,
+              borderRadius: 16,
+              borderCurve: "continuous",
+              overflow: "hidden",
+              backgroundColor: native.groupedCell,
+              padding: 16,
+            }}
+          >
+            {routine.prompt}
+          </Text>
+        </View>
+      )}
       <SettingsGroup label={t`When to run`}>
         {triggers.map((trigger) => (
           <SettingsRow key={trigger} title={trigger} />
@@ -283,9 +333,7 @@ function RoutineView({
           accessibilityRole="button"
           title={t`Run history`}
           chevron="right"
-          onPress={() =>
-            router.push({ pathname: "/routine-runs", params: { routineId: routine.id, botName } })
-          }
+          onPress={openHistory}
         />
         {showConversation ? (
           <SettingsRow
@@ -359,17 +407,19 @@ function RoutineEditor({
   const busy = useRef(false);
   const email = useBotEmail(botId);
   const dirty = routineDraftChanged(draft, base);
-  const locked = routineScheduleLocked(base);
   // Triggers set up on web stay listed here so the person sees them and can remove them.
   const source = base ?? template;
   const kept = source ? routineWithDraftTriggers(source, draft) : null;
+  const locked = routineScheduleLocked(kept);
   const webTriggers = kept ? routineWebTriggers(kept) : [];
   const draftCrons = draft.schedules.map(cronFromPreset);
   const repeats =
     !locked &&
+    !base?.builtIn &&
     routineCanEnd(draftCrons, Boolean(kept?.watch), routineDraftEventTriggered(draft, source));
-  const zone = draft.timezone ?? deviceTimeZone() ?? "UTC";
-
+  const account = useScreenQuery(accountRpcQuery("me"), { enabled: !base && !draft.timezone });
+  const zone =
+    draft.timezone ?? (!base ? account.data?.timezone : null) ?? deviceTimeZone() ?? "UTC";
   // On Android, back leaves the form for the routine instead of leaving the routine.
   useEffect(() => {
     if (!base) return;
@@ -379,16 +429,13 @@ function RoutineEditor({
     });
     return () => subscription.remove();
   }, [base, onCancel]);
-
   function update(partial: Partial<MobileRoutineDraft>) {
     setSaveError(null);
     setDraft((current) => ({ ...current, ...partial }));
   }
-
   async function save() {
     if (busy.current) return;
-    const timezone = deviceTimeZone() ?? "UTC";
-    const request = routineSaveRequest(draft, base, botId, timezone, template);
+    const request = routineSaveRequest(draft, base, botId, zone, template);
     if ("error" in request) {
       setSaveError(
         request.error === "name"
@@ -415,7 +462,6 @@ function RoutineEditor({
       setSaving(false);
     }
   }
-
   function confirmDelete() {
     const target = base;
     if (!target || busy.current) return;
@@ -442,11 +488,10 @@ function RoutineEditor({
       ],
     );
   }
-
   // A newly added email trigger needs the bot's address first; the server refuses it without one.
   const awaitingAddress =
     Boolean(draft.emailSenders) && !base?.emailSenders && !email.address?.address;
-  const canSave = dirty && !saving && !awaitingAddress;
+  const canSave = dirty && !saving && !awaitingAddress && !account.isLoading;
   return (
     <>
       <Stack.Screen
@@ -515,16 +560,18 @@ function RoutineEditor({
           onChangeText={(name) => update({ name })}
         />
       </SettingsGroup>
-      <View style={{ gap: 7 }}>
-        <SettingsLabel>{t`Instruction`}</SettingsLabel>
-        <GrowingTextInput
-          label={t`Instruction`}
-          value={draft.prompt}
-          onChangeText={(prompt) => update({ prompt })}
-          backgroundColor={native.groupedCell}
-          fontSize={17}
-        />
-      </View>
+      {base?.builtIn ? null : (
+        <View style={{ gap: 7 }}>
+          <SettingsLabel>{t`Instruction`}</SettingsLabel>
+          <GrowingTextInput
+            label={t`Instruction`}
+            value={draft.prompt}
+            onChangeText={(prompt) => update({ prompt })}
+            backgroundColor={native.groupedCell}
+            fontSize={17}
+          />
+        </View>
+      )}
       {/* A one-shot's schedule is fixed, but web triggers on it can still be removed. */}
       {locked && !webTriggers.length ? null : (
         <View style={{ gap: 12 }}>

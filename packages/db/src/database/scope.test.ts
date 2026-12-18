@@ -38,6 +38,7 @@ function prismaForMembership(
         },
       ),
     },
+    user: { findFirst: vi.fn(async () => ({ id: "user-1" })) },
     deploymentSettings: {
       findUnique: vi.fn(async () => ({ ownerUserId: "user-1" })),
     },
@@ -51,20 +52,51 @@ const signedIn = (activeOrganizationId: string | null = null) => ({
 });
 
 describe("requireMembership", () => {
-  it("scopes the actor without granting privileges to a stored deployment owner", async () => {
+  it("recognizes the stored deployment owner after checking Space membership", async () => {
     const prisma = prismaForMembership(true);
 
-    await expect(requireMembership(prisma, user, "space-support")).resolves.toEqual({
+    await expect(
+      requireMembership(prisma, user, "space-support", undefined, user.email),
+    ).resolves.toEqual({
       userId: "user-1",
       spaceId: "space-support",
       email: "owner@example.test",
-      isDeploymentOwner: false,
+      isDeploymentOwner: true,
     });
     expect(prisma.spaceMember.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { userId: "user-1", spaceId: "space-support" },
+        where: { userId: "user-1", spaceId: "space-support", space: { deletingAt: null } },
       }),
     );
+  });
+
+  it("requires an explicitly configured operator and a verified active account", async () => {
+    const prisma = prismaForMembership(true);
+    await expect(requireMembership(prisma, user, "space-support")).resolves.toMatchObject({
+      isDeploymentOwner: false,
+    });
+    vi.mocked(prisma.user.findFirst).mockResolvedValueOnce(null);
+    await expect(
+      requireMembership(prisma, user, "space-support", undefined, user.email),
+    ).resolves.toMatchObject({ isDeploymentOwner: false });
+    expect(prisma.user.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: user.id, emailVerified: true, deactivatedAt: null }),
+      }),
+    );
+  });
+
+  it("does not grant deployment access to a different account", async () => {
+    const prisma = prismaForMembership(true);
+    await expect(
+      requireMembership(
+        prisma,
+        { id: "other-user", email: user.email },
+        "space-support",
+        undefined,
+        user.email,
+      ),
+    ).resolves.toMatchObject({ isDeploymentOwner: false });
   });
 
   it("rejects a requested space the user does not belong to", async () => {

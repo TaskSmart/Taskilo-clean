@@ -11,11 +11,10 @@ import {
   foregroundStyle,
   frame,
   labelStyle,
-  padding,
   progressViewStyle,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
-import { StyleSheet, View } from "react-native";
+import { View } from "react-native";
 import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
 import { actionPressHandler } from "../../lib/native/native-control-actions";
 import type { ActionProminence, NativeActionButtonProps } from "../../lib/native/native-controls";
@@ -31,6 +30,7 @@ export function NativeActionButton({
   disabled = false,
   busy = false,
   prominence = "primary",
+  tone,
   variant,
   fill,
   style,
@@ -41,48 +41,37 @@ export function NativeActionButton({
   const tokens = useMobileTokens();
   const scheme = useResolvedAppearance();
   const inactive = disabled || busy;
-  const press = actionPressHandler(inactive, onPress);
   const stretches = actionFills(prominence, fill);
   const small = size === "compact";
   const effectiveProminence = actionProminence(prominence, selected);
   const role = prominence === "destructive" ? "destructive" : "default";
   // The prominent styles draw a white label, which disappears on the light dark-mode primary.
-  const filled = !inactive && effectiveProminence === "primary";
-  const ownLabel = stretches || filled || variant !== undefined;
-  const measuredWidth = StyleSheet.flatten(style)?.width;
-  const labelModifiers = variant
-    ? [
-        font({ textStyle: "callout", weight: "medium" }),
-        foregroundStyle(prominence === "destructive" ? tokens.destructive : tokens.link),
-        padding({ horizontal: 0, vertical: 8 }),
-        ...(stretches
-          ? [
-              typeof measuredWidth === "number"
-                ? frame({ width: measuredWidth })
-                : frame({ maxWidth: Infinity }),
-            ]
-          : []),
-        // The destructive text action (Disconnect) keeps a 44pt target.
-        ...(prominence === "destructive" ? [frame({ minHeight: 44 })] : []),
-      ]
-    : [
-        ...(stretches ? [frame({ maxWidth: Infinity, ...(small ? { minHeight: 16 } : {}) })] : []),
-        ...(filled ? [foregroundStyle(tokens.primaryForeground)] : []),
-      ];
-  // Destructive buttons use the prominent style, which fills with the tint under a white
-  // label; the text-red `destructive` is too pale for that in dark mode.
+  const textAction = variant === "text";
+  const filled = !textAction && !inactive && effectiveProminence === "primary";
+  const ownLabel = textAction || stretches || filled;
+  const labelModifiers = [
+    ...(stretches ? [frame({ maxWidth: Infinity, ...(small ? { minHeight: 16 } : {}) })] : []),
+    ...(textAction
+      ? [
+          frame({ minHeight: 44 }),
+          foregroundStyle(prominence === "destructive" ? tokens.destructive : tokens.link),
+        ]
+      : []),
+    ...(filled
+      ? [foregroundStyle(tone === "brand" ? tokens.brandForeground : tokens.primaryForeground)]
+      : []),
+  ];
   const color =
     effectiveProminence === "destructive"
-      ? variant
-        ? tokens.destructive
-        : tokens.destructiveFill
+      ? tokens.destructiveFill
       : effectiveProminence === "primary"
-        ? tokens.primary
+        ? tone === "brand"
+          ? tokens.brand
+          : tokens.primary
         : undefined;
   const button = (
     <Host
-      // Expo UI reads matchContents only on mount. Wrapping changes which axis Yoga owns.
-      key={stretches ? "fill" : "intrinsic"}
+      key={stretches ? "stretch" : "intrinsic"}
       colorScheme={scheme}
       ignoreSafeArea="container"
       matchContents={stretches ? { vertical: true } : true}
@@ -96,11 +85,11 @@ export function NativeActionButton({
       <Button
         label={busy || ownLabel ? undefined : (label ?? accessibilityLabel)}
         systemImage={icon?.ios as never}
-        onPress={press}
+        onPress={actionPressHandler(inactive, onPress)}
         role={role}
         modifiers={[
           ...(accessibilityActions?.length ? [accessibilityHidden(true)] : []),
-          buttonStyle(variant ? "plain" : swiftStyle(effectiveProminence)),
+          buttonStyle(textAction ? "plain" : swiftStyle(effectiveProminence)),
           controlSize(
             small ? "small" : stretches ? "large" : prominence === "quiet" ? "small" : "regular",
           ),
@@ -113,12 +102,12 @@ export function NativeActionButton({
                   ? accessibilityAddTraits(["isSelected"])
                   : accessibilityRemoveTraits(["isSelected"]),
               ]),
-          ...(!variant && prominence === "quiet"
+          ...(prominence === "quiet"
             ? [font({ size: 15 }), foregroundStyle(tokens.mutedForeground)]
             : []),
           disable(inactive),
-          ...(color ? [tint(color)] : []),
-          ...(variant || busy || (accessibilityLabel && accessibilityLabel !== label)
+          ...(color && !textAction ? [tint(color)] : []),
+          ...(textAction || busy || (accessibilityLabel && accessibilityLabel !== label)
             ? [accessibilityName(accessibilityLabel ?? label ?? "")]
             : []),
         ]}
@@ -152,7 +141,7 @@ export function NativeActionButton({
       accessibilityState={{ disabled: inactive, ...(selected === undefined ? {} : { selected }) }}
       accessibilityActions={accessibilityActions}
       onAccessibilityAction={onAccessibilityAction}
-      onAccessibilityTap={press}
+      onAccessibilityTap={actionPressHandler(inactive, onPress)}
     >
       {button}
     </View>

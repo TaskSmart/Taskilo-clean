@@ -11,11 +11,13 @@ import type {
   MemoryStore,
   PortableFile,
 } from "@rakazo/adapter-kit";
+
 import { MemoryRevisionConflictError } from "@rakazo/adapter-kit";
+
 import type { PrismaClient } from "@rakazo/db";
+
 import { Prisma, withTransactionRetry } from "@rakazo/db";
 
-/** Memory is the Space's: every member's runs read and write the same documents. */
 export class MarkdownMemoryStore implements MemoryStore {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -79,6 +81,7 @@ export class MarkdownMemoryStore implements MemoryStore {
           const existing = await tx.memoryDocument.findFirst({
             where: {
               spaceId: context.spaceId,
+              userId: context.userId,
               scope: request.scope,
               botId: request.botId ?? null,
               path: request.path,
@@ -122,18 +125,33 @@ export class MarkdownMemoryStore implements MemoryStore {
   async remove(
     request: MemoryRemoveRequest,
     context: AdapterContext,
-  ): Promise<{ removed: boolean }> {
-    // Revisions cascade with the document row.
-    const { count } = await this.prisma.memoryDocument.deleteMany({
-      where: {
-        ...(request.id ? { id: request.id } : {}),
-        spaceId: context.spaceId,
-        scope: request.scope,
-        botId: request.botId ?? null,
-        path: request.path,
-      },
-    });
-    return { removed: count > 0 };
+  ): Promise<{
+    removed: boolean;
+  }> {
+    return withTransactionRetry(() =>
+      this.prisma.$transaction(
+        async (tx) => {
+          const where = {
+            id: request.id,
+            spaceId: context.spaceId,
+            userId: context.userId,
+            scope: request.scope,
+            botId: request.botId ?? null,
+            path: request.path,
+          };
+          const live = await tx.memoryDocument.findFirst({ where });
+          if (!live) return { removed: false };
+          if (request.expectedRevision !== undefined && request.expectedRevision !== live.revision)
+            throw new MemoryRevisionConflictError();
+          // Revisions cascade; an old editor cannot delete a replacement with a new ID.
+          const { count } = await tx.memoryDocument.deleteMany({
+            where: { ...where, revision: live.revision },
+          });
+          return { removed: count > 0 };
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      ),
+    );
   }
 
   async *exportMarkdown(

@@ -2,23 +2,29 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   execSync: vi.fn(),
-  mkdtemp: vi.fn(async () => "/fake-canary-data"),
+  mkdtemp: vi.fn(async () => "/synthetic-canary-data"),
   rm: vi.fn(async () => undefined),
+
+  stop: vi.fn(async () => undefined),
+
   startPostgres: vi.fn(),
 }));
 
 vi.mock("node:child_process", () => ({ execSync: mocks.execSync }));
+
 vi.mock("node:fs/promises", () => ({ mkdtemp: mocks.mkdtemp, rm: mocks.rm }));
+
 vi.mock("@rakazo/core/node/load-root-env", () => ({ loadRootEnv: vi.fn() }));
-vi.mock("../cli/postgres.js", () => ({
+
+vi.mock("../cli/postgres.js", async (original) => ({
+  ...(await original<typeof import("../cli/postgres.js")>()),
   startPostgres: mocks.startPostgres,
-  disposableDatabaseEnv: () => ({}),
 }));
 
 const credentialNames = [
   "E2B_API_KEY",
-  "BOAT_API_KEY",
   "BOXD_API_KEY",
+  "BOAT_API_KEY",
   "INSTABOX_API_KEY",
   "NOVITA_API_KEY",
   "CREATEOS_SANDBOX_API_KEY",
@@ -28,6 +34,11 @@ const credentialNames = [
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
+  mocks.execSync.mockReset();
+  mocks.startPostgres.mockReset().mockResolvedValue({
+    getConnectionUri: () => "postgresql://fixture.invalid/canary",
+    stop: mocks.stop,
+  });
   for (const name of credentialNames) vi.stubEnv(name, "");
   vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -39,7 +50,7 @@ afterEach(() => {
 });
 
 test.each(credentialNames.filter((name) => name !== "OPENROUTER_API_KEY"))(
-  "runs the provider canaries with only %s",
+  "runs only sandbox canaries with %s without a database container",
   async (name) => {
     vi.stubEnv(name, "fake-canary-key");
     await import("../cli/canary.js");
@@ -49,13 +60,17 @@ test.each(credentialNames.filter((name) => name !== "OPENROUTER_API_KEY"))(
     expect(mocks.execSync).toHaveBeenCalledExactlyOnceWith(
       expect.stringContaining("providers.canary.test.ts"),
       expect.objectContaining({
-        env: expect.objectContaining({ [name]: "fake-canary-key", VERIFY_PROVIDERS: "1" }),
+        env: expect.objectContaining({
+          [name]: "fake-canary-key",
+          VERIFY_PROVIDERS: "1",
+          DATABASE_URL: "",
+        }),
       }),
     );
   },
 );
 
-test("rejects missing credentials and lists CreateOS before starting any services", async () => {
+test("rejects missing credentials and lists CreateOS before starting any service", async () => {
   await import("../cli/canary.js");
   await vi.waitFor(() => expect(process.exit).toHaveBeenCalledWith(1));
   expect(console.error).toHaveBeenCalledWith(
@@ -64,4 +79,30 @@ test("rejects missing credentials and lists CreateOS before starting any service
   expect(mocks.mkdtemp).not.toHaveBeenCalled();
   expect(mocks.startPostgres).not.toHaveBeenCalled();
   expect(mocks.execSync).not.toHaveBeenCalled();
+});
+
+test("keeps model canary database setup and cleanup", async () => {
+  vi.stubEnv("OPENROUTER_API_KEY", "fake-model-key");
+  await import("../cli/canary.js");
+  await vi.waitFor(() => expect(mocks.rm).toHaveBeenCalled());
+  expect(process.exit).not.toHaveBeenCalled();
+  expect(mocks.startPostgres).toHaveBeenCalledOnce();
+  expect(mocks.execSync).toHaveBeenCalledTimes(3);
+  expect(mocks.execSync.mock.calls[2]?.[1]).toMatchObject({
+    env: { DATABASE_URL: "postgresql://fixture.invalid/canary" },
+  });
+  expect(mocks.stop).toHaveBeenCalledOnce();
+});
+
+test("cleans up sandbox canary data and reports a failed test command", async () => {
+  vi.stubEnv("CREATEOS_SANDBOX_API_KEY", "fake-canary-key");
+  const failure = new Error("synthetic canary failure");
+  mocks.execSync.mockImplementation(() => {
+    throw failure;
+  });
+  await import("../cli/canary.js");
+  await vi.waitFor(() => expect(process.exit).toHaveBeenCalledWith(1));
+  expect(console.error).toHaveBeenCalledWith(failure);
+  expect(mocks.rm).toHaveBeenCalledWith("/synthetic-canary-data", { recursive: true, force: true });
+  expect(mocks.startPostgres).not.toHaveBeenCalled();
 });

@@ -1,36 +1,12 @@
+import { ROBOT_AVATAR_SHAPE_COUNT } from "@rakazo/contracts";
 import { describe, expect, it } from "vitest";
-import { ORGANIC_AVATAR_HEART_FAMILY, organicAvatarFamily } from "../avatars/avatar-shape.js";
 import { DEFAULT_BOT_AVATAR_COLOR } from "../avatars/bot-avatar-colors.js";
-import {
-  botLookState,
-  botLookWithColor,
-  botLookWithShape,
-  newBotLook,
-  newBotLookInput,
-  newBotPreviewIdentity,
-} from "./bot-look.js";
+import { SUPERBOT_AVATAR_SHAPE_KEYS } from "../avatars/superbot-avatar.js";
+import { botLookState, botLookWithColor, botLookWithShape, newBotLook } from "./bot-look.js";
 
 describe("newBotLook", () => {
-  it("reserves a valid id that never draws the heart body", () => {
-    for (let index = 0; index < 50; index++) {
-      const look = newBotLook();
-      expect(look.id).toMatch(/^c[a-z0-9]{24}$/);
-      expect(organicAvatarFamily(look.id)).not.toBe(ORGANIC_AVATAR_HEART_FAMILY);
-    }
-  });
-
-  it("keeps the preview's look through creation", () => {
-    const look = { id: "c".padEnd(25, "a"), color: "#2A92FE", identity: "look-3-0" };
-    expect(newBotPreviewIdentity("rakazo", look)).toBe(look.id);
-    expect(newBotLookInput("rakazo", look)).toEqual({ color: look.color, id: look.id });
-    expect(newBotPreviewIdentity("organic", look)).toBe(look.identity);
-    expect(newBotLookInput("organic", look)).toEqual({
-      color: look.color,
-      avatarFamily: organicAvatarFamily(look.identity),
-    });
-    const shaped = { ...look, color: "#2A92FE::shape_2" };
-    expect(newBotLookInput("organic", shaped)).toEqual({ color: shaped.color });
-    expect(newBotLookInput("rakazo", shaped)).toEqual({ color: look.color, id: look.id });
+  it("reserves a valid id for the bot preview", () => {
+    expect(newBotLook().id).toMatch(/^c[a-z0-9]{24}$/);
   });
 });
 
@@ -41,9 +17,18 @@ describe("botLookState", () => {
     expect(botLookState(botLookWithShape("#FF781C", 5))).toEqual({
       photo: false,
       shapeIndex: 5,
+      taskiloType: null,
       color: "#FF781C",
       defaultLook: false,
     });
+  });
+
+  it("recolors a legacy shape using the same Taskilo type that its picker shows", () => {
+    expect(SUPERBOT_AVATAR_SHAPE_KEYS).toHaveLength(ROBOT_AVATAR_SHAPE_COUNT);
+    const legacy = "#00C972::shape_11";
+    expect(botLookState(legacy, "rakazo").taskiloType).toBe("cap");
+    expect(botLookWithColor(legacy, "#FF781C", "rakazo")).toBe("#FF781C::taskilo_cap");
+    expect(botLookState(legacy, "organic").shapeIndex).toBe(11);
   });
 
   it("selects a color saved as its earlier value", () => {
@@ -55,6 +40,7 @@ describe("botLookState", () => {
     expect(botLookState(photo)).toEqual({
       photo: true,
       shapeIndex: null,
+      taskiloType: null,
       color: DEFAULT_BOT_AVATAR_COLOR,
       defaultLook: false,
     });

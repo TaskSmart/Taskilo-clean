@@ -1,27 +1,46 @@
 // @vitest-environment jsdom
-
 import type { TaughtSkill } from "@rakazo/contracts";
+
 import { deferred } from "@rakazo/core/test-async";
+
 import type { ComponentProps, ReactNode } from "react";
+
 import { act } from "react";
+
 import { createRoot } from "react-dom/client";
+
 import { beforeEach, expect, it, vi } from "vitest";
+
 import { enqueueTeachComputerInput } from "./teach-computer-input-chain";
 
 const computerInput = vi.hoisted(() => vi.fn());
+
 vi.mock("../../lib/query/rpc", () => ({
-  rpc: { computer: { input: computerInput } },
+  rpc: {
+    computer: {
+      input: computerInput,
+      status: async ({ botId }: { botId: string }) => ({
+        controlBotId: botId,
+        controlLeaseId: "teach-lease",
+      }),
+    },
+  },
 }));
+
 vi.mock("@lingui/react/macro", () => {
   const t = (parts: TemplateStringsArray) => parts.join("");
   return { useLingui: () => ({ t }), Trans: ({ children }: { children: ReactNode }) => children };
 });
+
 vi.mock("@rakazo/ui-web", () => ({
   Button: ({
     variant: _variant,
     size: _size,
     ...props
-  }: ComponentProps<"button"> & { variant?: string; size?: string }) => <button {...props} />,
+  }: ComponentProps<"button"> & {
+    variant?: string;
+    size?: string;
+  }) => <button {...props} />,
   Input: (props: ComponentProps<"input">) => <input {...props} />,
 }));
 
@@ -156,6 +175,7 @@ it("clears protected input after the sandbox accepts it", async () => {
     expect(computerInput).toHaveBeenCalledWith({
       botId: "bot-ok",
       kind: "clipboard",
+      controlLeaseId: "teach-lease",
       payload: { text: "pw-fixture", sensitive: true, skillId: "skill-ok" },
     });
     expect(field(view.container).value).toBe("");
@@ -183,16 +203,19 @@ it("keeps protected input when the sandbox request fails", async () => {
 
 it("drops a queued protected submit when recording ends or the skill changes", async () => {
   const botId = "bot-queued";
+
   const gate = deferred();
+
   const blocked = enqueueTeachComputerInput(botId, () => gate.promise);
+
   const view = await renderChrome(recording("skill-a"), botId);
+
   try {
     await typeProtected(view.container, "pw-fixture");
     await act(async () => {
       submit(view.container).click();
     });
     expect(computerInput).not.toHaveBeenCalled();
-
     await view.rerender(recording("skill-b"));
     await act(async () => {
       gate.resolve();
@@ -200,7 +223,6 @@ it("drops a queued protected submit when recording ends or the skill changes", a
       await enqueueTeachComputerInput(botId, async () => undefined);
     });
     expect(computerInput).not.toHaveBeenCalled();
-
     await typeProtected(view.container, "next-fixture");
     await act(async () => {
       submit(view.container).click();
@@ -211,6 +233,7 @@ it("drops a queued protected submit when recording ends or the skill changes", a
     expect(computerInput).toHaveBeenCalledWith({
       botId,
       kind: "clipboard",
+      controlLeaseId: "teach-lease",
       payload: { text: "next-fixture", sensitive: true, skillId: "skill-b" },
     });
   } finally {

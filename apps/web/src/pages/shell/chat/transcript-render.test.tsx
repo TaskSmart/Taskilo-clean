@@ -102,6 +102,7 @@ function Host({ messages }: { messages: ThreadMessage[] }) {
       dismissableAskIds={none}
       running={false}
       workingBots={[]}
+      composingBots=""
       onLoadOlder={reply}
       onOpenBot={reply}
       onAnswer={answer}

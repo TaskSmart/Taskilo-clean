@@ -34,9 +34,22 @@ export function errorText(error: unknown, fallback = t`Something went wrong. Try
     return t`This app needs its own sign-in setup to connect.`;
   if (errorCode(error) === MCP_OAUTH_CLIENT_REQUIRED) return t`Needs an OAuth client ID`;
   if (errorCode(error) === COMPUTER_RUNNING_ERROR) return t`Stop the computer first.`;
+  if (isSessionRejection(error)) return t`Your session expired`;
   return (
     voiceAccountErrorText(error) ??
     userErrorMessage(error, { fallback, offline: t`Could not reach the server` })
+  );
+}
+
+/**
+ * A request the server refused because the session is gone carries only the protocol's reason
+ * phrase. A 401 with the server's own wording, such as a wrong password, keeps it.
+ */
+function isSessionRejection(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error as { status?: unknown }).status === 401 &&
+    error.message.trim() === "Unauthorized"
   );
 }
 

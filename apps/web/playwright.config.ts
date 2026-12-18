@@ -107,10 +107,14 @@ export default defineConfig({
     video: process.env.CI ? "off" : "retain-on-failure",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  webServer: {
-    command: "pnpm dev",
-    url: baseURL,
-    reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
-  },
+  webServer: [
+    { command: "pnpm dev", url: baseURL, reuseExistingServer: !process.env.CI, timeout: 120_000 },
+    {
+      command: "pnpm build:admin && pnpm serve:admin",
+      url: "http://localhost:5174",
+      env: { WEB_PORT: "5174" },
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+    },
+  ],
 });

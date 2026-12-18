@@ -14,7 +14,11 @@ import {
   TimeoutError,
 } from "@e2b/desktop";
 import type { CommandRequest, ComputerRef, ProcessEvent } from "@rakazo/adapter-kit";
-import { SandboxRateLimitError } from "@rakazo/adapter-kit";
+import {
+  SandboxProviderAccountError,
+  SandboxRateLimitError,
+  SandboxUnresponsiveError,
+} from "@rakazo/adapter-kit";
 import { deferred } from "@rakazo/core/test-async";
 import { describe, expect, it, vi } from "vitest";
 import { sandboxIdleMs, sleepDeferReason } from "../../../computers/computer-idle.js";
@@ -24,6 +28,7 @@ import { assertSandboxReadLimit } from "../../../computers/sandbox/sandbox-test-
 import { desktopCommandResponder } from "../../../computers/screens/linux-desktop.test-support.js";
 import type { E2BDesktop, E2BSandboxSdk } from "./e2b-sandbox.js";
 import { E2BSandboxProvider, e2bCreateOptions, keepingAwake } from "./e2b-sandbox.js";
+
 import { E2B_COMPUTER_TEMPLATE, E2B_DESKTOP_TEMPLATE } from "./e2b-template.js";
 
 const context = {
@@ -35,6 +40,55 @@ const context = {
 };
 
 describe("E2B computer backend", () => {
+  it.each([
+    [429, SandboxRateLimitError],
+    [503, SandboxUnresponsiveError],
+    [401, SandboxProviderAccountError],
+  ] as const)("classifies heartbeat HTTP %s without resending", async (status, errorType) => {
+    const connect = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error("synthetic heartbeat failure"), { status }));
+    const sdk = { connect } as unknown as E2BSandboxSdk;
+    const provider = new E2BSandboxProvider("test-key", sdk);
+    await expect(
+      provider.keepAlive({
+        id: "box-heartbeat",
+        providerRef: "box-heartbeat",
+        kind: "e2b",
+        botId: "bot-a",
+      }),
+    ).rejects.toBeInstanceOf(errorType);
+    expect(connect).toHaveBeenCalledExactlyOnceWith(
+      "box-heartbeat",
+      expect.objectContaining({ timeoutMs: expect.any(Number) }),
+    );
+  });
+
+  it("does not mark a failed cached heartbeat probe as successful or retry it in that call", async () => {
+    vi.useFakeTimers();
+    try {
+      const timeout = vi.fn(async () => undefined);
+      const desktop = { sandboxId: "box-heartbeat", setTimeout: timeout };
+      const sdk = {
+        create: vi.fn(async () => desktop),
+        connect: vi.fn(),
+      } as unknown as E2BSandboxSdk;
+      const provider = new E2BSandboxProvider("test-key", sdk);
+      const ref = await provider.provision({ botId: "bot-a", homePath: "/unused" }, context);
+      await vi.advanceTimersByTimeAsync(61000);
+      timeout.mockRejectedValueOnce(
+        Object.assign(new Error("synthetic outage"), { code: "ECONNRESET" }),
+      );
+      await expect(provider.keepAlive(ref)).rejects.toBeInstanceOf(SandboxUnresponsiveError);
+      expect(timeout).toHaveBeenCalledOnce();
+      await provider.keepAlive(ref);
+      expect(timeout).toHaveBeenCalledTimes(2);
+      expect(sdk.connect).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("bills while running", () => {
     expect(new E2BSandboxProvider("test-key").billsWhileRunning()).toBe(true);
   });
@@ -78,7 +132,6 @@ describe("E2B computer backend", () => {
         commands: { run: command },
       })),
     } as unknown as E2BSandboxSdk);
-
     await expect(
       provider.setScreenControl(
         { id: "existing", providerRef: "existing", kind: "e2b", botId: "bot" },
@@ -127,7 +180,6 @@ describe("E2B computer backend", () => {
     expect(sdk.connect).toHaveBeenCalledTimes(1);
     expect(first.url).toBe(second.url);
     expect(new URL(first.url!).searchParams.get("path")).toBe("websockify?token=savedkey");
-
     const restarted = new E2BSandboxProvider("test-key", sdk);
     const restored = await restarted.connectScreen(computer, { view: "stream" }, context);
     expect(restored.url).toBe(first.url);
@@ -173,7 +225,6 @@ describe("E2B computer backend", () => {
       } satisfies E2BSandboxSdk;
       return new E2BSandboxProvider("test-key", sdk);
     };
-
     const restricted = provider("tok");
     const screen = await restricted.connectScreen(computer, { view: "stream" }, context);
     expect(screen.headers?.["e2b-traffic-access-token"]).toBe("tok");
@@ -183,7 +234,6 @@ describe("E2B computer backend", () => {
       context,
     );
     expect(terminal.headers?.["e2b-traffic-access-token"]).toBe("tok");
-
     const open = await provider().connectScreen(computer, { view: "stream" }, context);
     expect(open.headers).toBeUndefined();
     const blank = await provider("").connectScreen(computer, { view: "stream" }, context);
@@ -219,7 +269,6 @@ describe("E2B computer backend", () => {
       kill: vi.fn(async () => true),
     };
     const provider = new E2BSandboxProvider("test-key", sdk);
-
     const request = {
       botId: "bot-1",
       homePath: "/unused",
@@ -256,7 +305,6 @@ describe("E2B computer backend", () => {
       kind: "e2b" as const,
       botId: "bot",
     };
-
     await expect(provider.isRunning(computer, context)).resolves.toBe(true);
     await expect(provider.isRunning(computer, context)).resolves.toBe(false);
     await expect(provider.isRunning(computer, context)).resolves.toBe(false);
@@ -304,7 +352,6 @@ describe("E2B computer backend", () => {
       kill: vi.fn(async () => true),
     };
     const provider = new E2BSandboxProvider("test-key", sdk);
-
     await expect(
       provider.provision({ botId: "bot-1", homePath: "/unused" }, context),
     ).resolves.toMatchObject({ providerRef: "fresh", fresh: true });
@@ -326,7 +373,6 @@ describe("E2B computer backend", () => {
       kill: vi.fn(async () => true),
     };
     const provider = new E2BSandboxProvider("test-key", sdk);
-
     await expect(
       provider.provision({ botId: "bot-1", homePath: "/unused" }, context),
     ).resolves.toMatchObject({ providerRef: "stock", fresh: true });
@@ -346,7 +392,6 @@ describe("E2B computer backend", () => {
       kill: vi.fn(async () => true),
     };
     const provider = new E2BSandboxProvider("test-key", sdk);
-
     await expect(provider.provision({ botId: "bot-1", homePath: "/unused" }, context)).rejects.toBe(
       limited,
     );
@@ -378,6 +423,54 @@ describe("E2B computer backend", () => {
     ).resolves.toMatchObject({ providerRef: "replacement", fresh: true });
     expect(sdk.create).toHaveBeenCalledOnce();
   });
+
+  it.each([404, 503])(
+    "uses SDK deletion semantics for a cached handle receiving %s",
+    async (status) => {
+      const requests: string[] = [];
+      const server = createServer((request, response) => {
+        requests.push(`${request.method} ${request.url}`);
+        response.writeHead(status, { "content-type": "application/json" });
+        response.end(JSON.stringify({ code: status, message: "sandbox unavailable" }));
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      try {
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Missing test server address");
+        const desktop = new Sandbox({
+          sandboxId: "expired",
+          retries: 0,
+          envdVersion: "0.1.0",
+          apiKey: "test-key",
+          validateApiKey: false,
+          debug: false,
+          proxy: "",
+          apiUrl: `http://127.0.0.1:${address.port}`,
+        });
+        const sdk: E2BSandboxSdk = {
+          create: vi.fn().mockResolvedValue(desktop),
+          connect: vi.fn(),
+          pause: vi.fn(),
+          kill: async (id) => {
+            expect(id).toBe("expired");
+            return desktop.kill();
+          },
+        };
+        const provider = new E2BSandboxProvider("test-key", sdk);
+        const computer = await provider.provision({ botId: "bot", homePath: "/unused" }, context);
+        if (status === 404) {
+          await expect(provider.destroy(computer, context)).resolves.toBeUndefined();
+        } else {
+          await expect(provider.destroy(computer, context)).rejects.toThrow();
+        }
+        expect(requests).toEqual(["DELETE /sandboxes/expired"]);
+        expect(sdk.connect).not.toHaveBeenCalled();
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    },
+  );
 
   it("creates once when the real SDK answers 503, leaving retries to the lifecycle", async () => {
     const requests = await withApiAnswering(503, async () => {
@@ -423,20 +516,27 @@ describe("E2B computer backend", () => {
   );
 
   it("gives screen setup commands a real timeout and surfaces a failed one as unavailable", async () => {
-    const run = vi.fn(async (_command: string, opts?: { timeoutMs?: number }) => {
-      // The SDK throws on a non-zero exit rather than returning the result, and caps the
-      // command at 60s unless a timeout is passed.
-      if ((opts?.timeoutMs ?? 60_000) <= 60_000) {
-        throw Object.assign(new Error("signal: terminated"), {
+    const run = vi.fn(
+      async (
+        _command: string,
+        opts?: {
+          timeoutMs?: number;
+        },
+      ) => {
+        // The SDK throws on a non-zero exit rather than returning the result, and caps the
+        // command at 60s unless a timeout is passed.
+        if ((opts?.timeoutMs ?? 60000) <= 60000) {
+          throw Object.assign(new Error("signal: terminated"), {
+            name: "CommandExitError",
+            result: { exitCode: -1, stdout: "", stderr: "", error: "signal: terminated" },
+          });
+        }
+        throw Object.assign(new Error("boom"), {
           name: "CommandExitError",
-          result: { exitCode: -1, stdout: "", stderr: "", error: "signal: terminated" },
+          result: { exitCode: 1, stdout: "", stderr: "boom", error: "boom" },
         });
-      }
-      throw Object.assign(new Error("boom"), {
-        name: "CommandExitError",
-        result: { exitCode: 1, stdout: "", stderr: "boom", error: "boom" },
-      });
-    });
+      },
+    );
     const desktop = {
       sandboxId: "screen-e2b-box",
       display: ":0",
@@ -456,11 +556,10 @@ describe("E2B computer backend", () => {
       providerRef: "screen-e2b-box",
       fresh: false,
     };
-
     await expect(provider.connectScreen(computer, { view: "stream" }, context)).rejects.toThrow(
       Error,
     );
-    expect(run.mock.calls[0]?.[1]?.timeoutMs).toBeGreaterThan(60_000);
+    expect(run.mock.calls[0]?.[1]?.timeoutMs).toBeGreaterThan(60000);
   });
 
   it("surfaces a setup timeout without treating it as a missing sandbox", async () => {
@@ -488,7 +587,6 @@ describe("E2B computer backend", () => {
       providerRef: "timeout-e2b-box",
       fresh: false,
     };
-
     await expect(provider.connectScreen(computer, { view: "stream" }, context)).rejects.toThrow(
       Error,
     );
@@ -525,10 +623,8 @@ describe("E2B computer backend", () => {
       },
       context,
     );
-
     await provider.prepare(computer, context);
     await provider.prepare(computer, context);
-
     expect(command.mock.calls.every(([value]) => value.includes("apt-get"))).toBe(true);
     expect(desktop.launch).not.toHaveBeenCalled();
   });
@@ -558,7 +654,6 @@ describe("E2B computer backend", () => {
       { botId: "bot-1", homePath: "/unused", providerKind: "e2b" },
       context,
     );
-
     await provider.act(
       computer,
       { actions: [{ kind: "open", path: "https://example.com/docs" }], observe: false },
@@ -574,7 +669,6 @@ describe("E2B computer backend", () => {
     );
     expect(launch).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
-
     await provider.act(
       computer,
       { actions: [{ kind: "open", path: "notes/readme.md" }], observe: false },
@@ -608,7 +702,6 @@ describe("E2B computer backend", () => {
       { botId: "bot-1", homePath: "/unused", providerKind: "e2b" },
       context,
     );
-
     const root = await provider.connectTerminal(computer, { controlToken: "lease-1" }, context);
     expect(command).toHaveBeenLastCalledWith(
       expect.stringContaining("/home/user/rakazo-home"),
@@ -617,7 +710,6 @@ describe("E2B computer backend", () => {
     const socket = new URL(root.url).searchParams.get("path");
     expect(new URL(root.url).host).toBe("6100-e2b-terminal-box.e2b.test");
     expect(socket).toMatch(/^websockify\?token=[0-9a-f-]{36}$/);
-
     await provider.connectTerminal(
       computer,
       { controlToken: "lease-1", cwd: "bots/bot-1" },
@@ -660,9 +752,16 @@ describe("E2B computer backend", () => {
       files: {
         makeDir: vi.fn(async () => undefined),
         getInfo: vi.fn(async (file: string) => ({ size: files.get(file)?.byteLength ?? 0 })),
-        write: vi.fn(async (entries: Array<{ path: string; data: ArrayBuffer }>) => {
-          for (const entry of entries) files.set(entry.path, new Uint8Array(entry.data));
-        }),
+        write: vi.fn(
+          async (
+            entries: Array<{
+              path: string;
+              data: ArrayBuffer;
+            }>,
+          ) => {
+            for (const entry of entries) files.set(entry.path, new Uint8Array(entry.data));
+          },
+        ),
         read: vi.fn(async (filePath: string) => {
           const content = files.get(filePath);
           if (!content) throw new Error("missing file");
@@ -729,7 +828,6 @@ describe("E2B computer backend", () => {
       })(),
       context,
     );
-
     const timeoutEvents = [];
     for await (const event of provider.execute(
       computer,
@@ -746,7 +844,6 @@ describe("E2B computer backend", () => {
       "'hang'",
       expect.objectContaining({ timeoutMs: 42, signal: context.signal }),
     );
-
     const note = { path: "notes/result.txt", content: new TextEncoder().encode("portable") };
     await provider.writeFile(computer, note, context);
     expect(
@@ -756,7 +853,6 @@ describe("E2B computer backend", () => {
     expect(await provider.listFiles(computer, "notes", context)).toEqual([
       { path: "notes/result.txt", kind: "file", size: 8 },
     ]);
-
     const result = await provider.act(
       computer,
       {
@@ -816,9 +912,16 @@ describe("E2B computer backend", () => {
       commands: { run: command },
       files: {
         makeDir: vi.fn(async () => undefined),
-        write: vi.fn(async (entries: Array<{ path: string; data: ArrayBuffer }>) => {
-          for (const entry of entries) files.set(entry.path, new Uint8Array(entry.data));
-        }),
+        write: vi.fn(
+          async (
+            entries: Array<{
+              path: string;
+              data: ArrayBuffer;
+            }>,
+          ) => {
+            for (const entry of entries) files.set(entry.path, new Uint8Array(entry.data));
+          },
+        ),
         read: vi.fn(async (filePath: string) => {
           const content = files.get(filePath);
           if (!content) throw new Error("missing file");
@@ -861,7 +964,6 @@ describe("E2B computer backend", () => {
     const computer = await provider.provision({ botId: "team-home", homePath: "/tmp" }, context);
     const writer = { ...context, botId: "writer" };
     const researcher = { ...context, botId: "researcher" };
-
     await provider.observe(computer, writer);
     await provider.observe(computer, researcher);
     const writerView = await provider.connectScreen(computer, { view: "stream" }, writer);
@@ -880,7 +982,6 @@ describe("E2B computer backend", () => {
     expect(command.mock.calls.some(([value]) => String(value).includes("pkill -x x11vnc"))).toBe(
       false,
     );
-
     await provider.act(
       computer,
       {
@@ -893,7 +994,6 @@ describe("E2B computer backend", () => {
       command.mock.calls.some(([value]) => String(value).includes("DISPLAY=:21 xdotool")),
     ).toBe(true);
     expect(desktop.moveMouse).not.toHaveBeenCalled();
-
     const control = await provider.connectScreen(
       computer,
       { view: "stream", interactive: true, controlToken: "lease-1" },
@@ -904,7 +1004,6 @@ describe("E2B computer backend", () => {
       true,
     );
     expect(new URL(control.url!).searchParams.get("path")).toBe("websockify?token=lease-1");
-
     await provider.writeFile(
       computer,
       { path: "shared/note.txt", content: new TextEncoder().encode("office") },
@@ -913,14 +1012,12 @@ describe("E2B computer backend", () => {
     expect(
       new TextDecoder().decode(await provider.readFile(computer, "shared/note.txt", writer)),
     ).toBe("office");
-
     await provider.releaseScreen(computer, writer);
     await expect(provider.observe(computer, researcher)).resolves.toMatchObject({
       width: 1280,
       height: 800,
     });
     expect(provider.describe().capabilities.multiScreen).toBe(true);
-
     for (let index = 0; index < 100; index += 1) {
       await provider.observe(computer, {
         ...context,
@@ -960,11 +1057,9 @@ describe("sandbox-gone detection", () => {
     ),
     Object.assign(new Error("fetch failed"), { code: "ECONNRESET" }),
   ];
-
   it.each(gone)("reads %s as gone", (error) => {
     expect(isSandboxGoneError(error)).toBe(true);
   });
-
   it.each(notGone)("does not read %s as gone", (error) => {
     expect(isSandboxGoneError(error)).toBe(false);
   });
@@ -1013,15 +1108,18 @@ class FakeE2B {
   command?: (command: string) => Promise<CommandResult>;
   readonly calls = { connect: 0, pause: 0, kill: 0, setTimeout: 0 };
   readonly files = new Map<string, Uint8Array>();
-
   constructor(readonly id = "box-1") {}
-
   readonly sdk = {
     create: async () => {
       this.extend(sandboxIdleMs());
       return this.handle();
     },
-    connect: async (_id: string, options: { timeoutMs: number }) => {
+    connect: async (
+      _id: string,
+      options: {
+        timeoutMs: number;
+      },
+    ) => {
       this.calls.connect += 1;
       this.authorize();
       this.settle();
@@ -1051,7 +1149,6 @@ class FakeE2B {
       return true;
     },
   } satisfies E2BSandboxSdk;
-
   handle(): E2BDesktop {
     const envd = async <T>(work: () => T | Promise<T>): Promise<T> => {
       this.settle();
@@ -1113,15 +1210,12 @@ class FakeE2B {
       },
     };
   }
-
   private extend(timeoutMs: number) {
     this.deadline = Date.now() + timeoutMs;
   }
-
   private settle() {
     if (this.state === "running" && Date.now() >= this.deadline) this.state = "paused";
   }
-
   private authorize() {
     if (this.revoked) throw new AuthenticationError("Invalid API key");
   }
@@ -1166,7 +1260,6 @@ describe("E2B sandbox lifecycle", () => {
     return { fake, provider, computer };
   }
   const notes = "/home/user/rakazo-home/notes.txt";
-
   it.each([
     ["listFiles", (p: E2BSandboxProvider, c: ComputerRef) => p.listFiles(c, "", context)],
     ["readFile", (p: E2BSandboxProvider, c: ComputerRef) => p.readFile(c, "notes.txt", context)],
@@ -1182,7 +1275,6 @@ describe("E2B sandbox lifecycle", () => {
       const { fake, provider, computer } = await started();
       fake.files.set(notes, new Uint8Array([1]));
       fake.state = "paused";
-
       const error = await use(provider, computer).then(
         () => undefined,
         (failure: unknown) => failure,
@@ -1194,14 +1286,12 @@ describe("E2B sandbox lifecycle", () => {
       await expect(use(provider, computer)).resolves.not.toThrow();
     },
   );
-
   it("reports a sandbox as gone only once resuming it fails", async () => {
     const { fake, provider, computer } = await started();
     fake.state = "killed";
     await expect(provider.listFiles(computer, "", context)).rejects.toSatisfy(isSandboxGoneError);
     expect(fake.calls.connect).toBe(1);
   });
-
   it.each([
     { state: "paused", fresh: false, created: 0 },
     { state: "killing", fresh: true, created: 1 },
@@ -1219,7 +1309,6 @@ describe("E2B sandbox lifecycle", () => {
     ).resolves.toMatchObject({ fresh });
     expect(create).toHaveBeenCalledTimes(created);
   });
-
   it("does not replace a sandbox when connecting is rate limited", async () => {
     const fake = new FakeE2B();
     fake.connectError = new RateLimitError("429: rate limited");
@@ -1235,7 +1324,6 @@ describe("E2B sandbox lifecycle", () => {
     expect((error as SandboxRateLimitError).cause).toBe(fake.connectError);
     expect(create).not.toHaveBeenCalled();
   });
-
   it.each([
     { name: "paused", arrange: (fake: FakeE2B) => (fake.state = "paused"), result: "resolves" },
     {
@@ -1265,24 +1353,21 @@ describe("E2B sandbox lifecycle", () => {
     }
     expect(fake.calls.connect).toBe(1);
   });
-
   it("keeps probing after a failed keepAlive instead of serving the stale handle", async () => {
     const { fake, provider, computer } = await started();
     fake.setTimeoutError = apiError(400, "timeout too long");
     fake.connectError = new RateLimitError("429: rate limited");
     await expect(provider.keepAlive(computer)).rejects.toBeInstanceOf(SandboxRateLimitError);
-
     fake.connectError = undefined;
     fake.setTimeoutError = undefined;
     await expect(provider.listFiles(computer, "", context)).resolves.toEqual([]);
     expect(fake.calls.connect).toBe(2);
   });
-
   it("reconnects when the stale-handle probe fails for any reason", async () => {
     vi.useFakeTimers();
     try {
       const { fake, provider, computer } = await started();
-      vi.advanceTimersByTime(61_000);
+      vi.advanceTimersByTime(61000);
       fake.setTimeoutError = apiError(400, "timeout too long");
       await expect(provider.listFiles(computer, "", context)).resolves.toEqual([]);
       expect(fake.calls).toMatchObject({ setTimeout: 1, connect: 1 });
@@ -1290,44 +1375,42 @@ describe("E2B sandbox lifecycle", () => {
       vi.useRealTimers();
     }
   });
-
   it("keeps the sandbox awake for a command that outlasts its timeout", async () => {
     vi.useFakeTimers();
     vi.stubEnv("SANDBOX_IDLE_MS", "180000");
     try {
       const { fake, provider, computer } = await started();
       fake.command = async () => {
-        await new Promise((resolve) => setTimeout(resolve, 30 * 60_000));
+        await new Promise((resolve) => setTimeout(resolve, 30 * 60000));
         return ok("done\n");
       };
-      const events = runCommand(provider, computer, { argv: ["build"], timeoutMs: 60 * 60_000 });
-      await vi.advanceTimersByTimeAsync(30 * 60_000);
+      const events = runCommand(provider, computer, { argv: ["build"], timeoutMs: 60 * 60000 });
+      await vi.advanceTimersByTimeAsync(30 * 60000);
       await expect(events).resolves.toEqual([
         { type: "stdout", data: "done\n" },
         { type: "exit", code: 0 },
       ]);
       expect(fake.state).toBe("running");
       const extensions = fake.calls.setTimeout;
-      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      await vi.advanceTimersByTimeAsync(10 * 60000);
       expect(fake.calls.setTimeout).toBe(extensions);
     } finally {
       vi.useRealTimers();
       vi.unstubAllEnvs();
     }
   });
-
   it("extends a cached handle before a command could outlast its remaining timeout", async () => {
     vi.useFakeTimers();
     vi.stubEnv("SANDBOX_IDLE_MS", "60000");
     try {
       const { fake, provider, computer } = await started();
-      await vi.advanceTimersByTimeAsync(50_000);
+      await vi.advanceTimersByTimeAsync(50000);
       fake.command = async () => {
-        await new Promise((resolve) => setTimeout(resolve, 30_000));
+        await new Promise((resolve) => setTimeout(resolve, 30000));
         return ok();
       };
       const events = runCommand(provider, computer);
-      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(30000);
       await expect(events).resolves.toEqual([{ type: "exit", code: 0 }]);
       expect(fake.calls.connect).toBe(0);
     } finally {
@@ -1335,7 +1418,6 @@ describe("E2B sandbox lifecycle", () => {
       vi.unstubAllEnvs();
     }
   });
-
   it("does not resume a sandbox that stop paused while a request was in flight", async () => {
     const { fake, provider, computer } = await started();
     const command = deferred();
@@ -1355,7 +1437,6 @@ describe("E2B sandbox lifecycle", () => {
     expect(fake.state).toBe("paused");
     expect(fake.calls.connect).toBe(0);
   });
-
   it("maps only the command's own deadline to exit 124", async () => {
     const { fake, provider, computer } = await started();
     fake.command = async () => {
@@ -1369,7 +1450,6 @@ describe("E2B sandbox lifecycle", () => {
       { type: "stderr", data: "command timed out after 42 ms\n" },
       { type: "exit", code: 124 },
     ]);
-
     const canceled = new TimeoutError(
       "canceled: This error is likely due to exceeding 'requestTimeoutMs'. You can pass the request timeout value as an option when making the request.",
     );
@@ -1377,7 +1457,6 @@ describe("E2B sandbox lifecycle", () => {
       throw canceled;
     };
     await expect(runCommand(provider, computer)).rejects.toBe(canceled);
-
     fake.command = async () => {
       fake.state = "paused";
       return ok();
@@ -1387,7 +1466,6 @@ describe("E2B sandbox lifecycle", () => {
     expect(isSandboxGoneError(error)).toBe(false);
     expect(fake.state).toBe("running");
   });
-
   it("resumes a sandbox the SDK could not reach to check", async () => {
     const { fake, provider, computer } = await started();
     fake.command = async () => {
@@ -1401,7 +1479,6 @@ describe("E2B sandbox lifecycle", () => {
     expect(fake.state).toBe("running");
     expect(fake.calls.connect).toBe(1);
   });
-
   it("reports a non-zero exit as the command's result", async () => {
     const { fake, provider, computer } = await started();
     fake.command = async () => ({
@@ -1415,7 +1492,6 @@ describe("E2B sandbox lifecycle", () => {
       { type: "exit", code: 1 },
     ]);
   });
-
   it.each([
     { state: "running", result: "resolves", after: "paused" },
     { state: "paused", result: "resolves", after: "paused" },
@@ -1429,7 +1505,6 @@ describe("E2B sandbox lifecycle", () => {
     expect(fake.state).toBe(after);
     expect(fake.calls.connect).toBe(0);
   });
-
   it("surfaces a rate-limited pause so the computer is not marked stopped while billing", async () => {
     const { fake, provider, computer } = await started();
     fake.pauseError = new RateLimitError("429: rate limited");
@@ -1438,7 +1513,6 @@ describe("E2B sandbox lifecycle", () => {
     expect((error as SandboxRateLimitError).cause).toBe(fake.pauseError);
     expect(fake.state).toBe("running");
   });
-
   it("reports every lifecycle call's rate limit as a computer rate limit", async () => {
     const limit = new RateLimitError("429: rate limited");
     const computer = { id: "box-1", providerRef: "box-1", kind: "e2b" as const, botId: "bot" };
@@ -1474,7 +1548,6 @@ describe("E2B sandbox lifecycle", () => {
       for (const spy of spies) spy.mockRestore();
     }
   });
-
   it.each(["running", "paused", "killed"] as const)(
     "destroys a %s sandbox without resuming it",
     async (state) => {
@@ -1505,7 +1578,6 @@ describe("keepingAwake", () => {
     }
     expect(order).toEqual(["extended", "read"]);
   });
-
   it("extends the sandbox timeout while a long export is still reading", async () => {
     vi.useFakeTimers();
     vi.stubEnv("SANDBOX_IDLE_MS", "180000");
@@ -1521,18 +1593,16 @@ describe("keepingAwake", () => {
       const done = (async () => {
         for await (const item of keepingAwake(desktop, slow)) read.push(item);
       })();
-
       await vi.advanceTimersByTimeAsync(0);
       expect(desktop.setTimeout).toHaveBeenCalledTimes(1);
       expect(read).toEqual(["first"]);
-      await vi.advanceTimersByTimeAsync(200_000);
-      expect(desktop.setTimeout).toHaveBeenCalledWith(180_000);
+      await vi.advanceTimersByTimeAsync(200000);
+      expect(desktop.setTimeout).toHaveBeenCalledWith(180000);
       expect(desktop.setTimeout.mock.calls.length).toBeGreaterThanOrEqual(2);
-
       finish.resolve();
       await done;
       const calls = desktop.setTimeout.mock.calls.length;
-      await vi.advanceTimersByTimeAsync(600_000);
+      await vi.advanceTimersByTimeAsync(600000);
       expect(desktop.setTimeout).toHaveBeenCalledTimes(calls);
       expect(read).toEqual(["first", "last"]);
     } finally {

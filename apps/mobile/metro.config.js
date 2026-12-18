@@ -1,10 +1,13 @@
-const { getSentryExpoConfig } = require("@sentry/react-native/metro");
+// Match app.config.ts. Native crash capture autolinks independently of build-time symbol uploads.
+const getConfig = process.env.SENTRY_AUTH_TOKEN
+  ? require("@sentry/react-native/metro").getSentryExpoConfig
+  : require("expo/metro-config").getDefaultConfig;
 const { resolveTypeScriptSource } = require("./metro-resolver");
 
 const projectRoot = __dirname;
-const config = getSentryExpoConfig(projectRoot);
+const config = getConfig(projectRoot);
 // Translation catalogs are `.po` files that Lingui compiles as they load; every other file goes
-// through Sentry's transformer as before.
+// through the selected upstream transformer.
 process.env.RAKAZO_UPSTREAM_BABEL_TRANSFORMER = config.transformer.babelTransformerPath;
 config.transformer.babelTransformerPath = require.resolve("./metro-transformer");
 config.resolver.sourceExts = [...config.resolver.sourceExts, "po"];

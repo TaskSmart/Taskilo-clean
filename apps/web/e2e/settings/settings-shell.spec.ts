@@ -21,6 +21,8 @@ test("changing language updates settings overflow without resizing", async ({ pa
   const english = await overflow();
 
   const language = settings.getByTestId("ui-locale-select");
+  await expect(language).toBeInViewport();
+  await captureScreenshot(page, testInfo, "settings-language-first");
   await language.click();
   await page.getByRole("option", { name: "Deutsch", exact: true }).click();
   await expect(settings.getByRole("heading", { name: "Allgemein", exact: true })).toBeVisible();

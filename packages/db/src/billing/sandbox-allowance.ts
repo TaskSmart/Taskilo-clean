@@ -34,9 +34,11 @@ function byokTierOf(
 
 /**
  * The organization's computer allowance in cents and the moment its period began, or null when
- * it has no limit: a deployment without model-credit billing never limits computers. The period
- * is the subscription's billing period, or the calendar month in UTC without one. A cancelled
- * trial gets nothing more from its plan. Credit an admin granted, without a monthly plan, brings its
+ * it has no limit. In operator mode, grants form one pool with no reset and an ungranted
+ * organization has zero allowance. Otherwise, a deployment without model-credit billing never
+ * limits computers. The period is the subscription's billing period, or the calendar month in UTC
+ * without one. A cancelled trial gets nothing more from its plan. Credit an admin granted without
+ * a monthly plan brings its
  * share once. Extra allowance an operator granted counts only in the period it was granted in, and
  * is not a reset: when the plan renews nothing, `resetsAt` stays null.
  */
@@ -45,6 +47,22 @@ export async function sandboxAllowancePlan(
   organizationId: string,
   now = new Date(),
 ): Promise<{ limitCents: number; extraCents: number; since: Date; resetsAt: Date | null } | null> {
+  if (process.env.COMPUTER_ALLOWANCE_MODE === "operator") {
+    const grants = await runAsSystem("an organization's operator-funded computer pool", () =>
+      prisma.computerAllowanceGrant.aggregate({
+        where: { organizationId, createdAt: { lte: now } },
+        _sum: { amountCents: true },
+        _min: { createdAt: true },
+      }),
+    );
+    const limitCents = grants._sum.amountCents ?? 0;
+    return {
+      limitCents,
+      extraCents: limitCents,
+      since: grants._min.createdAt ?? now,
+      resetsAt: null,
+    };
+  }
   const [settings, organization] = await Promise.all([
     prisma.deploymentSettings.findUnique({
       where: { id: "default" },

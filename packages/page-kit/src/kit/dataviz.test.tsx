@@ -520,13 +520,13 @@ describe("charts", () => {
     "preserves date-only snapshots while localizing timestamps in %s",
     (timeZone) => {
       const DateTimeFormat = Intl.DateTimeFormat;
-      vi.spyOn(Intl, "DateTimeFormat").mockImplementation(
-        class extends DateTimeFormat {
-          constructor(locales?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions) {
-            super(locales, { timeZone, ...options });
-          }
-        },
-      );
+      // biome-ignore lint/complexity/useArrowFunction: Vitest must preserve DateTimeFormat constructor calls.
+      vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (
+        locales?: Intl.LocalesArgument,
+        options?: Intl.DateTimeFormatOptions,
+      ) {
+        return new DateTimeFormat(locales, { timeZone, ...options });
+      } as typeof Intl.DateTimeFormat);
 
       expect(mount(<SourceStamp source={{ asOf: "2026-10-30" }} />).textContent).toBe(
         "As of Oct 30, 2026",

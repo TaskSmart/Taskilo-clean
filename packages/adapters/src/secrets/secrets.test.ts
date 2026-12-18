@@ -49,4 +49,11 @@ describe("EncryptedSecretStore", () => {
       .catch((caught: unknown) => caught);
     expect(isPermanentDecryptFailure(error)).toBe(true);
   });
+  it("treats a value sealed under another key as a permanent decrypt failure", async () => {
+    const first = new EncryptedSecretStore("test-only-original-key");
+    const next = new EncryptedSecretStore("test-only-replacement-key");
+    const record = await first.put("fake-value", context, { recordId: "record" });
+    const error = await next.load(record.ciphertext, record.id).catch((caught: unknown) => caught);
+    expect(isPermanentDecryptFailure(error)).toBe(true);
+  });
 });

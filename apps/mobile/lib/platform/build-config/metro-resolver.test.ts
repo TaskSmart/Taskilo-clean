@@ -16,6 +16,22 @@ const { resolveTypeScriptSource } = require("../../../metro-resolver.js") as {
 };
 
 describe("mobile Metro resolver", () => {
+  it("limits the missing legacy router store fallback to the optional tracing adapter", () => {
+    const store = "expo-router/build/global-state/router-store";
+    const resolve = vi.fn(() => ({ type: "sourceFile", filePath: "/repo/store.js" }));
+    expect(
+      resolveTypeScriptSource(
+        { originModulePath: "/repo/expoRouterStore.js" },
+        store,
+        "ios",
+        resolve,
+      ),
+    ).toEqual({ type: "empty" });
+    const app = { originModulePath: "/repo/app.js" };
+    resolveTypeScriptSource(app, store, "ios", resolve);
+    expect(resolve).toHaveBeenCalledExactlyOnceWith(app, store, "ios");
+  });
+
   it("resolves Node ESM-style JavaScript specifiers to TypeScript source", () => {
     const resolved = {
       type: "sourceFile",

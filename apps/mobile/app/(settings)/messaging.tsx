@@ -11,12 +11,14 @@ import type {
 import {
   createMessagingLinkGuard,
   messagingChatApps,
+  messagingProviderLogo,
   messagingProviderName,
   messagingRequests,
 } from "@rakazo/core";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Linking, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, Linking, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ProviderLogo } from "../../components/models/provider-logo";
 import { NativeActionButton } from "../../components/native/native-action-button";
 import { NativeSymbol } from "../../components/native/native-symbol";
 import { SettingsGroup, SettingsRow } from "../../components/settings/settings-group";
@@ -27,6 +29,7 @@ import { currentSessionGeneration, subscribeSessionGeneration } from "../../lib/
 import { errorText } from "../../lib/api/user-error";
 import { mobileTokens } from "../../lib/appearance/appearance";
 import { native, useResolvedAppearance, useThemedStyles } from "../../lib/native/native";
+import { openExternalUrl } from "../../lib/platform/open-url";
 import type { SaveSend } from "../../lib/query/query";
 import { formRead, rpcQuery, useSave } from "../../lib/query/query";
 import { useScreenQuery } from "../../lib/query/screen-query";
@@ -202,12 +205,13 @@ export default function MessagingSettings() {
   const slackInstallations = installations.installations.filter(
     (installation) => installation.provider === "slack",
   );
-  const { installable, installProviders, linkProviders, otherIdentities } = messagingChatApps({
-    providers: status?.enabled ? status.providers : [],
-    installAvailable: installations.available,
-    installations: slackInstallations,
-    identities,
-  });
+  const { installable, installProviders, linkProviders, otherIdentities, setupApps } =
+    messagingChatApps({
+      providers: status?.enabled ? status.providers : [],
+      installAvailable: installations.available,
+      installations: slackInstallations,
+      identities,
+    });
   const slackInstall = installable.includes("slack");
   const showSlack = installProviders.includes("slack");
   // A bot answers one chat app at a time.
@@ -360,6 +364,7 @@ export default function MessagingSettings() {
   const identityRow = (identity: MessagingStatus["identities"][number], movable = false) => [
     <SettingsRow
       key={identity.id}
+      leading={<ProviderLogo asset={messagingProviderLogo(identity.provider)} fallback="message" />}
       title={messagingProviderName(identity.provider)}
       detail={`${identity.address}, ${identity.botName}`}
       trailing={rowMenu(
@@ -396,6 +401,7 @@ export default function MessagingSettings() {
 
   const failure = error ?? loadError;
   const shownError = error ?? (status ? loadError : null);
+  const appsToSetUp = status && !statusRead.error && !installationsRead.error ? setupApps : [];
 
   return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content}>
@@ -436,6 +442,12 @@ export default function MessagingSettings() {
         {slackInstallations.map((installation) => [
           <SettingsRow
             key={installation.id}
+            leading={
+              <ProviderLogo
+                asset={messagingProviderLogo(installation.provider)}
+                fallback="message"
+              />
+            }
             title={messagingProviderName(installation.provider)}
             detail={[
               installation.workspaceName,
@@ -462,6 +474,7 @@ export default function MessagingSettings() {
         {slackInstall && slackInstallations.length === 0 ? (
           <SettingsRow
             key="slack"
+            leading={<ProviderLogo asset={messagingProviderLogo("slack")} fallback="message" />}
             title={messagingProviderName("slack")}
             trailing={
               <NativeActionButton
@@ -480,6 +493,7 @@ export default function MessagingSettings() {
         {memberLink ? (
           <SettingsRow
             key="member"
+            leading={<ProviderLogo asset={messagingProviderLogo("slack")} fallback="message" />}
             title={messagingProviderName("slack")}
             trailing={linkAction("member", "slack", t`Link DMs`)}
           />
@@ -500,6 +514,7 @@ export default function MessagingSettings() {
           return [
             <SettingsRow
               key={provider}
+              leading={<ProviderLogo asset={messagingProviderLogo(provider)} fallback="message" />}
               title={messagingProviderName(provider)}
               trailing={linkAction(`app:${provider}`, provider, t`Connect`, connectLabel(provider))}
             />,
@@ -507,6 +522,33 @@ export default function MessagingSettings() {
           ];
         })}
         {otherIdentities.map((identity) => identityRow(identity))}
+        {appsToSetUp.map(({ provider, guideUrl }) => (
+          <SettingsRow
+            key={provider}
+            leading={<ProviderLogo asset={messagingProviderLogo(provider)} fallback="message" />}
+            title={messagingProviderName(provider)}
+            trailing={
+              <NativeActionButton
+                label={t`Connect`}
+                accessibilityLabel={connectLabel(provider)}
+                prominence="quiet"
+                size="compact"
+                fill={false}
+                variant="text"
+                onPress={() =>
+                  Alert.alert(
+                    connectLabel(provider),
+                    t`Ask your server administrator to enable this app.`,
+                    [
+                      { text: t`Cancel`, style: "cancel" },
+                      { text: t`Setup guide`, onPress: () => void openExternalUrl(guideUrl) },
+                    ],
+                  )
+                }
+              />
+            }
+          />
+        ))}
       </SettingsGroup>
       <SettingsGroup label={t`Conversations`}>
         {joinedChannels.map((channel) => (
@@ -537,6 +579,9 @@ export default function MessagingSettings() {
           <SettingsRow
             key={room.id}
             title={room.displayName || t`External conversation`}
+            leading={
+              <ProviderLogo asset={messagingProviderLogo(room.provider)} fallback="message" />
+            }
             detail={messagingProviderName(room.provider)}
             chevron="right"
             accessibilityRole="button"

@@ -7,14 +7,20 @@ import type { ReactNode } from "react";
 import { act, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
-import { Linking } from "react-native";
+import { Alert, Linking } from "react-native";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import MessagingSettings from "../../app/(settings)/messaging";
 import { rpc } from "../api/api";
 import { queryClient } from "../query/query";
 
 const foreground = vi.hoisted(() => ({ active: true }));
+vi.mock("../../components/models/provider-logo", () => ({
+  ModelIdentityLogo: () => null,
+  ProviderLogo: () => null,
+  providerLogoSource: () => undefined,
+}));
 vi.mock("../api/api", () => ({
+  currentApiEndpointGeneration: () => 1,
   rpc: vi.fn(),
   currentApiBase: () => "https://app.example.test",
   selectedSpaceId: () => "space-1",
@@ -148,6 +154,7 @@ vi.mock("../../components/ui/menu-picker", () => {
 vi.mock("react-native", () => {
   const View = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
+    Alert: { alert: vi.fn() },
     Platform: { OS: "ios" },
     View,
     ScrollView: View,
@@ -334,6 +341,17 @@ it("says which line to send a link code to", async () => {
   expect(container.textContent).toContain(
     "Send ABCD-2345 to +15550001111 from iMessage within 10 minutes.",
   );
+});
+
+it("opens the app's setup guide when messaging is unconfigured", async () => {
+  responses["messaging/status"] = { enabled: false, providers: [], identities: [] };
+  await act(async () => root.render(<MessagingSettings />));
+  await press("Microsoft Teams", "Connect");
+  const buttons = vi.mocked(Alert.alert).mock.lastCall?.[2];
+  const guide = buttons?.find(({ text }) => text === "Setup guide");
+  expect(guide).toBeDefined();
+  guide?.onPress?.();
+  expect(Linking.openURL).toHaveBeenCalledWith(expect.stringMatching(/#microsoft-teams$/));
 });
 
 it("asks which bot a chat app links to when there are several", async () => {

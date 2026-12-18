@@ -9,6 +9,7 @@ import { resolveMeetingSigningKey } from "@rakazo/core/node/secrets-guard";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   createThreadEvents,
+  dashboardAccessScope,
   describeRowSecurity,
   installAuditEventStore,
   installSecurityEventStore,
@@ -124,7 +125,7 @@ export async function startServerFoundation(input: {
   if (secrets.describe().capabilities.degraded)
     logger.warn("Secret storage degraded; encrypted credentials remain available");
   prisma = withSecretPersistence(prisma, secrets, () => secretCleanupJobs);
-  installSecurityEventStore(prisma);
+
   installAuditEventStore(prisma);
   const unreadableMasterKeys = await verifyContentKeys(prisma);
   if (unreadableMasterKeys.length)
@@ -135,6 +136,9 @@ export async function startServerFoundation(input: {
   const events = createThreadEvents(prisma, realtime, {
     analytics,
     runSecretWriter: createRunSecretWriter(secrets),
+  });
+  installSecurityEventStore(prisma, () => {
+    void events.publishSpaceChange?.(dashboardAccessScope, "preferences");
   });
   return {
     prisma,

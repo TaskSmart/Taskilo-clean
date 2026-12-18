@@ -66,6 +66,8 @@ export function snoozeWakeDay(wake: Date, now: Date): Intl.DateTimeFormatOptions
 }
 
 type SnoozeChange = {
+  /** Prevent queued work and late UI updates after its session or Space changed. */
+  isCurrent?: () => boolean;
   /** Saves the choice; a rejection rolls it back if no newer choice followed. */
   send: (until: string | null) => Promise<unknown>;
   /** Shows a wake time in the list at once. */
@@ -84,27 +86,38 @@ export function createSnoozeQueue() {
   const newest = new Map<string, number>();
   const saved = new Map<string, string | null>();
   let choices = 0;
+  const cancelled = Symbol("cancelled snooze");
   return (key: string, until: string | null, current: string | null, change: SnoozeChange) => {
+    if (change.isCurrent && !change.isCurrent()) return;
     const choice = ++choices;
     // Nothing in flight: what the list shows is what the server has.
     if (!tail.has(key)) saved.set(key, current);
     newest.set(key, choice);
     change.apply(until);
-    const sent = (tail.get(key) ?? Promise.resolve()).then(() =>
-      change.send(until).then(
-        () => {
-          saved.set(key, until);
-          return null;
-        },
-        (error: unknown) => ({ error }),
-      ),
-    );
+    const sent = (tail.get(key) ?? Promise.resolve()).then(async () => {
+      if (change.isCurrent && !change.isCurrent()) return cancelled;
+      try {
+        await change.send(until);
+        saved.set(key, until);
+        return null;
+      } catch (error) {
+        return { error };
+      }
+    });
     tail.set(key, sent);
     void sent.then((failed) => {
       if (tail.get(key) === sent) tail.delete(key);
       if (newest.get(key) !== choice) return;
-      if (failed) change.apply(saved.get(key) ?? null);
-      change.settled(failed);
+      try {
+        if (failed === cancelled || (change.isCurrent && !change.isCurrent())) return;
+        if (failed) change.apply(saved.get(key) ?? null);
+        change.settled(failed);
+      } finally {
+        if (newest.get(key) === choice) {
+          newest.delete(key);
+          saved.delete(key);
+        }
+      }
     });
   };
 }

@@ -14,6 +14,7 @@ export const LOCALES = [
   "hi",
   "zh-tw",
   "pl",
+  "am",
 ] as const;
 
 export type Locale = (typeof LOCALES)[number];
@@ -38,6 +39,26 @@ export const LOCALE_LABELS: Record<Locale, string> = {
   hi: "हिन्दी",
   "zh-tw": "繁體中文",
   pl: "Polski",
+  am: "አማርኛ",
+};
+
+export const LOCALE_FLAG_COUNTRY: Record<Locale, string> = {
+  en: "us",
+  de: "de",
+  ko: "kr",
+  zh: "cn",
+  ja: "jp",
+  es: "es",
+  fr: "fr",
+  "pt-br": "br",
+  nl: "nl",
+  ru: "ru",
+  tr: "tr",
+  he: "il",
+  hi: "in",
+  "zh-tw": "tw",
+  pl: "pl",
+  am: "et",
 };
 
 export const LOCALE_OG: Record<Locale, string> = {
@@ -56,6 +77,7 @@ export const LOCALE_OG: Record<Locale, string> = {
   hi: "hi_IN",
   "zh-tw": "zh_TW",
   pl: "pl_PL",
+  am: "am_ET",
 };
 
 export const LOCALE_HTML_LANG: Record<Locale, string> = {
@@ -74,6 +96,7 @@ export const LOCALE_HTML_LANG: Record<Locale, string> = {
   hi: "hi",
   "zh-tw": "zh-TW",
   pl: "pl",
+  am: "am",
 };
 
 /** BCP 47 tags shared by page hreflang links and the sitemap. */
@@ -93,6 +116,7 @@ export const LOCALE_HREFLANG: Record<Locale, string> = {
   hi: "hi",
   "zh-tw": "zh-TW",
   pl: "pl-PL",
+  am: "am-ET",
 };
 
 export function isLocale(value: string | undefined): value is Locale {

@@ -153,7 +153,8 @@ describe.each([
       await expect(provider.act()).rejects.toThrow("Local screen control is unavailable");
       return;
     }
-    const before = await provider.observe(computer, context);
+    const before =
+      provider instanceof DesktopSandboxProvider ? null : await provider.observe(computer, context);
 
     await expect(
       provider.act(
@@ -168,7 +169,12 @@ describe.each([
         context,
       ),
     ).rejects.toThrow("computer action batch exceeds 24 actions");
-    expect((await provider.observe(computer, context)).activeWindow).toEqual(before.activeWindow);
+    if (before)
+      expect((await provider.observe(computer, context)).activeWindow).toEqual(before.activeWindow);
+    else
+      await expect(provider.observe(computer, context)).rejects.toThrow(
+        "native Mac helper is not connected",
+      );
   });
 
   it("stops idempotently and reports whether provisioning reuses workspace files", async () => {

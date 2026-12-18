@@ -11,6 +11,7 @@ export function routineModelIssues(
   value: {
     modelProvider?: string | null;
     modelId?: string | null;
+    modelCredentialId?: string | null;
     thinkingLevel?: string | null;
   },
   ctx: { addIssue: (issue: { code: "custom"; message: string; path: string[] }) => void },
@@ -25,6 +26,13 @@ export function routineModelIssues(
     });
     return;
   }
+  if (value.modelCredentialId && !providerProvided) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Pick a model for this routine first",
+      path: ["modelCredentialId"],
+    });
+  }
   if (value.thinkingLevel && !providerProvided) {
     ctx.addIssue({
       code: "custom",
@@ -36,6 +44,7 @@ export function routineModelIssues(
 
 export const ROUTINE_MENTION_BATCH_MAX = 100;
 
+export const WATCH_EVENT_CONFLICT = "A change trigger cannot be combined with an event trigger.";
 export const ROUTINE_TRIGGER_REQUIRED =
   "Add a schedule, webhook, GitHub, message, email, or change trigger";
 
@@ -67,9 +76,12 @@ export const RoutineSchema = z.object({
   /** Null runs this routine on its bot's model. */
   modelProvider: z.string().nullable(),
   modelId: z.string().nullable(),
+  modelCredentialId: Id.nullable().optional(),
   thinkingLevel: ThinkingLevelSchema.nullable(),
   /** Null unless the routine starts when something changes. */
   watch: RoutineWatchSchema.nullable(),
+  /** A built-in check: only its name, schedule and pause change. Absent on older servers. */
+  builtIn: z.boolean().default(false),
   watchState: RoutineWatchStateSchema.nullable(),
   lastRunAt: z.string().nullable(),
   nextRunAt: z.string().nullable(),
@@ -119,6 +131,7 @@ export const CreateRoutineInput = z
     emailSenders: RoutineEmailSendersSchema.nullable().default(null),
     modelProvider: z.string().trim().min(1).max(80).nullable().default(null),
     modelId: z.string().trim().min(1).max(200).nullable().default(null),
+    modelCredentialId: Id.nullable().optional(),
     thinkingLevel: ThinkingLevelSchema.nullable().default(null),
     watch: RoutineWatchSchema.nullable().default(null),
     endsAt: IsoDate.nullable().default(null),
@@ -138,6 +151,12 @@ export const CreateRoutineInput = z
         message: ROUTINE_TRIGGER_REQUIRED,
         path: ["crons"],
       });
+    }
+    if (
+      value.watch &&
+      (value.webhookEnabled || value.githubEnabled || value.messageProvider || value.emailSenders)
+    ) {
+      ctx.addIssue({ code: "custom", message: WATCH_EVENT_CONFLICT, path: ["watch"] });
     }
     if (value.watch && value.crons.length > 0) {
       ctx.addIssue({

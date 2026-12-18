@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- SuperBot pebble avatar, copyright (c) 2026 David Ondrej. MIT, see LICENSE.txt.
+       Source https://github.com/davidondrej/superbot/blob/652e100fc3412239fd5a07ca7bb8566213c5b6fa/web/app.js -->
+  <g id="bot-body">
+    <path d="M9 16C13 8 30 4 38 11s7 22-3 29-26 5-29-7c-1-6 1-13 3-17z" fill="#e5484d"/>
+    <rect x="13.5" y="19" width="23" height="12" rx="6" fill="#141414"/>
+  </g>
+  <g id="bot-eyes">
+    <rect x="18.44" y="22.1" width="3" height="5.8" rx="1.5" fill="#e5484d"/>
+    <rect x="28.56" y="22.1" width="3" height="5.8" rx="1.5" fill="#e5484d"/>
+  </g>
+</svg>

@@ -1,11 +1,14 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+
 import type { ModelSignInCancelReason, SettingsScope } from "@rakazo/contracts";
+
 import {
   modelConnectionNames,
   modelRoleChoiceKey,
   OPENAI_COMPATIBLE_PROVIDER_ID,
   savedCompatibleEndpointMatches,
 } from "@rakazo/contracts";
+
 import {
   catalogEntryFor,
   connectionModels,
@@ -13,7 +16,9 @@ import {
   isFirstModelConnection,
   popularModelProvidersFirst,
 } from "@rakazo/core";
+
 import { localizeModelEntry } from "@rakazo/i18n/model-provider";
+
 import {
   Button,
   Dialog,
@@ -24,32 +29,54 @@ import {
   DropdownMenuItem,
   Spinner,
 } from "@rakazo/ui-web";
+
 import { useQuery } from "@tanstack/react-query";
 import { Unplug, X } from "lucide-react";
 import type { ReactNode } from "react";
+
 import { useEffect, useRef, useState } from "react";
+
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+
 import { SettingsPageHeader } from "../../components/settings/SettingsPageHeader";
+
 import type { ModelCredential } from "../../lib/models/model-auth";
+import { adminOrigin } from "../../lib/platform/admin-origin";
 import { useSpaceQueries } from "../../lib/query/query";
 import { CompatibleModelFields } from "./compatible-model-fields";
 import { CompatibleKeyInput, ConnectionControls } from "./connection-controls";
 import { DeploymentModelSettings } from "./deployment-model-settings";
+
 import type { ModelRoleConnectIntent } from "./ModelRoleSettings";
+
 import { ModelRoleSettings, useModelRole } from "./ModelRoleSettings";
+
 import { MediaModelSettings } from "./media-model-settings";
+
 import { ModelSettingsPanel } from "./model-settings-panel";
 import { OrganizationModelSettings } from "./organization-model-settings";
 import { ProviderPage } from "./provider-page";
+
 import { ConnectionNameField, ProvidersSection } from "./providers-section";
+
 import type { ConnectableProvider } from "./role-model-picker";
+
 import { SpaceBotsModelButton } from "./space-bots-model";
+
 import { useModelSettings } from "./use-model-settings";
 
 /** A connection's page, or a model's, with where its Back returns. */
 type SettingsPage =
-  | { kind: "provider"; credentialId: string }
-  | { kind: "model"; credentialId: string; modelId: string; back: SettingsPage | null };
+  | {
+      kind: "provider";
+      credentialId: string;
+    }
+  | {
+      kind: "model";
+      credentialId: string;
+      modelId: string;
+      back: SettingsPage | null;
+    };
 
 export function ModelSettingsOverlay({
   onClose,
@@ -113,7 +140,6 @@ export function ModelSettingsOverlay({
   useEffect(() => {
     pageRef.current?.scrollIntoView?.({ block: "start" });
   }, [page]);
-
   // Adding another account is open to every provider, connected or not.
   const allProviders = popularModelProvidersFirst<ConnectableProvider>(
     [
@@ -167,13 +193,11 @@ export function ModelSettingsOverlay({
     computerOpened ||
     !mainSeesImages ||
     Boolean(computerRole?.primary || computerRole?.backups.length);
-
   // A hosted preset shares the compatible provider id with a saved local server.
   const connected = Boolean(
     credential &&
       (!isOpenAiCompatible || savedCompatibleEndpointMatches(baseUrl, credential.baseUrl)),
   );
-
   /** Opens a connection by id, or connects a new one for the provider. */
   function openConnection(
     next: ConnectableProvider,
@@ -193,13 +217,11 @@ export function ModelSettingsOverlay({
     };
     setConnectionAt(at);
   }
-
   function closeConnection(reason: ModelSignInCancelReason = "left") {
     cancelOAuthAttempt(reason);
     intentRef.current = null;
     setConnectionAt(null);
   }
-
   function openProvider(credentialId: string) {
     const target = credentials.find((entry) => entry.id === credentialId);
     if (!target) return;
@@ -207,17 +229,13 @@ export function ModelSettingsOverlay({
     model.chooseProvider(target.provider, undefined, target.id);
     setPage({ kind: "provider", credentialId });
   }
-
   function openModel(credentialId: string, modelId: string, back: SettingsPage | null) {
     closeConnection("replaced");
     setPage({ kind: "model", credentialId, modelId, back });
   }
-
   const providerModels = (entry: ModelCredential) => connectionModels(entry, catalog);
-
   const catalogEntry = (provider: string, modelId: string) =>
     catalogEntryFor(catalog, provider, modelId);
-
   // Always the last thing on a connection's page.
   const connectionFooter =
     connected && credential ? (
@@ -235,7 +253,6 @@ export function ModelSettingsOverlay({
         </Button>
       </div>
     ) : null;
-
   const connection = selected ? (
     isOpenAiCompatible ? (
       <>
@@ -281,7 +298,6 @@ export function ModelSettingsOverlay({
       </>
     )
   ) : null;
-
   // Under its own Providers row the row is the heading, so the form sits there unframed.
   const panelFrame = ({
     framed,
@@ -323,7 +339,6 @@ export function ModelSettingsOverlay({
       {children}
     </div>
   );
-
   const panelFor = (framed: boolean) =>
     panelFrame({
       framed,
@@ -341,7 +356,6 @@ export function ModelSettingsOverlay({
         </>
       ),
     });
-
   const connectionPanel = (
     <>
       {error ? (
@@ -360,7 +374,6 @@ export function ModelSettingsOverlay({
       </fieldset>
     </>
   );
-
   const content = (
     <>
       {error && !connectionAt ? (
@@ -467,7 +480,9 @@ export function ModelSettingsOverlay({
               panel={connectionAt === "providers:add" ? panelFor(true) : null}
             />
           )}
-          {scope === "account" && me.isAdmin ? <DeploymentModelSettings /> : null}
+          {scope === "account" && !adminOrigin && (me.isDeploymentOwner || me.isAdmin) ? (
+            <DeploymentModelSettings />
+          ) : null}
         </>
       ) : loading ? (
         <div className="grid place-items-center py-10">
@@ -483,8 +498,8 @@ export function ModelSettingsOverlay({
       )}
     </>
   );
-
-  const disconnectDialog = (
+  const managed = me?.canManageModelCredentials === false;
+  const disconnectDialog = managed ? null : (
     <ConfirmDialog
       open={confirmDisconnect}
       onCancel={() => setConfirmDisconnect(false)}
@@ -506,7 +521,6 @@ export function ModelSettingsOverlay({
       confirmLabel={<Trans>Disconnect</Trans>}
     />
   );
-
   const pageCredential = page
     ? credentials.find((entry) => entry.id === page.credentialId)
     : undefined;
@@ -518,44 +532,52 @@ export function ModelSettingsOverlay({
   useEffect(() => {
     if (modelRemoved && page) setPage({ kind: "provider", credentialId: page.credentialId });
   }, [modelRemoved, page]);
-  const body =
-    page && pageCredential ? (
-      <div ref={pageRef}>
-        {page.kind === "provider" || modelRemoved ? (
-          <ProviderPage
-            title={connected ? selectedConnectionName : connectionName(pageCredential)}
-            connection={connectionPanel}
-            footer={connectionFooter}
-            models={providerModels(pageCredential)}
-            onBack={() => setPage(null)}
-            onOpenModel={(modelId) => openModel(pageCredential.id, modelId, page)}
-          />
-        ) : (
-          <div data-testid="model-settings-page">
-            <div className="mb-6">
-              <SettingsPageHeader
-                title={catalogEntry(pageCredential.provider, page.modelId)?.label ?? page.modelId}
-                subtitle={connectionName(pageCredential)}
-                onBack={() =>
-                  page.back?.kind === "provider"
-                    ? openProvider(page.back.credentialId)
-                    : setPage(page.back)
-                }
-              />
-            </div>
-            <ModelSettingsPanel
-              key={`${pageCredential.id}:${page.modelId}`}
-              credential={pageCredential}
-              modelId={page.modelId}
-              entry={catalogEntry(pageCredential.provider, page.modelId)}
+  const body = managed ? (
+    <>
+      <p className="text-body text-muted-foreground">
+        <Trans>Your administrator manages model access. No API key is required.</Trans>
+      </p>
+      {scope === "account" && !adminOrigin && (me.isDeploymentOwner || me.isAdmin) ? (
+        <DeploymentModelSettings />
+      ) : null}
+    </>
+  ) : page && pageCredential ? (
+    <div ref={pageRef}>
+      {page.kind === "provider" || modelRemoved ? (
+        <ProviderPage
+          title={connected ? selectedConnectionName : connectionName(pageCredential)}
+          connection={connectionPanel}
+          footer={connectionFooter}
+          models={providerModels(pageCredential)}
+          provider={pageCredential.provider}
+          onBack={() => setPage(null)}
+          onOpenModel={(modelId) => openModel(pageCredential.id, modelId, page)}
+        />
+      ) : (
+        <div data-testid="model-settings-page">
+          <div className="mb-6">
+            <SettingsPageHeader
+              title={catalogEntry(pageCredential.provider, page.modelId)?.label ?? page.modelId}
+              subtitle={connectionName(pageCredential)}
+              onBack={() =>
+                page.back?.kind === "provider"
+                  ? openProvider(page.back.credentialId)
+                  : setPage(page.back)
+              }
             />
           </div>
-        )}
-      </div>
-    ) : (
-      content
-    );
-
+          <ModelSettingsPanel
+            key={`${pageCredential.id}:${page.modelId}`}
+            credential={pageCredential}
+            modelId={page.modelId}
+            entry={catalogEntry(pageCredential.provider, page.modelId)}
+          />
+        </div>
+      )}
+    </div>
+  ) : (
+    content
+  );
   if (embedded) {
     return (
       <div data-testid="model-settings">
@@ -564,7 +586,6 @@ export function ModelSettingsOverlay({
       </div>
     );
   }
-
   return (
     <Dialog
       open
@@ -572,7 +593,7 @@ export function ModelSettingsOverlay({
         if (!open) handleClose();
       }}
     >
-      <DialogContent showCloseButton={false} size="2xl" className="bg-card">
+      <DialogContent showCloseButton={false} className="bg-card">
         <DialogHeader className="flex-row items-start justify-between px-6 pt-6 sm:px-8 sm:pt-7">
           <DialogTitle className="text-heading2 font-medium text-foreground">
             <Trans>Models</Trans>

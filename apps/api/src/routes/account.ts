@@ -1,6 +1,7 @@
 import { ORPCError } from "@orpc/server";
 import {
   changeUserTimezone,
+  deploymentAutoReviewDefault,
   effectiveModelRole,
   hasHostedModelCredits,
   isAutoReviewCheckerConfigured,
@@ -33,6 +34,8 @@ import {
   auditLogAccess,
   auditLogScope,
   commitBotUpdate,
+  dashboardAccessScope,
+  deploymentIntegrationChangesScope,
   deploymentModelChangesScope,
   findAutoReviewPreference,
   findDefaultVoiceCredential,
@@ -61,6 +64,7 @@ import { aiConsentStatus, allowAiConsent } from "../account/ai-consent.js";
 import { createAccessGrant, listAccessGrants, revokeAccessGrant } from "../auth/access-grants.js";
 import { requireAdmin } from "../auth/admins.js";
 import type { BillingService } from "../billing/billing.js";
+import { liveVoiceCapability, startLiveVoice } from "../calls/live-voice.js";
 import {
   disconnectVoiceCredential,
   effectiveVoiceStatus,
@@ -90,7 +94,10 @@ const ROSTER_CHANGED = Symbol("roster changed");
 const ORGANIZATIONS_CHANGED = Symbol("organizations changed");
 
 const SIGNAL_FAILURE_HOLD_MS = 30_000;
-const defaultAutoReviewPreference = { enabled: true, skipApprovals: false };
+const defaultAutoReviewPreference = {
+  enabled: deploymentAutoReviewDefault(),
+  skipApprovals: false,
+};
 
 export function accountRoutes(ctx: RouterContext) {
   const { deps, os, authed } = ctx;
@@ -143,6 +150,16 @@ export function accountRoutes(ctx: RouterContext) {
       }),
     },
     billing: {
+      sandbox: authed.billing.sandbox.handler(({ context }) =>
+        context.actor.isDeploymentOwner ? (deps.billingSandbox?.status ?? null) : null,
+      ),
+      sandboxCheckout: authed.billing.sandboxCheckout.handler(({ context, input, signal }) => {
+        if (!context.actor.isDeploymentOwner)
+          throw new ClientError("FORBIDDEN", "Deployment owner access is required.");
+        if (!deps.billingSandbox)
+          throw new ClientError("NOT_FOUND", "The billing sandbox is unavailable.");
+        return deps.billingSandbox.checkout(input.kind, input.client, signal);
+      }),
       selectFunding: authed.billing.selectFunding.handler(async ({ context, input }) => {
         const billing = requireBilling(deps);
         const started =
@@ -260,7 +277,6 @@ export function accountRoutes(ctx: RouterContext) {
             data,
           });
         }
-        if (input.chatPreferences !== undefined) await preferencesChanged(userId);
         if (botAvatarSet !== undefined) {
           // Every bot of this user not pinned to another set follows the new default, in every
           // space they own bots in, announced like any edit so other devices redraw it.
@@ -270,6 +286,7 @@ export function accountRoutes(ctx: RouterContext) {
               select: { id: true, spaceId: true, thread: { select: { id: true } } },
             }),
           );
+          const changedSpaces = new Set<string>();
           for (const bot of bots) {
             const threadId = bot.thread?.id;
             if (!threadId) continue;
@@ -280,26 +297,33 @@ export function accountRoutes(ctx: RouterContext) {
             });
             if (current.botAvatarSet !== botAvatarSet) break;
             // The default is saved; a bot that fails here keeps its style until the next save.
-            await runAsTenant({ spaceId: bot.spaceId, userId }, () =>
-              commitBotUpdate({
-                prisma: deps.prisma,
-                notify: (thread, seq) => deps.events.notify(thread, seq),
-                spaceId: bot.spaceId,
-                threadId,
-                botId: bot.id,
-                emitBotUpdated: true,
-                // Pinned since it was listed: leave the owner's choice alone.
-                expectedSettings: { avatarSetPinned: false },
-                // Re-read under lock inside the transaction: a newer save of the
-                // default that lands while this writes owns the bot instead.
-                expectedUserAvatarSet: { userId, botAvatarSet },
-                data: { avatarSet: botAvatarSet },
-              }),
-            ).catch((error) => {
+            try {
+              const changed = await runAsTenant({ spaceId: bot.spaceId, userId }, () =>
+                commitBotUpdate({
+                  prisma: deps.prisma,
+                  notify: (thread, seq) => deps.events.notify(thread, seq),
+                  spaceId: bot.spaceId,
+                  threadId,
+                  botId: bot.id,
+                  emitBotUpdated: true,
+                  // Pinned since it was listed: leave the owner's choice alone.
+                  expectedSettings: { avatarSetPinned: false },
+                  // Re-read under lock inside the transaction: a newer save of the
+                  // default that lands while this writes owns the bot instead.
+                  expectedUserAvatarSet: { userId, botAvatarSet },
+                  data: { avatarSet: botAvatarSet },
+                }),
+              );
+              if (changed) changedSpaces.add(bot.spaceId);
+            } catch (error) {
               if (!isRecordNotFound(error)) getLogger().error("bot style restyle", error);
-            });
+            }
           }
+          if (changedSpaces.size)
+            await deps.events.publishRosterChange?.({ spaceIds: [...changedSpaces] });
         }
+        if (botAvatarSet !== undefined || input.chatPreferences !== undefined)
+          await preferencesChanged(userId);
         return meDto(deps, context.actor);
       }),
       adoptTimezone: authed.preferences.adoptTimezone.handler(
@@ -313,20 +337,6 @@ export function accountRoutes(ctx: RouterContext) {
         },
       ),
     },
-    // Retain wire compatibility for older clients, but app accounts have no server authority.
-    deployment: {
-      get: authed.deployment.get.handler(() => {
-        throw new ORPCError("FORBIDDEN");
-      }),
-      update: authed.deployment.update.handler(() => {
-        throw new ORPCError("FORBIDDEN");
-      }),
-    },
-    security: {
-      events: authed.security.events.handler(() => {
-        throw new ORPCError("FORBIDDEN");
-      }),
-    },
     audit: {
       events: authed.audit.events.handler(async ({ context, input }) => {
         const access = await auditLogAccess(deps.prisma, context.actor);
@@ -334,17 +344,6 @@ export function accountRoutes(ctx: RouterContext) {
         return runAsSystem("read the organization's audit log", () =>
           listAuditEvents(deps.prisma, access.organizationId, auditLogScope(access, input)),
         );
-      }),
-    },
-    updater: {
-      status: authed.updater.status.handler(() => {
-        throw new ORPCError("FORBIDDEN");
-      }),
-      check: authed.updater.check.handler(() => {
-        throw new ORPCError("FORBIDDEN");
-      }),
-      apply: authed.updater.apply.handler(() => {
-        throw new ORPCError("FORBIDDEN");
       }),
     },
     approvalRules: {
@@ -427,6 +426,18 @@ export function accountRoutes(ctx: RouterContext) {
       }),
     },
     notifications: {
+      foreground: authed.notifications.foreground.handler(async ({ context }) => {
+        const { sessionId, actor } = context;
+        if (!sessionId || !deps.env.adminDashboardEmail) return false;
+        const touched = await runAsSystem(
+          "record foreground activity for the authenticated session",
+          () => deps.prisma.$executeRaw`
+          UPDATE "session" SET "foregroundAt"=now() WHERE id=${sessionId} AND "userId"=${actor.userId} AND "expiresAt">now()
+          AND ("foregroundAt" IS NULL OR "foregroundAt"<now()-interval '12 seconds')`,
+        );
+        if (touched) void deps.events.publishSpaceChange?.(dashboardAccessScope, "deploymentModel");
+        return !!touched;
+      }),
       subscribe: authed.notifications.subscribe.handler(async function* ({ context }) {
         const {
           followChatAlerts,
@@ -456,6 +467,7 @@ export function accountRoutes(ctx: RouterContext) {
             | "nativeCalendar"
             | "pages"
             | "deploymentModel"
+            | "integrations"
             | "preferences"
             | "capabilities",
         ): AsyncGenerator<{ spaceChange: SpaceChangeKind }> {
@@ -471,6 +483,9 @@ export function accountRoutes(ctx: RouterContext) {
             scope = pageChangesScope(userId);
           } else if (special === "deploymentModel") {
             scope = deploymentModelChangesScope;
+          } else if (special === "integrations") {
+            if (!deps.integrationSettings) return;
+            scope = deploymentIntegrationChangesScope;
           } else if (special === "preferences") {
             scope = accountPreferencesChangesScope(userId);
           } else if (special === "capabilities") {
@@ -483,12 +498,14 @@ export function accountRoutes(ctx: RouterContext) {
             for await (const spaceChange of followSpaceChanges(scope, signal)) {
               if (
                 special
-                  ? spaceChange === special
+                  ? spaceChange === special ||
+                    (special === "preferences" && spaceChange === "coach")
                   : spaceChange !== "meetingCalendar" &&
                     spaceChange !== "nativeCalendar" &&
                     spaceChange !== "pages" &&
                     spaceChange !== "deploymentModel" &&
-                    spaceChange !== "preferences"
+                    spaceChange !== "preferences" &&
+                    spaceChange !== "coach"
               )
                 yield { spaceChange };
             }
@@ -509,8 +526,32 @@ export function accountRoutes(ctx: RouterContext) {
             throw error;
           }
         };
+        const accessChanges = async function* (signal: AbortSignal) {
+          if (
+            !followSpaceChanges ||
+            !context.adminDashboardAllowed ||
+            !context.actor.isDeploymentOwner ||
+            !deps.env.adminDashboardEmail
+          )
+            return;
+          const operator = await deps.prisma.user.findUnique({
+            where: { id: userId },
+            select: { email: true, emailVerified: true, deactivatedAt: true },
+          });
+          if (
+            !operator?.emailVerified ||
+            operator.deactivatedAt ||
+            operator.email.toLowerCase() !== deps.env.adminDashboardEmail
+          )
+            return;
+          for await (const kind of followSpaceChanges(dashboardAccessScope, signal)) {
+            if (kind === "preferences") yield { access: true as const };
+            if (kind === "deploymentModel") yield { presence: true as const };
+          }
+        };
         const frames = withHeartbeats(context, (signal) =>
           mergeStreams(
+            accessChanges(signal),
             followChatAlerts(userId, spaceId, signal),
             rosterChanges(signal),
             spaceChanges(signal),
@@ -518,6 +559,7 @@ export function accountRoutes(ctx: RouterContext) {
             spaceChanges(signal, "nativeCalendar"),
             spaceChanges(signal, "pages"),
             spaceChanges(signal, "deploymentModel"),
+            spaceChanges(signal, "integrations"),
             spaceChanges(signal, "preferences"),
             spaceChanges(signal, "capabilities"),
             organizationChanges(signal),
@@ -527,6 +569,8 @@ export function accountRoutes(ctx: RouterContext) {
           if (next === HEARTBEAT) yield { type: "heartbeat" as const };
           else if (next === ROSTER_CHANGED) yield { type: "roster" as const };
           else if (next === ORGANIZATIONS_CHANGED) yield { type: "organizations" as const };
+          else if ("access" in next) yield { type: "adminAccess" as const };
+          else if ("presence" in next) yield { type: "adminPresence" as const };
           else if ("spaceChange" in next) yield { type: next.spaceChange };
           else if (next.spaceId === spaceId) yield { type: "alert" as const, alert: next };
         }
@@ -648,8 +692,14 @@ export function accountRoutes(ctx: RouterContext) {
         accountVoiceCatalog(deps, context.actor),
       ),
       status: authed.voice.status.handler(async ({ context, input }) => {
-        return effectiveVoiceStatus(deps, context.actor, input?.scope);
+        return {
+          ...(await effectiveVoiceStatus(deps, context.actor, input?.scope)),
+          live: liveVoiceCapability(deps),
+        };
       }),
+      startLive: authed.voice.startLive.handler(({ context, input }) =>
+        startLiveVoice(deps, context.actor, input, context.signal),
+      ),
       credentials: authed.voice.credentials.handler(async ({ context, input }) => {
         const target = await voicePreferenceTarget(deps.prisma, context.actor, input?.scope);
         const [rows, preferences] = await Promise.all([
@@ -732,7 +782,7 @@ export function accountRoutes(ctx: RouterContext) {
             )
           : await loadDefaultVoiceCredential(deps, context.actor, input.scope, context.signal);
         if (!row) return [];
-        const provider = await voiceProviderFor(deps, row.cred.provider);
+        const provider = await voiceProviderFor(deps, context.actor, row.cred.provider);
         return withVoiceConnection(row.cred.provider, row.linked, () =>
           provider.listVoices(row.apiKey, voiceContext(context.actor, context.signal), {
             language: input.language,
@@ -749,7 +799,7 @@ export function accountRoutes(ctx: RouterContext) {
           context.signal,
         );
         if (!row) return [];
-        const provider = await voiceProviderFor(deps, row.cred.provider);
+        const provider = await voiceProviderFor(deps, context.actor, row.cred.provider);
         if (!provider.listModels) return [];
         return withVoiceConnection(row.cred.provider, row.linked, () =>
           provider.listModels!(row.apiKey, voiceContext(context.actor, context.signal)),

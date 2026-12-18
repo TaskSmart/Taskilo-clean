@@ -1,0 +1,21 @@
+---
+import SiteFrame from "../../components/SiteFrame.astro";
+import SubmissionForm from "../../components/SubmissionForm.astro";
+import { GITHUB_URL } from "../../site";
+---
+<SiteFrame title="Submit a plugin to Taskilo" description="List your plugin or MCP server in the Taskilo marketplace.">
+  <h1>Submit a plugin</h1>
+  <p>List your plugin or MCP server in the Taskilo marketplace. We review every submission.</p>
+  <h2>What a plugin looks like</h2>
+  <p>A public GitHub repository, or a folder in one, containing a plugin manifest with a hosted MCP server, skills, or both. Read <a href={`${GITHUB_URL}/blob/main/docs/plugins.md`}>Build a plugin</a> or explore the <a href={`${GITHUB_URL}/tree/main/examples/plugins`}>plugin examples</a>.</p>
+  <p>Use a public logo URL. Describe how to test the plugin without sharing passwords, tokens or other credentials.</p>
+  <SubmissionForm submitLabel="Submit plugin" fields={[
+    { name: "email", label: "Email", type: "email", required: true, maxLength: 254 },
+    { name: "name", label: "Plugin name", required: true, maxLength: 80 },
+    { name: "website", label: "Website URL (optional)", type: "url" },
+    { name: "logo", label: "Logo URL", type: "url", required: true },
+    { name: "source", label: "GitHub repository", placeholder: "github.com/acme/plugin", type: "url", required: true },
+    { name: "description", label: "Description", type: "textarea", required: true, maxLength: 2000 },
+    { name: "testing", label: "Testing instructions", type: "textarea", required: true, maxLength: 4000 },
+  ]} />
+</SiteFrame>

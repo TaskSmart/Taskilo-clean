@@ -73,22 +73,48 @@ async function render(value: string, avatarSet?: BotAvatarSet, key = "initial") 
 }
 
 describe("selectable bot icon sets", () => {
-  it("keeps a legacy appearance on open, saves a Rakazo switch, and restores the saved set on reload", async () => {
+  it("keeps the accessory and personality when switching depth and color", async () => {
+    await render("#328F52::taskilo_echo-flat-none-friendly", "rakazo");
+    await click("Customize bot avatar");
+    await click("Headphones");
+    await click("Playful");
+    await click("3D");
+    await click("Cobalt Blue");
+    expect(changed).toHaveBeenLastCalledWith(
+      "#2A92FE::taskilo_echo-3d-headphones-playful",
+      undefined,
+    );
+    expect(button("Headphones").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("keeps a saved legacy avatar until the user chooses a current style", async () => {
+    await render("#FF781C::taskilo_comet", "rakazo");
+    await click("Customize bot avatar");
+    expect(document.querySelector('[data-taskilo-type="comet"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="avatar-studio"]')?.textContent).not.toContain(
+      "Classic",
+    );
+    expect(changed).not.toHaveBeenCalled();
+    await click("Flat");
+    expect(changed).toHaveBeenLastCalledWith("#FF781C::taskilo_echo-flat-none-friendly", undefined);
+  });
+
+  it("opens with Original robots, saves a Taskilo switch, and restores the saved set on reload", async () => {
     await render("#10B981");
     await click("Customize bot avatar");
     expect(button("Original").getAttribute("aria-selected")).toBe("true");
-    expect(document.querySelector(".rakazo-organic-avatar")).not.toBeNull();
-    expect(changed).not.toHaveBeenCalled();
-    await click("Rakazo");
-    expect(changed).toHaveBeenLastCalledWith("#10B981", "rakazo");
     expect(document.querySelector(".rakazo-logo-avatar")).not.toBeNull();
-    await render("#10B981", "rakazo", "reload");
+    expect(changed).not.toHaveBeenCalled();
+    await click("Taskilo");
+    expect(changed).toHaveBeenLastCalledWith("#10B981::taskilo_echo-flat-none-friendly", "rakazo");
+    expect(document.querySelector('[data-taskilo-type="echo-flat-none-friendly"]')).not.toBeNull();
+    await render("#10B981::taskilo_echo-flat-none-friendly", "rakazo", "reload");
     await click("Customize bot avatar");
-    expect(button("Rakazo").getAttribute("aria-selected")).toBe("true");
+    expect(button("Taskilo").getAttribute("aria-selected")).toBe("true");
     await click("Original");
     expect(changed).toHaveBeenLastCalledWith("#10B981", "organic");
-    expect(document.querySelector(".rakazo-organic-avatar")).not.toBeNull();
-    expect(button("wedge")).toBeDefined();
+    expect(document.querySelector(".rakazo-logo-avatar")).not.toBeNull();
+    expect(button("Shape 12")).toBeDefined();
   });
 
   it("leaves a photo intact until the user explicitly selects another set", async () => {
@@ -98,8 +124,11 @@ describe("selectable bot icon sets", () => {
     await click("Customize bot avatar");
     expect(changed).not.toHaveBeenCalled();
     expect(document.querySelector(`img[src="${photo}"]`)).not.toBeNull();
-    await click("Rakazo");
-    expect(changed).toHaveBeenLastCalledWith(DEFAULT_BOT_AVATAR_COLOR, "rakazo");
+    await click("Taskilo");
+    expect(changed).toHaveBeenLastCalledWith(
+      `${DEFAULT_BOT_AVATAR_COLOR}::taskilo_echo-flat-none-friendly`,
+      "rakazo",
+    );
     expect(document.querySelector(`img[src="${photo}"]`)).toBeNull();
   });
 
@@ -110,7 +139,7 @@ describe("selectable bot icon sets", () => {
     await click("Color #00C972");
     expect(changed).toHaveBeenLastCalledWith("#00C972::shape_2", undefined);
     expect(button("Original").getAttribute("aria-selected")).toBe("true");
-    await click("Rakazo");
-    expect(changed).toHaveBeenLastCalledWith("#00C972", "rakazo");
+    await click("Taskilo");
+    expect(changed).toHaveBeenLastCalledWith("#00C972::taskilo_echo-flat-none-friendly", "rakazo");
   });
 });

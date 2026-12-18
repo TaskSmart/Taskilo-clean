@@ -53,6 +53,7 @@ async function render() {
       />,
     );
   });
+  await click(buttonNamed(container, "Review skill"));
   return {
     container,
     async cleanup() {
@@ -82,10 +83,10 @@ it("announces a failed save as an alert", async () => {
   rpcMock.skills.updateDraft.mockRejectedValue(new Error("Skill name is already taken"));
   const view = await render();
 
-  await click(buttonNamed(view.container, "Save"));
+  await click(buttonNamed(document.body, "Save"));
 
   await vi.waitFor(() =>
-    expect(alertNode(view.container)?.textContent).toBe("Skill name is already taken"),
+    expect(alertNode(document.body)?.textContent).toBe("Skill name is already taken"),
   );
   await view.cleanup();
 });
@@ -95,10 +96,10 @@ it("announces a failed test run as an alert", async () => {
   rpcMock.skills.testRun.mockRejectedValue(new Error("Test run could not start"));
   const view = await render();
 
-  await click(buttonNamed(view.container, "Test"));
+  await click(buttonNamed(document.body, "Test"));
 
   await vi.waitFor(() =>
-    expect(alertNode(view.container)?.textContent).toBe("Test run could not start"),
+    expect(alertNode(document.body)?.textContent).toBe("Test run could not start"),
   );
   await view.cleanup();
 });
@@ -107,13 +108,13 @@ it("announces a retry that fails again as a new alert", async () => {
   rpcMock.skills.updateDraft.mockRejectedValue(new Error("Skill name is already taken"));
   const view = await render();
 
-  await click(buttonNamed(view.container, "Save"));
-  await vi.waitFor(() => expect(alertNode(view.container)).not.toBeNull());
-  const first = alertNode(view.container);
+  await click(buttonNamed(document.body, "Save"));
+  await vi.waitFor(() => expect(alertNode(document.body)).not.toBeNull());
+  const first = alertNode(document.body);
 
-  await click(buttonNamed(view.container, "Save"));
+  await click(buttonNamed(document.body, "Save"));
   await vi.waitFor(() => {
-    const second = alertNode(view.container);
+    const second = alertNode(document.body);
     expect(second).not.toBeNull();
     expect(second).not.toBe(first);
   });
@@ -126,9 +127,28 @@ it("announces no error after a successful save", async () => {
   rpcMock.skills.save.mockResolvedValue({});
   const view = await render();
 
-  await click(buttonNamed(view.container, "Save"));
+  await click(buttonNamed(document.body, "Save"));
 
-  await vi.waitFor(() => expect(buttonNamed(view.container, "Saved")).not.toBeNull());
-  expect(alertNode(view.container)).toBeNull();
+  await vi.waitFor(() => expect(view.container.textContent).toContain("Skill saved"));
+  expect(alertNode(document.body)).toBeNull();
+  await view.cleanup();
+});
+
+it("cancelling the review writes nothing and puts back the drafted fields", async () => {
+  const view = await render();
+  const nameField = () => document.body.querySelector<HTMLInputElement>('input[id$="-name"]');
+  await act(async () => {
+    const field = nameField()!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Other");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(nameField()?.value).toBe("Other");
+
+  await click(buttonNamed(document.body, "Cancel"));
+  await click(buttonNamed(view.container, "Review skill"));
+
+  expect(nameField()?.value).toBe("Triage inbox");
+  expect(rpcMock.skills.updateDraft).not.toHaveBeenCalled();
+  expect(rpcMock.skills.save).not.toHaveBeenCalled();
   await view.cleanup();
 });

@@ -17,19 +17,15 @@ export function webManifest() {
   }));
   return {
     id: "/",
-    name: "Rakazo",
-    short_name: "Rakazo",
-    description: "Your team of always-on agents.",
+    name: "Taskilo",
+    short_name: "Taskilo",
+    description: "Your personal AI companion for planning and getting things done.",
     start_url: "/",
     scope: "/",
     display: "standalone",
     background_color: webDarkTokens.background,
     theme_color: webDarkTokens.background,
-    // The icons are full-bleed, so the same art also works under a launcher mask.
-    icons: [
-      ...icons.map((icon) => ({ ...icon, purpose: "any" })),
-      ...icons.map((icon) => ({ ...icon, purpose: "maskable" })),
-    ],
+    icons: [...icons.map((icon) => ({ ...icon, purpose: "any" }))],
   };
 }
 

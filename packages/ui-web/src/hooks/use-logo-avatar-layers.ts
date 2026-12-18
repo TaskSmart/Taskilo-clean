@@ -66,7 +66,13 @@ export function useLogoAvatarLayers(
     const animations = syncAvatarAnimations(element);
     const now = Number(document.timeline?.currentTime ?? 0);
     for (const animation of animations) {
-      if (animation.effect?.getTiming().iterations === Number.POSITIVE_INFINITY) continue;
+      if (
+        typeof CSSAnimation === "undefined" ||
+        !(animation instanceof CSSAnimation) ||
+        (animation.animationName !== "logo-avatar-layer-in" &&
+          animation.animationName !== "logo-avatar-layer-out")
+      )
+        continue;
       if (!knownFades.current.has(animation)) {
         animation.startTime = now;
         knownFades.current.add(animation);

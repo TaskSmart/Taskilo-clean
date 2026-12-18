@@ -1,0 +1,101 @@
+---
+import { WEB_APP_AVAILABLE, WEB_APP_URL } from "../site";
+
+const { platform } = Astro.props as { platform: "ios" | "android" };
+const label = platform === "ios" ? "iPhone and iPad" : "Android";
+const challengeSiteKey = import.meta.env.PUBLIC_BETA_CHALLENGE_SITE_KEY?.trim();
+const registrationReady = WEB_APP_AVAILABLE && (Boolean(challengeSiteKey) || import.meta.env.DEV);
+---
+{registrationReady ? (
+<form class="mobile-beta-form" data-mobile-beta={platform}>
+  <label for={`beta-${platform}`}>Email for the {label} beta</label>
+  <div class="mobile-beta-form__fields">
+    <input id={`beta-${platform}`} name="email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" required />
+    <button class="button button--secondary" type="submit">Request access</button>
+  </div>
+  <div hidden><input name="contact-note" tabindex="-1" autocomplete="off" /></div>
+  <label class="mobile-beta-form__consent"><input name="consent" type="checkbox" required /> Email me about this beta. This is not a marketing subscription.</label>
+  {challengeSiteKey && <div class="cf-turnstile" data-sitekey={challengeSiteKey} data-action="beta-access" data-theme="auto"></div>}
+  <p>Confirm your email so we can review your request. <a href="/privacy/">Privacy</a></p>
+  <p data-beta-status role="status" aria-live="polite"></p>
+</form>
+) : (
+  <p class="mobile-beta-pending">Beta registration is not open yet. {WEB_APP_AVAILABLE && <a href={WEB_APP_URL}>Use Taskilo online</a>}</p>
+)}
+
+{registrationReady && (
+  <dialog class="get-started-dialog mobile-beta-dialog" data-beta-success={platform} aria-labelledby={`beta-success-${platform}`} aria-describedby={`beta-success-copy-${platform}`}>
+    <div class="get-started-dialog__panel">
+      <div class="get-started-dialog__success-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" /></svg>
+      </div>
+      <h2 id={`beta-success-${platform}`}>Request received</h2>
+      <p id={`beta-success-copy-${platform}`} class="get-started-dialog__copy">Check your inbox and spam folder. Confirm your email so we can review your request. If approved, we’ll email your {platform === "ios" ? "TestFlight" : "Google Play testing"} invitation.</p>
+      <p class="get-started-dialog__copy">Already requested? Your request is saved; another email may not be sent immediately.</p>
+      <form method="dialog" class="get-started-dialog__actions">
+        <button class="button button--primary" type="submit">Got it</button>
+      </form>
+    </div>
+  </dialog>
+)}
+
+<script>
+  if (document.querySelector(".cf-turnstile") && !document.querySelector("script[data-beta-challenge]")) {
+    const script = document.createElement("script");
+    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js";
+    script.async = true;
+    script.defer = true;
+    script.dataset.betaChallenge = "true";
+    document.head.append(script);
+  }
+  document.querySelectorAll<HTMLFormElement>("[data-mobile-beta]").forEach((form) => {
+    const dialog = document.querySelector<HTMLDialogElement>(`[data-beta-success="${form.dataset.mobileBeta}"]`);
+    dialog?.addEventListener("click", (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!form.reportValidity()) return;
+      const button = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
+      if (button.disabled) return;
+      const status = form.querySelector<HTMLElement>("[data-beta-status]")!;
+      const values = new FormData(form);
+      const challenge = form.querySelector<HTMLElement>(".cf-turnstile");
+      const challengeToken = values.get("cf-turnstile-response");
+      if (challenge && !challengeToken) {
+        status.textContent = "Please complete the verification first.";
+        return;
+      }
+      button.disabled = true;
+      status.textContent = "Sending confirmation…";
+      try {
+        const response = await fetch("/api/beta", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(25_000),
+          body: JSON.stringify({ email: values.get("email"), platform: form.dataset.mobileBeta, consent: values.get("consent") === "on", contactNote: values.get("contact-note"), challengeToken }),
+        });
+        if (!response.ok || (await response.json()).ok !== true) throw new Error();
+        status.textContent = "Request received. Check your inbox and spam folder to confirm your email.";
+        form.reset();
+        if (dialog && !dialog.open) dialog.showModal();
+      } catch {
+        status.textContent = "We couldn’t send the confirmation. Please try again later or use Taskilo online.";
+      } finally {
+        button.disabled = false;
+        const provider = (window as Window & { turnstile?: { reset(container: HTMLElement): void } }).turnstile;
+        if (challenge && provider) provider.reset(challenge);
+      }
+    });
+  });
+</script>
+
+<style>
+  .mobile-beta-form { width: 100%; text-align: left; display: grid; gap: 12px; border-top: 1px solid var(--site-accent-line); padding-top: 24px; margin-top: 8px; }
+  .mobile-beta-form__fields { display: flex; flex-wrap: wrap; gap: 10px; }
+  .mobile-beta-form__fields input { flex: 1; min-width: 150px; width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--site-accent-line); color: var(--ink); background: var(--surface); font: inherit; }
+  .mobile-beta-form__consent { display: flex; align-items: start; gap: 10px; font-size: 0.85rem; line-height: 1.5; }
+  .mobile-beta-form__consent input { margin-top: 5px; }
+  .mobile-beta-form p { margin: 0; font-size: 0.8rem; line-height: 1.5; }
+  .mobile-beta-pending { font-size: 0.85rem; line-height: 1.5; }
+  [data-beta-status]:empty { display: none; }
+</style>

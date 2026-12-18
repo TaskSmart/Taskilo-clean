@@ -1,14 +1,25 @@
 import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
+
 import type { Actor } from "@rakazo/contracts";
+
 import { credentialForModel } from "@rakazo/core";
+
 import type { PrismaClient } from "@rakazo/db";
+
 import { describe, expect, it, vi } from "vitest";
+
 import { listAvailablePiCatalog } from "../runtime/pi/models/pi-catalog-availability.js";
+
 import type { CodexLiveCatalog } from "../runtime/pi/models/pi-codex-catalog.js";
+
 import { liveCatalogEntry, providerCatalogCache } from "../runtime/pi/models/pi-live-catalog.js";
+
 import { listPiCatalog } from "../runtime/pi/models/pi-models.js";
+
 import { selectConfiguredModel } from "./model-roles.js";
+
 import { serializeModelSecret } from "./model-secret.js";
+
 import {
   connectedModelSeesImages,
   connectionServesModel,
@@ -61,10 +72,18 @@ it("checks approval readiness with one connection scan and one read per secret",
     secretId: "fallback-secret",
   };
   const findMany = vi.fn(async () => [preferred, fallback]);
-  const findFirst = vi.fn(async ({ where }: { where: { id: string } }) => ({
-    id: where.id,
-    ciphertext: where.id,
-  }));
+  const findFirst = vi.fn(
+    async ({
+      where,
+    }: {
+      where: {
+        id: string;
+      };
+    }) => ({
+      id: where.id,
+      ciphertext: where.id,
+    }),
+  );
   const prisma = {
     userModelCredential: { findMany },
     userModelPreference: { findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null) },
@@ -132,7 +151,6 @@ describe("routine model pin", () => {
     modelId: "routine-model",
     thinkingLevel: "low",
   };
-
   it("pins the routine's own model onto its run", () => {
     expect(routineRunModelPin(routine)).toEqual({
       modelProvider: "routine-provider",
@@ -141,7 +159,6 @@ describe("routine model pin", () => {
       modelPinned: true,
     });
   });
-
   it("pins nothing when the routine follows the bot", () => {
     expect(routineRunModelPin({ modelProvider: null, modelId: null, thinkingLevel: null })).toEqual(
       {},
@@ -150,7 +167,6 @@ describe("routine model pin", () => {
       routineRunModelPin({ modelProvider: "routine-provider", modelId: null, thinkingLevel: null }),
     ).toEqual({});
   });
-
   it("runs a routine turn on the model pinned to its run", () => {
     const choice = runModelChoice({ modelPinned: true, ...routine }, bot);
     expect(choice).toEqual(routine);
@@ -163,12 +179,10 @@ describe("routine model pin", () => {
       }),
     ).toMatchObject({ provider: "routine-provider", id: "routine-model", thinkingLevel: "low" });
   });
-
   it("keeps a pinned run on its model after the routine is edited or deleted", () => {
     // The routine row is gone or changed; the run still carries what it fired with.
     expect(runModelChoice({ modelPinned: true, ...routine }, bot)).toEqual(routine);
   });
-
   it("falls back to the bot for a routine run without a pinned model", () => {
     expect(
       runModelChoice(
@@ -177,16 +191,13 @@ describe("routine model pin", () => {
       ),
     ).toEqual(bot);
   });
-
   it("follows the bot when a routine run only recorded the model an attempt used", () => {
     expect(runModelChoice({ modelPinned: false, ...routine }, bot)).toEqual(bot);
   });
-
   it("ignores run model columns that belong to an ordinary run", () => {
     // Ordinary runs record the model they used; that record is not an override.
     expect(runModelChoice(routine, bot)).toEqual(bot);
   });
-
   it("pins an inbound delivery only when every routine chose the same model", () => {
     expect(inboundRoutineModelPin([routine, routine])).toEqual({
       ...routine,
@@ -205,7 +216,6 @@ describe("routine model pin", () => {
       ]),
     ).toEqual({});
   });
-
   it("leaves openai-compatible ids that differ from the default to the run path", () => {
     expect(
       pinnedModelCredentialError(
@@ -220,7 +230,6 @@ describe("routine model pin", () => {
       ),
     ).toBe("Connect that model provider first");
   });
-
   it("rejects a pinned model whose credential is missing or belongs to another free-form model", () => {
     expect(pinnedModelCredentialError(routine, null)).toBe("Connect that model provider first");
     expect(pinnedModelCredentialError(routine, { defaultModel: "other-model" })).toBe(
@@ -242,7 +251,7 @@ describe("defaultCatalogModelId", () => {
       type: "oauth",
       access: "access-token",
       refresh: "refresh-token",
-      expires: Date.now() + 60_000,
+      expires: Date.now() + 60000,
     });
     expect(defaultCatalogModelId("openai-codex", oauth)).not.toBe("gpt-5.3-codex-spark");
     expect(defaultCatalogModelId("openai-codex", oauth)).toBeTruthy();
@@ -260,7 +269,6 @@ describe("subscriptionSignInChoice", () => {
       thinkingLevel: "low",
     });
   });
-
   it("keeps a model or effort the person picked", () => {
     expect(subscriptionSignInChoice("anthropic", "claude-sonnet-5", null)).toEqual({
       modelId: "claude-sonnet-5",
@@ -271,7 +279,6 @@ describe("subscriptionSignInChoice", () => {
       thinkingLevel: "high",
     });
   });
-
   it("leaves providers without a subscription default alone", () => {
     expect(subscriptionSignInChoice("github-copilot", "gpt-6-luna", null)).toEqual({
       modelId: "gpt-6-luna",
@@ -282,14 +289,18 @@ describe("subscriptionSignInChoice", () => {
 
 describe("space catalog auth", () => {
   const scope = { userId: "user-1", spaceId: "space-1" };
+
   const oauth = JSON.stringify({
     type: "oauth",
     access: "access-token",
     refresh: "refresh-token",
-    expires: Date.now() + 60_000,
+    expires: Date.now() + 60000,
   });
+
   const apiKey = "sk-test-api-key-12345678";
+
   const spark = "gpt-5.3-codex-spark";
+
   const luna = "gpt-6-luna";
 
   function stamp(iso: string) {
@@ -324,7 +335,10 @@ describe("space catalog auth", () => {
   function authPrisma(options: {
     credentials: ReturnType<typeof storedCredential>[];
     preferences: ReturnType<typeof storedPreference>[];
-    secrets: Array<{ id: string; ciphertext: string }>;
+    secrets: Array<{
+      id: string;
+      ciphertext: string;
+    }>;
   }) {
     const credentialFindMany = vi.fn().mockResolvedValue(
       options.credentials.map((credential) => ({
@@ -485,9 +499,7 @@ describe("space catalog auth", () => {
     const load = vi.fn(async (ciphertext: string) =>
       ciphertext === "cipher-oauth" ? oauth : apiKey,
     );
-
     const auth = await modelCredentialAuthKindsForSpace(prisma, { load }, scope);
-
     expect(auth.byProvider["openai-codex"]).toBe("oauth");
     expect(credentialFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -512,13 +524,11 @@ describe("space catalog auth", () => {
       ],
       secrets: [{ id: "remaining-secret", ciphertext: "remaining-ciphertext" }],
     });
-
     const auth = await modelCredentialAuthKindsForSpace(
       prisma,
       { load: vi.fn().mockResolvedValue(oauth) },
       scope,
     );
-
     expect(auth.secretIdByProvider["openai-codex"]).toBe("remaining-secret");
     expect(auth.secretIdByModel["openai-codex"]?.[spark]).toBeUndefined();
     expect(credentialFindMany).toHaveBeenCalledWith(
@@ -556,9 +566,7 @@ describe("space catalog auth", () => {
     const load = vi.fn(async (_ciphertext: string, secretId: unknown) =>
       secretId === "secret-oauth" ? oauth : apiKey,
     );
-
     const auth = await modelCredentialAuthKindsForSpace(prisma, { load }, scope);
-
     expect(auth.byModel["openai-codex"]?.[spark]).toBe("api_key");
     expect(auth.byProvider["openai-codex"]).toBe("oauth");
     expect(auth.secretIdByModel["openai-codex"]?.[spark]).toBe("secret-api");
@@ -608,8 +616,11 @@ describe("space catalog auth", () => {
     );
 
     expect(auth.byModel["openai-codex"]?.[spark]).toBe("oauth");
+
     expect(auth.secretIdByModel["openai-codex"]?.[spark]).toBe("secret-oauth");
+
     expect(auth.secretIdByProvider["openai-codex"]).toBe("secret-api");
+
     expect(listsSpark(auth)).toBe(false);
   });
 
@@ -629,9 +640,7 @@ describe("space catalog auth", () => {
       if (ciphertext === "cipher-broken") throw new Error("unreadable");
       return apiKey;
     });
-
     const auth = await modelCredentialAuthKindsForSpace(prisma, { load }, scope);
-
     expect(secretFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ id: { in: ["secret-broken"] } }),
@@ -668,6 +677,7 @@ describe("space catalog auth", () => {
         { id: "secret-oauth", ciphertext: "cipher-oauth" },
       ],
     });
+
     const load = vi.fn(async (_ciphertext: string, secretId: unknown) => {
       if (secretId === "secret-oauth") throw new Error("unreadable");
       return apiKey;
@@ -676,6 +686,7 @@ describe("space catalog auth", () => {
     const auth = await modelCredentialAuthKindsForSpace(prisma, { load }, scope);
 
     expect(auth.byModel["openai-codex"]?.[spark]).toBe("disconnected");
+
     expect(listsSpark(auth)).toBe(false);
   });
 
@@ -691,9 +702,7 @@ describe("space catalog auth", () => {
       secrets: [{ id: "secret-or", ciphertext: "cipher-or" }],
     });
     const load = vi.fn(async () => apiKey);
-
     const auth = await modelCredentialAuthKindsForSpace(prisma, { load }, scope);
-
     expect(auth.byProvider.openrouter).toBe("api_key");
     expect(load).toHaveBeenCalledTimes(1);
   });
@@ -702,7 +711,6 @@ describe("space catalog auth", () => {
 describe("default credential selection", () => {
   const spark = "gpt-5.3-codex-spark";
   const luna = "gpt-6-luna";
-
   it("keeps the space preference when another account is also ready", () => {
     expect(
       selectDefaultCredentialId({
@@ -714,7 +722,6 @@ describe("default credential selection", () => {
       }),
     ).toBe("older");
   });
-
   it("treats Spark as unrestricted now that Pi no longer bundles it for Codex", () => {
     expect(
       selectDefaultCredentialId({
@@ -726,7 +733,6 @@ describe("default credential selection", () => {
       }),
     ).toBe("api");
   });
-
   it("keeps the restricted binding when no other credential is ready", () => {
     expect(
       selectDefaultCredentialId({
@@ -742,17 +748,22 @@ describe("default credential selection", () => {
 
 describe("stored model auth", () => {
   const userId = "user-1";
-
   it("rejects an unreadable secret and a model the credential cannot call", async () => {
-    const findFirst = vi.fn(async (args: { where: { id?: string } }) => {
-      if (args.where.id === "secret-broken") {
-        return { id: "secret-broken", ciphertext: "cipher-broken" };
-      }
-      if (args.where.id === "secret-oauth") {
-        return { id: "secret-oauth", ciphertext: "cipher-oauth" };
-      }
-      return null;
-    });
+    const findFirst = vi.fn(
+      async (args: {
+        where: {
+          id?: string;
+        };
+      }) => {
+        if (args.where.id === "secret-broken") {
+          return { id: "secret-broken", ciphertext: "cipher-broken" };
+        }
+        if (args.where.id === "secret-oauth") {
+          return { id: "secret-oauth", ciphertext: "cipher-oauth" };
+        }
+        return null;
+      },
+    );
     const prisma = { secret: { findFirst } } as unknown as PrismaClient;
     const load = vi.fn(async (ciphertext: string) => {
       if (ciphertext === "cipher-broken") throw new Error("unreadable");
@@ -760,10 +771,9 @@ describe("stored model auth", () => {
         type: "oauth",
         access: "access-token",
         refresh: "refresh-token",
-        expires: Date.now() + 60_000,
+        expires: Date.now() + 60000,
       });
     });
-
     await expect(
       readStoredModelAuth(prisma, { load }, userId, "secret-missing", "openai-codex", "gpt-6-luna"),
     ).resolves.toEqual({ status: "unreadable" });
@@ -787,7 +797,6 @@ describe("stored model auth", () => {
       readStoredModelAuth(prisma, { load }, userId, "secret-oauth", "openai-codex", "gpt-6-luna"),
     ).resolves.toEqual({ status: "ready" });
   });
-
   it("keeps a decryptable-but-corrupt secret unreadable even when the live catalog lists the model", async () => {
     const prisma = {
       secret: {
@@ -809,7 +818,6 @@ describe("stored model auth", () => {
         },
       ]),
     };
-
     await expect(
       readStoredModelAuth(
         prisma,
@@ -823,7 +831,6 @@ describe("stored model auth", () => {
     ).resolves.toEqual({ status: "unreadable" });
     expect(live.read).not.toHaveBeenCalled();
   });
-
   it("accepts a statically excluded model when its own account's live catalog lists it", async () => {
     const prisma = {
       secret: {
@@ -837,25 +844,30 @@ describe("stored model auth", () => {
       type: "oauth",
       access: "access-token",
       refresh: "refresh-token",
-      expires: Date.now() + 60_000,
+      expires: Date.now() + 60000,
       accountId: "acct-live",
     });
     const load = vi.fn(async () => oauthWithAccount);
     const live = {
-      read: vi.fn(async (_userId: string, account: { accountId: string }) =>
-        account.accountId === "acct-live"
-          ? [
-              {
-                slug: "gpt-5.3-codex-spark",
-                reasoningEfforts: [],
-                supportsImages: false,
-                supportsFastTier: true,
-              },
-            ]
-          : undefined,
+      read: vi.fn(
+        async (
+          _userId: string,
+          account: {
+            accountId: string;
+          },
+        ) =>
+          account.accountId === "acct-live"
+            ? [
+                {
+                  slug: "gpt-5.3-codex-spark",
+                  reasoningEfforts: [],
+                  supportsImages: false,
+                  supportsFastTier: true,
+                },
+              ]
+            : undefined,
       ),
     };
-
     await expect(
       readStoredModelAuth(
         prisma,
@@ -872,7 +884,6 @@ describe("stored model auth", () => {
       expect.objectContaining({ accountId: "acct-live" }),
       undefined,
     );
-
     // A catalog that does not list the model keeps the static rejection.
     await expect(
       readStoredModelAuth(
@@ -889,7 +900,6 @@ describe("stored model auth", () => {
       message: expect.stringMatching(/not available with your current sign-in/i),
     });
   });
-
   it("does not consult the live catalog for an expired credential", async () => {
     const prisma = {
       secret: {
@@ -904,20 +914,22 @@ describe("stored model auth", () => {
         type: "oauth",
         access: "access-token",
         refresh: "refresh-token",
-        expires: Date.now() - 1_000,
+        expires: Date.now() - 1000,
         accountId: "acct-live",
       }),
     );
     const read = vi.fn(
       async (
         _userId: string,
-        account: { accountId: string; accessToken: () => Promise<string | null> },
+        account: {
+          accountId: string;
+          accessToken: () => Promise<string | null>;
+        },
       ) => {
         // The catalog path must see an expired credential as "no usable token".
         return (await account.accessToken()) === null ? undefined : [];
       },
     );
-
     await expect(
       readStoredModelAuth(
         prisma,
@@ -933,7 +945,6 @@ describe("stored model auth", () => {
       message: expect.stringMatching(/not available with your current sign-in/i),
     });
   });
-
   it("fires the expired-token hook so the caller can kick a detached refresh", async () => {
     const prisma = {
       secret: {
@@ -947,14 +958,17 @@ describe("stored model auth", () => {
       type: "oauth",
       access: "access-token",
       refresh: "refresh-token",
-      expires: Date.now() - 1_000,
+      expires: Date.now() - 1000,
       accountId: "acct-live",
     });
     const load = vi.fn(async () => plaintext);
     const read = vi.fn(
       async (
         _userId: string,
-        account: { accountId: string; accessToken: () => Promise<string | null> },
+        account: {
+          accountId: string;
+          accessToken: () => Promise<string | null>;
+        },
       ) =>
         (await account.accessToken()) === null
           ? undefined
@@ -968,7 +982,6 @@ describe("stored model auth", () => {
             ],
     );
     const onExpiredToken = vi.fn();
-
     await expect(
       readStoredModelAuth(
         prisma,
@@ -985,13 +998,12 @@ describe("stored model auth", () => {
       message: expect.stringMatching(/not available with your current sign-in/i),
     });
     expect(onExpiredToken).toHaveBeenCalledTimes(1);
-
     // A valid bearer never fires the hook — and the live answer flows through.
     plaintext = JSON.stringify({
       type: "oauth",
       access: "access-token",
       refresh: "refresh-token",
-      expires: Date.now() + 60_000,
+      expires: Date.now() + 60000,
       accountId: "acct-live",
     });
     await expect(
@@ -1008,7 +1020,6 @@ describe("stored model auth", () => {
     ).resolves.toEqual({ status: "ready" });
     expect(onExpiredToken).toHaveBeenCalledTimes(1);
   });
-
   it("passes a zero wait bound through to the catalog read", async () => {
     const prisma = {
       secret: {
@@ -1023,7 +1034,7 @@ describe("stored model auth", () => {
         type: "oauth",
         access: "access-token",
         refresh: "refresh-token",
-        expires: Date.now() + 60_000,
+        expires: Date.now() + 60000,
         accountId: "acct-live",
       }),
     );
@@ -1035,7 +1046,6 @@ describe("stored model auth", () => {
         supportsFastTier: true,
       },
     ]);
-
     await expect(
       readStoredModelAuth(
         prisma,
@@ -1062,7 +1072,7 @@ describe("model auth availability", () => {
       type: "oauth",
       access: "access-token",
       refresh: "refresh-token",
-      expires: Date.now() + 60_000,
+      expires: Date.now() + 60000,
     });
     expect(validateModelAuthAvailability("openai-codex", "gpt-5.3-codex-spark", oauth)).toMatch(
       /not available with your current sign-in/i,
@@ -1095,6 +1105,7 @@ describe("connected model credential selection", () => {
         id: "preference",
         credential: selected,
         modelId: "X",
+        isDefault: true,
         thinkingLevel: null,
         updatedAt: new Date(0),
       },
@@ -1103,21 +1114,33 @@ describe("connected model credential selection", () => {
       userModelPreference: {
         findMany: vi.fn(async () => preferences),
         findFirst: vi.fn(
-          async ({ where }: { where: { modelId: string } }) =>
-            preferences.find((preference) => preference.modelId === where.modelId) ?? null,
+          async ({
+            where,
+          }: {
+            where: {
+              modelId: string;
+            };
+          }) => preferences.find((preference) => preference.modelId === where.modelId) ?? null,
         ),
         upsert: vi.fn(),
       },
       userModelCredential: { findMany: vi.fn(async () => [alternate, selected]) },
       secret: {
-        findFirst: vi.fn(async ({ where }: { where: { id: string } }) => ({
-          id: where.id,
-          ciphertext: secrets[where.id],
-        })),
+        findFirst: vi.fn(
+          async ({
+            where,
+          }: {
+            where: {
+              id: string;
+            };
+          }) => ({
+            id: where.id,
+            ciphertext: secrets[where.id],
+          }),
+        ),
       },
     };
     const load = vi.fn(async (plaintext: string) => plaintext);
-
     const db = prisma as unknown as PrismaClient;
     const actor = { userId: "user-1", spaceId: "space-1" };
     const clients = [
@@ -1126,22 +1149,8 @@ describe("connected model credential selection", () => {
     ];
     for (const model of ["Y", "Z", "Y"]) {
       await expect(
-        validateBotModelChange(
-          {
-            prisma: db,
-            secretStore: { load },
-            refreshExpiredCredential: vi.fn(),
-            defaultModel: async () => ({ provider: null, model: null }),
-          },
-          {
-            ...actor,
-            provider: "openai-compatible",
-            model,
-            thinkingLevel: "high",
-            current: { provider: "openai-compatible", model: "X" },
-          },
-        ),
-      ).resolves.toMatchObject({ ok: true });
+        validateConnectedModelChoice(db, { load }, actor, "openai-compatible", model),
+      ).resolves.toBeUndefined();
       const resolved = await findConnectedModelCredential(
         db,
         { load },
@@ -1162,7 +1171,7 @@ describe("connected model credential selection", () => {
     }
     expect(prisma.userModelPreference.upsert).not.toHaveBeenCalled();
     expect(preferences).toHaveLength(1);
-    expect(preferences[0]).toMatchObject({ modelId: "X" });
+    expect(preferences[0]).toMatchObject({ modelId: "X", isDefault: true });
   });
 });
 
@@ -1176,10 +1185,8 @@ describe("connected model validation", () => {
       throw new Error("no secret expected");
     },
   };
-
   it("accepts catalog and saved free-form models but rejects unavailable choices", async () => {
     const catalogPrisma = {
-      secret: { findFirst: async () => null },
       userModelPreference: { findFirst: async () => null },
       userModelCredential: {
         findMany: vi.fn(async () => []),
@@ -1192,14 +1199,16 @@ describe("connected model validation", () => {
     await expect(
       validateConnectedModelChoice(catalogPrisma, noStore, actor, "xai", "not-a-model"),
     ).resolves.toBe("Unknown model for that provider");
-
     const preferenceFindFirst = vi.fn(
       async (args: {
         where: {
           spaceId?: string;
           userId?: string;
           modelId?: string;
-          credential?: { provider?: string; userId?: string };
+          credential?: {
+            provider?: string;
+            userId?: string;
+          };
         };
       }) => {
         if (args.where.modelId) {
@@ -1209,7 +1218,7 @@ describe("connected model validation", () => {
             args.where.credential?.provider === "openai-compatible" &&
             args.where.credential?.userId === actor.userId
           ) {
-            return { credentialId: "saved-private-model" };
+            return { id: "saved-private-model" };
           }
           return null;
         }
@@ -1242,9 +1251,9 @@ describe("connected model validation", () => {
         where: expect.objectContaining({
           userId: actor.userId,
           modelId: "private-model",
-          credential: { userId: actor.userId, provider: "openai-compatible" },
+          credential: { provider: "openai-compatible" },
         }),
-        select: { credentialId: true },
+        include: { credential: true },
       }),
     );
     await expect(
@@ -1256,10 +1265,9 @@ describe("connected model validation", () => {
         "missing-model",
       ),
     ).resolves.toBe("Unknown model for that provider");
-
     const disconnectedPrisma = {
       userModelPreference: { findFirst: async () => null },
-      userModelCredential: { findMany: vi.fn(async () => []), findFirst: async () => null },
+      userModelCredential: { findFirst: async () => null },
     } as unknown as PrismaClient;
     await expect(
       validateConnectedModelChoice(
@@ -1270,7 +1278,6 @@ describe("connected model validation", () => {
         "claude-opus-4-6",
       ),
     ).resolves.toBe("Connect that model provider first");
-
     await expect(
       validateConnectedModelChoice(catalogPrisma, noStore, actor, "xai", "null"),
     ).resolves.toBe("Unknown model for that provider");
@@ -1283,7 +1290,6 @@ describe("connected model validation", () => {
 describe("enabled openai-compatible models", () => {
   const actor: Pick<Actor, "userId" | "spaceId"> = { userId: "user-1", spaceId: "space-1" };
   const baseUrl = "http://127.0.0.1:8000/v1";
-
   it("returns the default first, then the stored list, trimmed and unique", () => {
     expect(enabledOpenAiCompatibleModelIds({ kind: "openai_compatible", baseUrl }, "x")).toEqual([
       "x",
@@ -1303,11 +1309,15 @@ describe("enabled openai-compatible models", () => {
     expect(enabledOpenAiCompatibleModelIds(undefined, null)).toEqual([]);
     expect(enabledOpenAiCompatibleModelIds({ kind: "api_key", key: "k" }, "x")).toEqual(["x"]);
   });
-
   function compatiblePrisma(defaultModel: string, ciphertext: string | null) {
     return {
       userModelPreference: {
-        findFirst: async (args: { where: { modelId?: string }; select?: unknown }) => {
+        findFirst: async (args: {
+          where: {
+            modelId?: string;
+          };
+          select?: unknown;
+        }) => {
           if (args.where.modelId !== undefined && args.select) {
             return args.where.modelId === defaultModel ? { id: "preference" } : null;
           }
@@ -1337,20 +1347,16 @@ describe("enabled openai-compatible models", () => {
   const listed = JSON.stringify({ kind: "openai_compatible", baseUrl, enabledModelIds: ["X"] });
   const validate = (prisma: PrismaClient, modelId: string) =>
     validateConnectedModelChoice(prisma, store, actor, "openai-compatible", modelId);
-
   it("accepts an id from the stored list that no preference names", async () => {
     await expect(validate(compatiblePrisma("Y", listed), "X")).resolves.toBeUndefined();
   });
-
   it("accepts the space default beside a stored list that omits it", async () => {
     await expect(validate(compatiblePrisma("Y", listed), "Y")).resolves.toBeUndefined();
   });
-
   it("accepts non-default ids on a legacy secret when no connection enables them", async () => {
     await expect(validate(compatiblePrisma("Y", legacy), "Y")).resolves.toBeUndefined();
     await expect(validate(compatiblePrisma("Y", legacy), "X")).resolves.toBeUndefined();
   });
-
   it("fails closed when the secret is missing or unreadable", async () => {
     await expect(validate(compatiblePrisma("Y", null), "X")).resolves.toBe(
       "Unknown model for that provider",
@@ -1362,14 +1368,12 @@ describe("enabled openai-compatible models", () => {
       "Unknown model for that provider",
     );
   });
-
   it("enforces enabled ids even for the catalog placeholder, with legacy compatibility", async () => {
     await expect(validate(compatiblePrisma("Y", listed), "custom")).resolves.toBe(
       "Unknown model for that provider",
     );
     await expect(validate(compatiblePrisma("Y", legacy), "custom")).resolves.toBeUndefined();
   });
-
   it("propagates an unavailable secret store", async () => {
     await expect(validate(compatiblePrisma("Y", "down"), "X")).rejects.toBeInstanceOf(
       SecretStoreUnavailableError,
@@ -1380,8 +1384,14 @@ describe("enabled openai-compatible models", () => {
 describe("loadStoredModelSecret", () => {
   const prisma = {
     secret: {
-      findFirst: vi.fn(async ({ where }: { where: { id: string } }) =>
-        where.id === "missing" ? null : { id: where.id, ciphertext: `cipher-${where.id}` },
+      findFirst: vi.fn(
+        async ({
+          where,
+        }: {
+          where: {
+            id: string;
+          };
+        }) => (where.id === "missing" ? null : { id: where.id, ciphertext: `cipher-${where.id}` }),
       ),
     },
   };
@@ -1394,7 +1404,6 @@ describe("loadStoredModelSecret", () => {
   };
   const load = (secretId: string) =>
     loadStoredModelSecret(prisma as never, store, "user-1", secretId);
-
   it("reports missing, unreadable and loaded secrets with the ciphertext ref", async () => {
     await expect(load("missing")).resolves.toEqual({ status: "missing" });
     await expect(load("corrupt")).resolves.toEqual({
@@ -1411,10 +1420,90 @@ describe("loadStoredModelSecret", () => {
       select: { id: true, ciphertext: true },
     });
   });
-
   it("propagates a secret store outage", async () => {
     await expect(load("down")).rejects.toBeInstanceOf(SecretStoreUnavailableError);
   });
+});
+
+describe("exact connection pins", () => {
+  const actor = { userId: "user-1", spaceId: "space-1" };
+  it("loads only an actor-owned connection and its current-space preference", async () => {
+    const selected = credential("openai-compatible", "shared-model");
+    selected.id = "connection-b";
+    const findFirst = vi.fn(async () => ({
+      ...selected,
+      userPreferences: [{ modelId: "shared-model", thinkingLevel: null }],
+    }));
+    const preference = vi.fn(async () => ({
+      modelId: "shared-model",
+      thinkingLevel: null,
+      isDefault: false,
+    }));
+    const prisma = {
+      userModelCredential: { findFirst },
+      userModelPreference: { findFirst: preference },
+    };
+    const result = await findConnectedModelCredential(
+      prisma as never,
+      { load: vi.fn() },
+      actor,
+      selected.provider,
+      "shared-model",
+      { credentialId: selected.id },
+    );
+    expect(result?.id).toBe("connection-b");
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { id: selected.id, userId: actor.userId, provider: selected.provider },
+      include: { userPreferences: { where: { userId: actor.userId } } },
+    });
+  });
+  it("never falls back to the provider default for a missing or foreign connection", async () => {
+    const prisma = { userModelCredential: { findFirst: vi.fn(async () => null) } };
+    await expect(
+      findConnectedModelCredential(
+        prisma as never,
+        { load: vi.fn() },
+        actor,
+        "openai-compatible",
+        "shared-model",
+        { credentialId: "foreign" },
+      ),
+    ).resolves.toBeNull();
+  });
+  it("does not merge inbound routine pins that name the same model on different accounts", () => {
+    expect(
+      inboundRoutineModelPin([
+        {
+          modelProvider: "openai-compatible",
+          modelId: "shared-model",
+          modelCredentialId: "a",
+          thinkingLevel: null,
+        },
+        {
+          modelProvider: "openai-compatible",
+          modelId: "shared-model",
+          modelCredentialId: "b",
+          thinkingLevel: null,
+        },
+      ]),
+    ).toEqual({});
+  });
+});
+
+it("preserves exact connection pins when choosing between a routine run and its bot", () => {
+  const model = { modelProvider: "openai-compatible", modelId: "shared", thinkingLevel: null };
+  const bot = { ...model, modelCredentialId: "bot-connection" };
+  const run = { ...model, modelCredentialId: "routine-connection", modelPinned: true };
+  expect(runModelChoice(run, bot).modelCredentialId).toBe("routine-connection");
+  expect(runModelChoice({ ...run, modelPinned: false }, bot).modelCredentialId).toBe(
+    "bot-connection",
+  );
+  expect(pinnedModelCredentialError(run, { id: "different", defaultModel: "shared" })).toBe(
+    "Connection not found",
+  );
+  expect(
+    pinnedModelCredentialError(run, { id: "routine-connection", defaultModel: "shared" }),
+  ).toBeUndefined();
 });
 
 describe("bot model change validation", () => {
@@ -1423,14 +1512,19 @@ describe("bot model change validation", () => {
     type: "oauth",
     access: "access-token",
     refresh: "refresh-token",
-    expires: Date.now() + 60_000,
+    expires: Date.now() + 60000,
   });
-
   function changeDeps(connected: Record<string, ReturnType<typeof credential>>) {
     const prisma = {
       // A saved model lives on the space preference, as the picker writes it.
       userModelPreference: {
-        findFirst: async (args: { where: { credential?: { provider?: string } } }) => {
+        findFirst: async (args: {
+          where: {
+            credential?: {
+              provider?: string;
+            };
+          };
+        }) => {
           const saved = connected[args.where.credential?.provider ?? ""];
           if (!saved?.defaultModel) return null;
           return {
@@ -1441,11 +1535,18 @@ describe("bot model change validation", () => {
         },
       },
       userModelCredential: {
-        findFirst: async (args: { where: { provider?: string } }) =>
-          connected[args.where.provider ?? ""] ?? null,
+        findFirst: async (args: {
+          where: {
+            provider?: string;
+          };
+        }) => connected[args.where.provider ?? ""] ?? null,
       },
       secret: {
-        findFirst: async (args: { where: { id?: string } }) => ({
+        findFirst: async (args: {
+          where: {
+            id?: string;
+          };
+        }) => ({
           id: args.where.id,
           ciphertext: `cipher-${args.where.id}`,
         }),
@@ -1458,7 +1559,6 @@ describe("bot model change validation", () => {
       defaultModel: async () => ({ provider: "xai", model: "grok-4.6" }),
     };
   }
-
   it("rejects a disconnected provider and an unknown model", async () => {
     const deps = changeDeps({ xai: credential("xai", "saved-model") });
     await expect(
@@ -1471,7 +1571,6 @@ describe("bot model change validation", () => {
       validateBotModelChange(deps, { ...scope, provider: "xai", model: "saved-model" }),
     ).resolves.toEqual({ ok: true, provider: "xai", model: "saved-model", thinkingLevel: null });
   });
-
   it("rejects a provider the deployment allowlist leaves out", async () => {
     const savedAllowlist = process.env.RAKAZO_MODEL_PROVIDER_ALLOWLIST;
     process.env.RAKAZO_MODEL_PROVIDER_ALLOWLIST = "openrouter";
@@ -1492,7 +1591,6 @@ describe("bot model change validation", () => {
       else process.env.RAKAZO_MODEL_PROVIDER_ALLOWLIST = savedAllowlist;
     }
   });
-
   it("rejects Spark on Codex, which Pi no longer bundles", async () => {
     const deps = changeDeps({ "openai-codex": credential("openai-codex", null) });
     const result = await validateBotModelChange(deps, {
@@ -1502,7 +1600,6 @@ describe("bot model change validation", () => {
     });
     expect(result).toEqual({ ok: false, error: "Unknown model for that provider" });
   });
-
   it("rejects a thinking level the model does not offer, including the default model", async () => {
     const deps = changeDeps({ xai: credential("xai", null) });
     const levels = listPiCatalog().find(
@@ -1530,7 +1627,6 @@ describe("bot model change validation", () => {
       }),
     ).resolves.toEqual({ ok: true, provider: "xai", model: "grok-4.6", thinkingLevel: "high" });
   });
-
   it("uses canonical catalog thinking levels for a saved Azure provider alias", async () => {
     const entry = listPiCatalog().find(
       (item) => item.provider === "azure" && item.thinkingLevels?.length,
@@ -1550,10 +1646,9 @@ describe("bot model change validation", () => {
       }),
     ).resolves.toEqual({
       ok: false,
-      error: `Thinking level must be one of: ${entry!.thinkingLevels!.join(", ")}`,
+      error: "Unsupported thinking level",
     });
   });
-
   it("skips model checks when the model is unchanged", async () => {
     const deps = changeDeps({});
     await expect(
@@ -1565,7 +1660,6 @@ describe("bot model change validation", () => {
       }),
     ).resolves.toEqual({ ok: true, provider: "xai", model: "retired-model", thinkingLevel: null });
   });
-
   it("clears the model", async () => {
     await expect(
       validateBotModelChange(changeDeps({}), { ...scope, provider: null, model: null }),
@@ -1662,7 +1756,7 @@ describe("connectionServesModel", () => {
         type: "oauth",
         access: `fake.${Buffer.from(JSON.stringify({ chatgpt_account_id: accountId })).toString("base64url")}.fake`,
         refresh: "fake-refresh",
-        expires: Date.now() + 60_000,
+        expires: Date.now() + 60000,
         accountId,
       },
     });
@@ -1673,29 +1767,42 @@ describe("connectionServesModel", () => {
   const deps = {
     prisma: {
       secret: {
-        findFirst: vi.fn(async ({ where }: { where: { id: string } }) => ({
-          id: where.id,
-          ciphertext: where.id,
-        })),
+        findFirst: vi.fn(
+          async ({
+            where,
+          }: {
+            where: {
+              id: string;
+            };
+          }) => ({
+            id: where.id,
+            ciphertext: where.id,
+          }),
+        ),
       },
     } as unknown as PrismaClient,
     secretStore: { load: vi.fn(async (ciphertext: string) => plaintexts[ciphertext]!) },
     codexCatalog: {
-      read: vi.fn(async (_userId: string, account: { accountId: string }) =>
-        account.accountId === "acct-pro"
-          ? [
-              {
-                slug: "gpt-5.3-codex-spark",
-                reasoningEfforts: [],
-                supportsImages: false,
-                supportsFastTier: false,
-              },
-            ]
-          : [],
+      read: vi.fn(
+        async (
+          _userId: string,
+          account: {
+            accountId: string;
+          },
+        ) =>
+          account.accountId === "acct-pro"
+            ? [
+                {
+                  slug: "gpt-5.3-codex-spark",
+                  reasoningEfforts: [],
+                  supportsImages: false,
+                  supportsFastTier: false,
+                },
+              ]
+            : [],
       ),
     } as unknown as CodexLiveCatalog,
   };
-
   it("offers a model only on the account whose own catalog lists it", async () => {
     const serves = (secretId: string, modelId: string) =>
       connectionServesModel(deps, "user-1", { secretId }, "openai-codex", modelId);
@@ -1709,7 +1816,6 @@ describe("connectionServesModel", () => {
     await expect(serves("secret-plus", shared.id)).resolves.toBe(true);
     expect(deps.secretStore.load).not.toHaveBeenCalled();
   });
-
   it("reads each account's secret once for every model one request checks", async () => {
     // Spark and models only an account's own catalog lists.
     const liveOnly = ["gpt-5.9-codex", "gpt-5.9-codex-mini", "gpt-6.0-codex"];

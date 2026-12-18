@@ -4,6 +4,12 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      channel:
+        description: Desktop build channel
+        type: choice
+        options: [staging, stable]
+        default: staging
 
 permissions:
   contents: read
@@ -11,17 +17,17 @@ permissions:
 concurrency:
   # Stable releases must validate and publish serially. Per-tag concurrency would let an older
   # release validate before a newer one publishes, then overwrite GitHub's "latest" pointer.
-  group: release-desktop-stable
+  group: release-desktop-${{ inputs.channel || 'stable' }}
   cancel-in-progress: false
 
 jobs:
   validate:
-    name: Validate stable release
+    name: Validate desktop build
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.release.outputs.tag }}
-      version: ${{ steps.release.outputs.version }}
-      sha: ${{ steps.release.outputs.sha }}
+      version: ${{ steps.release.outputs.version || steps.staging.outputs.version }}
+      sha: ${{ steps.release.outputs.sha || steps.staging.outputs.sha }}
       platforms: ${{ steps.platforms.outputs.include }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -29,6 +35,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Validate tag, version, ancestry, and monotonicity
+        if: inputs.channel != 'staging'
         id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -65,11 +72,24 @@ jobs:
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "sha=$tag_sha" >> "$GITHUB_OUTPUT"
+      - name: Verify the staging build is from main
+        if: inputs.channel == 'staging'
+        id: staging
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "The signed staging desktop build must use the main branch." >&2
+            exit 1
+          fi
+          version="$(node -p "require('./apps/desktop/package.json').version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
       - name: Choose release platforms
         id: platforms
         shell: bash
         env:
-          MAC_ONLY: ${{ vars.DESKTOP_RELEASE_MAC_ONLY }}
+          MAC_ONLY: ${{ inputs.channel != 'staging' && vars.DESKTOP_RELEASE_MAC_ONLY || 'false' }}
         run: |
           set -euo pipefail
           include="$(node scripts/release/desktop-release.mjs platforms "$MAC_ONLY")"
@@ -105,12 +125,14 @@ jobs:
         env:
           DATABASE_URL: postgres://rakazo:rakazo@127.0.0.1:5433/rakazo
       - name: Build renderer and Electron main process
-        run: pnpm --filter @rakazo/web build && pnpm --filter @rakazo/desktop build
+        shell: bash
+        run: pnpm --filter @rakazo/web build && pnpm --filter @rakazo/desktop "$DESKTOP_BUILD"
         env:
+          DESKTOP_BUILD: ${{ inputs.channel == 'staging' && 'build:staging' || 'build' }}
           RAKAZO_ALLOW_DEV_SECRETS: "1"
           RAKAZO_DESKTOP_RELEASE: "1"
       - name: Build the server bundle This computer downloads on Apple silicon
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && inputs.channel != 'staging'
         shell: bash
         env:
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}
@@ -123,9 +145,9 @@ jobs:
           mkdir -p apps/desktop/build
           cp "$RUNNER_TEMP/server-bundle/server-bundle.json" apps/desktop/build/server-bundle.json
 
-      - name: Configure the macOS repository update feed
-        if: runner.os == 'macOS'
-        run: node apps/desktop/scripts/release-feed.mjs apps/desktop/package.json
+      - name: Disable the public update feed for the staging installer
+        if: inputs.channel == 'staging'
+        run: node apps/desktop/scripts/release-feed.mjs --disable apps/desktop/package.json
 
       - name: Require macOS signing and notarization credentials
         if: runner.os == 'macOS'
@@ -149,7 +171,7 @@ jobs:
           chmod 600 "$APPLE_API_KEY"
       - name: Prepare system passkey association
         id: passkeys
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && inputs.channel != 'staging'
         shell: bash
         env:
           # Optional: without it the release still ships and hides passkeys on macOS.
@@ -193,15 +215,33 @@ jobs:
           APPLE_API_KEY: ${{ runner.temp }}/apple-api-key.p8
           PASSKEY_PROFILE: ${{ steps.passkeys.outputs.profile }}
           PASSKEY_ENTITLEMENTS: ${{ steps.passkeys.outputs.entitlements }}
+          STAGING: ${{ inputs.channel == 'staging' }}
         run: |
           set -eo pipefail
           passkeys=()
+          targets=(--mac)
           if [[ -n "$PASSKEY_ENTITLEMENTS" ]]; then
             # The main app alone gets the association; helpers keep entitlementsInherit.
             passkeys=("-c.mac.entitlements=$PASSKEY_ENTITLEMENTS" "-c.mac.provisioningProfile=$PASSKEY_PROFILE")
           fi
+          if [[ "$STAGING" == "true" ]]; then
+            targets+=(dmg -c.mac.artifactName=Taskilo-Staging-mac-universal.dmg)
+          fi
           pnpm --filter @rakazo/desktop exec electron-builder \
-            --mac --universal --publish never -c.forceCodeSigning=true "${passkeys[@]}"
+            "${targets[@]}" --universal --publish never -c.forceCodeSigning=true \
+            -c.dmg.sign=true -c.dmg.writeUpdateInfo=false "${passkeys[@]}"
+          # Updates use the signed ZIP. Stapling changes the DMG bytes, so it
+          # must not appear with a pre-stapling digest in the update metadata.
+          dmg=apps/desktop/out/Taskilo-mac-universal.dmg
+          if [[ "$STAGING" == "true" ]]; then
+            dmg=apps/desktop/out/Taskilo-Staging-mac-universal.dmg
+          fi
+          codesign --verify --strict "$dmg"
+          xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY" \
+            --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
       - name: Remove the App Store Connect API key from the runner
         if: always() && runner.os == 'macOS'
         shell: bash
@@ -213,9 +253,10 @@ jobs:
         shell: bash
         env:
           PASSKEY_ENTITLEMENTS: ${{ steps.passkeys.outputs.entitlements }}
+          STAGING: ${{ inputs.channel == 'staging' }}
         run: |
           set -euo pipefail
-          app="apps/desktop/out/mac-universal/Rakazo.app"
+          app="apps/desktop/out/mac-universal/Taskilo.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           # Without this entitlement the hardened runtime silences the microphone.
           # Check the app and every helper it signs, and require the value to be true.
@@ -244,10 +285,21 @@ jobs:
           rm -f "$entitlements"
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose=2 "$app"
-          node apps/desktop/scripts/release-feed.mjs --verify "$app/Contents/Resources/app-update.yml"
+          if [[ "$STAGING" == "true" ]]; then
+            test ! -e "$app/Contents/Resources/app-update.yml"
+            ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/Taskilo" -e '
+              const profile = require(process.argv[1]);
+              if (profile.kind !== "managed" || profile.serverUrl !== "https://staging.taskilo.ai") {
+                throw new Error("Staging installer does not point to the Taskilo staging service.");
+              }
+            ' "$PWD/$app/Contents/Resources/app.asar/dist/distribution.json"
+            test -s apps/desktop/out/Taskilo-Staging-mac-universal.dmg
+          else
+            node apps/desktop/scripts/release-feed.mjs --verify-channel "$app/Contents/Resources/app-update.yml"
+          fi
 
       - name: Verify and retain the server bundle the app names
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && inputs.channel != 'staging'
         shell: bash
         env:
           RELEASE_VERSION: ${{ needs.validate.outputs.version }}
@@ -255,7 +307,7 @@ jobs:
           set -euo pipefail
           bundle="$RUNNER_TEMP/server-bundle/rakazo-server-darwin-arm64-$RELEASE_VERSION.tar.xz"
           cmp "$RUNNER_TEMP/server-bundle/server-bundle.json" \
-            "apps/desktop/out/mac-universal/Rakazo.app/Contents/Resources/server-bundle.json"
+            "apps/desktop/out/mac-universal/Taskilo.app/Contents/Resources/server-bundle.json"
           node -e '
             const [descriptor, file] = process.argv.slice(1);
             const { sha256, size } = JSON.parse(require("node:fs").readFileSync(descriptor, "utf8"));
@@ -270,21 +322,26 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          app="apps/desktop/out/mac-universal/Rakazo.app"
+          app="apps/desktop/out/mac-universal/Taskilo.app"
+          for arch in x86_64 arm64; do
+            lipo "$app/Contents/MacOS/Taskilo" -verify_arch "$arch"
+            lipo "$app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework" -verify_arch "$arch"
+          done
           native="$app/Contents/Resources/app.asar.unpacked/node_modules"
           lipo "$native/@koromix/koffi-darwin-x64/darwin_x64/koffi.node" -verify_arch x86_64
           lipo "$native/@koromix/koffi-darwin-arm64/darwin_arm64/koffi.node" -verify_arch arm64
           lipo "$native/@oxc-parser/binding-darwin-x64/parser.darwin-x64.node" -verify_arch x86_64
           lipo "$native/@oxc-parser/binding-darwin-arm64/parser.darwin-arm64.node" -verify_arch arm64
           # Dictation's system recognizer captures audio itself, so it needs the microphone entitlement too.
-          speech="$app/Contents/Resources/speech/rakazo-speech"
-          lipo "$speech" -verify_arch x86_64 arm64
+          speech="$app/Contents/Resources/speech/taskilo-speech"
+          lipo "$speech" -verify_arch x86_64
+          lipo "$speech" -verify_arch arm64
           entitlements="$(mktemp)"
           codesign -d --entitlements :- "$speech" > "$entitlements" 2>/dev/null
           test "$(/usr/libexec/PlistBuddy -c "Print :com.apple.security.device.audio-input" "$entitlements")" = true
           rm -f "$entitlements"
           "$speech" xx < /dev/null | grep -Fq '"language-not-supported"'
-          ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/Rakazo" -e '
+          ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/Taskilo" -e '
             const { createRequire } = require("node:module");
             const appRequire = createRequire(`${process.argv[1]}/Contents/Resources/app.asar/package.json`);
             const koffi = appRequire("koffi");
@@ -344,6 +401,7 @@ jobs:
         shell: pwsh
         env:
           SIGNING_PUBLISHER: ${{ vars.DESKTOP_WIN_PUBLISHER }}
+          BUILD_CHANNEL: ${{ inputs.channel || 'stable' }}
         run: |
           $ErrorActionPreference = "Stop"
           $executables = @(
@@ -351,13 +409,6 @@ jobs:
             Get-ChildItem "apps/desktop/out/win-unpacked/*.exe"
           )
           if ($executables.Count -lt 2) { throw "Windows installer or application was not created." }
-          $config = "apps/desktop/out/win-unpacked/resources/app-update.yml"
-          $feed = Get-Content -Raw $config
-          foreach ($expected in @("provider: github", "owner: elie222", "repo: rakazo")) {
-            if ($feed -notmatch "(?m)^$([regex]::Escape($expected))\r?$") {
-              throw "Windows update config missing '$expected'."
-            }
-          }
           foreach ($executable in $executables) {
             $signature = Get-AuthenticodeSignature $executable.FullName
             if ($signature.Status -ne "Valid") {
@@ -369,6 +420,13 @@ jobs:
               throw "$($executable.Name) is not signed by the configured publisher."
             }
           }
+          $config = "apps/desktop/out/win-unpacked/resources/app-update.yml"
+          if ($env:BUILD_CHANNEL -eq "staging") {
+            if (Test-Path $config) { throw "Staging Windows builds must not include an update feed." }
+            exit 0
+          }
+          node apps/desktop/scripts/release-feed.mjs --verify-channel $config
+          if ($LASTEXITCODE -ne 0) { throw "Windows update config missing or invalid." }
           pnpm exec tsx apps/desktop/scripts/verify-update-publisher.ts $config $env:SIGNING_PUBLISHER
           if ($LASTEXITCODE -ne 0) { throw "Windows update config is not bound to the signing publisher." }
 
@@ -377,10 +435,11 @@ jobs:
         run: >-
           pnpm --filter @rakazo/desktop exec electron-builder
           --linux --x64 --publish never
-      - name: Verify Linux update feed is pinned to the official GitHub channel
+      - name: Verify Linux build channel
         if: runner.os == 'Linux'
         shell: bash
         env:
+          BUILD_CHANNEL: ${{ inputs.channel || 'stable' }}
           RELEASE_VERSION: ${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
@@ -388,11 +447,13 @@ jobs:
           if [[ ! -f "$config" ]]; then
             config="$(find apps/desktop/out -name app-update.yml -print -quit)"
           fi
+          if [[ "$BUILD_CHANNEL" == "staging" ]]; then
+            test -z "$config"
+            exit 0
+          fi
           test -n "$config"
           test -f "$config"
-          grep -Fqx "provider: github" "$config"
-          grep -Fqx "owner: elie222" "$config"
-          grep -Fqx "repo: rakazo" "$config"
+          node apps/desktop/scripts/release-feed.mjs --verify-channel "$config"
           test -f apps/desktop/out/latest-linux.yml
           grep -Fqx "version: $RELEASE_VERSION" apps/desktop/out/latest-linux.yml
       - name: Sign Linux AppImage updates
@@ -424,7 +485,7 @@ jobs:
       - name: Retain installers and updater metadata
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: desktop-${{ matrix.artifact }}-${{ needs.validate.outputs.sha }}
+          name: desktop-${{ inputs.channel == 'staging' && 'staging-' || '' }}${{ matrix.artifact }}-${{ needs.validate.outputs.sha }}
           path: |
             apps/desktop/out/*.AppImage
             apps/desktop/out/*.AppImage.sig
@@ -441,6 +502,7 @@ jobs:
 
   publish:
     name: Attest and publish complete release
+    if: inputs.channel != 'staging'
     needs: [validate, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -546,7 +608,7 @@ jobs:
           node scripts/release/desktop-release.mjs notes "$RELEASE_VERSION" > "$RUNNER_TEMP/release-notes.md"
           gh release create "$RELEASE_TAG" release-artifacts/* \
             --draft --notes-file "$RUNNER_TEMP/release-notes.md" --generate-notes \
-            --title "Rakazo $RELEASE_TAG" --verify-tag
+            --title "Taskilo $RELEASE_TAG" --verify-tag
       - name: Publish the completed release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

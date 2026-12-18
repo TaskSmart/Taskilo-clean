@@ -48,6 +48,8 @@ export function mermaidSvgImage(
 
 /** The subset of Mermaid's config that chat diagrams set. Plain data, so a WebView can take it too. */
 export type ChatMermaidConfig = {
+  maxTextSize: number;
+  maxEdges: number;
   startOnLoad: false;
   securityLevel: "strict";
   secure: string[];
@@ -83,6 +85,8 @@ export function chatMermaidConfig(
 ): ChatMermaidConfig {
   const line = palette.mutedForeground;
   return {
+    maxTextSize: 50_000,
+    maxEdges: 500,
     startOnLoad: false,
     securityLevel: "strict",
     secure: [
@@ -142,7 +146,7 @@ export function chatMermaidConfig(
       activationBkgColor: palette.secondary,
       activationBorderColor: line,
       sequenceNumberColor: surface,
-      errorBkgColor: palette.destructiveFill,
+      errorBkgColor: palette.destructive,
       errorTextColor: palette.destructiveForeground,
     },
   };

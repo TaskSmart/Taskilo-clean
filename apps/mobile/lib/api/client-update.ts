@@ -1,15 +1,14 @@
 import { t } from "@lingui/core/macro";
 import {
-  ANDROID_APK_URL,
   buildIdAt,
   CLIENT_BUILD_HEADER,
   formatClientBuild,
-  IOS_APP_STORE_URL,
+  mobileDownloadUrl,
 } from "@rakazo/contracts";
 import * as Updates from "expo-updates";
 import type { AppStateStatus } from "react-native";
 import { Alert, AppState, Linking, Platform } from "react-native";
-import { configureClientBuild } from "./api";
+import { configureClientBuild, currentApiBase } from "./api";
 
 /** Foreground returns closer together than this reuse the last update check. */
 export const FOREGROUND_UPDATE_CHECK_MS = 15 * 60_000;
@@ -52,9 +51,9 @@ export async function applyRequiredUpdate(): Promise<void> {
   } catch {
     // An unreachable update server falls through to the store.
   }
-  await Linking.openURL(Platform.OS === "ios" ? IOS_APP_STORE_URL : ANDROID_APK_URL).catch(
-    () => undefined,
-  );
+  await Linking.openURL(
+    mobileDownloadUrl(Platform.OS === "ios" ? "ios" : "android", currentApiBase()),
+  ).catch(() => undefined);
 }
 
 let prompting = false;

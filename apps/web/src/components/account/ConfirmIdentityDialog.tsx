@@ -1,17 +1,17 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+import { useTimeout } from "@rakazo/chat-ui/hooks";
 import type { AccountSecurity } from "@rakazo/contracts";
-import { identityConfirmationProviders, runWithIdentityConfirmation } from "@rakazo/contracts";
+import { runWithIdentityConfirmation } from "@rakazo/contracts";
 import {
   Button,
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
-  Field,
-  FieldLabel,
   Input,
+  Label,
 } from "@rakazo/ui-web";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   confirmIdentity,
   fetchAccountSecurity,
@@ -19,74 +19,81 @@ import {
 } from "../../lib/auth/account-security";
 import { authClient } from "../../lib/auth/auth";
 import { runSsoFlow } from "../../lib/auth/sso-flow";
-import { authErrorText } from "../../lib/query/user-error";
+import { selectedSpaceId } from "../../lib/query/rpc";
+import { authErrorText, errorText } from "../../lib/query/user-error";
+import { useEventListener } from "../../lib/use-event-listener";
 
-/**
- * Asks the signed-in person to confirm it's them: their password, or for accounts without one,
- * a fresh SSO sign-in or an emailed code. SSO returns to this page, so the action runs again
- * when the person repeats it.
- */
 export function ConfirmIdentityDialog({
-  open,
   onDone,
+  isCurrent,
+  signal,
 }: {
-  open: boolean;
   onDone: (confirmed: boolean) => void;
+  isCurrent: () => boolean;
+  signal: AbortSignal;
 }) {
   const { t } = useLingui();
+  const id = useId();
   const [security, setSecurity] = useState<AccountSecurity | null>(null);
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Each opening is its own attempt; a request still running from a dismissed one is ignored.
-  const attempt = useRef(0);
+  const controller = useRef(new AbortController());
+  const busy = useRef(false);
+  const done = useRef(onDone);
+  done.current = onDone;
+  const current = () => !controller.current.signal.aborted && !signal.aborted && isCurrent();
   useEffect(() => {
-    attempt.current += 1;
-    setPending(false);
-    if (!open) return;
-    let active = true;
-    setPassword("");
-    setCode("");
-    setSent(false);
-    setError(null);
-    void fetchAccountSecurity()
+    const attempt = new AbortController();
+    controller.current = attempt;
+    const requestSignal = AbortSignal.any([attempt.signal, signal]);
+    void fetchAccountSecurity(requestSignal)
       .then((value) => {
-        if (!active) return;
+        if (requestSignal.aborted || !current()) return;
         setSecurity(value);
         if (
-          !value.hasPassword &&
+          !(value.hasPassword && value.passwordChangeEnabled !== false) &&
           !value.emailDeletion &&
-          !identityConfirmationProviders(value).length
+          !value.sso
         )
           setError(t`Could not continue`);
       })
-      .catch(() => {
-        if (active) setError(t`Could not continue`);
+      .catch((cause) => {
+        if (!requestSignal.aborted && current()) setError(errorText(cause, t`Could not continue`));
       });
-    return () => {
-      active = false;
-    };
-  }, [open]);
-  /** Runs a request; `then` runs on success only if the same attempt is still open. */
-  async function action(run: () => Promise<unknown>, then?: () => void) {
-    const started = attempt.current;
+    return () => attempt.abort();
+  }, [signal]);
+  useEventListener(document, "visibilitychange", () => {
+    if (document.visibilityState === "hidden") done.current(false);
+  });
+  useTimeout(() => done.current(false), 60_000, signal);
+  async function action(run: (signal: AbortSignal) => Promise<unknown>, after: () => void) {
+    if (busy.current || !current()) return;
+    busy.current = true;
     setPending(true);
     setError(null);
+    const requestSignal = AbortSignal.any([controller.current.signal, signal]);
     try {
-      await run();
-      if (attempt.current === started) then?.();
+      await run(requestSignal);
+      if (!requestSignal.aborted && current()) after();
     } catch (cause) {
-      if (attempt.current === started)
-        setError(cause instanceof Error ? cause.message : t`Could not continue`);
+      if (current()) setError(errorText(cause, t`Could not continue`));
     } finally {
-      if (attempt.current === started) setPending(false);
+      busy.current = false;
+      if (current()) setPending(false);
     }
   }
-  const proof = security?.hasPassword ? password : sent ? code.trim() : "";
+  const usePassword = Boolean(security?.hasPassword && security.passwordChangeEnabled !== false);
+  const proof = usePassword ? password : sent && code.length === 6 ? code : "";
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && onDone(false)}>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onDone(false);
+      }}
+    >
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>
@@ -97,97 +104,108 @@ export function ConfirmIdentityDialog({
           className="space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!proof || pending) return;
+            if (!proof) return;
+            const body = usePassword ? { password } : { code };
+            setPassword("");
+            setCode("");
             void action(
-              () => confirmIdentity(security?.hasPassword ? { password } : { code: proof }),
+              (requestSignal) => confirmIdentity(body, requestSignal),
               () => onDone(true),
             );
           }}
         >
-          {security?.hasPassword ? (
-            <Field>
-              <FieldLabel htmlFor="confirm-identity-password">
-                <Trans>Password</Trans>
-              </FieldLabel>
-              <Input
-                id="confirm-identity-password"
-                type="password"
-                autoComplete="current-password"
-                autoFocus
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-              />
-            </Field>
-          ) : security ? (
-            <>
-              {identityConfirmationProviders(security).map((provider) => (
-                <Button
-                  key={provider.id}
-                  type="button"
-                  variant="outline"
-                  className="w-full"
+          {security ? (
+            usePassword ? (
+              <div>
+                <Label htmlFor={`${id}-password`}>
+                  <Trans>Current password</Trans>
+                </Label>
+                <Input
+                  id={`${id}-password`}
+                  type="password"
+                  autoComplete="current-password"
+                  autoFocus
+                  value={password}
                   disabled={pending}
-                  onClick={() =>
-                    void action(async () => {
-                      const result = await runSsoFlow(
-                        (disableRedirect, callbackURL) =>
-                          authClient.signIn.social({
-                            disableRedirect,
-                            provider: provider.id,
-                            additionalData: { reauthenticate: true },
-                            callbackURL: callbackURL(window.location.href),
-                            errorCallbackURL: callbackURL(window.location.href),
-                          }),
-                        [window.location.href],
-                      );
-                      if (result.error)
-                        throw new Error(authErrorText(result.error, t`Could not continue`));
-                    })
-                  }
-                >
-                  <Trans>Sign in again</Trans>
-                </Button>
-              ))}
-              {security.emailDeletion && sent ? (
-                <Field>
-                  <FieldLabel htmlFor="confirm-identity-code">
-                    <Trans>Code</Trans>
-                  </FieldLabel>
-                  <Input
-                    id="confirm-identity-code"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    autoFocus
-                    value={code}
-                    onChange={(event) => setCode(event.target.value)}
-                  />
-                </Field>
-              ) : null}
-              {/* Stays available after sending, as a code expires and locks after three tries. */}
-              {security.emailDeletion ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="w-full"
-                  disabled={pending}
-                  onClick={() =>
-                    void action(requestIdentityCode, () => {
-                      setCode("");
-                      setSent(true);
-                    })
-                  }
-                >
-                  <Trans>Email me a code</Trans>
-                </Button>
-              ) : null}
-            </>
+                  onChange={(event) => setPassword(event.target.value)}
+                />
+              </div>
+            ) : (
+              <>
+                {security.sso ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="w-full"
+                    disabled={pending}
+                    onClick={() =>
+                      void action(
+                        async () => {
+                          const result = await runSsoFlow(
+                            (disableRedirect, callbackURL) => {
+                              if (!current()) throw new DOMException("Cancelled", "AbortError");
+                              return authClient.signIn.social({
+                                provider: "oidc",
+                                disableRedirect,
+                                additionalData: { reauthenticate: true },
+                                callbackURL: callbackURL(window.location.href),
+                                errorCallbackURL: callbackURL(window.location.href),
+                              });
+                            },
+                            [window.location.href],
+                          );
+                          if (result.error)
+                            throw new Error(authErrorText(result.error, t`Could not continue`));
+                        },
+                        () => onDone(true),
+                      )
+                    }
+                  >
+                    <Trans>Sign in again</Trans>
+                  </Button>
+                ) : null}
+                {sent ? (
+                  <div>
+                    <Label htmlFor={`${id}-code`}>
+                      <Trans>Confirmation code</Trans>
+                    </Label>
+                    <Input
+                      id={`${id}-code`}
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      autoFocus
+                      value={code}
+                      disabled={pending}
+                      onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))}
+                    />
+                  </div>
+                ) : null}
+                {security.emailDeletion ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="w-full"
+                    disabled={pending}
+                    onClick={() =>
+                      void action(requestIdentityCode, () => {
+                        setCode("");
+                        setSent(true);
+                      })
+                    }
+                  >
+                    <Trans>Send confirmation code</Trans>
+                  </Button>
+                ) : null}
+              </>
+            )
           ) : null}
           {error ? (
-            <p role="alert" className="text-body text-destructive">
+            <p role="alert" className="text-body-sm text-destructive">
               {error}
             </p>
           ) : null}
-          {security?.hasPassword || sent ? (
+          {usePassword || sent ? (
             <Button type="submit" className="w-full" disabled={pending || !proof}>
               <Trans>Continue</Trans>
             </Button>
@@ -198,38 +216,68 @@ export function ConfirmIdentityDialog({
   );
 }
 
-/**
- * `withIdentityConfirmation(action)` runs an action that reveals sensitive data. When the server
- * answers IDENTITY_CONFIRMATION_REQUIRED, it opens the dialog and retries once confirmed.
- * Render `identityDialog` once in the component that calls it.
- */
+/** Only retries the protected action once, while its original owner remains current. */
 export function useIdentityConfirmation() {
-  const [open, setOpen] = useState(false);
-  const settle = useRef<((confirmed: boolean) => void) | null>(null);
-  const withIdentityConfirmation = useCallback(
-    <T,>(action: () => Promise<T>) =>
-      runWithIdentityConfirmation(
-        action,
-        () =>
-          new Promise<boolean>((resolve) => {
-            settle.current?.(false);
-            settle.current = resolve;
-            setOpen(true);
-          }),
-      ),
-    [],
+  const session = authClient.useSession();
+  const owner = `${session.data?.user.id ?? ""}/${session.data?.session.id ?? ""}/${selectedSpaceId() ?? ""}`;
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
+  const lifetime = useRef(new AbortController());
+  useEffect(() => {
+    lifetime.current = new AbortController();
+    return () => lifetime.current.abort();
+  }, [owner]);
+  const [prompt, setPrompt] = useState<{ signal: AbortSignal; isCurrent: () => boolean } | null>(
+    null,
   );
+  const settle = useRef<((confirmed: boolean) => void) | null>(null);
   const onDone = useCallback((confirmed: boolean) => {
     settle.current?.(confirmed);
     settle.current = null;
-    setOpen(false);
+    setPrompt(null);
   }, []);
-  useEffect(() => () => settle.current?.(false), []);
-  /** Closes a confirmation still on screen, as if the person had dismissed it. */
-  const cancel = useCallback(() => onDone(false), [onDone]);
+  useEffect(
+    () => () => {
+      settle.current?.(false);
+      settle.current = null;
+    },
+    [],
+  );
+  const withIdentityConfirmation = <T,>(
+    action: () => Promise<T>,
+    signal: AbortSignal = lifetime.current.signal,
+    isCurrent: () => boolean = () =>
+      ownerRef.current === owner &&
+      `${session.data?.user.id ?? ""}/${session.data?.session.id ?? ""}/${selectedSpaceId() ?? ""}` ===
+        owner,
+  ) =>
+    runWithIdentityConfirmation(
+      () => {
+        signal.throwIfAborted();
+        if (!isCurrent()) throw new DOMException("Cancelled", "AbortError");
+        return action();
+      },
+      () =>
+        new Promise<boolean>((resolve) => {
+          if (signal.aborted || !isCurrent()) {
+            resolve(false);
+            return;
+          }
+          settle.current?.(false);
+          const cancel = () => onDone(false);
+          signal.addEventListener("abort", cancel, { once: true });
+          settle.current = (confirmed) => {
+            signal.removeEventListener("abort", cancel);
+            resolve(confirmed && !signal.aborted && isCurrent());
+          };
+          setPrompt({ signal, isCurrent });
+        }),
+    );
   return {
     withIdentityConfirmation,
-    cancel,
-    identityDialog: <ConfirmIdentityDialog open={open} onDone={onDone} />,
+    cancel: () => onDone(false),
+    identityDialog: prompt ? (
+      <ConfirmIdentityDialog onDone={onDone} isCurrent={prompt.isCurrent} signal={prompt.signal} />
+    ) : null,
   };
 }

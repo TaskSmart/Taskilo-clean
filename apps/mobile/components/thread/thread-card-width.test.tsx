@@ -2,7 +2,7 @@
 
 import { i18n } from "@lingui/core";
 import type { MessageBlock } from "@rakazo/contracts";
-import { separateAskAnswers } from "@rakazo/core";
+import { STOPPED_HELPER_RESULT, separateAskAnswers } from "@rakazo/core";
 import type { ComponentProps, ReactNode, Ref } from "react";
 import { act, createContext } from "react";
 import type { Root } from "react-dom/client";
@@ -12,6 +12,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as Api from "../../lib/api/api";
 import type { MobileMessage } from "../../lib/api/mobile-types";
 
+vi.mock("../../lib/notifications/watch-chat", () => ({ invalidateWatchChat: vi.fn() }));
+vi.mock("expo-router", () => ({ useNavigation: () => ({}), useRouter: () => ({}) }));
+vi.mock("../models/provider-logo", () => ({
+  ModelIdentityLogo: () => null,
+  ProviderLogo: () => null,
+  providerLogoSource: () => undefined,
+}));
 vi.mock("react-native", async () => {
   const { createElement, useImperativeHandle } = await import("react");
   const flatten = (style: unknown): Record<string, unknown> =>
@@ -696,7 +703,7 @@ describe("thread cards", () => {
         expect.anything(),
       ),
     );
-    show(helper("card-1", "failed", "stopped"));
+    show(helper("card-1", "failed", STOPPED_HELPER_RESULT));
     expect(container.textContent).toContain("Stopped");
     expect(container.textContent).not.toContain("Failed");
     expect(stopButton()).toBeUndefined();

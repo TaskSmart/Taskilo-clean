@@ -6,6 +6,33 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MobileSnapshot } from "../../lib/api/mobile-types";
 
+vi.mock("../../lib/notifications/watch-chat", () => ({ invalidateWatchChat: vi.fn() }));
+vi.mock("expo-router", () => ({ useNavigation: () => ({}), useRouter: () => ({}) }));
+vi.mock("expo-router/react-navigation", () => ({
+  usePreventRemove: () => {},
+  useIsFocused: () => true,
+}));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ left: 0, right: 0, top: 0, bottom: 0 }),
+}));
+vi.mock("react-native-svg", () => ({
+  default: "svg",
+  Svg: "svg",
+  Path: "path",
+  G: "g",
+  Circle: "circle",
+  Rect: "rect",
+  Ellipse: "ellipse",
+  Defs: "defs",
+  LinearGradient: "linearGradient",
+  RadialGradient: "radialGradient",
+  Stop: "stop",
+}));
+vi.mock("../models/provider-logo", () => ({
+  ModelIdentityLogo: () => null,
+  ProviderLogo: () => null,
+  providerLogoSource: () => undefined,
+}));
 vi.mock("../../lib/native/haptics", () => ({
   hapticImpact: vi.fn(),
   hapticSelection: vi.fn(),

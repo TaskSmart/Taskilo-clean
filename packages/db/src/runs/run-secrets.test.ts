@@ -20,6 +20,7 @@ describe("clearEndedRunState", () => {
       externalEffect: { deleteMany: vi.fn(async () => ({ count: 2 })) },
       message: { findMany: vi.fn(async () => []) },
       run: {
+        updateMany: vi.fn(async () => ({ count: 1 })),
         findMany: vi.fn(async () => [
           { id: "run-1", userId: "user-1", spaceId: "space-1" },
           { id: "run-2", userId: "user-2", spaceId: "space-1" },
@@ -55,7 +56,10 @@ describe("clearEndedRunState", () => {
           { blocks: [card("effect-answered", "answered")] },
         ]),
       },
-      run: { findMany: vi.fn(async () => []) },
+      run: {
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        findMany: vi.fn(async () => []),
+      },
       secret: { deleteMany: vi.fn() },
     };
     await clearEndedRunState(prisma as unknown as PrismaClient, ["run-1"]);
@@ -78,7 +82,10 @@ describe("clearEndedRunState", () => {
           },
         ]),
       },
-      run: { findMany: vi.fn(async () => []) },
+      run: {
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        findMany: vi.fn(async () => []),
+      },
       secret: { deleteMany: vi.fn() },
     };
     await clearEndedRunState(prisma as unknown as PrismaClient, ["run-1"]);
@@ -92,7 +99,10 @@ describe("clearEndedRunState", () => {
     const prisma = {
       externalEffect: { deleteMany: vi.fn(), updateMany: vi.fn() },
       message: { findMany: vi.fn(async () => [{ blocks: [{ kind: "text", text: "Done" }] }]) },
-      run: { findMany: vi.fn(async () => []) },
+      run: {
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        findMany: vi.fn(async () => []),
+      },
       secret: { deleteMany: vi.fn() },
     };
     await clearEndedRunState(prisma as unknown as PrismaClient, ["run-1"]);
@@ -102,7 +112,10 @@ describe("clearEndedRunState", () => {
   it("does nothing without runs", async () => {
     const prisma = {
       externalEffect: { deleteMany: vi.fn() },
-      run: { findMany: vi.fn() },
+      run: {
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        findMany: vi.fn(),
+      },
       secret: { deleteMany: vi.fn() },
     };
     await clearEndedRunState(prisma as unknown as PrismaClient, []);

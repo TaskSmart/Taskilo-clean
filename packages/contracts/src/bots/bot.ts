@@ -63,6 +63,7 @@ export const BotSchema = z.object({
   voiceId: z.string().nullable(),
   autoSpeak: z.boolean(),
   modelProvider: z.string().nullable(),
+  modelCredentialId: Id.nullable().optional(),
   modelId: z.string().nullable(),
   thinkingLevel: ThinkingLevelSchema.nullable(),
   teamChatAmbientEnabled: z.boolean(),
@@ -134,14 +135,16 @@ export const CreateBotInput = z.object({
     .regex(/^c[a-z0-9]{24}$/)
     .optional(),
   name: z.string().trim().min(1).max(BOT_NAME_MAX_LENGTH),
+  title: z.string().max(500).default(""),
   description: z.string().max(BOT_DESCRIPTION_MAX_LENGTH).default(""),
   instructions: z.string().max(BOT_INSTRUCTIONS_MAX_LENGTH).default(""),
   notifyOnFinish: z.boolean().default(true),
   dailyCheckIns: z.boolean().optional(),
   fleetManagement: z.boolean().optional(),
   color: BotAvatarValueSchema.optional(),
-  /** Ignored: a new bot takes its owner's set. Older apps still send one. */
+  /** Legacy clients always sent Original. Only an explicit picker choice overrides the account. */
   avatarSet: BotAvatarSetSchema.optional(),
+  chosenAvatarSet: BotAvatarSetSchema.optional(),
   /** Organic body family (0-9); the server picks a matching id unless one is reserved. */
   avatarFamily: z.number().int().min(0).max(9).optional(),
   /** Unset follows the deployment's default computer. */
@@ -153,6 +156,7 @@ export type CreateBotInput = z.infer<typeof CreateBotInput>;
 
 export const UpdateBotInput = z
   .object({
+    title: z.string().trim().max(500).optional(),
     botId: Id,
     name: z.string().trim().min(1).max(BOT_NAME_MAX_LENGTH).optional(),
     description: z.string().trim().max(BOT_DESCRIPTION_MAX_LENGTH).optional(),
@@ -170,6 +174,7 @@ export const UpdateBotInput = z
     autoSpeak: z.boolean().optional(),
     modelProvider: z.string().trim().min(1).max(80).nullable().optional(),
     modelId: z.string().trim().min(1).max(200).nullable().optional(),
+    modelCredentialId: Id.nullable().optional(),
     thinkingLevel: ThinkingLevelSchema.nullable().optional(),
     teamChatAmbientEnabled: z.boolean().optional(),
     teamChatRules: z.string().max(TEAM_CHAT_RULES_MAX_LENGTH).optional(),
@@ -206,3 +211,18 @@ export const UpdateBotInput = z
     }
   });
 export type UpdateBotInput = z.infer<typeof UpdateBotInput>;
+
+export type AgentSecretInput = z.infer<typeof AgentSecretInputSchema>;
+
+export const BOT_TITLE_MAX_LENGTH = 500;
+export function normalizeCreateBotProfile(
+  input: Pick<CreateBotInput, "name" | "title" | "description">,
+) {
+  const description = input.description.trim();
+  return {
+    name: input.name.trim().slice(0, BOT_NAME_MAX_LENGTH),
+    title: input.title.trim().slice(0, BOT_TITLE_MAX_LENGTH),
+    description: description.slice(0, BOT_DESCRIPTION_MAX_LENGTH),
+    instructions: description.slice(0, BOT_INSTRUCTIONS_MAX_LENGTH),
+  };
+}

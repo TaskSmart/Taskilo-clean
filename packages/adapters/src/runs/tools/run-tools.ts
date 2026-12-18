@@ -5,6 +5,21 @@ import {
   isTerminatingReplyResult,
 } from "../../approvals/approval-effect.js";
 import { argumentGiven } from "../../bots/update-bot-patch.js";
+import { proposeCoachLog } from "../../coach/coach-log.js";
+import {
+  PROPOSE_COACH_MEAL,
+  PROPOSE_COACH_WORKOUT,
+} from "../../coach/coach-log.tool-definition.js";
+import { proposeCoachPlan } from "../../coach/coach-plan.js";
+import { PROPOSE_COACH_PLAN } from "../../coach/coach-plan.tool-definition.js";
+import { proposeCoachRecipe } from "../../coach/coach-recipe.js";
+import {
+  PROPOSE_COACH_MENU,
+  PROPOSE_COACH_RECIPE,
+} from "../../coach/coach-recipe.tool-definition.js";
+import { showCoachSummary } from "../../coach/coach-summary.js";
+import { SHOW_COACH_SUMMARY } from "../../coach/coach-summary.tool-definition.js";
+import { sandboxKindCapabilities } from "../../computers/sandbox/sandbox-kind-capabilities.js";
 import { listChatTranscripts, readChatMeeting } from "../../meetings/meeting-chat.js";
 import {
   meetingTranscriptArgs,
@@ -18,6 +33,7 @@ import { strategicInitiativeToolAllowed } from "../../routines/strategic-initiat
 import type { RunContext } from "../assembly/run-context.js";
 import { markReadOutsideContent } from "../assembly/run-context.js";
 import { noteComputerTaskStep } from "../lifecycle/run-progress.js";
+import { DESKTOP_HELD_FOR_TAKEOVER_MESSAGE } from "../turn/takeover-resume.prompt.js";
 import { logToolRefusal } from "../turn/tool-completion-audit.js";
 import { refusal } from "../turn/tool-refusal.js";
 import { auditToolCall } from "./run-tool-audit.js";
@@ -58,6 +74,12 @@ const ownComputerResult = (tool: string) =>
   USER_COMPUTER_TOOLS.has(tool) || tool === "user_computer_list";
 
 const TOOL_HANDLERS = new Map<string, ToolHandler>([
+  [SHOW_COACH_SUMMARY, showCoachSummary],
+  [PROPOSE_COACH_PLAN, proposeCoachPlan],
+  [PROPOSE_COACH_MEAL, proposeCoachLog],
+  [PROPOSE_COACH_WORKOUT, proposeCoachLog],
+  [PROPOSE_COACH_RECIPE, proposeCoachRecipe],
+  [PROPOSE_COACH_MENU, proposeCoachRecipe],
   ...Object.entries(computerTools),
   ...Object.entries(fileTools),
   ...Object.entries(pageTools),
@@ -109,6 +131,24 @@ export async function applyTool(
   observer?: AgentToolExecutionObserver,
 ) {
   ctx.state.toolStarted = true;
+  const control = await ctx.deps.prisma.computer.findUnique({
+    where: { id: ctx.computer.stored.id },
+    select: { controlHolder: true, controlRunId: true, controlBotId: true },
+  });
+  // Team bots share a computer record, but an interactive lease owns only one bot's display.
+  const otherTeamScreen =
+    ctx.computer.mode === "team" &&
+    control?.controlBotId &&
+    control.controlBotId !== ctx.bot.id &&
+    !sandboxKindCapabilities(ctx.computer.kind ?? ctx.computer.stored.kind).runsOnUserMachine &&
+    ctx.deps.sandbox.describe().capabilities.multiScreen === true;
+  if (
+    ctx.computer.heldForTakeover ||
+    control?.controlRunId ||
+    (control?.controlHolder === "user" && !otherTeamScreen)
+  ) {
+    return { error: DESKTOP_HELD_FOR_TAKEOVER_MESSAGE };
+  }
   // Refused there: a routine with its owner's computer is never offered update_bot.
   if (ctx.source.ownerComputerRoutine) return dispatchTool(ctx, name, args, executionId, observer);
   // A bot naming itself in bot_id means its own settings. Dropping it here sends the call down
@@ -157,10 +197,11 @@ async function applyOwnUpdateWithInstructions(
   const { approvedReplays } = ctx.tools;
   // Resuming after the instructions were approved: the other fields were saved before they
   // were held, so only the instructions replay.
-  const resumingInstructions =
-    approvedReplays.nextToolName() === "update_bot" &&
-    typeof (approvedReplays.nextRequest() as { previousInstructions?: unknown } | undefined)
-      ?.previousInstructions === "string";
+  const replay =
+    approvedReplays.nextToolName() === "update_bot"
+      ? (approvedReplays.nextRequest() as Record<string, unknown> | undefined)
+      : undefined;
+  const resumingInstructions = typeof replay?.previousInstructions === "string";
   const profile = resumingInstructions
     ? undefined
     : await dispatchTool(
@@ -173,19 +214,26 @@ async function applyOwnUpdateWithInstructions(
   if (profile && isInternalTermination(profile)) return profile;
   if (profile && isToolError(profile))
     return { error: `${errorText(profile)} Your instructions were not saved either.` };
+  const changed =
+    profile && "ok" in (profile as object) ? (profile as Record<string, unknown>) : {};
+  // Only report fields that the original profile call actually saved. On replay the
+  // caller's arguments may be different and an unchanged profile was only a read.
+  const saved = resumingInstructions
+    ? Array.isArray(replay?.savedProfileFields)
+      ? replay.savedProfileFields.filter((key): key is string => typeof key === "string")
+      : []
+    : "ok" in changed
+      ? others
+      : [];
   const set = await dispatchTool(
     ctx,
     "update_bot",
     { instructions: args.instructions },
     executionId,
     observer,
+    saved,
   );
   if (isInternalTermination(set)) return set;
-  // A profile part that only repeated current values was answered as a read; it saved nothing.
-  // When resuming, it was saved before the instructions were held.
-  const changed =
-    profile && "ok" in (profile as object) ? (profile as Record<string, unknown>) : {};
-  const saved = !profile || "ok" in changed ? others : [];
   if (isToolError(set))
     return {
       error: `${saved.length ? `Your ${saved.join(", ")} changes were saved, but your instructions were not: ` : ""}${errorText(set)}`,
@@ -204,6 +252,7 @@ async function dispatchTool(
   args: Record<string, unknown>,
   executionId: string,
   observer: AgentToolExecutionObserver | undefined,
+  savedProfileFields?: readonly string[],
 ) {
   ctx.context.signal.throwIfAborted();
   // A call turned away before its tool runs is logged by its refusal code. `target` is the
@@ -291,6 +340,8 @@ async function dispatchTool(
   }
   const refused = await prepareToolRequest(ctx, request);
   if (refused) return refuse(refused, request.name);
+  if (savedProfileFields?.length && !request.nextApprovedTool && request.heldForApproval)
+    request.args.savedProfileFields = savedProfileFields;
   noteComputerTaskStep(ctx.state.reply, request.name);
   const gate = await gateToolCall(ctx, request, observer);
   if ("result" in gate) {

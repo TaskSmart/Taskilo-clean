@@ -79,7 +79,7 @@ export function emailCopyReader(
         const copy = load(id);
         const text = copy?.[locale]?.[key] ?? copy?.en?.[key];
         if (text === undefined) throw new Error(`The ${id} email has no copy`);
-        return translate(undefined, text, values);
+        return translate(undefined, text.replaceAll("Rakazo", "Taskilo"), values);
       },
   };
 }

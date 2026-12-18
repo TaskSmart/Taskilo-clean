@@ -23,10 +23,15 @@ vi.mock("../native/native", () => ({
   useResolvedAppearance: () => "light",
   useThemedStyles: (create: () => unknown) => create(),
 }));
-vi.mock("../i18n/i18n", () => ({ useUiLocale: () => "en" }));
+vi.mock("../i18n/i18n", () => ({
+  useUiLocale: () => "en",
+  getActiveUiLocale: () => "en",
+  dateLocaleForUi: () => "en",
+}));
 vi.mock("@rakazo/i18n/cron", () => ({ cronLabels: () => ({}) }));
 vi.mock("../api/api", () => ({
   rpc: mocks.rpc,
+  subscribeApiBase: () => () => {},
   currentApiBase: () => "https://app.example.test",
   selectedSpaceId: () => "space-1",
   captureApiRequestContext: async (spaceId: string | null = "space-1") => ({
@@ -80,6 +85,7 @@ vi.mock("react-native", () => {
   const View = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
     View,
+    AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
     ScrollView: View,
     Text: View,
     ActivityIndicator: () => <span role="status" />,

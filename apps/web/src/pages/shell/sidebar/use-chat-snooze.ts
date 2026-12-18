@@ -1,11 +1,9 @@
 import { useLingui } from "@lingui/react/macro";
 import type { Bot, Group, Space } from "@rakazo/contracts";
 import { createSnoozeQueue } from "@rakazo/core";
-import { toast } from "@rakazo/ui-web";
 import type { Dispatch, SetStateAction } from "react";
-import { useCallback, useState } from "react";
-import type { createSpaceRpc } from "../../../lib/query/rpc";
-import { rpcForSpace } from "../../../lib/query/rpc";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createSpaceRpc, selectedSpaceId } from "../../../lib/query/rpc";
 
 export type SnoozeTarget = {
   kind: "bot" | "group";
@@ -17,24 +15,43 @@ export type SnoozeChat = (chat: SnoozeTarget, until: string | null) => void;
 
 /** Snoozes or unsnoozes a chat in any listed space; the roster moves it at once. */
 export function useChatSnooze({
-  rpc,
+  owner,
   openSpaceId,
   setBots,
   setGroups,
   setSpaces,
   refreshBots,
+  onError,
 }: {
-  rpc: ReturnType<typeof createSpaceRpc>;
+  owner: string | undefined;
   openSpaceId: string | undefined;
   setBots: Dispatch<SetStateAction<Bot[]>>;
   setGroups: Dispatch<SetStateAction<Group[]>>;
   setSpaces: Dispatch<SetStateAction<Space[]>>;
   refreshBots: () => Promise<void>;
+  onError: (message: string) => void;
 }): SnoozeChat {
   const { t } = useLingui();
   const [queue] = useState(createSnoozeQueue);
+  const current = useRef({ owner, openSpaceId });
+  current.current = { owner, openSpaceId };
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   return useCallback(
     (chat, until) => {
+      if (!owner) return;
+      const selection = selectedSpaceId();
+      const isCurrent = () =>
+        mounted.current &&
+        current.current.owner === owner &&
+        current.current.openSpaceId === openSpaceId &&
+        selectedSpaceId() === selection;
+
       const apply = (value: string | null) => {
         const set = <T extends { id: string; snoozedUntil?: string | null }>(chats: T[]) =>
           chats.map((item) => (item.id === chat.id ? { ...item, snoozedUntil: value } : item));
@@ -52,17 +69,23 @@ export function useChatSnooze({
           ),
         );
       };
-      const client = chat.spaceId === openSpaceId ? rpc : rpcForSpace(chat.spaceId);
+      const client = createSpaceRpc(chat.spaceId);
       const target = chat.kind === "bot" ? { botId: chat.id } : { groupId: chat.id };
-      queue(`${chat.kind}:${chat.id}`, until, chat.snoozedUntil ?? null, {
-        send: (value) => client.threads.snooze({ ...target, until: value }),
-        apply,
-        settled: (failed) => {
-          if (failed) toast.error(t`Could not save`);
-          void refreshBots().catch(() => undefined);
+      queue(
+        `${owner}:${selection}:${chat.spaceId}:${chat.kind}:${chat.id}`,
+        until,
+        chat.snoozedUntil ?? null,
+        {
+          isCurrent,
+          send: (value) => client.threads.snooze({ ...target, until: value }),
+          apply,
+          settled: (failed) => {
+            if (failed) onError(t`Could not save`);
+            void refreshBots().catch(() => undefined);
+          },
         },
-      });
+      );
     },
-    [rpc, openSpaceId, setBots, setGroups, setSpaces, refreshBots, t, queue],
+    [owner, openSpaceId, setBots, setGroups, setSpaces, refreshBots, onError, t, queue],
   );
 }

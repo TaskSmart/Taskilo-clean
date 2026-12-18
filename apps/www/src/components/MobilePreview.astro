@@ -1,0 +1,121 @@
+---
+import { demoMessages, getDemoBots } from "../i18n/demo";
+import { fillDemoText } from "../i18n/demo-text";
+import type { Locale } from "../i18n/locales";
+import { LandingBotAvatar } from "./LandingBotAvatar";
+
+type Props = { caption: string; locale: Locale };
+const { caption, locale } = Astro.props;
+const inbox = getDemoBots(locale).find((bot) => bot.id === "inbox");
+const opening = inbox?.thread.slice(0, 3).filter((message) => message.type === "user" || message.type === "bot") ?? [];
+const summary = inbox?.thread.find((message) => message.type === "card");
+const conversation = inbox?.thread.slice(-3) ?? [];
+const messagePlaceholder = fillDemoText(demoMessages(locale), "Message {name}", { name: inbox?.name ?? "" });
+---
+
+<figure class="mobile-preview">
+  <div class="mobile-preview__phone" role="img" aria-label={caption}>
+    <div class="mobile-preview__status" aria-hidden="true">
+      <span>9:41</span><span class="mobile-preview__island"></span><span>▮▮▮ ▰</span>
+    </div>
+    <div class="mobile-preview__header">
+      <span aria-hidden="true">‹</span>
+      <LandingBotAvatar botId="inbox" size={30} />
+      <strong>{inbox?.name}</strong>
+    </div>
+    <div class="mobile-preview__thread" data-mobile-inbox>
+      {opening.map((message) => (
+        <div
+          class:list={["mobile-preview__bubble", { "mobile-preview__bubble--user": message.type === "user" }]}
+          data-inbox-step={message.type === "user" ? 500 : 520}
+          data-inbox-opening
+          hidden
+        >{message.text}</div>
+      ))}
+      {summary?.type === "card" && (
+        <div class="mobile-preview__bubble mobile-preview__summary">
+          {summary.lines.map((line) => <p data-inbox-step="125"><span aria-hidden="true">✓</span><span><strong>{line.k}</strong> {line.v}</span></p>)}
+        </div>
+      )}
+      {conversation.map((message, index) => "text" in message && (
+        <div
+          class:list={["mobile-preview__bubble", { "mobile-preview__bubble--user": message.type === "user" }]}
+          data-inbox-step={[680, 450, 0][index]}
+        >{message.text}</div>
+      ))}
+    </div>
+    <div class="mobile-preview__composer" aria-hidden="true"><span>+</span><span>{messagePlaceholder}</span><span class="mobile-preview__send">↑</span></div>
+    <div class="mobile-preview__home" aria-hidden="true"></div>
+  </div>
+  <figcaption>{caption}</figcaption>
+</figure>
+
+<script>
+  const motion = window.matchMedia("(prefers-reduced-motion: no-preference)");
+
+  function observeInbox(thread: HTMLElement) {
+    const steps = thread.querySelectorAll<HTMLElement>("[data-inbox-step]");
+    const opening = thread.querySelectorAll<HTMLElement>("[data-inbox-opening]");
+    let animation: Animation | undefined;
+    let ready = true;
+
+    async function playInbox() {
+      ready = false;
+      thread.style.blockSize = `${thread.getBoundingClientRect().height}px`;
+      thread.dataset.playing = "";
+      for (const step of steps) step.hidden = true;
+      thread.scrollTo({ top: 0, behavior: "instant" });
+
+      try {
+        for (const step of steps) {
+          step.hidden = false;
+          thread.scrollTo({ top: thread.scrollHeight, behavior: "smooth" });
+          animation = step.animate(
+            [{ opacity: 0, translate: "0 8px" }, { opacity: 1, translate: "0 0" }],
+            { duration: 220, easing: "ease-out", endDelay: Number(step.dataset.inboxStep) },
+          );
+          await animation.finished;
+        }
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "AbortError")) throw error;
+      } finally {
+        animation = undefined;
+        for (const step of steps) step.hidden = false;
+        for (const message of opening) message.hidden = true;
+        delete thread.dataset.playing;
+        thread.style.removeProperty("block-size");
+      }
+    }
+
+    const observer = new IntersectionObserver((entries) => {
+      for (const { intersectionRatio } of entries) {
+        if (intersectionRatio < 0.1) {
+          ready = true;
+          animation?.cancel();
+        } else if (intersectionRatio >= 0.75 && ready && !animation && motion.matches) {
+          void playInbox();
+        }
+      }
+    }, { threshold: [0.1, 0.75] });
+    observer.observe(thread);
+    motion.addEventListener("change", () => {
+      if (!motion.matches) animation?.cancel();
+    });
+  }
+
+  if ("IntersectionObserver" in window && "animate" in Element.prototype) {
+    for (const thread of document.querySelectorAll<HTMLElement>("[data-mobile-inbox]")) observeInbox(thread);
+  }
+</script>
+
+<style>
+  .mobile-preview__thread[data-playing] {
+    align-content: start;
+    overflow: hidden;
+  }
+
+  [data-inbox-step][hidden],
+  .mobile-preview__summary:not(:has(> p:not([hidden]))) {
+    display: none;
+  }
+</style>

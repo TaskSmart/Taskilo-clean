@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+
 import {
   connectionCleanupJob,
   connectionCleanupJobKey,
@@ -12,8 +13,10 @@ import {
   MESSAGING_SEND_MAX_ATTEMPTS,
   machineCleanupJob,
   machineCleanupJobKey,
+  mediaPollJob,
   memoryPurgeHistoryJob,
   memoryRetainTurnJob,
+  messagingDeliverJob,
   messagingInboundSettleJob,
   messagingInboundSettleJobKey,
   messagingSendJob,
@@ -23,11 +26,13 @@ import {
   teamChatAmbientJob,
   teamChatEngageJob,
 } from "./background-jobs.js";
+
 import type { BackgroundJobHandlers } from "./types.js";
 
 function handlers(): BackgroundJobHandlers {
   return {
     "run.continue": vi.fn(async () => undefined),
+    "coach.follow-up": vi.fn(async () => undefined),
     "routine.wakeup": vi.fn(async () => undefined),
     "routine.retry": vi.fn(async () => undefined),
     "computer.update": vi.fn(async () => undefined),
@@ -66,6 +71,36 @@ function handlers(): BackgroundJobHandlers {
 }
 
 describe("background job contracts", () => {
+  it("dispatches video polling with only a durable job ID", async () => {
+    const target = handlers();
+    const availableAt = new Date("2026-11-15T07:00:00Z");
+    expect(mediaPollJob("video-job", availableAt)).toEqual({
+      name: "media.poll",
+      payload: { jobId: "video-job" },
+      replaceKey: "media.poll:video-job",
+      availableAt,
+    });
+    await dispatchBackgroundJob(target, "media.poll", { jobId: "video-job" });
+    expect(target["media.poll"]).toHaveBeenCalledWith({ jobId: "video-job" });
+    expect(() => parseBackgroundJob("media.poll", { jobId: "" })).toThrow();
+  });
+
+  it("validates and dispatches messaging.deliver", async () => {
+    const target = handlers();
+    await dispatchBackgroundJob(target, "messaging.deliver", { runId: "run-1" });
+    expect(target["messaging.deliver"]).toHaveBeenCalledWith({ runId: "run-1" });
+    expect(messagingDeliverJob("run-1")).toEqual({
+      name: "messaging.deliver",
+      payload: { runId: "run-1" },
+      replaceKey: "messaging.deliver:run-1",
+    });
+    expect(messagingDeliverJob()).toEqual({
+      name: "messaging.deliver",
+      payload: {},
+      replaceKey: "messaging.deliver:drain",
+    });
+  });
+
   it("validates and dispatches captured memory cleanup with native retry limits", async () => {
     const payload = {
       spaceId: "space-1",
@@ -193,8 +228,8 @@ describe("background job contracts", () => {
 
   it("carries the earliest time a job asked to be retried", () => {
     const cause = new Error("rate limited");
-    const error = new RetryJobLaterError(30_000, { cause });
-    expect({ delayMs: error.delayMs, cause: error.cause }).toEqual({ delayMs: 30_000, cause });
+    const error = new RetryJobLaterError(30000, { cause });
+    expect({ delayMs: error.delayMs, cause: error.cause }).toEqual({ delayMs: 30000, cause });
   });
 
   it("validates and dispatches a secret cleanup by reference and kind", async () => {
@@ -226,13 +261,12 @@ describe("background job contracts", () => {
       provider: "mail",
     };
     const request = { ...app, ref: "request-1" };
-    const backup = connectionCleanupJob(request, new Date(60_000));
+    const backup = connectionCleanupJob(request, new Date(60000));
     const retry = connectionCleanupJob(request);
-    expect(backup).toMatchObject({ payload: request, availableAt: new Date(60_000) });
+    expect(backup).toMatchObject({ payload: request, availableAt: new Date(60000) });
     expect(retry).not.toHaveProperty("availableAt");
     expect(retry.replaceKey).toBe(backup.replaceKey);
     expect(connectionCleanupJobKey(app)).not.toBe(backup.replaceKey);
-
     const target = handlers();
     await dispatchBackgroundJob(target, "connection.cleanup", app);
     expect(target["connection.cleanup"]).toHaveBeenCalledWith(app);
@@ -241,18 +275,17 @@ describe("background job contracts", () => {
 
   it("keys a machine's cleanup by provider and machine, so a new delete time replaces the old", async () => {
     const machine = { provider: "provider-a", machineId: "machine-1", homeKey: "home-1" };
-    const backup = machineCleanupJob(machine, new Date(960_000));
+    const backup = machineCleanupJob(machine, new Date(960000));
     const now = machineCleanupJob({ provider: "provider-a", machineId: "machine-1" }, new Date(0));
     expect(backup).toMatchObject({
       payload: machine,
-      availableAt: new Date(960_000),
+      availableAt: new Date(960000),
       maxAttempts: MACHINE_CLEANUP_MAX_ATTEMPTS,
     });
     expect(now.replaceKey).toBe(backup.replaceKey);
     expect(backup.replaceKey).toBe(machineCleanupJobKey("provider-a", "machine-1"));
     expect(machineCleanupJobKey("provider-a", "machine-2")).not.toBe(backup.replaceKey);
     expect(machineCleanupJobKey("provider-b", "machine-1")).not.toBe(backup.replaceKey);
-
     const target = handlers();
     await dispatchBackgroundJob(target, "computer.machine-cleanup", machine);
     expect(target["computer.machine-cleanup"]).toHaveBeenCalledWith(machine);
@@ -303,6 +336,18 @@ describe("background job contracts", () => {
       }),
     ).toThrow();
   });
+
+  it("validates and dispatches a control-expiry job", async () => {
+    const target = handlers();
+    await dispatchBackgroundJob(target, "computer.control-expire", {
+      computerId: "computer-1",
+      leaseId: "lease-1",
+    });
+    expect(target["computer.control-expire"]).toHaveBeenCalledWith({
+      computerId: "computer-1",
+      leaseId: "lease-1",
+    });
+  });
 });
 
 describe("memoryRetainTurnJob", () => {
@@ -314,7 +359,6 @@ describe("memoryRetainTurnJob", () => {
       maxAttempts: 4,
     });
   });
-
   it("schedules checks under a separate stable cleanup key", () => {
     const availableAt = new Date("2026-11-11T12:00:05.000Z");
     const pending = {
@@ -343,7 +387,6 @@ describe("memoryRetainTurnJob", () => {
       ]).size,
     ).toBe(3);
   });
-
   it("parses retention and pending-operation payloads", () => {
     expect(parseBackgroundJob("memory.retain-turn", { runId: "run-1" }).payload).toEqual({
       runId: "run-1",
@@ -386,11 +429,9 @@ describe("historyCompactJob", () => {
       maxAttempts: HISTORY_COMPACT_MAX_ATTEMPTS,
     });
   });
-
   it("caps attempts below the queue default so a stuck thread cannot storm", () => {
     expect(HISTORY_COMPACT_MAX_ATTEMPTS).toBeLessThan(25);
   });
-
   it("keys different threads differently", () => {
     expect(historyCompactJobKey("thread-1")).not.toBe(historyCompactJobKey("thread-2"));
   });

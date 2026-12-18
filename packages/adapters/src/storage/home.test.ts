@@ -14,7 +14,8 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { AgentHomeStore } from "@rakazo/adapter-kit";
+
+import { deferred } from "@rakazo/core/test-async";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { LocalAgentHomeStore, removeAgentHome } from "./home.js";
 
@@ -78,6 +79,68 @@ async function fixture() {
   await mkdir(home, { recursive: true });
   return { root, store, home };
 }
+
+describe("permanent home removal", () => {
+  it("removes the current, interrupted previous and revision copies without resurrection", async () => {
+    const { root, store, home } = await fixture();
+    await writeFile(path.join(home, "private.txt"), "private");
+    await mkdir(`${home}.previous`);
+    await writeFile(path.join(`${home}.previous`, "private.txt"), "previous");
+    await store.revise("bot-1");
+    await store.remove("bot-1");
+    await expect(stat(home)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(`${home}.previous`)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(path.join(root, "home-revisions", "bot-1.txt"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(store.checkout("bot-1", path.join(root, "late"), context)).rejects.toThrow(
+      "deleted",
+    );
+    await expect(store.writeFile("bot-1", "late.txt", "late", context)).rejects.toThrow("deleted");
+    await store.remove("bot-1");
+  });
+
+  it("rejects a stale save from another store instance after removal", async () => {
+    const { root, store } = await fixture();
+    const stale = new LocalAgentHomeStore(root);
+    const source = path.join(root, "source");
+    await mkdir(source);
+    await writeFile(path.join(source, "late.txt"), "late");
+    await store.remove("bot-1");
+    await expect(stale.commit("bot-1", source, context)).rejects.toThrow("deleted");
+    await expect(stale.revise("bot-1")).rejects.toThrow("deleted");
+    await expect(store.remove("../escape")).rejects.toThrow("Invalid bot id");
+  });
+
+  it("cleans a checkpoint already copying when another instance removes the home", async () => {
+    const { root, store, home } = await fixture();
+    const stale = new LocalAgentHomeStore(root);
+    const source = path.join(root, "source");
+    await mkdir(source);
+    await writeFile(path.join(source, "private.txt"), "private");
+    const sourceFile = await realpath(path.join(source, "private.txt"));
+    let resume!: () => void, copying!: () => void;
+    const startedDeferred = deferred<void>();
+    copying = startedDeferred.resolve;
+    const started = startedDeferred.promise;
+    const pausedDeferred = deferred<void>();
+    resume = pausedDeferred.resolve;
+    const paused = pausedDeferred.promise;
+    hooks.beforeOpen = async (target) => {
+      if (target !== sourceFile) return;
+      copying();
+      await paused;
+    };
+    const saving = stale.commit("bot-1", source, context);
+    const rejected = expect(saving).rejects.toThrow("deleted");
+    await started;
+    await store.remove("bot-1");
+    resume();
+    await rejected;
+    await expect(stat(home)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(`${home}.previous`)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});
 
 async function exported(store: LocalAgentHomeStore, directory = "") {
   const files = [];
@@ -572,7 +635,7 @@ describe("LocalAgentHomeStore with Go's read-only module cache", () => {
       "deleting it through another store",
       ["bot-1"],
       (_store: LocalAgentHomeStore, root: string) =>
-        removeAgentHome({} as AgentHomeStore, "bot-1", root),
+        removeAgentHome(new LocalAgentHomeStore(root), "bot-1"),
     ],
     [
       "removing a Team bot's folder",

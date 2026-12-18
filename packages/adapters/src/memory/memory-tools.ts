@@ -12,7 +12,6 @@ const SEMANTIC_MEMORY_TOOL_NAMES = new Set([
   "reflect_memory",
 ]);
 
-/** `forget_memory` and `reflect_memory` are offered only when the provider implements that optional verb. */
 export function selectMemoryTools(
   tools: ConnectorTool[],
   semanticMemoryConfigured: boolean,

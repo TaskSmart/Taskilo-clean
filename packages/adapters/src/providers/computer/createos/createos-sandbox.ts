@@ -20,9 +20,11 @@ import type {
 import { SandboxFileTooLargeError, SandboxUnavailableError } from "@rakazo/adapter-kit";
 import {
   deadlineSignal,
+  pollUntil,
   ResponseTooLargeError,
   readErrorTextWithin,
   readResponseWithin,
+  retry,
 } from "@rakazo/core";
 import {
   browserProfilePathForScreen,
@@ -30,6 +32,7 @@ import {
   quiesceBrowserProfilesCommand,
 } from "@rakazo/core/node/desktop-runtime";
 import { boundedSandboxCommandTimeoutMs } from "@rakazo/core/node/sandbox-command";
+import { bestEffort } from "@rakazo/logging";
 import { computerIdleSleepEnabled, sandboxIdleMs } from "../../../computers/computer-idle.js";
 import {
   deleteUnreferencedMachine,
@@ -42,6 +45,7 @@ import {
 } from "../../../computers/sandbox/sandbox-command-events.js";
 import {
   isSandboxNotFoundError,
+  sandboxHeartbeatError,
   sandboxNotFoundError,
 } from "../../../computers/sandbox/sandbox-errors.js";
 import { shellExportScript } from "../../../computers/sandbox/sandbox-shell-environment.js";
@@ -56,11 +60,15 @@ import {
   workspacePath,
   workspaceRelativePath,
 } from "../../../computers/screens/computer-support.js";
+
 import { observationSnapshot } from "../../../computers/screens/linux-desktop.js";
+
 import { shouldSkipPortableWorkspaceFile } from "../../../storage/workspace-save-policy.js";
 
 const CREATEOS_WORKSPACE = "/home/desktop/rakazo-home";
+
 const CREATEOS_BROWSER_PROFILES = `${CREATEOS_WORKSPACE}/.browser-profiles`;
+
 const CREATEOS_FIREFOX_PROFILE = `${CREATEOS_BROWSER_PROFILES}/firefox`;
 
 function createosDesktopEnv() {
@@ -76,27 +84,46 @@ function createosDesktopEnv() {
 function createosChromiumProfile(screenId: string) {
   return browserProfilePathForScreen(screenId, createosDesktopEnv());
 }
+
 const CREATEOS_DRAINING_SCREEN = "draining:";
+
 const CREATEOS_SCREEN_MAP_PATH = `${CREATEOS_WORKSPACE}/.rakazo/screens.json`;
+
 export const CREATEOS_SCREEN_MAP_SENTINEL = "RAKAZO_SCREEN_MAP_V1";
+
 const CREATEOS_SCREEN_MAP_NEED_CREATE = "NEED_CREATE";
+
 const DEFAULT_CREATEOS_BASE_URL = "https://api.sb.createos.sh";
+
 const CREATEOS_INGRESS_ZONE = "sb.createos.sh";
+
 const DEFAULT_CREATEOS_SHAPE = "s-2vcpu-2gb";
+
 const DEFAULT_CREATEOS_ROOTFS = "desktop:1";
+
 export const MAX_CREATEOS_ERROR_RESPONSE_BYTES = 8 * 1024;
+
 export const MAX_CREATEOS_SUCCESS_RESPONSE_BYTES = 16 * 1024 * 1024;
-const MAX_ERROR_BODY_CHARS = 2_000;
-const CREATEOS_ERROR_RESPONSE_TIMEOUT_MS = 1_000;
-const CREATEOS_SUCCESS_RESPONSE_TIMEOUT_MS = 30_000;
+
+const MAX_ERROR_BODY_CHARS = 2000;
+
+const CREATEOS_ERROR_RESPONSE_TIMEOUT_MS = 1000;
+
+const CREATEOS_SUCCESS_RESPONSE_TIMEOUT_MS = 30000;
+
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
 /** Statuses CreateOS moves out of on its own. */
 const TRANSITIONAL_CREATEOS_STATUSES = new Set(["creating", "pausing", "resuming", "forking"]);
+
 /** Statuses from which a sandbox never runs again. */
 const GONE_CREATEOS_STATUSES = new Set(["destroying", "destroyed", "failed"]);
-const MAX_CREATEOS_AUTO_PAUSE_SECONDS = 86_400;
+
+const MAX_CREATEOS_AUTO_PAUSE_SECONDS = 86400;
+
 /** Sandbox id and the sub-resource after it, from a control-plane path. */
 const CREATEOS_SANDBOX_PATH = /^\/v1\/sandboxes\/([^/?]+)([^?]*)/;
+
 /**
  * Shared by the API and worker. Screen ids are claimed under a file lock so two
  * processes cannot assign the same session to different displays.
@@ -373,14 +400,21 @@ export class CreateOSSandboxProvider implements SandboxProvider {
   }
 
   private readonly baseUrl: string;
+
   private readonly shape: string;
+
   private readonly rootfs: string;
+
   private readonly fetchImpl: typeof fetch;
+
   private readonly screenAssignments = new Map<string, Map<string, string>>();
+
   /** Serializes assignment changes with the connect decision for one session. */
   private readonly screenGates = new Map<string, Promise<void>>();
+
   /** Sessions whose remote screen is being torn down. Checked before a URL is returned. */
   private readonly retiringSessions = new Set<string>();
+
   /** Connect calls that already resolved a screen id and have not finished yet. */
   private readonly activeScreenConnections = new Map<string, Set<Promise<void>>>();
 
@@ -439,7 +473,6 @@ export class CreateOSSandboxProvider implements SandboxProvider {
         if (!isSandboxNotFoundError(error)) throw error;
       }
     }
-
     const created = await this.postJson<CreateOSView>(
       "/v1/sandboxes",
       {
@@ -560,18 +593,36 @@ export class CreateOSSandboxProvider implements SandboxProvider {
         context,
         "image/png",
       ),
-      this.getJson<{ width: number; height: number }>(
-        `/v1/sandboxes/${encodeURIComponent(computer.providerRef)}/computer/screen?screen_id=${encodeURIComponent(screenId)}`,
-        context,
-      ).catch(() => undefined),
-      this.getJson<{ x: number; y: number }>(
-        `/v1/sandboxes/${encodeURIComponent(computer.providerRef)}/computer/cursor?screen_id=${encodeURIComponent(screenId)}`,
-        context,
-      ).catch(() => undefined),
-      this.getJson<{ id: string; title?: string }>(
-        `/v1/sandboxes/${encodeURIComponent(computer.providerRef)}/computer/windows/current?screen_id=${encodeURIComponent(screenId)}`,
-        context,
-      ).catch(() => undefined),
+      bestEffort(
+        "createos sandbox get json",
+        this.getJson<{
+          width: number;
+          height: number;
+        }>(
+          `/v1/sandboxes/${encodeURIComponent(computer.providerRef)}/computer/screen?screen_id=${encodeURIComponent(screenId)}`,
+          context,
+        ),
+      ),
+      bestEffort(
+        "createos sandbox get json",
+        this.getJson<{
+          x: number;
+          y: number;
+        }>(
+          `/v1/sandboxes/${encodeURIComponent(computer.providerRef)}/computer/cursor?screen_id=${encodeURIComponent(screenId)}`,
+          context,
+        ),
+      ),
+      bestEffort(
+        "createos sandbox get json",
+        this.getJson<{
+          id: string;
+          title?: string;
+        }>(
+          `/v1/sandboxes/${encodeURIComponent(computer.providerRef)}/computer/windows/current?screen_id=${encodeURIComponent(screenId)}`,
+          context,
+        ),
+      ),
     ]);
     return computerObservation(image, {
       mimeType: "image/png",
@@ -591,7 +642,7 @@ export class CreateOSSandboxProvider implements SandboxProvider {
       await this.applyAction(computer, action, context);
       completed += 1;
     }
-    if (request.settleMs) await delay(clampRounded(request.settleMs, 0, 5_000));
+    if (request.settleMs) await delay(clampRounded(request.settleMs, 0, 5000));
     return {
       completed,
       ...(request.observe === false ? {} : { observation: await this.observe(computer, context) }),
@@ -654,7 +705,9 @@ print(json.dumps(out))
     computer: ComputerRef,
     filePath: string,
     context: AdapterContext,
-    options?: { maxBytes?: number },
+    options?: {
+      maxBytes?: number;
+    },
   ) {
     const target = workspacePath(CREATEOS_WORKSPACE, filePath);
     if (options?.maxBytes !== undefined) {
@@ -729,9 +782,11 @@ print(json.dumps(out))
       traceId: "computer.keepAlive",
       spaceId: "createos",
       userId: "createos",
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(15000),
     };
-    await this.runCommand(computer, { argv: ["true"] }, context, 10_000);
+    await this.runCommand(computer, { argv: ["true"] }, context, 10000).catch((error) => {
+      throw sandboxHeartbeatError(error);
+    });
   }
 
   async releaseScreen(computer: ComputerRef, context: AdapterContext): Promise<void> {
@@ -802,6 +857,11 @@ print(json.dumps(out))
     this.screenAssignments.delete(id);
   }
 
+  /**
+   * Bind a session to its current screen. A release marks that assignment draining
+   * before the remote screen disappears; this either returns a live connection or
+   * allocates a replacement instead of a null URL.
+   */
   /**
    * Bind a session to its current screen. A release marks that assignment draining
    * before the remote screen disappears; this either returns a live connection or
@@ -991,7 +1051,9 @@ print(json.dumps(out))
   }
 
   private async createScreen(computer: ComputerRef, context: AdapterContext): Promise<string> {
-    const created = await this.postJson<{ screen_id?: string }>(
+    const created = await this.postJson<{
+      screen_id?: string;
+    }>(
       `/v1/sandboxes/${encodeURIComponent(computer.providerRef)}/computer/screens`,
       { width: 1280, height: 800 },
       context,
@@ -1058,6 +1120,20 @@ print(json.dumps(out))
       );
     }
     return (result.result?.stdout ?? "").trim();
+  }
+
+  private async abandonCreatedSandbox(id: string): Promise<void> {
+    const context: AdapterContext = {
+      operationId: "createos.abandon",
+      traceId: "createos.abandon",
+      spaceId: "createos",
+      userId: "createos",
+      signal: AbortSignal.timeout(10000),
+    };
+    await bestEffort(
+      "createos sandbox request",
+      this.request("DELETE", `/v1/sandboxes/${encodeURIComponent(id)}`, context),
+    );
   }
 
   /** Deletes a sandbox that will not run, so it stops counting against the quota. */
@@ -1149,7 +1225,7 @@ print(json.dumps(out))
       return;
     }
     if (action.kind === "wait") {
-      await delay(clampRounded(action.ms, 0, 5_000));
+      await delay(clampRounded(action.ms, 0, 5000));
       return;
     }
     if (action.kind === "open") {
@@ -1181,15 +1257,17 @@ print(json.dumps(out))
     computer: ComputerRef,
     uri: string,
     context: AdapterContext,
-    options: { settleMs?: number } = {},
+    options: {
+      settleMs?: number;
+    } = {},
   ): Promise<void> {
     const profile = createosChromiumProfile(screenSessionKey(context));
     if (await this.openBrowserTab(computer, uri, profile, context)) {
-      const settleMs = clampRounded(options.settleMs ?? 1_000, 0, 5_000);
+      const settleMs = clampRounded(options.settleMs ?? 1000, 0, 5000);
       if (settleMs > 0) await delay(settleMs, undefined, { signal: context.signal });
       return;
     }
-    const settleMs = clampRounded(options.settleMs ?? 1_000, 0, 5_000);
+    const settleMs = clampRounded(options.settleMs ?? 1000, 0, 5000);
     const profileQuoted = shellQuote(profile);
     const chromeEnv = [
       "setsid",
@@ -1275,11 +1353,11 @@ print(json.dumps(out))
           `chown -R desktop:desktop ${profileQuoted} /tmp/runtime-desktop`,
           "chmod 700 /tmp/runtime-desktop",
           launchBrowser,
-          ...(settleMs > 0 ? [`sleep ${shellQuote(String(settleMs / 1_000))}`] : []),
+          ...(settleMs > 0 ? [`sleep ${shellQuote(String(settleMs / 1000))}`] : []),
         ].join(" && "),
       ],
       context,
-      16_000 + settleMs,
+      16000 + settleMs,
     );
   }
 
@@ -1315,7 +1393,7 @@ raise SystemExit(1)
       computer,
       { argv: ["python3", "-c", script, uri, profile] },
       context,
-      3_000,
+      3000,
     );
     return (result.result?.exit_code ?? 1) === 0;
   }
@@ -1395,7 +1473,7 @@ raise SystemExit(1)
       ...(environment ? ['eval "$(cat)"'] : []),
       sandboxCommandArgv(request).map(shellQuote).join(" "),
     ].join(" && ");
-    const seconds = Math.max(1, Math.ceil(timeoutMs / 1_000));
+    const seconds = Math.max(1, Math.ceil(timeoutMs / 1000));
     return this.postJson<CreateOSExecResponse>(
       `/v1/sandboxes/${encodeURIComponent(computer.providerRef)}/exec`,
       {
@@ -1404,7 +1482,7 @@ raise SystemExit(1)
         ...(environment ? { stdin: environment } : {}),
       },
       context,
-      timeoutMs + 5_000,
+      timeoutMs + 5000,
     );
   }
 
@@ -1413,16 +1491,47 @@ raise SystemExit(1)
   }
 
   /**
-   * Create, pause, and resume return while the control plane is still transitioning.
-   * Wait for a status CreateOS will not leave on its own and let the caller act on it.
+   * stop() returns while the control plane still reports "pausing". Resume is only
+   * valid once that transition finishes, so settle first and act on the final status.
    */
   private async waitUntilSettled(id: string, context: AdapterContext): Promise<CreateOSView> {
-    for (let attempt = 0; attempt < 120; attempt += 1) {
-      const current = await this.pollSandbox(id, context);
-      if (current && !TRANSITIONAL_CREATEOS_STATUSES.has(current.status)) return current;
-      await delay(1_000, undefined, { signal: context.signal });
-    }
-    throw new SandboxUnavailableError({ cause: new Error("CreateOS sandbox did not settle") });
+    return pollUntil(
+      async () => {
+        const current = await this.pollSandbox(id, context);
+        return current && !TRANSITIONAL_CREATEOS_STATUSES.has(current.status) ? current : null;
+      },
+      {
+        intervalMs: 1000,
+        timeoutMs: 120000,
+        maxAttempts: 120,
+        signal: context.signal,
+        onTimeout: () => {
+          throw new SandboxUnavailableError({
+            cause: new Error("CreateOS sandbox did not settle"),
+          });
+        },
+      },
+    );
+  }
+
+  private async waitUntilRunning(id: string, context: AdapterContext): Promise<void> {
+    await pollUntil(
+      async () => {
+        const current = await this.pollSandbox(id, context);
+        if (current?.status === "destroyed" || current?.status === "failed")
+          throw new Error(`CreateOS sandbox is ${current.status}`);
+        return current?.status === "running";
+      },
+      {
+        intervalMs: 1000,
+        timeoutMs: 120000,
+        maxAttempts: 120,
+        signal: context.signal,
+        onTimeout: () => {
+          throw new Error("CreateOS sandbox did not become running");
+        },
+      },
+    );
   }
 
   /**
@@ -1501,10 +1610,11 @@ raise SystemExit(1)
         ? { timeoutMs }
         : { body: JSON.stringify(body), contentType: "application/json", timeoutMs },
     );
-    const payload = await readCreateOSJson<{ status?: string; data?: T; message?: string }>(
-      response,
-      context.signal,
-    );
+    const payload = await readCreateOSJson<{
+      status?: string;
+      data?: T;
+      message?: string;
+    }>(response, context.signal);
     if (payload.status === "success") {
       if (payload.data === undefined) throw new Error("CreateOS response did not include data");
       return payload.data as T;
@@ -1527,22 +1637,19 @@ raise SystemExit(1)
     accept: string,
     maxBytes = MAX_CREATEOS_SUCCESS_RESPONSE_BYTES,
   ): Promise<Uint8Array> {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
+    return retry(
+      async () => {
         const response = await this.request("GET", path, context, { accept });
-        return await readCreateOSBody(response, maxBytes, context.signal);
-      } catch (error) {
-        if (
-          attempt === 2 ||
-          !(error instanceof CreateOSHttpError) ||
-          !isTransientCreateOSHttpStatus(error.status)
-        ) {
-          throw error;
-        }
-        await delay(250 * (attempt + 1), undefined, { signal: context.signal });
-      }
-    }
-    throw new Error("CreateOS byte request failed");
+        return readCreateOSBody(response, maxBytes, context.signal);
+      },
+      {
+        attempts: 3,
+        delayMs: [250, 500],
+        signal: context.signal,
+        retryable: (error) =>
+          error instanceof CreateOSHttpError && isTransientCreateOSHttpStatus(error.status),
+      },
+    );
   }
 
   /**
@@ -1582,7 +1689,7 @@ raise SystemExit(1)
     method: string,
     path: string,
     context: AdapterContext,
-    { body, contentType, timeoutMs = 30_000, accept }: CreateOSRequestInit,
+    { body, contentType, timeoutMs = 30000, accept }: CreateOSRequestInit,
   ): Promise<Response> {
     const url = new URL(path, `${this.baseUrl}/`);
     const headers = new Headers({
@@ -1615,7 +1722,6 @@ interface CreateOSRequestInit {
 /** A non-2xx control-plane response. `code` is the stable `data.code` of a JSend fail. */
 export class CreateOSHttpError extends Error {
   override readonly name = "CreateOSHttpError";
-
   constructor(
     readonly status: number,
     detail: string,
@@ -1638,7 +1744,7 @@ function createosSandboxGone(id: string, reason: string, cause?: unknown): Error
  */
 function createosAutoPauseSeconds(): number | undefined {
   if (!computerIdleSleepEnabled()) return undefined;
-  const idleSeconds = Math.ceil(sandboxIdleMs() / 1_000);
+  const idleSeconds = Math.ceil(sandboxIdleMs() / 1000);
   const seconds = idleSeconds + Math.max(idleSeconds, 600);
   return seconds <= MAX_CREATEOS_AUTO_PAUSE_SECONDS ? seconds : undefined;
 }
@@ -1647,7 +1753,10 @@ function createosAutoPauseSeconds(): number | undefined {
  * CreateOS fails with a JSend envelope: `{"status":"fail","data":{...}}` for client errors,
  * where `data.code` is stable, and `{"status":"error","message":...}` for server faults.
  */
-function parseCreateOSFailure(text: string): { detail: string; code?: string } {
+function parseCreateOSFailure(text: string): {
+  detail: string;
+  code?: string;
+} {
   let envelope: unknown;
   try {
     envelope = JSON.parse(text);
@@ -1663,7 +1772,11 @@ function parseCreateOSFailure(text: string): { detail: string; code?: string } {
   if (status !== "fail") return { detail: "" };
   if (typeof data === "string") return { detail: data };
   if (!data || typeof data !== "object") return { detail: "" };
-  const code = (data as { code?: unknown }).code;
+  const code = (
+    data as {
+      code?: unknown;
+    }
+  ).code;
   return {
     detail: Object.entries(data)
       .map(([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`)

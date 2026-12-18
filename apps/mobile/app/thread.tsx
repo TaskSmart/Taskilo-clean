@@ -1,28 +1,44 @@
 import { t } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import { isRetryableError } from "@rakazo/core";
+
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
+
 import { useEffect, useState, useSyncExternalStore } from "react";
+
 import { ActivityIndicator, Alert, Pressable, Text, View } from "react-native";
+
 import { Thread } from "../components/thread/thread-screen";
+
 import { currentApiBase, selectedSpaceId } from "../lib/api/api";
+
 import {
   currentReadySessionGeneration,
   currentSessionGeneration,
   loadVerifiedScope,
   subscribeSessionGeneration,
 } from "../lib/api/session";
+
 import { errorText } from "../lib/api/user-error";
+
 import { verifiedScope } from "../lib/api/verified-scope";
+
 import { useMobileTokens } from "../lib/native/native";
+
 import {
   threadRouteSpaceOnFocus,
   threadSpaceRequest,
   threadSpaceSwitchResult,
 } from "../lib/notifications/notification-open";
+
 import { selectSpaceAcrossOrganizations } from "../lib/spaces/organizations";
 
-type ThreadOwner = { key: string; generation: number; userId: string; apiBase: string };
+type ThreadOwner = {
+  key: string;
+  generation: number;
+  userId: string;
+  apiBase: string;
+};
 
 /** The account the last chat confirmed, so a chat opened later in the same session draws at once. */
 let confirmedOwner: ThreadOwner | null = null;
@@ -69,7 +85,7 @@ export default function ThreadRoute() {
         .catch((error) => {
           if (!cancelled && !notified) Alert.alert(t`Could not continue`, errorText(error));
           notified = true;
-          if (!cancelled && isRetryableError(error)) timer = setTimeout(verify, 5_000);
+          if (!cancelled && isRetryableError(error)) timer = setTimeout(verify, 5000);
         });
     verify();
     return () => {
@@ -81,7 +97,9 @@ export default function ThreadRoute() {
   const { t } = useLingui();
   const router = useRouter();
   const focused = useIsFocused();
-  const { spaceId } = useLocalSearchParams<{ spaceId?: string | string[] }>();
+  const { spaceId } = useLocalSearchParams<{
+    spaceId?: string | string[];
+  }>();
   const [activeSpaceId, setActiveSpaceId] = useState<string | null>(() => selectedSpaceId());
   const [switchFailed, setSwitchFailed] = useState(false);
   const [appliedFocus, setAppliedFocus] = useState(focused);
@@ -98,7 +116,6 @@ export default function ThreadRoute() {
   if (focusSync.activeSpaceId !== activeSpaceId) setActiveSpaceId(focusSync.activeSpaceId);
   if (focusSync.switchFailed !== switchFailed) setSwitchFailed(focusSync.switchFailed);
   const request = threadSpaceRequest(spaceId, focusSync.activeSpaceId);
-
   useEffect(() => {
     if (!focused) return;
     const next = threadSpaceRequest(spaceId, activeSpaceId);
@@ -126,7 +143,6 @@ export default function ThreadRoute() {
       cancelled = true;
     };
   }, [activeSpaceId, focused, spaceId]);
-
   if (request.action === "show" && !focusSync.switchFailed)
     return (
       <>

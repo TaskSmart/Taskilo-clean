@@ -1,9 +1,9 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+import { useVoiceCatalog, voiceLanguages } from "@rakazo/chat-ui/hooks";
 import type {
   SettingsScope,
   VoiceCatalogEntry,
   VoiceCredential,
-  VoiceInfo,
   VoiceModelInfo,
   VoiceStatus,
 } from "@rakazo/contracts";
@@ -28,12 +28,14 @@ import {
   FieldLabel,
   Input,
   OptionSelect,
+  ProviderLogo,
   Spinner,
   Switch,
 } from "@rakazo/ui-web";
 import { useQueryClient } from "@tanstack/react-query";
 import { Play, XIcon } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ModelIdentityLogo } from "../../components/models/ModelMarkIcon";
 import { Notice } from "../../components/Notice";
 import { SettingsGroup, SettingsRow } from "../../components/settings/SettingsRows";
 import { callAutoLanguage } from "../../lib/calls/call-language-preference";
@@ -44,6 +46,8 @@ import { useSpaceQueries } from "../../lib/query/query";
 import { useBoundSpaceId, useSpaceRpc } from "../../lib/query/space-rpc";
 import { errorText } from "../../lib/query/user-error";
 import { VoiceModelConnectionActions } from "./voice-model-connection-actions";
+import type { EditableField } from "./voice-options";
+import { CONNECTION_FIELDS, NO_MODELS, selectedProvider } from "./voice-options";
 
 export function VoiceSettingsOverlay({
   onClose,
@@ -101,13 +105,10 @@ export function VoiceSettingsOverlay({
   const providerRef = useRef(provider);
   // Fields the user changed since the form was last filled; a background refresh keeps them.
   const edited = useRef(new Set<EditableField>());
-  // Each list remembers its provider, so one provider's voices never show under another.
-  const [voiceList, setVoiceList] = useState<{ provider: string; voices: VoiceInfo[] }>({
-    provider: cached?.provider ?? "",
-    voices: cached?.voices ?? [],
-  });
-  const voices = voiceList.provider === provider ? voiceList.voices : NO_VOICES;
-  const [modelList, setModelList] = useState<{ provider: string; models: VoiceModelInfo[] }>({
+  const [modelList, setModelList] = useState<{
+    provider: string;
+    models: VoiceModelInfo[];
+  }>({
     provider: "",
     models: [],
   });
@@ -145,7 +146,27 @@ export function VoiceSettingsOverlay({
     sttApiKey,
   };
   const speechModelSave = useRef<string | null>(null);
-  const voicesRequest = useRef(0);
+  const {
+    voices,
+    options: voiceOptions,
+    language,
+    filtering,
+    readVoices,
+    clearVoices,
+  } = useVoiceCatalog(provider, voiceId, cached?.voices);
+  function listVoices(next: string, filter?: string) {
+    return readVoices(
+      next,
+      (lang) =>
+        fetchFresh(
+          queryClient,
+          queries.voice.voices.queryOptions({
+            input: { scope, provider: next, ...(lang ? { language: lang } : {}) },
+          }),
+        ),
+      filter,
+    );
+  }
   const [loading, setLoading] = useState(!cached);
   const [pending, setPending] = useState<"connect" | "disconnect" | "voice" | "test" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -169,23 +190,18 @@ export function VoiceSettingsOverlay({
     },
   });
   const signingIn = signIn.oauthPending || signIn.oauth !== null;
-
   const busy = pending !== null;
-
   // Opening the fold swaps the summary for the form, so focus moves to the key field.
   useEffect(() => {
     if (keyShownFor) document.getElementById(apiKeyId)?.focus();
   }, [keyShownFor, apiKeyId]);
-
   useEffect(() => {
     return () => onBusyChange?.(false);
   }, [onBusyChange]);
-
   function markPending(next: "connect" | "disconnect" | "voice" | "test" | null) {
     setPending(next);
     onBusyChange?.(next !== null);
   }
-
   /**
    * Fill the form from the provider's saved credential; voices load without blocking the form.
    * A background refresh of the provider already on screen keeps only the fields the user has
@@ -196,7 +212,6 @@ export function VoiceSettingsOverlay({
     nextCredentials: VoiceCredential[],
     keepForm = false,
   ) {
-    const request = ++voicesRequest.current;
     const cred = nextCredentials.find((entry) => entry.provider === nextProvider);
     const activeVoice = cred?.voiceId ?? "";
     const keep = (field: EditableField) => keepForm && edited.current.has(field);
@@ -204,7 +219,7 @@ export function VoiceSettingsOverlay({
       edited.current.clear();
       providerRef.current = nextProvider;
       setProvider(nextProvider);
-      setVoiceList({ provider: nextProvider, voices: [] });
+      clearVoices();
     }
     if (!keep("voiceId")) setVoiceId(activeVoice);
     if (!keep("speechModel")) setSpeechModel(cred?.speechModel ?? "");
@@ -213,26 +228,14 @@ export function VoiceSettingsOverlay({
     if (!keep("sttModel")) setSttModel(cred?.sttModel ?? "");
     if (!keep("transcriptionVocabulary")) setTranscriptionVocabulary(undefined);
     if (!keep("sttBaseUrl")) setSttBaseUrl(cred?.sttEndpoint ?? "");
-    if (!cred) return Promise.resolve();
-    return queryClient
-      .fetchQuery(
-        queries.voice.voices.queryOptions({
-          input: { provider: nextProvider, scope },
-          staleTime: 0,
-        }),
-      )
-      .then(
-        (listed) => {
-          if (request !== voicesRequest.current) return;
-          setVoiceList({ provider: nextProvider, voices: listed });
-          if (!keep("voiceId") && !activeVoice && listed[0]) setVoiceId(listed[0].id);
-        },
-        (err: unknown) => {
-          if (request === voicesRequest.current) throw err;
-        },
-      );
+    if (!cred) {
+      clearVoices();
+      return Promise.resolve();
+    }
+    return listVoices(nextProvider).then((listed) => {
+      if (!keep("voiceId") && !activeVoice && listed?.[0]) setVoiceId(listed[0].id);
+    });
   }
-
   /** After a change (every call but the one on open) it never reuses a read sent before it. */
   async function refresh(nextProvider?: string, { keepForm = false, reuse = false } = {}) {
     const [nextCatalog, nextCredentials, nextStatus] = await Promise.all([
@@ -247,7 +250,6 @@ export function VoiceSettingsOverlay({
     setStatus(nextStatus);
     await showProvider(selected, nextCredentials, keepForm && selected === current);
   }
-
   async function chooseProvider(nextProvider: string) {
     setApiKey("");
     setSttApiKey("");
@@ -279,23 +281,16 @@ export function VoiceSettingsOverlay({
       setError(errorText(err, t`Could not load voice settings`)),
     );
   }
-
   useEffect(() => {
     void refresh(undefined, { keepForm: Boolean(cached), reuse: true })
       .catch((err: unknown) => setError(errorText(err, t`Could not load voice settings`)))
       .finally(() => setLoading(false));
   }, []);
-
   const selected = catalog.find((entry) => entry.id === provider) ?? catalog[0];
   const credential = credentials.find((entry) => entry.provider === provider);
   const hiddenSelfHosted =
     !catalog.some((entry) => entry.id === OPENAI_COMPATIBLE_PROVIDER_ID) &&
     credentials.some((entry) => entry.provider === OPENAI_COMPATIBLE_PROVIDER_ID);
-  const voiceOptions = useMemo(
-    () => (voices.length ? voices : voiceId ? [{ id: voiceId, label: voiceId }] : []),
-    [voices, voiceId],
-  );
-
   const selfHosted = selected?.id === OPENAI_COMPATIBLE_PROVIDER_ID;
   // A provider that lists its models lists each model's voices, so typing is the way out only
   // when a model names none.
@@ -310,7 +305,7 @@ export function VoiceSettingsOverlay({
       .fetchQuery(
         queries.voice.models.queryOptions({
           input: { provider: selectedId, scope },
-          staleTime: 60_000,
+          staleTime: 60000,
         }),
       )
       .then(
@@ -336,7 +331,6 @@ export function VoiceSettingsOverlay({
   const offersModelConnection = modelConnections.length > 0 || Boolean(modelSignIn);
   const keyFolded =
     !linked && !credential?.hasKey && offersModelConnection && keyShownFor !== selected?.id;
-
   /** Connects with the key form, or through the account's model connection when given one. */
   async function connect(modelCredentialId?: string): Promise<boolean> {
     if (!selected || (!modelCredentialId && !canConnect)) return false;
@@ -412,7 +406,6 @@ export function VoiceSettingsOverlay({
       markPending(null);
     }
   }
-
   async function disconnectProvider(providerId = credential?.provider) {
     if (!providerId) return;
     setError(null);
@@ -441,7 +434,6 @@ export function VoiceSettingsOverlay({
       markPending(null);
     }
   }
-
   async function chooseVoice(nextVoiceId: string) {
     edited.current.add("voiceId");
     setVoiceId(nextVoiceId);
@@ -465,26 +457,14 @@ export function VoiceSettingsOverlay({
       markPending(null);
     }
   }
-
   /** The server moved the voice to one the new model has; show it with the new model's voices. */
   async function showSavedSpeechModelVoices(providerId: string) {
-    const request = ++voicesRequest.current;
     try {
-      const listed = await queryClient.fetchQuery(
-        queries.voice.voices.queryOptions({
-          input: { provider: providerId, scope },
-          staleTime: 0,
-        }),
-      );
-      if (request !== voicesRequest.current) return;
-      setVoiceList({ provider: providerId, voices: listed });
+      await listVoices(providerId);
     } catch (err) {
-      if (request === voicesRequest.current) {
-        setError(errorText(err, t`Could not load voice settings`));
-      }
+      setError(errorText(err, t`Could not load voice settings`));
     }
   }
-
   async function saveSpeechModel(value = speechModel) {
     if (!credential || !selected?.speechModel) return;
     const next = value.trim();
@@ -518,7 +498,6 @@ export function VoiceSettingsOverlay({
     }
     if (selected.speechModels) await showSavedSpeechModelVoices(selected.id);
   }
-
   async function testVoice() {
     // The sample uses the call's speaker, so it would cut off the reply.
     if (call) return;
@@ -546,7 +525,6 @@ export function VoiceSettingsOverlay({
       markPending(null);
     }
   }
-
   const content = (
     <div className="space-y-4">
       {loading && !catalog.length ? (
@@ -573,6 +551,7 @@ export function VoiceSettingsOverlay({
                     disabled={busy || signingIn}
                     options={catalog.map((entry) => ({
                       value: entry.id,
+                      icon: <ProviderLogo asset={entry.logo} />,
                       label: credentials.some((cred) => cred.provider === entry.id)
                         ? `${entry.name} (${t`Connected`})`
                         : entry.name,
@@ -799,6 +778,27 @@ export function VoiceSettingsOverlay({
               </div>
             </SettingsRow>
           ) : null}
+          {selected?.languages && credential ? (
+            <SettingsRow
+              label={<label htmlFor={`${voiceSelectId}-language`}>{t`Voice language`}</label>}
+              control={
+                <div className="w-56">
+                  <OptionSelect
+                    id={`${voiceSelectId}-language`}
+                    disabled={busy || filtering}
+                    value={language}
+                    options={voiceLanguages(t`All languages`)}
+                    onValueChange={(next) => {
+                      setError(null);
+                      void listVoices(provider, next).catch((err: unknown) =>
+                        setError(errorText(err, t`Could not load voice settings`)),
+                      );
+                    }}
+                  />
+                </div>
+              }
+            />
+          ) : null}
           {selected && credential ? (
             <SettingsRow
               label={<label htmlFor={voiceSelectId}>{t`Voice`}</label>}
@@ -840,7 +840,7 @@ export function VoiceSettingsOverlay({
                       <OptionSelect
                         id={voiceSelectId}
                         value={voiceId}
-                        disabled={busy}
+                        disabled={busy || filtering}
                         options={voiceOptions.map((voice) => ({
                           value: voice.id,
                           label: voice.description
@@ -878,11 +878,24 @@ export function VoiceSettingsOverlay({
                         { value: "", label: t`Default` },
                         ...(speechModel &&
                         !speechModelChoices.some((model) => model.id === speechModel)
-                          ? [{ value: speechModel, label: speechModel }]
+                          ? [
+                              {
+                                value: speechModel,
+                                label: speechModel,
+                                icon: <ProviderLogo asset={selected.logo} />,
+                              },
+                            ]
                           : []),
                         ...speechModelChoices.map((model) => ({
                           value: model.id,
                           label: model.label,
+                          icon: selected.logo ? (
+                            <ProviderLogo asset={selected.logo} />
+                          ) : (
+                            <ModelIdentityLogo
+                              model={{ modelId: model.id, modelLabel: model.label }}
+                            />
+                          ),
                         })),
                       ]}
                       onValueChange={(next) => {
@@ -932,11 +945,9 @@ export function VoiceSettingsOverlay({
       ) : null}
     </div>
   );
-
   if (embedded) {
     return <div data-testid="voice-settings">{content}</div>;
   }
-
   return (
     <Dialog
       open
@@ -974,24 +985,3 @@ export function VoiceSettingsOverlay({
     </Dialog>
   );
 }
-
-function selectedProvider(
-  catalog: VoiceCatalogEntry[],
-  preferred: Array<string | null | undefined>,
-): string {
-  return preferred.find((id) => catalog.some((entry) => entry.id === id)) ?? catalog[0]?.id ?? "";
-}
-
-const NO_VOICES: VoiceInfo[] = [];
-const NO_MODELS: VoiceModelInfo[] = [];
-
-const CONNECTION_FIELDS = [
-  "speechModel",
-  "baseUrl",
-  "ttsModel",
-  "sttModel",
-  "sttBaseUrl",
-  "transcriptionVocabulary",
-] as const;
-
-type EditableField = "voiceId" | (typeof CONNECTION_FIELDS)[number];

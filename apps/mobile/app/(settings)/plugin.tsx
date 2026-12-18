@@ -8,6 +8,7 @@ import {
   connectCatalogItem,
   connectionSharingOrganization,
   installedPluginParts,
+  isCatalogConnectionPending,
   isCatalogItemConnected,
   pluginInstallIsReadOnly,
   pluginInstallScope,
@@ -85,6 +86,7 @@ function PluginScreen() {
   );
   const [allSkills, setAllSkills] = useState(false);
   const [noAuth, setNoAuth] = useState(new Set<string>());
+  const [pendingSignInId, setPendingSignInId] = useState<string | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -212,18 +214,15 @@ function PluginScreen() {
     run(
       "header",
       async (send) => {
+        setPendingSignInId(null);
         const result = await connectCatalogItem(managedApp, connections, {
           begin: (input) => send("connections/begin", input),
           complete: (input) => send("connections/complete", input),
           openUrl: (url) => Linking.openURL(url),
           signal: new AbortController().signal,
         });
-        if (result.status === "pending")
-          Alert.alert(
-            t`Connection pending`,
-            t`Finish connecting in the browser, then refresh this page.`,
-          );
-        else if (botId)
+        if (result.status === "pending") setPendingSignInId(result.connectionId);
+        else if (result.status === "connected" && botId)
           void send("onboarding/appConnected", {
             botId,
             provider: managedApp.slug,
@@ -320,7 +319,7 @@ function PluginScreen() {
             : managedConnected
               ? "secondary"
               : "primary",
-          disabled: managed ? !managedApp : !ready,
+          disabled: managed ? !managedApp : !(ready || (loaded && headerOn)),
           busy,
           onPress: action.onPress,
         },
@@ -386,6 +385,13 @@ function PluginScreen() {
           />
         ) : null}
 
+        {managedApp &&
+        pendingSignInId &&
+        isCatalogConnectionPending(connections, pendingSignInId) ? (
+          <Text accessibilityLiveRegion="polite" style={styles.secondary}>
+            {t`Finish signing in to ${managedApp.name} in your browser.`}
+          </Text>
+        ) : null}
         {error ? (
           <View style={styles.errorRow}>
             <Text style={styles.error}>{error}</Text>

@@ -1,18 +1,28 @@
 import * as z from "zod";
+
 import { BOT_DESCRIPTION_MAX_LENGTH, BOT_NAME_MAX_LENGTH } from "../bots/bot.js";
+
 import { BotAvatarSetSchema, BotAvatarValueSchema } from "../bots/bot-avatar.js";
+
 import { BOT_TEMPLATE_IMPORT_KEY_PREFIX } from "../bots/bot-template.js";
+
 import { ComputerModeSchema } from "../computers/computer.js";
+
 import { AgentImportStatusSchema } from "./agent-import-setup.js";
 
 export const AGENT_IMPORT_MAX_FILES = 500;
-export const AGENT_IMPORT_MAX_FILE_LENGTH = 100_000;
-export const AGENT_IMPORT_MAX_TOTAL_LENGTH = 4_000_000;
+
+export const AGENT_IMPORT_MAX_FILE_LENGTH = 100000;
+
+export const AGENT_IMPORT_MAX_TOTAL_LENGTH = 4000000;
+
 export const AGENT_IMPORT_MAX_PATH_LENGTH = 300;
+
 /** The one path a Grok Bot import sends: the chosen Bot's export, rewritten as JSON. */
 export const GROK_BOT_EXPORT_PATH = "grok-bot-export.json";
+
 /** A Bot with many full-text skills writes more than one Markdown file may hold. */
-export const GROK_BOT_EXPORT_MAX_LENGTH = 1_000_000;
+export const GROK_BOT_EXPORT_MAX_LENGTH = 1000000;
 
 /** The only non-Markdown files an import may send, optionally under the chosen folder's name. */
 const AGENT_IMPORT_CONFIG_PATH =
@@ -48,6 +58,7 @@ export const AgentImportFileSchema = z
       });
     }
   });
+
 export type AgentImportFile = z.infer<typeof AgentImportFileSchema>;
 
 export const AgentImportFilesSchema = z
@@ -71,10 +82,11 @@ export const AgentImportSourceSchema = z.enum([
   "template",
   "grok_bot",
 ]);
+
 export type AgentImportSource = z.infer<typeof AgentImportSourceSchema>;
 
 /**
- * Why an item may not work in Rakazo. Items with a warning start unticked;
+ * Why an item may not work in Taskilo. Items with a warning start unticked;
  * `unsupported_command` cannot run at all and cannot be selected.
  */
 export const AgentImportWarningSchema = z.enum([
@@ -87,7 +99,9 @@ export const AgentImportWarningSchema = z.enum([
   /** A routine's timing changes: an interval loses its start time, or a time zone is unknown. */
   "changed_schedule",
 ]);
+
 export type AgentImportWarning = z.infer<typeof AgentImportWarningSchema>;
+
 const warnings = z.array(AgentImportWarningSchema).default([]);
 
 const status = AgentImportStatusSchema.default({ kind: "ready" });
@@ -96,6 +110,7 @@ export const AgentImportInstructionRoleSchema = z.enum(["persona", "working"]);
 
 /** Unchanged from the template the source writes for a new agent. */
 const stock = z.boolean().default(false);
+
 /** Text shaped like a credential; the match itself is never returned. */
 const containsKey = z.boolean().optional();
 
@@ -109,6 +124,7 @@ export const AgentImportInstructionSchema = z.object({
   /** Sections and files of the source's own runtime the text refers to, e.g. `BOOTSTRAP.md`. */
   mentions: z.array(z.string()).default([]),
 });
+
 export type AgentImportInstruction = z.infer<typeof AgentImportInstructionSchema>;
 
 export const AgentImportMemorySchema = z.object({
@@ -122,6 +138,7 @@ export const AgentImportMemorySchema = z.object({
   stock,
   containsKey,
 });
+
 export type AgentImportMemory = z.infer<typeof AgentImportMemorySchema>;
 
 export const AgentImportSkillSchema = z.object({
@@ -137,6 +154,7 @@ export const AgentImportSkillSchema = z.object({
   status,
   containsKey,
 });
+
 export type AgentImportSkill = z.infer<typeof AgentImportSkillSchema>;
 
 export const AgentImportModelSchema = z.object({
@@ -193,6 +211,7 @@ export const AgentImportSkipReasonSchema = z.enum([
   /** Text that looks like it holds a key, with no box to tick it by. */
   "contains_key",
 ]);
+
 export type AgentImportSkipReason = z.infer<typeof AgentImportSkipReasonSchema>;
 
 /** What the import cannot create itself. The new bot is asked to set it up in its chat. */
@@ -202,6 +221,7 @@ export const AgentImportLeftoverSchema = z.object({
   content: z.string(),
   containsKey,
 });
+
 export type AgentImportLeftover = z.infer<typeof AgentImportLeftoverSchema>;
 
 export const AgentImportPlanSchema = z.object({
@@ -218,15 +238,18 @@ export const AgentImportPlanSchema = z.object({
   leftovers: z.array(AgentImportLeftoverSchema).default([]),
   skipped: z.array(z.object({ path: z.string(), reason: AgentImportSkipReasonSchema })),
 });
+
 export type AgentImportPlan = z.infer<typeof AgentImportPlanSchema>;
 
 export const AgentImportMemoryDestinationSchema = z.enum(["bot", "space"]);
+
 export type AgentImportMemoryDestination = z.infer<typeof AgentImportMemoryDestinationSchema>;
 
 const selectedId = z
   .string()
   .min(1)
   .max(AGENT_IMPORT_MAX_PATH_LENGTH + 20);
+
 const selectedIds = z.array(selectedId);
 
 export const AgentImportSelectionSchema = z.strictObject({
@@ -281,6 +304,7 @@ export const AgentImportCreateInput = z.strictObject({
   avatarSet: BotAvatarSetSchema.optional(),
   selection: AgentImportSelectionSchema,
 });
+
 export type AgentImportCreateInput = z.infer<typeof AgentImportCreateInput>;
 
 export const AGENT_IMPORT_MAX_BATCH = 100;
@@ -303,4 +327,5 @@ export const AgentImportManyInput = z.strictObject({
       }
     }),
 });
+
 export type AgentImportManyInput = z.infer<typeof AgentImportManyInput>;

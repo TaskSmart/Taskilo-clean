@@ -5,6 +5,7 @@ import {
   messagingChatApps,
   messagingConnectOptions,
   messagingProviderLabel,
+  messagingProviderLogo,
   messagingProviderName,
   messagingProviderNamed,
 } from "./messaging-providers.js";
@@ -39,6 +40,14 @@ describe("messaging provider labels", () => {
     expect(messagingProviderLabel("sendblue", "SMS")).toBe("SMS");
     expect(messagingProviderLabel("sendblue", "fax")).toBe("iMessage");
   });
+});
+
+it("shows the messaging app mark for named connections and keeps carrier messages generic", () => {
+  expect(messagingProviderLogo("telegram-work")).toBe("telegram-color");
+  expect(messagingProviderLogo("photon-work")).toBe("messages-color");
+  expect(messagingProviderLogo("sendblue", "iMessage")).toBe("messages-color");
+  expect(messagingProviderLogo("sendblue", "SMS")).toBeUndefined();
+  expect(messagingProviderLogo("sendblue", "RCS")).toBeUndefined();
 });
 
 it("offers Slack authorization once, including before a workspace is installed", () => {

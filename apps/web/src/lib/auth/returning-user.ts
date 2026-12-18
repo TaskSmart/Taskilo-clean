@@ -1,4 +1,4 @@
-/** Set once a session is seen, so a signed-out return to `/` opens sign-in instead of sign-up. */
+/** Set once a session is seen, so a signed-out return to `/` opens sign-in. */
 export const SIGNED_IN_BEFORE_KEY = "rakazo.signed-in-before";
 
 export function hasSignedInBefore(): boolean {
@@ -13,7 +13,7 @@ export function rememberSignedIn(): void {
   try {
     window.localStorage.setItem(SIGNED_IN_BEFORE_KEY, "1");
   } catch {
-    // Private mode / blocked storage: new visitors and returning ones both land on sign-up.
+    // Blocked storage means the app shows the welcome again.
   }
 }
 

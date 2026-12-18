@@ -929,3 +929,78 @@ describe("example plugins", () => {
     expect(plugin.skills.some((s) => builtins.includes(s.name))).toBe(false);
   });
 });
+
+describe("Taskilo reference-file compatibility", () => {
+  it.each([
+    "__proto__/guide.md",
+    "constructor/guide.md",
+    "prototype/guide.md",
+    "SKILL.MD",
+    " drive.md",
+    "refs/../guide.md",
+    "refs/drive:guide.md",
+    "refs/guide.sh",
+    "refs/guide.md\0",
+  ])("refuses unsafe companion %s", (path) => {
+    const input = [...files(), { path: `skills/example-skill/${path}`, content: "guide" }];
+    if (path.includes("..") || path.includes(":") || path.includes("\0")) {
+      expect(() => parse(input)).toThrow(/paths/);
+    } else if (path === "SKILL.MD") {
+      expect(() => parse(input)).toThrow(/duplicate file/);
+    } else {
+      const preview = parse(input);
+      expect(preview.skills).toEqual([]);
+      expect(preview.skipped.some((item) => item.kind === "skill_invalid")).toBe(true);
+    }
+  });
+  it("refuses binary and multi-byte oversize reference content", () => {
+    expect(
+      parse([...files(), { path: "skills/example-skill/guide.md", content: "text\0binary" }])
+        .skills,
+    ).toEqual([]);
+    expect(() =>
+      parse([...files(), { path: "skills/example-skill/guide.md", content: "é".repeat(50_001) }]),
+    ).toThrow(/too large/);
+  });
+  it.each([
+    ["refs/Guide.md", "refs/guide.md"],
+    ["refs/café.md", "refs/cafe\u0301.md"],
+  ])("rejects ambiguous listing aliases %s and %s", (first, second) => {
+    const paths = [`skills/example-skill/${first}`, `skills/example-skill/${second}`];
+    expect(() => parse([...files(), ...paths.map((path) => ({ path, content: "x" }))])).toThrow(
+      /duplicate file/,
+    );
+    expect(classifyPluginFiles(["skills/example-skill/SKILL.md", ...paths])).toBe("incomplete");
+  });
+  it("browse refuses the same reserved companion paths as preview", () => {
+    expect(
+      classifyPluginFiles(["skills/example/SKILL.md", "skills/example/__proto__/guide.md"]),
+    ).toBe("incomplete");
+  });
+  it("does not turn a linked command into an executable prompt skill", () => {
+    const preview = parse([...files(), { path: "commands/linked.md", content: "\u0001" }]);
+    expect(preview.skills.map((item) => item.name)).toEqual(["example-skill"]);
+    expect(preview.skipped).toContainEqual(expect.objectContaining({ name: "commands/linked.md" }));
+  });
+  it("parses agent name collisions identically regardless of acquisition order", () => {
+    const one = "---\nname: helper\ndescription: Helper\n---\n\nFirst instructions.";
+    const input = [
+      ...files(),
+      { path: "agents/a.md", content: one },
+      { path: "agents/b.md", content: one.replace("First", "Second") },
+    ];
+    expect(parse(input.reverse())).toEqual(parse(input));
+  });
+  it.each([
+    { gitUrl: "http://github.com/a/b" },
+    { gitUrl: "https://user:password@github.com/a/b" },
+    { gitUrl: "https://github.com:8443/a/b" },
+    { gitUrl: "https://github.com/a/b?token=secret" },
+    { gitUrl: "https://github.com/a/b#subdir" },
+    { gitUrl: "https://github.com/a/b", subdir: "../escape" },
+  ])("validates direct acquisition input before reading: %j", async (source) => {
+    const read = vi.fn();
+    await expect(fetchGitHubRepo(source, undefined, read)).rejects.toThrow();
+    expect(read).not.toHaveBeenCalled();
+  });
+});

@@ -11,12 +11,14 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Components } from "react-markdown";
+import type { Components, Options } from "react-markdown";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { MarkdownPageLinksContext } from "./markdown";
 import type { HastNode } from "./table-utils";
 import "./markdown.web.css";
 import "./markdown-table.css";
@@ -57,7 +59,9 @@ import {
   useLinkFavicon,
 } from "./markdown";
 import { useMarkdownCopy } from "./markdown-copy";
+import { MarkdownEquation } from "./markdown-equation.web";
 import { useMarkdownLinkCopy, useMarkdownLinkTrust } from "./markdown-link-prompt";
+import { normalizeMathDelimiters } from "./markdown-math";
 import { MarkdownTable, MarkdownTableSourceContext } from "./markdown-table";
 import { isMermaidFence, mermaidSvgImage } from "./mermaid";
 import { useMermaidSvg } from "./mermaid.web";
@@ -182,11 +186,14 @@ function MarkdownPre({
   ...props
 }: React.ComponentPropsWithoutRef<"pre"> & { node?: MarkdownHast }) {
   const streamingSource = useContext(StreamingSourceContext);
+  const code = codeElement(node);
+  const classNames = code?.properties?.className;
+  if (Array.isArray(classNames) && classNames.includes("math-display")) {
+    return <MarkdownEquation source={codeText(code).trimEnd()} display />;
+  }
   const diagram = mermaidFenceSource(node);
   const prose = diagram === undefined && isProseFence(fenceLanguage(node));
-  const codeBlock = (
-    <CodeBlock {...props} copyable={/\S/.test(codeText(codeElement(node)))} prose={prose} />
-  );
+  const codeBlock = <CodeBlock {...props} copyable={/\S/.test(codeText(code))} prose={prose} />;
   if (diagram === undefined) return codeBlock;
   // Parser offsets identify the fence inside quotes and lists too. Inspect the original source,
   // since a display-only closing fence must never trigger a diagram render.
@@ -307,15 +314,22 @@ function useExternalLinkConfirm() {
 }
 
 /** Opens a link the way a chat link opens: through the prompt unless it is in-app or trusted. */
-export function useExternalLinkOpener(): { open: (url: string) => void; dialog: ReactNode } {
+export function useExternalLinkOpener({ confirmEmail = false } = {}): {
+  open: (url: string) => void;
+  dialog: ReactNode;
+} {
   const { request, dialog } = useExternalLinkConfirm();
   const { sites } = useMarkdownLinkTrust();
   const open = useCallback(
     (url: string) => {
-      if (markdownLinkNeedsPrompt(url, pageOrigin(), sites)) request(url);
+      if (
+        (confirmEmail && url.startsWith("mailto:")) ||
+        markdownLinkNeedsPrompt(url, pageOrigin(), sites)
+      )
+        request(url);
       else openExternalLink(url);
     },
-    [request, sites],
+    [confirmEmail, request, sites],
   );
   return { open, dialog };
 }
@@ -673,6 +687,12 @@ export function PageIcon({ className }: { className?: string }) {
 
 const components: Components = {
   a: MarkdownAnchor,
+  code({ node, ...props }) {
+    if (props.className?.split(/\s+/).includes("math-inline")) {
+      return <MarkdownEquation source={codeText(node)} />;
+    }
+    return <code {...props} />;
+  },
   img({ node: _node, src, alt, title }) {
     return (
       <MarkdownImage src={typeof src === "string" ? src : undefined} alt={alt} title={title} />
@@ -743,7 +763,13 @@ export function LinkifiedText({
   );
 }
 
-const remarkPlugins = [remarkGfm, remarkBreaks];
+// A single dollar stays available for prices in chat prose.
+const mathOptions = { singleDollarTextMath: false };
+const remarkPlugins: NonNullable<Options["remarkPlugins"]> = [
+  remarkGfm,
+  [remarkMath, mathOptions],
+  remarkBreaks,
+];
 const rehypePlugins = [preserveSkippedTableText];
 
 // MarkdownImage decides what an image source may do, so it receives the source as written.
@@ -812,7 +838,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
 type SourceBlock = { start: number; source: string; type: string; key: string };
 type SplitSource = { text: string; blocks: SourceBlock[] };
 
-const blockParser = unified().use(remarkParse).use(remarkGfm);
+const blockParser = unified().use(remarkParse).use(remarkGfm).use(remarkMath, mathOptions);
 // Link and footnote definitions apply to the whole document, so such text is never split.
 const definition = /\]:/;
 
@@ -860,19 +886,22 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   children,
   streaming = false,
   renderMention,
-  onOpenPage,
+  onOpenPage: openPage,
 }: ChatMarkdownProps) {
   const { request, dialog } = useExternalLinkConfirm();
   // A streamed reply stays split once it finishes, so its blocks are not drawn again.
   const [split, setSplit] = useState(streaming);
   if (streaming && !split) setSplit(true);
   const previousSplit = useRef<SplitSource | undefined>(undefined);
+  const source = useMemo(() => normalizeMathDelimiters(children), [children]);
   const blocks = useMemo(() => {
     if (!split) return undefined;
-    previousSplit.current = splitSource(children, previousSplit.current);
+    previousSplit.current = splitSource(source, previousSplit.current);
     return previousSplit.current.blocks;
-  }, [children, split]);
+  }, [source, split]);
 
+  const inheritedOpenPage = useContext(MarkdownPageLinksContext);
+  const onOpenPage = openPage ?? inheritedOpenPage ?? undefined;
   const inlineChips = useMemo(() => ({ renderMention, onOpenPage }), [renderMention, onOpenPage]);
   return (
     <ConfirmLinkContext.Provider value={request}>
@@ -894,7 +923,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
                   </Fragment>
                 ))
               ) : (
-                <MarkdownBlock source={children} streaming={streaming} />
+                <MarkdownBlock source={source} streaming={streaming} />
               )}
             </PlainTextOnFailure>
           </LinkFaviconsPausedContext.Provider>
@@ -909,6 +938,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 export type { ChatMarkdownProps, LinkFavicons } from "./markdown";
 export {
   LinkFaviconsContext,
+  MarkdownPageLinksProvider,
   RemoteImagesContext,
   useLinkFavicon,
   withBlockMentions,

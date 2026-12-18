@@ -152,6 +152,11 @@ const BLOCK_MARKDOWN: { [K in MessageBlock["kind"]]: (block: Block<K>) => string
   child_bot: (block) => [`@${oneLine(block.name)} ${STATUS_MARK[block.status] ?? ""}`],
   cloud_agent: (block) => [titled("💻", block.title, block.status), block.prUrl ?? block.url],
   meta: (block) => [`_${oneLine(block.text)}_`],
+  // Coach cards belong to the private coaching record, outside a chat export.
+  coach_check_in: omitted,
+  coach_log: omitted,
+  coach_plan: omitted,
+  coach_summary: omitted,
   // chatMarkdown lists a message's files after its text.
   file: omitted,
   image: omitted,

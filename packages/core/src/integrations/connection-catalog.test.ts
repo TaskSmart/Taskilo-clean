@@ -5,6 +5,7 @@ import {
   catalogItemAccounts,
   connectCatalogItem,
   connectionLabelFrom,
+  isCatalogConnectionPending,
   isCatalogItemConnected,
   nextCatalogAccountLabel,
   waitForConnection,
@@ -134,6 +135,34 @@ describe("connection catalog", () => {
     });
     expect(result).toEqual({ status: "connected", connectionId: "new" });
     expect(complete).not.toHaveBeenCalled();
+  });
+
+  it("keeps the waiting message tied to the account that is still authorizing", async () => {
+    vi.useFakeTimers();
+    try {
+      const result = connectCatalogItem(item, [], {
+        begin: async () => ({ connectionId: "new", authorizationUrl: "https://auth.example.test" }),
+        complete: async () => account("new", "pending"),
+        openUrl: vi.fn(),
+        signal: new AbortController().signal,
+      });
+      await vi.runAllTimersAsync();
+      const attempt = await result;
+      expect(attempt).toEqual({ status: "pending", connectionId: "new" });
+      if (attempt.status !== "pending") throw new Error("Expected pending authorization");
+      const olderAccount = account("older", "connected");
+      expect(
+        isCatalogConnectionPending([olderAccount, account("new", "pending")], attempt.connectionId),
+      ).toBe(true);
+      expect(
+        isCatalogConnectionPending(
+          [olderAccount, account("new", "connected")],
+          attempt.connectionId,
+        ),
+      ).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stops when the attempt is superseded", async () => {

@@ -14,6 +14,13 @@ class NotificationRpcTest {
   private val limit = 16 * 1024 * 1024
 
   @Test
+  fun `rejects reserved custom headers before sending a request`() {
+    assertThrows(IllegalArgumentException::class.java) {
+      rpc("http://127.0.0.1:1", "token", "space", mapOf("Authorization" to "other"), "runs/list", JSONObject())
+    }
+  }
+
+  @Test
   fun `accepts a response at the byte limit`() {
     val json = "{\"json\":{\"text\":\"é\"}}".toByteArray(Charsets.UTF_8)
     withResponse(json + ByteArray(limit - json.size) { ' '.code.toByte() }) { endpoint ->
@@ -39,7 +46,7 @@ class NotificationRpcTest {
     }
   }
 
-  private fun request(endpoint: String) = rpc(endpoint, "token", "space", "", "runs/list", JSONObject())
+  private fun request(endpoint: String) = rpc(endpoint, "token", "space", emptyMap(), "runs/list", JSONObject())
 
   private fun withResponse(body: ByteArray, chunked: Boolean = false, test: (String) -> Unit) {
     ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->

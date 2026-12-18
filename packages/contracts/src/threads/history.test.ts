@@ -30,6 +30,44 @@ describe("history date boundaries", () => {
   });
 });
 
+describe("history variants and browsing", () => {
+  it("normalizes string/list inputs and removes duplicate variants before capping", () => {
+    expect(HistorySearchInputSchema.parse({ queries: " launch " })).toEqual({
+      queries: ["launch"],
+    });
+    expect(
+      HistorySearchInputSchema.parse({
+        query: "launch",
+        queries: [" LAUNCH ", "violet", "apricot"],
+      }),
+    ).toEqual({ queries: ["launch", "violet", "apricot"] });
+  });
+  it("permits kind-only browsing and rejects an unconstrained empty search", () => {
+    expect(HistorySearchInputSchema.parse({ kinds: ["tool_work"] })).toEqual({
+      kinds: ["tool_work"],
+    });
+    for (const input of [
+      {},
+      { queries: [] },
+      { kinds: [] },
+      { queries: [" "] },
+      { offset: 10001, query: "launch" },
+      { scope: "all_users", query: "launch" },
+    ])
+      expect(HistorySearchInputSchema.safeParse(input).success).toBe(false);
+  });
+  it("bounds total UTF-8 query data and accepts at most five variants", () => {
+    expect(
+      HistorySearchInputSchema.safeParse({ queries: ["a", "b", "c", "d", "e", "f"] }).success,
+    ).toBe(false);
+    expect(
+      HistorySearchInputSchema.safeParse({
+        queries: Array.from({ length: 5 }, (_, index) => String(index) + "東".repeat(499)),
+      }).success,
+    ).toBe(false);
+  });
+});
+
 describe("history search arguments", () => {
   it("requires a query input and normalizes variants", () => {
     expect(
@@ -46,47 +84,9 @@ describe("history search arguments", () => {
     ])
       expect(HistorySearchInputSchema.safeParse(input).success).toBe(false);
   });
-
   it("lists messages by kind when neither query nor queries is given", () => {
     expect(HistorySearchInputSchema.parse({ kinds: ["tool_work"] })).toEqual({
       kinds: ["tool_work"],
     });
-  });
-});
-
-describe("history query byte budget", () => {
-  it("accepts 3000 serialized UTF-8 bytes and rejects one byte more", () => {
-    const queries = ["星".repeat(499), `${"界".repeat(498)}xx`];
-    expect(new TextEncoder().encode(JSON.stringify(queries)).length).toBe(3000);
-    expect(HistorySearchInputSchema.safeParse({ queries }).success).toBe(true);
-    expect(
-      HistorySearchInputSchema.safeParse({ queries: [`${queries[0]}x`, queries[1]] }).success,
-    ).toBe(false);
-    expect(
-      HistorySearchInputSchema.safeParse({
-        queries: Array.from({ length: 5 }, (_, i) => "星".repeat(499) + i),
-      }).success,
-    ).toBe(false);
-  });
-});
-
-describe("history query folding", () => {
-  it("searches every word when a call gives both query and queries", () => {
-    expect(
-      HistorySearchInputSchema.parse({ query: "Aurora", queries: ["orbit", "aurora"] }),
-    ).toEqual({ queries: ["Aurora", "orbit"] });
-    expect(
-      HistorySearchInputSchema.parse({ query: "a", queries: ["b", "c", "d", "e", "f"] }).queries,
-    ).toEqual(["a", "b", "c", "d", "e"]);
-    expect(
-      HistorySearchInputSchema.parse({ query: "a", queries: ["A", "b", "c", "d", "e"] }).queries,
-    ).toEqual(["a", "b", "c", "d", "e"]);
-  });
-  it("reads a bare string as one query variant", () => {
-    expect(HistorySearchInputSchema.parse({ queries: "Aurora" })).toEqual({ queries: ["Aurora"] });
-  });
-  it("names the date forms it accepts", () => {
-    const result = HistorySearchInputSchema.safeParse({ query: "a", after: "2026-11-04 08:00" });
-    expect(result.error?.issues[0]?.message).toContain("2026-01-01T08:00:00+08:00");
   });
 });

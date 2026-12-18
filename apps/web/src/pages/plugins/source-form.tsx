@@ -1,5 +1,6 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { IntegrationCatalogSurface, McpSourcePreset } from "@rakazo/contracts";
+import { mcpSourcePresetAuth } from "@rakazo/core";
 import { Button, Field, FieldDescription, FieldLabel, Input, OptionSelect } from "@rakazo/ui-web";
 import { useState } from "react";
 import { ViewTitle } from "./parts";
@@ -31,7 +32,7 @@ export function useSourceForm() {
     setSourceName(preset?.name ?? "");
     setSourceUrl(preset?.url ?? preset?.defaultUrl ?? "");
     setCredential("");
-    setAuthType(preset?.signIn ? "oauth" : preset ? "bearer" : "none");
+    setAuthType(mcpSourcePresetAuth(preset));
     setAuthName("x-api-key");
   }
 
@@ -179,7 +180,7 @@ export function SourceFormView({
             />
             {unreviewed ? (
               <FieldDescription>
-                <Trans>Not reviewed by Rakazo. Only add it if you trust this address.</Trans>
+                <Trans>Not reviewed by Taskilo. Only add it if you trust this address.</Trans>
               </FieldDescription>
             ) : null}
           </Field>
@@ -214,7 +215,7 @@ export function SourceFormView({
             />
           </Field>
         ) : null}
-        {(!custom || authType !== "none") && authType !== "oauth" ? (
+        {authType === "bearer" || authType === "header" ? (
           <Field>
             <FieldLabel htmlFor="source-credential">
               {sourcePreset?.credentialHelpUrl ? (

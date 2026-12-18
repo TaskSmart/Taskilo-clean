@@ -1,5 +1,6 @@
 import type { Run } from "@rakazo/contracts";
 import { isBackgroundRunTrigger, isRunWaitingOnUser, isRunWorking } from "../runs/run-state.js";
+import { avatarSharedTimeMs } from "./avatar-life.js";
 import type {
   LogoAvatarActivity,
   LogoAvatarEvent,
@@ -10,8 +11,15 @@ import {
   logoAvatarActivity,
   reduceLogoAvatarSignals,
 } from "./logo-avatar-activity.js";
+import { TASKILO_REPLY_BEAT_MS } from "./logo-avatar-motion.js";
 
 type ActivityRun = Pick<Run, "id" | "botId" | "status" | "trigger">;
+export interface LogoAvatarReplyBeat {
+  id: number;
+  startedAt: number;
+  completed?: boolean;
+}
+type LiveRun = { signals: LogoAvatarSignals; stamp: number; replyBeat?: LogoAvatarReplyBeat };
 export interface LogoAvatarActivitySnapshot {
   threadId: string;
   cursor: number;
@@ -49,19 +57,21 @@ export function createLogoAvatarActivityStore() {
     {
       cursor: number;
       owners: Set<string>;
-      runs: Map<string, { signals: LogoAvatarSignals; stamp: number }>;
+      runs: Map<string, LiveRun>;
       idleBots: Set<string>;
     }
   >();
   const sources = new Map<string, Set<string>>();
   const listeners = new Set<() => void>();
   let activities = new Map<string, LogoAvatarActivity>();
+  let replyBeats = new Map<string, LogoAvatarReplyBeat>();
   let backgroundOnly = new Set<string>();
   let stamp = 0;
 
   const publish = () => {
-    const grouped = new Map<string, { signals: LogoAvatarSignals; stamp: number }[]>();
+    const grouped = new Map<string, LiveRun[]>();
     const next = new Map<string, LogoAvatarActivity>();
+    const nextReplyBeats = new Map<string, LogoAvatarReplyBeat>();
     const nextBackgroundOnly = new Set<string>();
     for (const thread of threads.values()) {
       for (const botId of thread.idleBots) next.set(botId, "idle");
@@ -84,22 +94,34 @@ export function createLogoAvatarActivityStore() {
           if (PRIORITY[activity] > PRIORITY[selected]) selected = activity;
         }
         next.set(botId, selected);
+        if (selected === "writing") {
+          for (const run of active) {
+            if (!run.signals.composing || run.signals.tools.length || !run.replyBeat) continue;
+            const selectedBeat = nextReplyBeats.get(botId);
+            if (!selectedBeat || run.replyBeat.id > selectedBeat.id)
+              nextReplyBeats.set(botId, run.replyBeat);
+          }
+        }
       } else {
         const latest = foreground.reduce<(typeof foreground)[number] | undefined>(
           (previous, run) => (!previous || run.stamp > previous.stamp ? run : previous),
           undefined,
         );
+        if (latest?.replyBeat?.completed) nextReplyBeats.set(botId, latest.replyBeat);
         next.set(botId, latest?.signals.status === "failed" ? "error" : "idle");
       }
     }
     if (
       next.size === activities.size &&
       [...next].every(([botId, value]) => activities.get(botId) === value) &&
+      nextReplyBeats.size === replyBeats.size &&
+      [...nextReplyBeats].every(([botId, value]) => replyBeats.get(botId) === value) &&
       nextBackgroundOnly.size === backgroundOnly.size &&
       [...nextBackgroundOnly].every((botId) => backgroundOnly.has(botId))
     )
       return;
     activities = next;
+    replyBeats = nextReplyBeats;
     backgroundOnly = nextBackgroundOnly;
     for (const listener of listeners) listener();
   };
@@ -152,6 +174,9 @@ export function createLogoAvatarActivityStore() {
       if (known && (known !== "idle" || backgroundOnly.has(botId))) return known;
       return logoAvatarStatusActivity(status);
     },
+    getReplyBeat(botId: string): LogoAvatarReplyBeat | undefined {
+      return replyBeats.get(botId);
+    },
     hydrate(source: string, snapshot: LogoAvatarActivitySnapshot) {
       const thread = own(source, snapshot.threadId);
       if (snapshot.cursor <= thread.cursor) return;
@@ -184,7 +209,32 @@ export function createLogoAvatarActivityStore() {
       );
       if (previous?.signals === signals) return;
       thread.idleBots.delete(event.botId);
-      thread.runs.set(event.runId, { signals, stamp: ++stamp });
+      stamp++;
+      let replyBeat = signals.composing && !signals.tools.length ? previous?.replyBeat : undefined;
+      if (
+        signals.composing &&
+        !signals.tools.length &&
+        !signals.background &&
+        isRunWorking(signals.status) &&
+        event.type === "thread.progress" &&
+        event.payload.shown === true
+      ) {
+        const startedAt = avatarSharedTimeMs();
+        if (!replyBeat || startedAt - replyBeat.startedAt >= TASKILO_REPLY_BEAT_MS)
+          replyBeat = { id: stamp, startedAt };
+      } else if (event.type === "thread.progress") {
+        replyBeat = undefined;
+      }
+      // A live foreground success gets one jump. Hydration and reconnects never replay it.
+      if (
+        event.type === "run.completed" &&
+        !signals.background &&
+        previous &&
+        (isRunWorking(previous.signals.status) || isRunWaitingOnUser(previous.signals.status))
+      ) {
+        replyBeat = { id: stamp, startedAt: avatarSharedTimeMs(), completed: true };
+      }
+      thread.runs.set(event.runId, { signals, stamp, replyBeat });
       if (!isRunWorking(signals.status) && !isRunWaitingOnUser(signals.status)) {
         for (const [runId, old] of thread.runs) {
           if (

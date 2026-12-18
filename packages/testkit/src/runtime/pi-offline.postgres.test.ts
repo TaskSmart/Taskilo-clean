@@ -89,6 +89,16 @@ describe.skipIf(!databaseAvailable)("offline Pi product journey", () => {
       });
       expect(signup.status).toBeLessThan(400);
       const cookie = sessionCookieHeader(signup);
+      await rpc(handles.app, cookie, "approvalRules/set", {
+        effect: "always_allow",
+        matchKind: "tool",
+        matchValue: "write_file",
+      });
+      await rpc(handles.app, cookie, "approvalRules/set", {
+        effect: "always_allow",
+        matchKind: "tool",
+        matchValue: "shell",
+      });
       await rpc(handles.app, cookie, "models/connect", {
         provider: model.model.provider,
         modelId: model.model.id,

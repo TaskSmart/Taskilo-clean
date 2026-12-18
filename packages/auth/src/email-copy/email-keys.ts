@@ -3,6 +3,14 @@
  * `{placeholders}`. This repository holds no wording for them; adding an email or key starts here.
  */
 export const EMAIL_COPY_KEYS = {
+  "plugin-received": { subject: [], body: [] },
+  "integration-claim": { subject: [], body: [], link: [] },
+  "plugin-admin": { subject: ["name"], body: ["name", "email", "source"], link: [] },
+  "claim-admin": { subject: ["name"], body: ["name", "email", "source"], link: [] },
+  "plugin-approved": { subject: ["name"], body: ["name"] },
+  "plugin-rejected": { subject: ["name"], body: ["name"] },
+  "claim-approved": { subject: ["name"], body: ["name"] },
+  "claim-rejected": { subject: ["name"], body: ["name"] },
   welcome: {
     subject: [],
     intro: [],

@@ -1,7 +1,11 @@
 import type { PrismaClient } from "../database/client.js";
+
 import { Prisma } from "../database/client.js";
+
 import { ciphertextKeyId, isCiphertext, jsonKeyIds, jsonNeedsSealing } from "./content-crypto.js";
+
 import { contentEncryptionOf, ENCRYPTED_MODELS } from "./content-encryption.js";
+
 import type { ContentKeyRing } from "./content-keys.js";
 
 /**
@@ -13,7 +17,9 @@ export type ContentMigrationMode = "encrypt" | "reencrypt" | "decrypt";
 
 interface TableSpec {
   model: keyof typeof ENCRYPTED_MODELS;
+
   delegate:
+    | "run"
     | "message"
     | "event"
     | "memoryDocument"
@@ -22,14 +28,20 @@ interface TableSpec {
     | "botEmailMessage"
     | "meetingSession"
     | "nativeCalendarRequest"
+    | "pageVersion"
     | "pageReaderState"
     | "task";
+
   /** Scans return them in this order as `values`. */
   columns: string[];
-  json: boolean;
+
+  json: boolean | string[];
+
   /** Preserve @updatedAt so a migration does not reorder recently edited documents. */
   updatedAt?: boolean;
+
   scan: (cursor: string, limit: number) => Prisma.Sql;
+
   writePlaintext: (id: string, row: Record<string, unknown>) => Prisma.Sql;
 }
 
@@ -41,7 +53,23 @@ interface ScannedRow {
   tokens?: boolean;
 }
 
+function requiredText(value: unknown): string {
+  if (typeof value !== "string") throw new Error("Expected text during content migration");
+  return value;
+}
 const TABLES: TableSpec[] = [
+  {
+    model: "Run",
+    delegate: "run",
+    columns: ["turnCheckpoint"],
+    json: false,
+    updatedAt: true,
+    scan: (cursor, limit) => Prisma.sql`
+          SELECT id, jsonb_build_array("turnCheckpoint") AS values, "spaceId", "userId" AS owner
+          FROM runs WHERE id > ${cursor} AND "turnCheckpoint" IS NOT NULL ORDER BY id LIMIT ${limit}`,
+    writePlaintext: (id, row) => Prisma.sql`
+          UPDATE runs SET "turnCheckpoint" = ${row.turnCheckpoint as string} WHERE id = ${id}`,
+  },
   {
     model: "NativeCalendarRequest",
     delegate: "nativeCalendarRequest",
@@ -54,6 +82,19 @@ const TABLES: TableSpec[] = [
     writePlaintext: (id, row) => Prisma.sql`
       UPDATE native_calendar_requests SET operation = ${row.operation == null ? null : JSON.stringify(row.operation)}::jsonb,
         result = ${row.result == null ? null : JSON.stringify(row.result)}::jsonb WHERE id = ${id}`,
+  },
+  {
+    model: "PageVersion",
+    delegate: "pageVersion",
+    columns: ["source", "code"],
+    json: false,
+    scan: (
+      cursor,
+      limit,
+    ) => Prisma.sql`SELECT v.id, jsonb_build_array(v.source,v.code) AS values, p."spaceId", v."pageId" AS owner
+        FROM page_versions v JOIN pages p ON p.id = v."pageId" WHERE v.id > ${cursor} ORDER BY v.id LIMIT ${limit}`,
+    writePlaintext: (id, row) =>
+      Prisma.sql`UPDATE page_versions SET source = ${requiredText(row.source)}, code = ${requiredText(row.code)} WHERE id = ${id}`,
   },
   {
     model: "PageReaderState",
@@ -75,8 +116,10 @@ const TABLES: TableSpec[] = [
       SELECT id, jsonb_build_array("meetingUrl", transcript) AS values, "spaceId", "userId" AS owner
       FROM meeting_sessions WHERE id > ${cursor} AND ("meetingUrl" IS NOT NULL OR transcript IS NOT NULL)
       ORDER BY id LIMIT ${limit}`,
-    writePlaintext: (id, row) =>
-      Prisma.sql`UPDATE meeting_sessions SET "meetingUrl" = ${row.meetingUrl as string | null},
+    writePlaintext: (
+      id,
+      row,
+    ) => Prisma.sql`UPDATE meeting_sessions SET "meetingUrl" = ${row.meetingUrl as string | null},
         transcript = ${row.transcript as string | null} WHERE id = ${id}`,
   },
   {
@@ -126,7 +169,7 @@ const TABLES: TableSpec[] = [
       SELECT id, jsonb_build_array(content) AS values, "spaceId", "userId" AS owner FROM memory_documents
       WHERE id > ${cursor} ORDER BY id LIMIT ${limit}`,
     writePlaintext: (id, row) =>
-      Prisma.sql`UPDATE memory_documents SET content = ${row.content as string} WHERE id = ${id}`,
+      Prisma.sql`UPDATE memory_documents SET content = ${requiredText(row.content)} WHERE id = ${id}`,
   },
   {
     model: "MemoryRevision",
@@ -138,7 +181,7 @@ const TABLES: TableSpec[] = [
       FROM memory_revisions r JOIN memory_documents d ON d.id = r."documentId"
       WHERE r.id > ${cursor} ORDER BY r.id LIMIT ${limit}`,
     writePlaintext: (id, row) =>
-      Prisma.sql`UPDATE memory_revisions SET content = ${row.content as string} WHERE id = ${id}`,
+      Prisma.sql`UPDATE memory_revisions SET content = ${requiredText(row.content)} WHERE id = ${id}`,
   },
   {
     model: "Thread",
@@ -172,16 +215,19 @@ const TABLES: TableSpec[] = [
       SELECT id, jsonb_build_array("fromAddress", "fromName", subject, text) AS values,
         "spaceId", "botId" AS owner, "searchTokens" IS NOT NULL AS tokens
       FROM bot_email_messages WHERE id > ${cursor} ORDER BY id LIMIT ${limit}`,
-    writePlaintext: (id, row) =>
-      Prisma.sql`UPDATE bot_email_messages SET "fromAddress" = ${row.fromAddress as string},
+    writePlaintext: (
+      id,
+      row,
+    ) => Prisma.sql`UPDATE bot_email_messages SET "fromAddress" = ${row.fromAddress as string},
         "fromName" = ${row.fromName as string}, subject = ${row.subject as string},
         text = ${row.text as string}, "searchTokens" = NULL WHERE id = ${id}`,
   },
 ];
 
 function keyIds(table: TableSpec, values: unknown[]): string[] {
-  return values.flatMap((value) => {
-    if (table.json) return jsonKeyIds(value);
+  return values.flatMap((value, index) => {
+    if (Array.isArray(table.json) ? table.json.includes(table.columns[index]!) : table.json)
+      return jsonKeyIds(value);
     const id = ciphertextKeyId(value);
     return id ? [id] : [];
   });
@@ -195,8 +241,12 @@ async function needsWork(
 ): Promise<boolean> {
   const ids = keyIds(table, row.values);
   if (mode === "decrypt") return ids.length > 0 || row.tokens === true;
-  const plaintext = row.values.some((value) =>
-    table.json ? jsonNeedsSealing(value) : !isCiphertext(value),
+  const plaintext = row.values.some(
+    (value, index) =>
+      value != null &&
+      ((Array.isArray(table.json) ? table.json.includes(table.columns[index]!) : table.json)
+        ? jsonNeedsSealing(value)
+        : !isCiphertext(value)),
   );
   if (plaintext || row.tokens === false) return true;
   if (mode !== "reencrypt" || !row.spaceId) return false;
@@ -228,7 +278,11 @@ export async function migrateContent(
 ): Promise<ContentMigrationProgress[]> {
   const encryption = contentEncryptionOf(prisma);
   if (!encryption) throw new Error("Content migration needs an encrypting database client");
+  if (options.mode !== "decrypt" && !encryption.ring.encryptWrites)
+    throw new Error("Enable CONTENT_ENCRYPTION before encrypting or re-encrypting content");
   const batchSize = options.batchSize ?? 200;
+  if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 5000)
+    throw new Error("Content migration batchSize must be an integer from 1 to 5000");
   const results: ContentMigrationProgress[] = [];
   for (const table of TABLES) {
     const progress = { table: ENCRYPTED_MODELS[table.model]!.table, scanned: 0, updated: 0 };
@@ -280,7 +334,11 @@ async function rewrite(
             ...(table.updatedAt ? { updatedAt: true } : {}),
           },
         },
-      ])) as Array<Record<string, unknown> & { id: string }>;
+      ])) as Array<
+        Record<string, unknown> & {
+          id: string;
+        }
+      >;
       for (const row of rows) {
         const columns = table.columns.filter((column) => row[column] != null);
         if (!columns.length) continue;
@@ -307,7 +365,7 @@ async function rewrite(
         ]);
       }
     },
-    { timeout: 60_000 },
+    { timeout: 60000 },
   );
 }
 
@@ -319,8 +377,14 @@ async function rewrite(
 export async function rewrapSpaceKeys(
   prisma: PrismaClient,
   ring: ContentKeyRing,
-  options: { dryRun?: boolean; signal?: AbortSignal } = {},
-): Promise<{ rewrapped: number; current: number }> {
+  options: {
+    dryRun?: boolean;
+    signal?: AbortSignal;
+  } = {},
+): Promise<{
+  rewrapped: number;
+  current: number;
+}> {
   const active = ring.provider.activeKeyId();
   const counts = { rewrapped: 0, current: 0 };
   let cursor = "";
@@ -359,7 +423,9 @@ export async function rewrapSpaceKeys(
 export async function rotateSpaceDataKeys(
   prisma: PrismaClient,
   ring: ContentKeyRing,
-  options: { signal?: AbortSignal } = {},
+  options: {
+    signal?: AbortSignal;
+  } = {},
 ): Promise<number> {
   let cursor = "";
   let rotated = 0;
@@ -388,14 +454,21 @@ export interface ContentEncryptionStatus {
 }
 
 /** Row counts still waiting for `migrate`, per table. */
-export async function contentEncryptionStatus(
-  prisma: PrismaClient,
-): Promise<{ tables: ContentEncryptionStatus[]; masterKeys: Record<string, number> }> {
+export async function contentEncryptionStatus(prisma: PrismaClient): Promise<{
+  tables: ContentEncryptionStatus[];
+  masterKeys: Record<string, number>;
+}> {
   // Counting every row of a large table outlasts the app role's statement timeout.
   const tables = await prisma.$transaction(
     async (tx) => {
       await tx.$executeRaw`SET LOCAL statement_timeout = 0`;
-      return tx.$queryRaw<Array<{ table: string; rows: bigint; plaintext: bigint }>>`
+      return tx.$queryRaw<
+        Array<{
+          table: string;
+          rows: bigint;
+          plaintext: bigint;
+        }>
+      >`
     SELECT 'messages' AS table, count(*) AS rows, count(*) FILTER (WHERE "searchTokens" IS NULL
       OR (cardinality("searchTokens") = 0 AND blocks <> '[]'::jsonb)) AS plaintext FROM messages
     UNION ALL
@@ -408,6 +481,8 @@ export async function contentEncryptionStatus(
       ELSE false END) FROM events
     UNION ALL
     SELECT 'memory_documents', count(*), count(*) FILTER (WHERE content NOT LIKE 'rkz1:%') FROM memory_documents
+    UNION ALL
+    SELECT 'page_versions', count(*), count(*) FILTER (WHERE source NOT LIKE 'rkz1:%' OR code NOT LIKE 'rkz1:%') FROM page_versions
     UNION ALL
     SELECT 'memory_revisions', count(*), count(*) FILTER (WHERE content NOT LIKE 'rkz1:%') FROM memory_revisions
     UNION ALL
@@ -433,7 +508,7 @@ export async function contentEncryptionStatus(
       FROM page_reader_states
   `;
     },
-    { timeout: 60 * 60_000 },
+    { timeout: 60 * 60000 },
   );
   const keys = await prisma.spaceKey.groupBy({ by: ["masterKeyId"], _count: { _all: true } });
   return {

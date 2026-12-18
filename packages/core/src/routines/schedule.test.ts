@@ -113,6 +113,7 @@ describe("presetFromCron", () => {
       preset({ freq: "Every day", time: "6:00 PM" }),
       preset({ freq: "Weekdays", time: "7:00 AM" }),
       preset({ freq: "Every week", time: "9:00 AM" }),
+      preset({ freq: "Every Sunday", time: "6:00 PM" }),
       preset({ freq: "Every month", time: "12:00 PM" }),
       preset({ freq: "Interval", n: 10, unit: "minutes" }),
       preset({ freq: "Interval", n: 5, unit: "hours" }),
@@ -127,7 +128,9 @@ describe("presetFromCron", () => {
         expect(parsed.n).toBe(input.n);
         expect(parsed.unit).toBe(input.unit);
       }
-      if (["Every day", "Weekdays", "Every week", "Every month"].includes(input.freq)) {
+      if (
+        ["Every day", "Weekdays", "Every week", "Every Sunday", "Every month"].includes(input.freq)
+      ) {
         expect(parsed.time).toBe(input.time);
       }
       if (input.freq === "Advanced") {
@@ -137,7 +140,7 @@ describe("presetFromCron", () => {
   });
 
   it("falls back to advanced for expressions the picker cannot represent", () => {
-    expect(presetFromCron("0 9 * * 0")).toMatchObject({ freq: "Advanced", cron: "0 9 * * 0" });
+    expect(presetFromCron("0 9 * * 2")).toMatchObject({ freq: "Advanced", cron: "0 9 * * 2" });
     for (const cron of ["0 9 * 3 *", "0 * * * 1", "*/5 * * * 1", "0 9 * *"]) {
       expect(presetFromCron(cron)).toMatchObject({ freq: "Advanced", cron });
     }
@@ -212,7 +215,7 @@ describe("formatCron", () => {
     expect(formatCron("0 * * * *")).toBe("Every hour");
     expect(formatCron("0 9 1 * *")).toBe("Monthly on the 1st at 9:00 AM");
     expect(formatCron("0 6 1 * 0")).toBe("Cron 0 6 1 * 0");
-    expect(presetFromCron("0 6 * * 0")).toMatchObject({ freq: "Advanced", cron: "0 6 * * 0" });
+    expect(presetFromCron("0 6 * * 7")).toMatchObject({ freq: "Every Sunday", time: "6:00 AM" });
   });
 
   it("describes weekends, day lists and day ranges", () => {

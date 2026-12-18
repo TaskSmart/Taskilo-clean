@@ -1,0 +1,9 @@
+{
+  "name": "taskilo-account-archive",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "test:ios": "bash tests/ios.sh",
+    "test:android": "python3 tests/android.py"
+  }
+}

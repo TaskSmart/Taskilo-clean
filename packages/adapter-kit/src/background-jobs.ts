@@ -1,5 +1,7 @@
 import { LifecycleEmailKind } from "@rakazo/contracts";
+
 import { z } from "zod";
+
 import type {
   BackgroundJob,
   BackgroundJobAttempt,
@@ -24,6 +26,11 @@ const payloadSchemas = {
     scheduledFor: z.string().datetime({ offset: true }),
   }),
   "routine.retry": z.object({ runId: z.string().min(1) }),
+  "coach.follow-up": z.object({
+    botId: z.string().min(1),
+    recordId: z.string().min(1),
+    revision: z.number().int().positive(),
+  }),
   "computer.update": z.object({ updateId: z.string().min(1) }),
   "computer.sleep": z.object({ computerId: z.string().min(1) }),
   "task.callback": z.object({ taskId: z.string().min(1) }),
@@ -278,6 +285,20 @@ export function routineWakeupJob(routineId: string, scheduledFor: Date): Backgro
     payload: { routineId, scheduledFor: scheduledFor.toISOString() },
     availableAt: scheduledFor,
     replaceKey: routineJobKey(routineId),
+  };
+}
+
+export const coachFollowUpJobKey = (recordId: string) => `coach.follow-up:${recordId}`;
+
+export function coachFollowUpJob(
+  payload: BackgroundJobPayloads["coach.follow-up"],
+  availableAt: Date,
+): BackgroundJob {
+  return {
+    name: "coach.follow-up",
+    payload,
+    availableAt,
+    replaceKey: coachFollowUpJobKey(payload.recordId),
   };
 }
 
@@ -629,5 +650,14 @@ export function lifecycleEmailJob(
     replaceKey: `email.lifecycle:${payload.kind}:${payload.userId}:${payload.organizationId}`,
     queueName: `email.lifecycle:${payload.userId}`,
     maxAttempts: LIFECYCLE_EMAIL_MAX_ATTEMPTS,
+  };
+}
+
+export function messagingDeliverJob(runId?: string, availableAt?: Date): BackgroundJob {
+  return {
+    name: "messaging.deliver",
+    payload: runId ? { runId } : {},
+    replaceKey: `messaging.deliver:${runId ?? "drain"}`,
+    ...(availableAt ? { availableAt } : {}),
   };
 }

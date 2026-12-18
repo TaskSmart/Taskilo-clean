@@ -1,4 +1,4 @@
-import { liveMessageComposing, withLiveStreamingProgress } from "@rakazo/core";
+import { liveComposingBotIds, withLiveStreamingProgress } from "@rakazo/core";
 import type { RefObject } from "react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MobileSnapshot } from "../api/mobile-types";
@@ -76,16 +76,7 @@ export function useThreadSnapshot(accountStreamReplies?: boolean | null): Thread
     snapRef.current = next;
     const visible = withLiveStreamingProgress(next, streamResponsesRef.current);
     setSnap((previous) => reconcileVisibleThreadSnapshot(previous, visible));
-    // Read before streamed text is hidden, so a writing bot shows it even with streaming off.
-    setComposingBots(
-      (next?.messages ?? [])
-        .filter(
-          (message) => message.id.startsWith("progress:") && liveMessageComposing(message.blocks),
-        )
-        .map((message) => message.botId ?? next?.botId ?? "")
-        .sort()
-        .join(","),
-    );
+    setComposingBots([...liveComposingBotIds(next?.messages ?? [], next?.botId)].sort().join(","));
   }, []);
 
   useEffect(() => {

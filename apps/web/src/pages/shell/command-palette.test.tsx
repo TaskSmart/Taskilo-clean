@@ -14,8 +14,22 @@ vi.mock("@lingui/react/macro", () => ({
 }));
 
 const bots = [
-  { id: "bot-1", name: "First", description: "", preview: "", avatarSet: "default" },
-  { id: "bot-2", name: "Second", description: "", preview: "", avatarSet: "default" },
+  {
+    id: "bot-1",
+    name: "First",
+    description: "",
+    preview: "",
+    color: "companion:cloud",
+    avatarSet: "organic",
+  },
+  {
+    id: "bot-2",
+    name: "Second",
+    description: "",
+    preview: "",
+    color: "companion:cloud",
+    avatarSet: "organic",
+  },
 ] as unknown as Bot[];
 
 let root: ReturnType<typeof createRoot>;

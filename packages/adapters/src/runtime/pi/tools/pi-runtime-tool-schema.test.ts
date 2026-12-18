@@ -13,6 +13,7 @@ import {
 } from "../../../tasks/scratchpad-tools.js";
 import { builtinAgentTools } from "../../../tools/builtin.tool-definition.js";
 import { lazyCatalogTools, parseConnectorToolArgs } from "../../../tools/lazy-tool-catalog.js";
+import { createScheduleFromTool } from "../../../tools/schedule-tools.js";
 import {
   jsonSchemaParameters,
   parametersFor,
@@ -41,7 +42,6 @@ describe("jsonSchemaParameters", () => {
       expect(branch.properties.input).toEqual(input);
       expect(branch.properties.context).toEqual(context);
     }
-
     for (const value of [{ query: "example" }, ["example"], "example", 17, true, null]) {
       const callArgs = { path: "fixture/tool", input: value };
       for (const calls of [callArgs, [{ ...callArgs, context: { page: 1 } }]]) {
@@ -618,7 +618,11 @@ describe("jsonSchemaParameters", () => {
       type: "object",
       properties: { mode: { type: "string", enum: ["fast", "slow"] } },
       required: ["mode"],
-    }) as unknown as { properties: { mode: Record<string, unknown> } };
+    }) as unknown as {
+      properties: {
+        mode: Record<string, unknown>;
+      };
+    };
     const mode = JSON.parse(JSON.stringify(schema.properties.mode));
     expect(mode).toEqual({ type: "string", enum: ["fast", "slow"] });
   });
@@ -719,6 +723,13 @@ describe("jsonSchemaParameters", () => {
 });
 
 describe("update_bot parameters", () => {
+  it("preserves an exact fleet target on the model wire", () => {
+    const tool = builtinAgentTools.find((entry) => entry.name === "update_bot")!;
+    const schema = JSON.parse(JSON.stringify(parametersFor(tool))) as Record<string, unknown>;
+    expect(
+      parseConnectorToolArgs(schema, { bot_id: "fleet-target", title: "Research lead" }),
+    ).toEqual({ bot_id: "fleet-target", title: "Research lead" });
+  });
   it("accepts notifyOnFinish as a boolean", () => {
     const tool = builtinAgentTools.find((entry) => entry.name === "update_bot");
     expect(tool).toBeTruthy();
@@ -732,7 +743,6 @@ describe("update_bot parameters", () => {
     });
     expect(() => parseConnectorToolArgs(schema, { notifyOnFinish: "false" })).toThrow();
   });
-
   it("still accepts avatar fields from the calling bot", () => {
     const tool = builtinAgentTools.find((entry) => entry.name === "update_bot");
     expect(tool).toBeTruthy();
@@ -751,13 +761,50 @@ describe("update_bot parameters", () => {
   });
 });
 
+describe("watch creation parameters", () => {
+  it("preserves watch configuration through SDK validation and rejects mixed timing in the handler", async () => {
+    const tool = builtinAgentTools.find((entry) => entry.name === "schedule_create")!;
+    const parameters = parametersFor(tool);
+    const args = {
+      name: "Changes",
+      prompt: "Summarize",
+      watch: {
+        kind: "http",
+        url: "https://example.com/status",
+        track: ["id", "updatedAt"],
+        everyMinutes: 10,
+      },
+    };
+    const validate = (arguments_: ToolCall["arguments"]) =>
+      validateToolArguments(
+        { ...tool, parameters },
+        { type: "toolCall", id: "watch-call", name: tool.name, arguments: arguments_ },
+      );
+    expect(validate(args)).toEqual(args);
+    // Provider schemas flatten root unions, so exclusivity also belongs to the handler.
+    const mixed = validate({ ...args, every: 10, unit: "minutes" });
+    expect(mixed).toMatchObject({ watch: args.watch, every: 10, unit: "minutes" });
+    expect(
+      await createScheduleFromTool({ prisma: { routine: { findMany: async () => [] } } } as never, {
+        spaceId: "space",
+        userId: "user",
+        botId: "bot",
+        threadId: "thread",
+        name: args.name,
+        prompt: args.prompt,
+        schedule: { watch: mixed.watch, every: mixed.every, unit: mixed.unit },
+      }),
+    ).toMatchObject({ error: expect.stringContaining("A watch takes no schedule") });
+    expect(() => validate({ ...args, watch: { ...args.watch, everyMinutes: 1 } })).toThrow();
+  });
+});
+
 describe("bot management tool parameters", () => {
   const wireFor = (name: string) => {
     const tool = builtinAgentTools.find((entry) => entry.name === name);
     if (!tool) throw new Error(`missing ${name}`);
     return JSON.parse(JSON.stringify(parametersFor(tool))) as Record<string, unknown>;
   };
-
   it.each([...FLEET_TOOL_NAMES])(
     "%s serializes as one object schema without a root union",
     (name) => {
@@ -767,7 +814,6 @@ describe("bot management tool parameters", () => {
       for (const key of ["oneOf", "anyOf", "allOf"]) expect(wire).not.toHaveProperty(key);
     },
   );
-
   it("organize_bot clears a section only through clear_section", () => {
     expect(
       parseConnectorToolArgs(wireFor("organize_bot"), { bot_name: "Scout", clear_section: true }),
@@ -776,14 +822,12 @@ describe("bot management tool parameters", () => {
       type: "string",
     });
   });
-
   it("create_child_routine carries the target and the timing fields", () => {
     const props = Object.keys(wireFor("create_child_routine").properties as object);
     expect(props).toEqual(
       expect.arrayContaining(["bot_id", "bot_name", "name", "prompt", "cron", "delaySeconds"]),
     );
   });
-
   it("update_bot carries bot_id for a child and first instructions, never a version", () => {
     const props = Object.keys(wireFor("update_bot").properties as object);
     expect(props).toContain("bot_id");
@@ -796,7 +840,6 @@ describe("bot management tool parameters", () => {
       "instructions",
     ]);
   });
-
   it.each([...FLEET_TOOL_NAMES, "update_bot"])(
     "%s leaves null and blank optional values out instead of sending text",
     (name) => {
@@ -807,7 +850,6 @@ describe("bot management tool parameters", () => {
       }
     },
   );
-
   it("passes update_bot's settings through and drops a stored-shape settings object", () => {
     const args = {
       bot_id: "b1",
@@ -822,7 +864,6 @@ describe("bot management tool parameters", () => {
       prepareFleetArguments("update_bot", { ...args, settings: { fleetManagement: true } }),
     ).toEqual(args);
   });
-
   it("keeps the instruction text exactly as sent", () => {
     const args = { bot_id: "b1", instructions: "  Keep\n spacing ", expected_version: "v1" };
     expect(prepareFleetArguments("set_child_instructions", args)).toEqual(args);

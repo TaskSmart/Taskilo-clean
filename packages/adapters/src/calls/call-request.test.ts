@@ -32,6 +32,7 @@ function prismaWith(options: {
   ];
   const tx = {
     $executeRaw: vi.fn(async () => 0),
+    $rowSecurityBypassKey: () => "fixture",
     $queryRaw: vi.fn(async () => []),
     thread: { update: vi.fn(async () => ({ nextEventSeq: 1 })) },
     event: { create: vi.fn(async () => ({ seq: 0 })) },
@@ -282,6 +283,7 @@ describe("requestUserCall security", () => {
       null;
     const tx = {
       $executeRaw: vi.fn(async () => 0),
+      $rowSecurityBypassKey: () => "fixture",
       $queryRaw: vi.fn(async () => []),
       thread: {
         findFirst: vi.fn(

@@ -1,5 +1,7 @@
 import type { MessageBlock } from "@rakazo/contracts";
+
 import { describe, expect, it } from "vitest";
+
 import {
   AttachmentValidationError,
   artifactTypeLabel,
@@ -47,6 +49,7 @@ describe("attachment helpers", () => {
     expect(attachmentExtensionForMimeType(mimeType)).toBe(`.${extension}`);
     expect(() => validateAttachmentMimeType(mimeType)).not.toThrow();
   });
+
   it.each([
     ["audio/mp3", "audio/mpeg"],
     ["audio/x-wav", "audio/wav"],
@@ -56,6 +59,7 @@ describe("attachment helpers", () => {
   ])("normalizes %s without needing an extension", (alias, expected) => {
     expect(inferAttachmentMimeType("clip", alias)).toBe(expected);
   });
+
   it("uses M4A's container for an AAC codec report but does not allow raw AAC or FLAC", () => {
     expect(inferAttachmentMimeType("clip.m4a", "audio/aac")).toBe("audio/mp4");
     expect(inferAttachmentMimeType("clip.m4a", "audio/x-m4a")).toBe("audio/mp4");
@@ -66,6 +70,7 @@ describe("attachment helpers", () => {
       expect(inferAttachmentMimeType("clip", reportedType)).toBeNull();
     }
   });
+
   it.each([
     ["mov", "video/quicktime"],
     ["3gp", "video/3gpp"],
@@ -79,11 +84,13 @@ describe("attachment helpers", () => {
     expect(attachmentExtensionForMimeType(mimeType)).toBe(`.${extension}`);
     expect(() => validateAttachmentMimeType(mimeType)).not.toThrow();
   });
+
   it("ignores codec parameters on a reported QuickTime type", () => {
     expect(inferAttachmentMimeType("x.mov", "video/quicktime; codecs=avc1")).toBe(
       "video/quicktime",
     );
   });
+
   it("enforces configured limits before and after base64 decoding", () => {
     const limit = 1024 * 1024;
     for (const size of [limit, limit + 1, limit + 3]) {
@@ -95,6 +102,7 @@ describe("attachment helpers", () => {
     expect(decodeAttachmentBase64(larger, 12 * limit).byteLength).toBe(11 * limit);
     expect(() => decodeAttachmentBase64(larger)).toThrow("10 MiB limit");
   });
+
   it("accepts zip archives and rejects unsupported mime types and empty payloads", () => {
     expect(() => validateAttachmentMimeType("application/zip")).not.toThrow();
     expect(() => validateAttachmentMimeType("application/vnd.rar")).not.toThrow();
@@ -113,7 +121,6 @@ describe("attachment helpers", () => {
     // A grouped-repetition base64 regex stack-overflows V8 on multi-megabyte inputs.
     const validLarge = "A".repeat(6 * 1024 * 1024);
     expect(() => decodeAttachmentBase64(validLarge)).not.toThrow();
-
     // Just over the 10 MiB byte limit: rejected for size, without a stack overflow.
     const oversized = "A".repeat(15 * 1024 * 1024);
     expect(() => decodeAttachmentBase64(oversized)).not.toThrow(RangeError);
@@ -305,7 +312,7 @@ describe("attachment helpers", () => {
       artifactId: "art_zip",
       mimeType: "application/zip",
       name: "project.zip",
-      size: 19_000,
+      size: 19000,
     };
     const messages = [
       {
@@ -378,7 +385,6 @@ describe("peer message history", () => {
       ]),
     ).toBe("[to Analyst] chart it");
   });
-
   it("keeps a group-chat line's sender", () => {
     expect(
       blocksToAgentHistoryText([
@@ -567,6 +573,25 @@ describe("ask history", () => {
   });
 });
 
+it.each([
+  ["clip.mp3", "audio/mpeg", ".mp3"],
+  ["clip.wav", "audio/wav", ".wav"],
+  ["clip.oga", "audio/ogg", ".ogg"],
+  ["clip.m4a", "audio/mp4", ".m4a"],
+])(
+  "accepts audio attachment %s and keeps a playable cache extension",
+  (name, mimeType, extension) => {
+    expect(inferAttachmentMimeType(name)).toBe(mimeType);
+    expect(() => validateAttachmentMimeType(mimeType)).not.toThrow();
+    expect(attachmentExtensionForMimeType(mimeType)).toBe(extension);
+  },
+);
+
+it("normalizes native picker audio MIME aliases", () => {
+  expect(inferAttachmentMimeType("clip", "audio/x-wav")).toBe("audio/wav");
+  expect(inferAttachmentMimeType("clip", "audio/x-m4a")).toBe("audio/mp4");
+});
+
 describe("artifactTypeLabel", () => {
   it("reads like the file's extension", () => {
     expect(artifactTypeLabel("text/plain")).toBe("TXT");
@@ -579,7 +604,6 @@ describe("artifactTypeLabel", () => {
       artifactTypeLabel("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
     ).toBe("XLSX");
   });
-
   it("falls back to the subtype for a type without a known extension", () => {
     expect(artifactTypeLabel("application/x-custom")).toBe("X-CUST");
   });
@@ -602,14 +626,12 @@ describe("tool step history", () => {
       "[tool calls this reply made]\n- Searched the web ×2\n- Shell: Installing the extension.\nInstalled.",
     );
   });
-
   it("lists at most 40 steps", () => {
     const steps = Array.from({ length: 45 }, (_, index) => ({ label: `Tool ${index}`, count: 1 }));
     const text = blocksToAgentHistoryText([{ kind: "steps", steps }]);
     expect(text).toContain("- Tool 39\n- …and 5 more");
     expect(text).not.toContain("Tool 40");
   });
-
   it("skips malformed imported steps instead of throwing", () => {
     const blocks = [
       { kind: "steps", steps: "nope" },
@@ -617,7 +639,6 @@ describe("tool step history", () => {
     ] as unknown as MessageBlock[];
     expect(blocksToAgentHistoryText(blocks)).toBe("[tool calls this reply made]\n- Shell");
   });
-
   it("keeps full notes and every step when asked", () => {
     const steps = Array.from({ length: 45 }, (_, index) => ({
       label: `Tool ${index}`,
@@ -629,32 +650,27 @@ describe("tool step history", () => {
     expect(text).toContain("needle");
     expect(text).not.toContain("more");
   });
-
   it("shortens an oversized imported label in the replayed list only", () => {
-    const steps = [{ label: "x".repeat(5_000), count: 1 }];
+    const steps = [{ label: "x".repeat(5000), count: 1 }];
     expect(toolStepsHistoryText(steps)).toBe(`[tool calls this reply made]\n- ${"x".repeat(80)}…`);
-    expect(toolStepsHistoryText(steps, { full: true })).toContain("x".repeat(5_000));
+    expect(toolStepsHistoryText(steps, { full: true })).toContain("x".repeat(5000));
   });
-
   it("does not leave half an emoji at the end of a shortened label or note", () => {
     const label = toolStepsHistoryText([{ label: `${"x".repeat(79)}😀tail`, count: 1 }]);
     expect(label).toBe(`[tool calls this reply made]\n- ${"x".repeat(79)}…`);
     expect(() => encodeURIComponent(label)).not.toThrow();
-
     const note = toolStepsHistoryText([
       { label: "Shell", count: 1, note: `${"y".repeat(299)}😀tail` },
     ]);
     expect(note).toBe(`[tool calls this reply made]\n- Shell: ${"y".repeat(299)}…`);
     expect(() => encodeURIComponent(note)).not.toThrow();
   });
-
   it("shortens a long note", () => {
     const text = blocksToAgentHistoryText([
       { kind: "steps", steps: [{ label: "Shell", count: 1, note: "a".repeat(400) }] },
     ]);
     expect(text).toBe(`[tool calls this reply made]\n- Shell: ${"a".repeat(300)}…`);
   });
-
   it("says how each step's calls ended, and leaves steps without outcomes as they were", () => {
     expect(
       blocksToAgentHistoryText([
@@ -678,11 +694,9 @@ describe("tool step history", () => {
       ].join("\n"),
     );
   });
-
   it("renders nothing for an empty steps block", () => {
     expect(blocksToAgentHistoryText([{ kind: "steps", steps: [] }])).toBe("");
   });
-
   it("splits a reply at its tool steps, in order, rendering the rest as the text form does", () => {
     const steps = [{ label: "Shell", tool: "shell", count: 1, note: "Checking." }];
     const blocks = [

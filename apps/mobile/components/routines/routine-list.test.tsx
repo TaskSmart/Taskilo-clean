@@ -145,6 +145,7 @@ const routine = (id: string, name: string, partial: Partial<Routine> = {}): Rout
   notify: false,
   inChat: false,
   webhookEnabled: false,
+  builtIn: false,
   githubEnabled: false,
   messageProvider: null,
   emailSenders: null,

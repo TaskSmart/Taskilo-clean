@@ -4,6 +4,7 @@ import { deferred } from "@rakazo/core/test-async";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ exec: vi.fn(), inspect: vi.fn(), stdin: [] as string[] }));
+
 vi.mock("dockerode", () => ({
   default: class {
     getContainer() {
@@ -13,8 +14,10 @@ vi.mock("dockerode", () => ({
 }));
 
 import { supervisorApp } from "./index.js";
+
 import { SCREEN_REUSE_MS } from "./supervisor-logic.js";
 
+afterEach(() => vi.unstubAllEnvs());
 beforeEach(() => {
   mock.exec.mockReset();
   mock.inspect.mockReset();
@@ -68,6 +71,7 @@ async function snapshot(id: string, screen: string, lease: string, home = "home"
 }
 
 it("resolves the owned display and refuses an older fence before running the helper", async () => {
+  vi.stubEnv("RAKAZO_BROWSER_UPLOAD_MAX_BYTES", "1048576");
   expect(await (await snapshot("computer-lease", "first", "run:2")).json()).toMatchObject({
     ok: true,
   });
@@ -82,6 +86,7 @@ it("resolves the owned display and refuses an older fence before running the hel
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "RAKAZO_BROWSER_WATCH_STDIN=1",
       "RAKAZO_BROWSER_ARGS_STDIN=1",
+      expect.stringMatching(/^RAKAZO_BROWSER_UPLOAD_MAX_BYTES=\d+$/),
     ],
   });
   mock.exec.mockClear();
@@ -238,6 +243,65 @@ it("closes helper stdin when the request is cancelled", async () => {
 });
 
 it.each([
+  { command: "navigate", url: "https://example.test", downloads: "bots/b1/Downloads" },
+  { command: "snapshot", query: "delivery country", downloads: "bots/b1/Downloads" },
+  { command: "act", actions: [{ kind: "click", ref: "e1" }], downloads: "bots/b1/Downloads" },
+])("forwards the download folder to the owned helper: %j", async (body) => {
+  const response = await supervisorApp.request("/computers/computer-downloads/browser", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${resolveSupervisorToken(process.env)}`,
+      "content-type": "application/json",
+      "x-rakazo-bot-id": "home",
+      "x-rakazo-space-id": "space",
+      "x-rakazo-screen-id": "first",
+      "x-rakazo-screen-lease-id": "run:1",
+    },
+    body: JSON.stringify(body),
+  });
+  expect(await response.json()).toMatchObject({ ok: true });
+  const helperCall = mock.exec.mock.calls.find(([options]) =>
+    options.Cmd.includes("/usr/local/bin/rakazo-page-browser"),
+  )!;
+  expect(helperCall[0].Env).toEqual(
+    expect.arrayContaining([expect.stringMatching(/^RAKAZO_CDP_PORT=\d+$/)]),
+  );
+  expect(JSON.parse(mock.stdin.join(""))).toEqual(body);
+});
+
+it("sends a saved-login fill only over stdin, never in the helper's arguments", async () => {
+  const actions = [
+    { kind: "click", ref: "e2" },
+    {
+      kind: "fill",
+      ref: "e1",
+      text: "fake-password-1",
+      origin: "https://login.example.test",
+      field: "password",
+    },
+  ];
+  const response = await supervisorApp.request("/computers/computer-login/browser", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${resolveSupervisorToken(process.env)}`,
+      "content-type": "application/json",
+      "x-rakazo-bot-id": "home",
+      "x-rakazo-space-id": "space",
+      "x-rakazo-screen-id": "first",
+      "x-rakazo-screen-lease-id": "run:9",
+    },
+    body: JSON.stringify({ command: "act", actions }),
+  });
+  expect(await response.json()).toMatchObject({ ok: true });
+  const helperCall = mock.exec.mock.calls.find(([options]) =>
+    options.Cmd.includes("/usr/local/bin/rakazo-page-browser"),
+  )!;
+  expect(JSON.stringify(helperCall[0].Cmd)).not.toContain("fake-password-1");
+  expect(helperCall[0].Env).toContain("RAKAZO_BROWSER_ARGS_STDIN=1");
+  expect(mock.stdin.join("")).toBe(`${JSON.stringify({ command: "act", actions })}\n`);
+});
+
+it.each([
   [
     "saved-login",
     { text: "fake-password-1", origin: "https://login.example.test", field: "password" },
@@ -320,7 +384,10 @@ it.each([
     },
     body: JSON.stringify(body),
   });
-  const result = (await response.json()) as { error: string; uncertain: boolean };
+  const result = (await response.json()) as {
+    error: string;
+    uncertain: boolean;
+  };
   expect(result).toMatchObject({
     ok: false,
     fallback: "computer_act",
@@ -328,6 +395,41 @@ it.each([
   });
   expect(result.error).toContain(advice);
   expect(result.uncertain).toBe(body.command === "act");
+});
+
+it("forwards bounded upload paths and trusted roots to the owned helper", async () => {
+  vi.stubEnv("RAKAZO_BROWSER_UPLOAD_MAX_BYTES", "1048576");
+  const body = {
+    command: "act",
+    actions: [
+      {
+        kind: "upload",
+        ref: "file-input",
+        paths: ["bots/home/report.csv"],
+        roots: ["bots/home", "shared"],
+      },
+    ],
+  };
+  const response = await supervisorApp.request("/computers/computer-upload/browser", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${resolveSupervisorToken(process.env)}`,
+      "content-type": "application/json",
+      "x-rakazo-bot-id": "home",
+      "x-rakazo-space-id": "space",
+      "x-rakazo-screen-id": "upload",
+      "x-rakazo-screen-lease-id": "run:1",
+    },
+    body: JSON.stringify(body),
+  });
+  expect(await response.json()).toMatchObject({ ok: true });
+  expect(mock.stdin.join("")).toBe(`${JSON.stringify(body)}\n`);
+  const call = mock.exec.mock.calls.find(([options]) =>
+    options.Cmd.includes("/usr/local/bin/rakazo-page-browser"),
+  )!;
+  expect(call[0].Env).toContainEqual(
+    expect.stringMatching(/^RAKAZO_BROWSER_UPLOAD_MAX_BYTES=\d+$/),
+  );
 });
 
 it("passes a settled step error through with the page, without a desktop fallback", async () => {
@@ -527,7 +629,6 @@ describe("screen setup reuse", () => {
     options.Cmd.includes("/usr/local/bin/rakazo-page-browser");
   const commands = () =>
     mock.exec.mock.calls.map(([options]) => (helper(options) ? "helper" : "setup"));
-
   beforeEach(() => {
     mock.inspect.mockResolvedValue({
       Config: {
@@ -539,7 +640,6 @@ describe("screen setup reuse", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
-
   it("runs only the page helper for a screen set up moments ago", async () => {
     await snapshot("computer-reuse", "reuse", "run:1");
     mock.exec.mockClear();
@@ -548,7 +648,6 @@ describe("screen setup reuse", () => {
     });
     expect(commands()).toEqual(["helper"]);
   });
-
   it("sets the screen up again once its last setup is 30 seconds old", async () => {
     const now = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
@@ -559,7 +658,6 @@ describe("screen setup reuse", () => {
     expect(commands().at(0)).toBe("setup");
     expect(commands().at(-1)).toBe("helper");
   });
-
   it("still refuses an older lease on a reused screen", async () => {
     await snapshot("computer-reuse-fence", "fenced", "run:2");
     mock.exec.mockClear();
@@ -568,7 +666,6 @@ describe("screen setup reuse", () => {
     });
     expect(mock.exec).not.toHaveBeenCalled();
   });
-
   it("sets up a reused screen whose browser has exited, then retries the helper once", async () => {
     await snapshot("computer-exited", "exited", "run:1");
     const defaultExec = mock.exec.getMockImplementation()!;
@@ -635,7 +732,6 @@ describe("a helper that refuses the command (exit 2)", () => {
         unplaced: false,
       }),
     });
-
   it("passes on an older computer image's refusal of an unknown command", async () => {
     // What rakazo-page-browser on an image from before purchase_check prints.
     helperExits(
@@ -652,7 +748,6 @@ describe("a helper that refuses the command (exit 2)", () => {
       fallback: "computer_act",
     });
   });
-
   it("still reports an exit 2 without a refusal as unavailable", async () => {
     helperExits(2, "Traceback (most recent call last):");
     expect(await (await purchaseCheck("computer-refusal-garbled")).json()).toMatchObject({

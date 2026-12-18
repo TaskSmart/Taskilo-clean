@@ -1,4 +1,5 @@
-import type { Api, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
+import type { Api, Model, ModelsSimpleStreamOptions } from "@earendil-works/pi-ai";
+
 import { isRecord } from "@rakazo/core";
 
 // Google's documented marker for function calls whose original signature is unavailable:
@@ -15,8 +16,8 @@ const SKIP_THOUGHT_SIGNATURE = "skip_thought_signature_validator";
  */
 export function withGoogleToolHistory(
   model: Model<Api>,
-  options: SimpleStreamOptions,
-): SimpleStreamOptions {
+  options: ModelsSimpleStreamOptions | undefined,
+): ModelsSimpleStreamOptions | undefined {
   if (model.api !== "google-generative-ai" && model.api !== "google-vertex") return options;
   if (!/gemini/i.test(model.id)) return options;
   return {
@@ -34,7 +35,7 @@ export function withGoogleToolHistory(
             firstCall.thoughtSignature = SKIP_THOUGHT_SIGNATURE;
         }
       }
-      const replacement = await options.onPayload?.(payload, requestedModel);
+      const replacement = await options?.onPayload?.(payload, requestedModel);
       return replacement === undefined ? payload : replacement;
     },
   };

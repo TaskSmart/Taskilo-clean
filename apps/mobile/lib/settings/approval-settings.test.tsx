@@ -32,11 +32,17 @@ const { element } = vi.hoisted(() => ({
       createElement(tag, null, children),
 }));
 
+vi.mock("../../components/models/provider-logo", () => ({
+  ModelIdentityLogo: () => null,
+  ProviderLogo: () => null,
+  providerLogoSource: () => undefined,
+}));
 vi.mock("../native/native", () => ({
   native: {},
   useResolvedAppearance: () => "light",
 }));
 vi.mock("../api/user-error", () => ({ errorText: (_: unknown, fallback: string) => fallback }));
+vi.mock("../api-request-owner", () => ({ mobileRequestOwner: () => "owner-a" }));
 vi.mock("../api/api", () => ({
   rpc: state.rpc,
   captureApiRequestContext: async (spaceId: string) => ({ headers: { space: spaceId } }),

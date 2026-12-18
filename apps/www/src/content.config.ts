@@ -1,14 +1,18 @@
 import { defineCollection } from "astro:content";
 import { readFile } from "node:fs/promises";
+import { glob } from "astro/loaders";
+
 import { z } from "astro/zod";
+
 import type { collections as marketingCollections } from "marketing-content";
+
 import { DOCS_SLUGS } from "./docs";
+
 import { rewriteDocsLinks } from "./docs-links";
 
-const marketing = import.meta.glob<{ collections: typeof marketingCollections }>(
-  "./marketing/content.ts",
-  { eager: true },
-);
+const marketing = import.meta.glob<{
+  collections: typeof marketingCollections;
+}>("./marketing/content.ts", { eager: true });
 
 /** The paragraph right under a doc's H1, as plain text, for its meta description. */
 function leadParagraph(markdown: string): string | undefined {
@@ -43,4 +47,41 @@ const docs = defineCollection({
   },
 });
 
-export const collections = { docs, ...marketing["./marketing/content.ts"]?.collections };
+const blog = defineCollection({
+  loader: glob({ pattern: "**/*.md", base: "./src/content/blog" }),
+  schema: z.object({
+    title: z.string(),
+    seoTitle: z.string(),
+    description: z.string(),
+    imageAlt: z.string(),
+    published: z.coerce.date(),
+    updated: z.coerce.date(),
+    author: z.string(),
+    category: z.enum(["comparisons", "guides", "roundups", "product"]),
+    tldr: z.string(),
+    sources: z.array(z.object({ label: z.string(), href: z.url() })).min(1),
+    related: z
+      .array(
+        z.object({
+          href: z.string(),
+          title: z.string(),
+          description: z.string(),
+        }),
+      )
+      .min(3)
+      .max(5),
+    faq: z.array(z.object({ question: z.string(), answer: z.string() })).min(1),
+    comparison: z.object({
+      caption: z.string(),
+      columns: z.array(z.string()).min(2),
+      rows: z.array(
+        z.object({
+          topic: z.string(),
+          cells: z.array(z.string()).min(1),
+        }),
+      ),
+    }),
+  }),
+});
+
+export const collections = { docs, blog, ...marketing["./marketing/content.ts"]?.collections };

@@ -4,7 +4,7 @@ import type {
   ManagedConnectorProvider,
   SecretStore,
 } from "@rakazo/adapter-kit";
-import type { IntegrationProviderConfig as SubmittedConfig } from "@rakazo/contracts";
+import type { DashboardConnectorField } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
@@ -32,6 +32,14 @@ type IntegrationProviderId = IntegrationProviderConfig["provider"];
 const INTEGRATION_PROVIDER_IDS = IntegrationProviderConfigSchema.options.map(
   (option) => option.shape.provider.value,
 );
+const INTEGRATION_PROVIDER_LABELS = {
+  composio: ComposioConnector.displayName,
+  pipedream: PipedreamConnector.displayName,
+} satisfies Record<IntegrationProviderId, string>;
+const INTEGRATION_PROVIDER_SETUP_FIELDS = {
+  composio: ComposioConnector.setupFields,
+  pipedream: PipedreamConnector.setupFields,
+} satisfies Record<IntegrationProviderId, DashboardConnectorField[]>;
 
 const PLUGIN_SLUG_PROVIDER: IntegrationProviderId = "composio";
 
@@ -117,7 +125,7 @@ export class IntegrationProviderSettings {
     }
   }
 
-  async save(submitted: SubmittedConfig, context: AdapterContext): Promise<void> {
+  async save<T extends { provider: string }>(submitted: T, context: AdapterContext): Promise<void> {
     if (!this.has(submitted.provider))
       throw new ClientError("BAD_REQUEST", "Unknown integration provider");
     const parsed = IntegrationProviderConfigSchema.safeParse(submitted);
@@ -130,7 +138,7 @@ export class IntegrationProviderSettings {
       await adapter.listConnectedExternalIds(context);
     } catch {
       // Provider errors can contain credentials or account details.
-      throw new Error("Could not verify these credentials");
+      throw new ClientError("BAD_REQUEST", "Could not verify these credentials");
     }
     const stored = await this.secrets.put(JSON.stringify(config), context, {
       recordId: `integration-provider:${config.provider}`,
@@ -176,6 +184,24 @@ export class IntegrationProviderSettings {
 
   providers(): ManagedConnectorProvider[] {
     return INTEGRATION_PROVIDER_IDS.map((id) => new ConfiguredIntegrationProvider(id, this));
+  }
+
+  async status() {
+    return Promise.all(
+      INTEGRATION_PROVIDER_IDS.map(async (id) => ({
+        id,
+        label: INTEGRATION_PROVIDER_LABELS[id],
+        configured: await this.configured(id),
+      })),
+    );
+  }
+
+  async setupStatus() {
+    const providers = await this.status();
+    return providers.map((provider) => ({
+      ...provider,
+      fields: INTEGRATION_PROVIDER_SETUP_FIELDS[provider.id],
+    }));
   }
 
   /** Warm catalogs for env- and DB-configured providers. Fire-and-forget. */

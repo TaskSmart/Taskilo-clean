@@ -1137,7 +1137,10 @@ export class BoatSandboxProvider extends LinuxDesktopSandbox implements SandboxP
       response = await fetch(url, {
         method: "PUT",
         // A view, not a copy: a large file is held in memory once.
-        body: file.content as Uint8Array<ArrayBuffer>,
+        body:
+          file.content.buffer instanceof ArrayBuffer
+            ? new Uint8Array(file.content.buffer, file.content.byteOffset, file.content.byteLength)
+            : Uint8Array.from(file.content),
         headers: { "Content-Type": "application/octet-stream" },
         credentials: "omit",
         redirect: "error",

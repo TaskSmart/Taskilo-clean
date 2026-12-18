@@ -1,8 +1,9 @@
 ---
-import { ANDROID_APP_STORE_URL } from "@rakazo/contracts/client-build";
+import { getAccessCopy } from "../i18n/access";
 import type { HomeCopy } from "../i18n/home";
 import { DESKTOP_PLATFORMS, desktopDownloadHref } from "../github";
 import {
+  ANDROID_APK_URL,
   APP_URL,
   GITHUB_URL,
   IOS_APP_URL,
@@ -22,9 +23,10 @@ const { class: className, copy, desktop, placement, githubLabel = copy.viewOnGit
   Astro.props;
 
 // `data-show` lists the platforms (set on <html> by the HomePage script) that see each action.
+const download = getAccessCopy("en").downloads;
 const desktopDownloads = (desktop ? DESKTOP_PLATFORMS : []).map((platform) => ({
   platform,
-  label: copy.download[platform],
+  label: download,
   href: desktopDownloadHref(platform),
 }));
 const githubPlatforms = ["ios", "android", "web", "mac", "windows", "linux"]
@@ -36,9 +38,9 @@ const githubPlatforms = ["ios", "android", "web", "mac", "windows", "linux"]
   <a class="button button--primary" href={APP_URL} data-show="mac windows linux web">
     {copy.getStarted}
   </a>
-  <a class="button button--primary" href={IOS_APP_URL} data-show="ios">{copy.download.ios}</a>
-  <a class="button button--primary" href={ANDROID_APP_STORE_URL} data-show="android">
-    {copy.download.android}
+  <a class="button button--primary" href={IOS_APP_URL} data-show="ios">{download}</a>
+  <a class="button button--primary" href={ANDROID_APK_URL} data-show="android">
+    {download}
   </a>
   {
     desktopDownloads.map((download) => (

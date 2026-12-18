@@ -20,13 +20,18 @@ import { errorText } from "../lib/api/user-error";
 import { useNotifyOnFinish } from "../lib/bots/bot-setting";
 import { useSideInsets } from "../lib/layout/side-insets";
 import { native, useMobileTokens, useThemedStyles } from "../lib/native/native";
+
 import { rpcQuery } from "../lib/query/query";
+
 import { useScreenQuery } from "../lib/query/screen-query";
+
 import { useBotRoutines } from "../lib/routines/routine-store";
 
 /** Keyed by the bot, so a switch saving for one bot never takes a tap meant for another. */
 export default function BotProfile() {
-  const { botId } = useLocalSearchParams<{ botId?: string }>();
+  const { botId } = useLocalSearchParams<{
+    botId?: string;
+  }>();
   return <BotProfileScreen key={botId} />;
 }
 
@@ -37,9 +42,13 @@ function BotProfileScreen() {
   const styles = useThemedStyles(createStyles);
   const tokens = useMobileTokens();
   const stacked = useStackedSettings();
-  const { botId = "", name: nameParam } = useLocalSearchParams<{ botId?: string; name?: string }>();
+  const { botId = "", name: nameParam } = useLocalSearchParams<{
+    botId?: string;
+    name?: string;
+  }>();
   // Read on focus too, so edits made in Chat settings or a routine show on return.
-  const bot = useScreenQuery(rpcQuery("bots/get", { botId }), { enabled: Boolean(botId) }).data;
+  const botRead = useScreenQuery(rpcQuery("bots/get", { botId }), { enabled: Boolean(botId) });
+  const bot = botRead.data;
   const computerRead = useScreenQuery(rpcQuery("computer/status", { botId }), {
     enabled: Boolean(botId),
   });
@@ -53,7 +62,21 @@ function BotProfileScreen() {
   const notify = useNotifyOnFinish(botId, bot?.notifyOnFinish ?? true, (error) =>
     Alert.alert(t`Could not update notifications`, errorText(error, t`Try again.`)),
   );
-
+  if (!bot && botRead.isError) {
+    return (
+      <ScrollView
+        style={[styles.screen, sideInsets]}
+        contentContainerStyle={styles.content}
+        contentInsetAdjustmentBehavior="automatic"
+      >
+        <Stack.Screen options={glassHeaderOptions(name)} />
+        <Text accessibilityRole="alert" style={{ color: tokens.foreground }}>
+          {errorText(botRead.error, t`Could not load bot`)}
+        </Text>
+        <NativeActionButton label={t`Retry`} onPress={() => void botRead.refetch()} />
+      </ScrollView>
+    );
+  }
   return (
     <ScrollView
       style={[styles.screen, sideInsets]}
@@ -152,7 +175,7 @@ function BotProfileScreen() {
           }
           onPress={() => router.push({ pathname: "/artifacts", params: { botId } })}
         />
-        {bot?.meetingsEnabled ? (
+        {bot ? (
           <SettingsRow
             key="meetings"
             accessibilityRole="button"
@@ -182,13 +205,14 @@ function BotProfileScreen() {
 
 function createStyles() {
   return StyleSheet.create({
-    screen: { flex: 1, backgroundColor: native.groupedPage },
-    content: { flexGrow: 1, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 32, gap: 28 },
+    edit: { alignSelf: "center", marginTop: 4 },
+    screen: { flex: 1, backgroundColor: native.page },
+    content: { paddingTop: 20, paddingHorizontal: 16, paddingBottom: 32, gap: 28 },
     compactContent: { paddingHorizontal: 8 },
     identity: { alignItems: "center", gap: 8 },
-    edit: { alignSelf: "center", marginTop: 4 },
     avatarSpace: { width: 96, height: 96 },
     name: { color: native.label, fontSize: 22, fontWeight: "600", textAlign: "center" },
+    error: { color: native.secondaryLabel, fontSize: 15 },
   });
 }
 

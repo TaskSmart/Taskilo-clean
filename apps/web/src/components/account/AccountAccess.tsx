@@ -259,6 +259,7 @@ export function LinkSsoRow({
             errorCallbackURL: callbackURL(failed),
           }),
         [returnTo, failed],
+        provider.systemBrowser,
       );
       if (result.error) setError(authErrorText(result.error, t`Could not continue`));
       else if (onSecurity) onSecurity(await fetchAccountSecurity());

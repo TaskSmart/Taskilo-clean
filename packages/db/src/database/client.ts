@@ -1,11 +1,19 @@
 import { PrismaPg } from "@prisma/adapter-pg";
+
 import type { KeyProvider } from "@rakazo/adapter-kit";
+
 import { retry } from "@rakazo/core";
+
 import { resolveContentEncryption } from "@rakazo/core/node/secrets-guard";
+
 import { bestEffort, getLogger } from "@rakazo/logging";
+
 import type { PoolClient } from "pg";
+
 import { Pool } from "pg";
+
 import { withContentEncryption } from "../encryption/content-encryption.js";
+
 import {
   ContentKeyRing,
   LocalKeyProvider,
@@ -13,13 +21,11 @@ import {
   masterKeysFromEnv,
   PgSpaceKeyStore,
 } from "../encryption/content-keys.js";
+
 import { PrismaClient } from "../generated/prisma/client.js";
-import {
-  installDbContext,
-  rlsBypassKey,
-  WRAPPED_OPERATION_OPTIONS,
-  withRowLevelSecurity,
-} from "./row-security.js";
+
+import { installDbContext, rlsBypassKey, withRowLevelSecurity } from "./row-security.js";
+
 import { withTextSanitization } from "./text-sanitization.js";
 
 export type Db = PrismaClient;
@@ -27,29 +33,25 @@ export type Db = PrismaClient;
 export interface DbClientOptions {
   poolMax?: number;
   applicationName?: string;
-  /** Wraps per-space content keys. Defaults to master keys from the environment. */
   keyProvider?: KeyProvider;
-  /** Encrypt new content. Defaults to CONTENT_ENCRYPTION (see resolveContentEncryption). */
   encryptContent?: boolean;
 }
 
 const DEFAULT_POOL_MAX = 4;
-const CHECKOUT_TIMEOUT_MS = 10_000;
+
+const CHECKOUT_TIMEOUT_MS = 10000;
+
 const CONNECT_RETRY_ATTEMPTS = 8;
-const SLOW_CHECKOUT_MS = 1_000;
-const SATURATION_REPORT_INTERVAL_MS = 10_000;
 
-/**
- * Probe a quiet connection after 10s instead of the OS default of hours, so one a failover cut
- * without closing it is found dead within seconds instead of hanging the work that holds it.
- */
-export const DATABASE_KEEPALIVE = { keepAlive: true, keepAliveInitialDelayMillis: 10_000 };
+const SLOW_CHECKOUT_MS = 1000;
 
-/**
- * A query that never answers is on a connection that died mid-query. Longer than the longest
- * transaction any work may hold, so it only ends queries no server is running anymore.
- */
-const QUERY_TIMEOUT_MS = WRAPPED_OPERATION_OPTIONS.timeout + 30_000;
+const SATURATION_REPORT_INTERVAL_MS = 10000;
+
+/** Probe quiet connections after ten seconds, rather than the operating system default. */
+export const DATABASE_KEEPALIVE = { keepAlive: true, keepAliveInitialDelayMillis: 10000 };
+
+/** Above the longest local content transaction (60s); bounds a dead peer mid-query. */
+const QUERY_TIMEOUT_MS = 90000;
 
 export function createPool(connectionString: string, options: DbClientOptions = {}): Pool {
   const pool = new Pool({
@@ -57,7 +59,7 @@ export function createPool(connectionString: string, options: DbClientOptions = 
     max: options.poolMax ?? DEFAULT_POOL_MAX,
     // Fail a checkout instead of queueing forever when Postgres is already at
     // max_connections (53300) or the pool is saturated.
-    connectionTimeoutMillis: CHECKOUT_TIMEOUT_MS,
+    connectionTimeoutMillis: 10000,
     // 0 disables idle eviction. Dropping idle clients and reopening them on the
     // next job burst is how a tight Postgres hits 53300; keep what we already have.
     idleTimeoutMillis: 0,
@@ -74,7 +76,6 @@ export function createPool(connectionString: string, options: DbClientOptions = 
   });
   installConnectRetry(pool);
   installDbContext(pool);
-  installSaturationReport(pool, options.applicationName);
   return pool;
 }
 
@@ -86,7 +87,11 @@ export function createPool(connectionString: string, options: DbClientOptions = 
 export function createDb(
   connectionString: string,
   options: DbClientOptions = {},
-): { prisma: PrismaClient; pool: Pool; contentKeys: ContentKeyRing } {
+): {
+  prisma: PrismaClient;
+  pool: Pool;
+  contentKeys: ContentKeyRing;
+} {
   // Read first, so an invalid CONTENT_ENCRYPTION stops startup before any pool opens.
   const encryptWrites = options.encryptContent ?? resolveContentEncryption();
   // Without the configured key manager, new space keys would quietly be wrapped by
@@ -100,7 +105,7 @@ export function createDb(
     connectionString,
     max: 2,
     connectionTimeoutMillis: CHECKOUT_TIMEOUT_MS,
-    idleTimeoutMillis: 30_000,
+    idleTimeoutMillis: 30000,
     application_name: options.applicationName && `${options.applicationName}-keys`,
     query_timeout: QUERY_TIMEOUT_MS,
     ...DATABASE_KEEPALIVE,
@@ -183,14 +188,17 @@ const UNAVAILABLE_CODES = new Set([
   "P2024",
   "P2037",
 ]);
+
 const UNAVAILABLE_KINDS = new Set([
   "DatabaseNotReachable",
   "ConnectionClosed",
   "SocketTimeout",
   "TooManyConnections",
 ]);
+
 /** Raw socket failures, which only count when the caller knows they came from a database connection. */
 const SOCKET_CODES = new Set(["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE", "ENOTFOUND"]);
+
 /** pg's own errors for a connection that died: `query_timeout` firing, or the socket closing. */
 const UNAVAILABLE_MESSAGE =
   /read-only transaction|^Connection terminated|Can't reach database server|^Query read timeout$/;
@@ -203,7 +211,9 @@ const UNAVAILABLE_MESSAGE =
  */
 export function isDatabaseUnavailable(
   error: unknown,
-  options: { fromDatabaseConnection?: boolean } = {},
+  options: {
+    fromDatabaseConnection?: boolean;
+  } = {},
 ): boolean {
   if (isTooManyDatabaseConnections(error)) return true;
   const seen = new Set<unknown>();
@@ -237,7 +247,7 @@ export async function retryOnTooManyConnections<T>(
 ): Promise<T> {
   return retry(operation, {
     attempts: options.attempts ?? CONNECT_RETRY_ATTEMPTS,
-    delayMs: (attempt) => Math.min(5_000, 200 * 2 ** attempt),
+    delayMs: (attempt) => Math.min(5000, 200 * 2 ** attempt),
     retryable: isTooManyDatabaseConnections,
     ...(options.sleep ? { delay: options.sleep } : {}),
   });
@@ -250,7 +260,6 @@ export function installConnectRetry(pool: Pool): void {
     done: (release?: boolean) => void,
   ) => void;
   const originalConnect = pool.connect.bind(pool) as () => Promise<PoolClient>;
-
   function connect(): Promise<PoolClient>;
   function connect(callback: ConnectCallback): void;
   function connect(callback?: ConnectCallback): Promise<PoolClient> | undefined {
@@ -262,7 +271,6 @@ export function installConnectRetry(pool: Pool): void {
       (error: Error) => callback(error, undefined, () => {}),
     );
   }
-
   pool.connect = connect as Pool["connect"];
 }
 
@@ -299,7 +307,6 @@ export function installSaturationReport(
       "db.pool.wait_ms": waitMs,
     });
   };
-
   function connect(): Promise<PoolClient>;
   function connect(callback: ConnectCallback): void;
   function connect(callback?: ConnectCallback): Promise<PoolClient> | undefined {
@@ -310,7 +317,6 @@ export function installSaturationReport(
       callback(err, client, done);
     });
   }
-
   pool.connect = connect as Pool["connect"];
 }
 
@@ -320,5 +326,14 @@ export function parsePositiveInteger(value: string | undefined, fallback: number
 }
 
 export type { Pool } from "pg";
+
+/** Stable Prisma error codes, including errors transported across a worker boundary. */
+export function isRecordNotFound(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && "code" in error && error.code === "P2025");
+}
+
+export function isUniqueViolation(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && "code" in error && error.code === "P2002");
+}
+
 export * from "../generated/prisma/client.js";
-export { Prisma, PrismaClient } from "../generated/prisma/client.js";

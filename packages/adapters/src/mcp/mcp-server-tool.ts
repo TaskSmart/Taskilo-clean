@@ -1,13 +1,28 @@
-import type { McpTransport, MessageBlock } from "@rakazo/contracts";
+/** Shared logic for the agent-facing add_mcp_server tool. Pure and unit-tested;
+ * the executor wires the parsed result into Prisma + the secret store. */
+import type {
+  McpOAuthClientConfig,
+  McpStdioOAuthClientConfig,
+  McpTransport,
+  MessageBlock,
+} from "@rakazo/contracts";
+
 import { McpRemoteEndpointSchema, McpTransportSchema } from "@rakazo/contracts";
+
 import { deriveMcpSlug } from "@rakazo/core";
+
 import type { McpServer } from "@rakazo/db";
 import { availableInSpace, isUniqueViolation, organizationServerAt } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
+
 import { toStringRecord } from "../memory/memory-provider-factory.js";
+
 import { persistMessageInTransaction, runLeaseFor } from "../runs/assembly/run-messages.js";
+
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
+
 import { removeMcpServerInTransaction } from "./mcp-server-removal.js";
+
 import { assertNoMcpEndpointCredential, assertSafeRemoteUrl } from "./remote-mcp.js";
 
 export { deriveMcpSlug } from "@rakazo/core";
@@ -59,31 +74,21 @@ export function parseMcpServerToolArgs(
  * server has no static credential material. */
 export function buildMcpCredentialBlob(parsed: {
   secret?: string;
-  /** Stdio launch arguments, which may carry tokens. */
-  args?: string[];
   env?: Record<string, string>;
-  files?: Record<string, string>;
   headers?: Record<string, string>;
-  oauthClient?: {
-    clientId: string;
-    clientSecret?: string;
-    scope?: string;
-    authorizationServer?: string;
-    authorizationParams?: string;
-  } | null;
+  args?: string[];
+  files?: Record<string, string>;
+  oauthClient?: McpOAuthClientConfig | McpStdioOAuthClientConfig | null;
 }): string | null {
   const env = parsed.env ?? {};
   const headers = parsed.headers ?? {};
-  const files = parsed.files ?? {};
-  const args = parsed.args ?? [];
-  const client = parsed.oauthClient;
   if (
     !parsed.secret &&
-    args.length === 0 &&
-    !client &&
+    !parsed.args?.length &&
+    !parsed.oauthClient &&
+    !Object.keys(parsed.files ?? {}).length &&
     Object.keys(env).length === 0 &&
-    Object.keys(headers).length === 0 &&
-    Object.keys(files).length === 0
+    Object.keys(headers).length === 0
   ) {
     return null;
   }
@@ -91,19 +96,21 @@ export function buildMcpCredentialBlob(parsed: {
     secret: parsed.secret,
     env,
     headers,
-    ...(Object.keys(files).length > 0 ? { files } : {}),
-    ...(args.length > 0 ? { args } : {}),
-    ...(client
+    ...(parsed.args ? { args: parsed.args } : {}),
+    ...(Object.keys(parsed.files ?? {}).length ? { files: parsed.files } : {}),
+    ...(parsed.oauthClient
       ? {
           oauthClient: {
-            client_id: client.clientId,
-            ...(client.clientSecret ? { client_secret: client.clientSecret } : {}),
-            ...(client.scope ? { scope: client.scope } : {}),
-            ...(client.authorizationParams
-              ? { authorization_params: client.authorizationParams }
+            client_id: parsed.oauthClient.clientId,
+            ...("authorizationServer" in parsed.oauthClient
+              ? { authorization_server: new URL(parsed.oauthClient.authorizationServer).href }
               : {}),
-            ...(client.authorizationServer
-              ? { authorization_server: new URL(client.authorizationServer).href }
+            ...(parsed.oauthClient.clientSecret
+              ? { client_secret: parsed.oauthClient.clientSecret }
+              : {}),
+            ...(parsed.oauthClient.scope ? { scope: parsed.oauthClient.scope } : {}),
+            ...(parsed.oauthClient.authorizationParams
+              ? { authorization_params: parsed.oauthClient.authorizationParams }
               : {}),
           },
         }
@@ -128,7 +135,13 @@ export function needsOAuthProbe(parsed: {
 /** add_mcp_server: registers the server and, when asked, posts its approval card. */
 export async function addMcpServerFromTool(
   deps: ExecutorDeps,
-  run: { id: string; spaceId: string; userId: string; threadId: string; botId: string },
+  run: {
+    id: string;
+    spaceId: string;
+    userId: string;
+    threadId: string;
+    botId: string;
+  },
   botId: string,
   args: Record<string, unknown>,
   executionId: string,
@@ -165,7 +178,10 @@ export async function addMcpServerFromTool(
   if (shared)
     return { error: `Your organization already added this MCP server as "${shared.name}".` };
   const credentialBlob = buildMcpCredentialBlob(parsed);
-  let storedCredential: { id: string; ciphertext: string } | null = null;
+  let storedCredential: {
+    id: string;
+    ciphertext: string;
+  } | null = null;
   if (credentialBlob) {
     storedCredential = await deps.secretStore.put(credentialBlob, {
       operationId: executionId,
@@ -265,7 +281,10 @@ export async function addMcpServerFromTool(
 /** remove_mcp_server: removes one of the run owner's remote servers available in the run's space. */
 export async function removeMcpServerFromTool(
   deps: Pick<ExecutorDeps, "prisma" | "events">,
-  run: { spaceId: string; userId: string },
+  run: {
+    spaceId: string;
+    userId: string;
+  },
   args: Record<string, unknown>,
 ) {
   const name = typeof args.name === "string" ? args.name.trim() : "";
@@ -280,9 +299,7 @@ export async function removeMcpServerFromTool(
   const remote = servers.filter((server) => server.transport !== "stdio");
   if (matches.length === 0) {
     return {
-      error: `No MCP server named "${name}". Remote servers here: ${
-        remote.map((server) => server.name).join(", ") || "none"
-      }.`,
+      error: `No MCP server named "${name}". Remote servers here: ${remote.map((server) => server.name).join(", ") || "none"}.`,
     };
   }
   if (matches.length > 1) {

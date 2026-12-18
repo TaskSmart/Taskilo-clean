@@ -1,39 +1,73 @@
 // @vitest-environment jsdom
 import type { ReactNode } from "react";
+
 import { act } from "react";
+
 import { createRoot } from "react-dom/client";
+
 import { MemoryRouter, useLocation } from "react-router-dom";
+
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
 import { authClient } from "../../lib/auth/auth";
+
 import type { AuthCapabilities } from "../../lib/auth/auth-capabilities";
+
 import { fetchAuthCapabilities } from "../../lib/auth/auth-capabilities";
+
 import type * as Passkeys from "../../lib/auth/passkeys";
+
 import { usePasskeysSupported } from "../../lib/auth/passkeys";
+
 import { clearSpaceSelection } from "../../lib/query/rpc";
+
 import { AuthPage } from "./Auth";
 
 vi.mock("@lingui/react/macro", () => ({
   useLingui: () => ({
-    t: (strings: TemplateStringsArray | { message: string }, ...values: unknown[]) =>
+    t: (
+      strings:
+        | TemplateStringsArray
+        | {
+            message: string;
+          },
+      ...values: unknown[]
+    ) =>
       "message" in strings
         ? strings.message
         : strings.reduce((text, part, index) => text + part + (values[index] ?? ""), ""),
   }),
   Trans: ({ children }: { children: ReactNode }) => children,
 }));
+
 vi.mock("@rakazo/ui-web", () => ({
+  TASKILO_MARK_URL: "/taskilo-mark.svg",
   Button: ({
     children,
     variant,
     size,
     ...props
-  }: React.ComponentProps<"button"> & { variant?: string; size?: string }) => (
+  }: React.ComponentProps<"button"> & {
+    variant?: string;
+    size?: string;
+  }) => (
     <button data-variant={variant ?? "default"} data-size={size} {...props}>
       {children}
     </button>
   ),
-  LogoAvatar: () => <svg aria-hidden="true" data-rakazo-logo="" />,
+  FieldGroup: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  Field: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  FieldLabel: ({ children, htmlFor }: React.ComponentProps<"label">) => (
+    <label htmlFor={htmlFor}>{children}</label>
+  ),
+  OptionSelect: () => null,
   Input: (props: React.ComponentProps<"input">) => <input {...props} />,
+  Label: ({ children, htmlFor, ...props }: React.ComponentProps<"label">) => (
+    <label htmlFor={htmlFor} {...props}>
+      {children}
+    </label>
+  ),
+
   InputOTP: ({
     maxLength,
     onChange,
@@ -58,13 +92,10 @@ vi.mock("@rakazo/ui-web", () => ({
   Tooltip: ({ children }: { children: ReactNode }) => children,
   TooltipTrigger: ({ render }: { render: ReactNode }) => render,
   TooltipContent: () => null,
-  Label: ({ children, htmlFor, ...props }: React.ComponentProps<"label">) => (
-    <label htmlFor={htmlFor} {...props}>
-      {children}
-    </label>
-  ),
 }));
+
 vi.mock("../../lib/auth/auth-capabilities", () => ({ fetchAuthCapabilities: vi.fn() }));
+
 vi.mock("../../lib/auth/auth", () => ({
   authClient: {
     signIn: {
@@ -76,26 +107,33 @@ vi.mock("../../lib/auth/auth", () => ({
     emailOtp: { sendVerificationOtp: vi.fn() },
   },
 }));
+
 vi.mock("../../lib/query/rpc", () => ({ clearSpaceSelection: vi.fn() }));
+
 vi.mock("../../lib/auth/passkeys", async (importActual) => ({
   ...(await importActual<typeof Passkeys>()),
   usePasskeysSupported: vi.fn(() => false),
   conditionalPasskeyAvailable: vi.fn(async () => false),
 }));
+
 const capabilities: AuthCapabilities = {
   passwordAuth: false,
   sso: { name: "Example", availability: "unavailable" },
   passwordReset: false,
   resetUrl: null,
 };
+
 let host: HTMLDivElement;
+
 let root: ReturnType<typeof createRoot>;
+
 beforeEach(() => {
   vi.clearAllMocks();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
 });
+
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
@@ -103,6 +141,7 @@ afterEach(async () => {
   delete window.rakazoDesktop;
   localStorage.clear();
 });
+
 async function render(mode: "in" | "up" | "forgot" = "in", entry = "/") {
   await act(async () =>
     root.render(
@@ -112,25 +151,30 @@ async function render(mode: "in" | "up" | "forgot" = "in", entry = "/") {
     ),
   );
 }
+
 function LocationProbe() {
   return <span data-testid="location">{useLocation().pathname}</span>;
 }
+
 async function enter(input: Element | null, value: string) {
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
     input!.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+
 function button(text: string) {
   return [...host.querySelectorAll("button")].find(
     (node) => node.textContent?.replace(/\s+/g, " ").trim() === text,
   )!;
 }
+
 async function submit() {
   await act(async () => {
     host.querySelector("form")!.requestSubmit();
   });
 }
+
 it.each(["in", "up", "forgot"] as const)(
   "stays blank while capabilities load on %s",
   async (mode) => {
@@ -141,6 +185,7 @@ it.each(["in", "up", "forgot"] as const)(
     expect(host.querySelector("form")).toBeNull();
   },
 );
+
 it.each(["in", "up"] as const)("offers SSO and hides credentials on %s", async (mode) => {
   vi.mocked(fetchAuthCapabilities).mockResolvedValue(capabilities);
   await render(mode);
@@ -150,6 +195,7 @@ it.each(["in", "up"] as const)("offers SSO and hides credentials on %s", async (
   expect(sso.dataset.variant).toBe("outline");
   expect(sso.className).toContain("w-full");
 });
+
 it("retries failed capabilities without exposing a password form", async () => {
   vi.mocked(fetchAuthCapabilities)
     .mockRejectedValueOnce(new Error())
@@ -164,6 +210,7 @@ it("retries failed capabilities without exposing a password form", async () => {
   expect(fetchAuthCapabilities).toHaveBeenCalledTimes(2);
   expect(host.textContent).toContain("Continue with Example");
 });
+
 it.each(["in", "up"] as const)("offers providers before the email form on %s", async (mode) => {
   vi.mocked(fetchAuthCapabilities).mockResolvedValue({ ...capabilities, passwordAuth: true });
   await render(mode);
@@ -174,7 +221,6 @@ it.each(["in", "up"] as const)("offers providers before the email form on %s", a
   expect(provider.className).toContain("w-full");
   expect(emailChoice.dataset.variant).toBe("outline");
   expect(emailChoice.className).toContain("w-full");
-  expect(host.querySelector("[data-rakazo-logo]")).not.toBeNull();
   expect(
     provider.compareDocumentPosition(emailChoice) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
@@ -186,7 +232,7 @@ it.each(["in", "up"] as const)("offers providers before the email form on %s", a
   expect(button("Continue with Example")).toBeDefined();
 });
 
-it("shows a configured provider beside the password form and hides the rest", async () => {
+it("shows the configured social sign-in options with the Taskilo mark", async () => {
   const mark = { viewBox: "0 0 24 24", paths: [{ d: "M1 1h2v2H1z" }] };
   vi.mocked(fetchAuthCapabilities).mockResolvedValue({
     ...capabilities,
@@ -211,7 +257,7 @@ it("shows a configured provider beside the password form and hides the rest", as
   expect(emailChoice.dataset.variant).toBe("outline");
   expect(emailChoice.className).toContain("w-full");
   expect(host.textContent).toContain("Welcome back");
-  expect(host.querySelector("[data-rakazo-logo]")).not.toBeNull();
+  expect(host.querySelector('[role="img"][aria-label="Taskilo"] img')).not.toBeNull();
   await act(async () => google.click());
   expect(authClient.signIn.social).toHaveBeenCalledWith(
     expect.objectContaining({ provider: "google" }),
@@ -241,11 +287,9 @@ it("offers a supported passkey in the sign-in chooser only", async () => {
   await act(async () => passkey.click());
   expect(authClient.signIn.passkey).toHaveBeenCalledWith({ autoFill: false });
   expect(clearSpaceSelection).toHaveBeenCalled();
-
   await render();
   await act(async () => button("Continue with email").click());
   expect(button("Sign in with passkey")).toBeUndefined();
-
   await render("up");
   expect(button("Continue with passkey")).toBeUndefined();
 });

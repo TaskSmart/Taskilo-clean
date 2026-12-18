@@ -1,4 +1,10 @@
 import type { AppIcon } from "./app-icons.js";
+export interface DesktopDeviceAccessState {
+  available: boolean;
+  deviceId: string | null;
+  allowed: boolean;
+  message: "signed_out" | "secure_storage" | "unsupported" | "pairing_failed" | null;
+}
 
 /**
  * `unsupported` covers an unpackaged build and a repository with no published releases, which is
@@ -38,6 +44,23 @@ export interface RakazoDesktopOAuthCallback {
   state?: string;
 }
 
+export interface DesktopLocalAgentState {
+  status: "unavailable" | "unpaired" | "connecting" | "online" | "offline";
+  deviceId: string | null;
+  message: string | null;
+}
+
+export interface RakazoDesktopLocalAgent {
+  state: (spaceId?: string | null) => Promise<DesktopLocalAgentState>;
+  pair: (spaceId?: string | null) => Promise<DesktopLocalAgentState>;
+  refresh: (spaceId?: string | null) => Promise<DesktopLocalAgentState>;
+  selectFolder: (input: { botId: string; spaceId?: string | null }) => Promise<{
+    id: string;
+    hostId: string;
+    displayName: string;
+  } | null>;
+}
+
 /**
  * A per-server MCP sign-in window is named this prefix plus its server id, so
  * the desktop shell can give it that server's own browser session.
@@ -59,17 +82,22 @@ export interface RakazoDesktopDevice {
   allowed: boolean;
 }
 
-/**
- * What the system recognizer reports for one listening session, shaped after Web Speech:
- * `result` carries the session's whole text so far, `error` a Web Speech error code,
- * and `end` always comes last.
- */
 export type RakazoDesktopSpeechEvent =
-  | { session: number; type: "result"; text: string }
-  | { session: number; type: "error"; error: string }
-  | { session: number; type: "end" };
+  | {
+      session: number;
+      type: "result";
+      text: string;
+    }
+  | {
+      session: number;
+      type: "error";
+      error: string;
+    }
+  | {
+      session: number;
+      type: "end";
+    };
 
-/** App menu items the page carries out; each matches a shortcut the page also handles itself. */
 export const DESKTOP_MENU_COMMANDS = [
   "new",
   "command-menu",
@@ -93,7 +121,7 @@ export function isDesktopMenuCommand(value: unknown): value is DesktopMenuComman
 }
 
 export interface RakazoDesktop {
-  /** Optional for older desktop releases. Returns false when the native write is refused. */
+  /** Only writes plain text from the app frame. Absent on older releases. */
   clipboard?: {
     writeText: (text: string) => Promise<boolean>;
   };
@@ -107,6 +135,18 @@ export interface RakazoDesktop {
   badge?: {
     set: (count: number) => Promise<boolean>;
   };
+
+  /** Only the isolated local settings window is authorized to call this bridge. */
+  localSettings?: {
+    request: (
+      pathname: string,
+      body: string,
+    ) => Promise<{
+      status: number;
+      body: string;
+    }>;
+  };
+
   computer?: {
     /** Native main persists host choice through its local capability, never a user session. */
     managesHostChoice?: boolean;
@@ -114,6 +154,7 @@ export interface RakazoDesktop {
     revokeAccess: () => Promise<void>;
     onConfigure: (listener: () => void) => () => void;
   };
+
   /** Optional for compatibility with older desktop releases. */
   device?: {
     /** Null when the app shows its own local server. */
@@ -121,38 +162,38 @@ export interface RakazoDesktop {
     /** Turning it on asks with a native prompt the page cannot answer. */
     setAllowed: (allowed: boolean) => Promise<RakazoDesktopDevice | null>;
   };
-  /** Absent on older desktop releases, whose menus carry no app commands. */
+
   menu?: {
     onCommand: (listener: (command: DesktopMenuCommand) => void) => () => void;
   };
+
   /** False for local builds, whose errors must not reach production reporting. Absent on older releases. */
   monitoring?: {
     enabled: () => Promise<boolean>;
   };
-  /** Optional for compatibility with older desktop releases. */
+
+  /** Reports the active app language to native menus; absent on older desktop builds. */
   locale?: {
-    /** The language the page shows, so the app's own menus, dialogs and setup window follow it. */
     set: (locale: string) => Promise<void>;
   };
-  /** Optional for compatibility with older desktop releases. */
+
+  /** Associated relying parties supported by the signed macOS build. */
   passkeys?: {
-    /** Relying parties this build is associated with for system passkeys (macOS); others fail. */
     rpIds: () => Promise<string[]>;
   };
+
   /** Absent on older desktop releases. */
   server?: {
     /** Opens the desktop setup window to pick another Rakazo server. */
     change: () => Promise<void>;
   };
+
   /** Absent on older desktop releases, which have no Settings… menu item. */
   settings?: {
     /** The app menu's Settings… item; the OS claims Cmd+, before any page keydown can. */
     onOpen: (listener: () => void) => () => void;
   };
-  /**
-   * The operating system's own speech recognition, so dictation needs no provider key.
-   * Absent on platforms without one and on older desktop releases.
-   */
+
   speech?: {
     /** Listens in `language` until stopped. False when refused; no events follow then. */
     start: (language: string, session: number) => Promise<boolean>;
@@ -161,6 +202,7 @@ export interface RakazoDesktop {
     abort: (session: number) => Promise<void>;
     onEvent: (listener: (event: RakazoDesktopSpeechEvent) => void) => () => void;
   };
+
   /**
    * The browser each MCP server signs in through. Every server gets its own
    * cookie jar, so one provider account never leaks into another server's
@@ -175,16 +217,35 @@ export interface RakazoDesktop {
      */
     onOAuthCallback: (listener: (callback: RakazoDesktopMcpOAuthCallback) => void) => () => void;
   };
+
   platform: string;
+
+  /** Native consent and verified identity stay in the main process. */
+  deviceAccess?: {
+    state(): Promise<DesktopDeviceAccessState>;
+    setAllowed(allowed: boolean): Promise<DesktopDeviceAccessState>;
+    sessionChanged(): Promise<void>;
+  };
+
+  /** Host-only local CLI bridge. No credential, native path, or process primitive crosses IPC. */
+  localAgent?: RakazoDesktopLocalAgent;
+
   /** Absent on older frameless releases, which still need in-app controls. */
   nativeWindowFrame?: boolean;
+
   window: {
     close: () => Promise<void>;
     minimize: () => Promise<void>;
     toggleMaximize: () => Promise<void>;
-    state: () => Promise<{ minimized: boolean; maximized: boolean; fullScreen: boolean }>;
+    state: () => Promise<{
+      minimized: boolean;
+      maximized: boolean;
+      fullScreen: boolean;
+    }>;
   };
+
   update: RakazoDesktopUpdate;
+
   oauth: {
     /**
      * Open system-browser auth. A redirect_uri must be HTTP loopback with state;
@@ -209,17 +270,23 @@ export type DesktopInstanceMode = "new" | "existing";
 export interface DesktopSetup {
   mode: DesktopInstanceMode;
   serverUrl: string;
-  /** Sent with every request to an existing server, such as an access proxy's credentials. */
+  /** Explicit replacement; omission retains headers only for the same server. */
   headers?: Record<string, string>;
 }
 
 export interface DesktopSetupState {
   defaultLocalUrl: string;
-  /** Hosted Rakazo origin, saved as an `existing` server when chosen. */
-  cloudUrl: string;
-  saved: DesktopSetup | null;
+  /** Built-in account service; not a value the user has to enter. */
+  taskiloServerUrl: string;
+  saved:
+    | (Omit<DesktopSetup, "headers"> & {
+        headerNames?: string[];
+      })
+    | null;
   /** Present when a saved or newly selected server could not be reopened. */
   error?: string;
+  /** Hosted Rakazo origin, saved as an `existing` server when chosen. */
+  cloudUrl: string;
 }
 
 export interface DesktopReachability {
@@ -277,20 +344,30 @@ export type DesktopSetupLink = "docker-download";
 export interface RakazoSetup {
   /** Used only to reserve space for native window controls in the local setup UI. */
   platform: string;
-  /** The page's language and its translations, keyed by the English text; empty for English. */
-  locale: { lang: string; dir: "ltr" | "rtl"; messages: Readonly<Record<string, string>> };
+  /** Read-only translations supplied before the local setup page paints. */
+  locale?: DesktopSetupLocale;
   state: () => Promise<DesktopSetupState>;
   test: (url: string, headers?: Record<string, string>) => Promise<DesktopReachability>;
-  save: (setup: DesktopSetup) => Promise<{ ok: boolean; error?: string }>;
+  save: (setup: DesktopSetup) => Promise<{
+    ok: boolean;
+    error?: string;
+  }>;
   quit: () => Promise<void>;
+  /** Opens one of the Docker install pages in the system browser. */
   /** Opens the Docker download in the system browser; the person runs the installer. */
   openLink: (link: DesktopSetupLink) => Promise<void>;
   /** The Docker Compose stack this app installs and runs for mode `new`. */
   stack: {
     state: () => Promise<DesktopLocalStackState>;
     /** Starts (or retries) the stack; a no-op while a start is already in flight. */
-    start: () => Promise<DesktopLocalStackState>;
+    start: (retryRuntime?: boolean) => Promise<DesktopLocalStackState>;
     /** Fires on every state change so progress never depends on a renderer timer. */
     onChange: (listener: (state: DesktopLocalStackState) => void) => void;
   };
+}
+
+export interface DesktopSetupLocale {
+  lang: string;
+  dir: "ltr" | "rtl";
+  messages: Readonly<Record<string, string>>;
 }

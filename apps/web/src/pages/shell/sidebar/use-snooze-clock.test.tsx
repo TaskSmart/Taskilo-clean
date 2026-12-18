@@ -33,3 +33,20 @@ it("moves to a wake that passed before the roster brought it in", async () => {
   expect(seen).toBeGreaterThan(start);
   await act(async () => root.unmount());
 });
+
+it("rechecks a sleeping tab on visibility and removes its listeners on unmount", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-15T12:00:00Z"));
+  let seen = 0;
+  function Probe() {
+    seen = useSnoozeClock([{ snoozedUntil: "2026-11-15T13:00:00Z" }]);
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(createElement(Probe)));
+  vi.setSystemTime(new Date("2026-11-15T14:00:00Z"));
+  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  expect(seen).toBe(Date.now());
+  await act(async () => root.unmount());
+  expect(vi.getTimerCount()).toBe(0);
+});

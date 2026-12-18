@@ -12,20 +12,22 @@ name: rakazo
 # only sees what it uses instead of the whole .env. A key with no value is passed through
 # when .env (or the shell) sets it and left unset otherwise. Keep in sync with the code:
 # infra/updater/src/compose-env.test.ts fails when a read is missing here or a key is unused.
-x-app-environment: &app-environment # Runtime
+# Runtime
+x-app-environment: &app-environment
   NODE_ENV: production
   # The app's own login, subject to row-level security (docs/self-host-configuration.md#database-roles).
-  DATABASE_URL: postgres://rakazo_app:${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-rakazo}
+  DATABASE_URL: "postgres://rakazo_app:${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-rakazo}"
   REALTIME_DATABASE_URL:
   DB_POOL_MAX:
+  LOCAL_AGENT_ENABLED:
   DATA_DIR: /data
   ENCRYPTION_KEY:
   ENCRYPTION_MASTER_KEYS:
   MASTER_KEY_PROVIDER:
   AWS_KMS_KEY_ARN:
   AWS_KMS_ACCESS_KEY_ID:
-  AWS_KMS_SECRET_ACCESS_KEY:
-  # on encrypts new content at rest; off stores it readable (docs/self-host-storage.md#content-encryption).
+  AWS_KMS_SECRET_ACCESS_KEY: # on encrypts new content at rest; off stores it readable (docs/self-host-storage.md#content-encryption).
+
   CONTENT_ENCRYPTION: ${CONTENT_ENCRYPTION:-on}
   # Optional: keep computer homes and artifacts in S3-compatible or Azure Blob storage (docs/self-host-storage.md#shared-storage-migration).
   OBJECT_STORAGE_BUCKET:
@@ -58,11 +60,11 @@ x-app-environment: &app-environment # Runtime
   UNATTENDED_APPROVAL_EXPIRE_AFTER_MS:
   PHONE_CALLS_ENABLED:
   PHONE_CALL_RING_SECONDS:
-  PHONE_CALL_COOLDOWN_MINUTES:
-  # The worker names each bot's address to it and sends its email; the API receives the mail.
+  PHONE_CALL_COOLDOWN_MINUTES: # The worker names each bot's address to it and sends its email; the API receives the mail.
+
   INBOUND_EMAIL_DOMAIN:
-  BOT_EMAIL_SMTP_URL:
-  # Account mail: the API sends sign-in and account messages, the worker the ones queued for later.
+  BOT_EMAIL_SMTP_URL: # Account mail: the API sends sign-in and account messages, the worker the ones queued for later.
+
   EMAIL_PROVIDER:
   EMAIL_API_KEY:
   SMTP_URL:
@@ -75,8 +77,8 @@ x-app-environment: &app-environment # Runtime
   APNS_VOIP_TEAM_ID:
   APNS_VOIP_PRIVATE_KEY:
   APNS_VOIP_ENVIRONMENT:
-  APNS_VOIP_BUNDLE_ID:
-  # Secret storage
+  APNS_VOIP_BUNDLE_ID: # Secret storage
+
   SECRET_STORE: ${SECRET_STORE:-encrypted}
   INFISICAL_URL: ${INFISICAL_URL:-}
   INFISICAL_ALLOW_INSECURE_HTTP: ${INFISICAL_ALLOW_INSECURE_HTTP:-false}
@@ -110,8 +112,8 @@ x-app-environment: &app-environment # Runtime
   ANALYTICS_PROVIDER:
   ANALYTICS_HOST:
   ANALYTICS_KEY:
-  ANALYTICS_PSEUDONYM_SECRET:
-  # Models
+  ANALYTICS_PSEUDONYM_SECRET: # Models
+
   PI_DEFAULT_PROVIDER:
   PI_DEFAULT_MODEL:
   PI_DEFAULT_CREDENTIALS:
@@ -128,8 +130,8 @@ x-app-environment: &app-environment # Runtime
   MODEL_STREAM_IDLE_TIMEOUT_MS:
   RAKAZO_LOCAL_MODELS:
   RAKAZO_LOCAL_MODELS_URL:
-  RAKAZO_LOCAL_MODELS_API_KEY:
-  # Where a localhost model or speech URL goes: the computer running Docker.
+  RAKAZO_LOCAL_MODELS_API_KEY: # Where a localhost model or speech URL goes: the computer running Docker.
+
   RAKAZO_LOOPBACK_HOST: host.docker.internal
   RAKAZO_LOCAL_VISION_MODELS:
   RAKAZO_LOCAL_REASONING_MODELS:
@@ -141,6 +143,7 @@ x-app-environment: &app-environment # Runtime
   RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC:
   RAKAZO_OPENAI_COMPAT_PRIVATE_HOSTS:
   RAKAZO_MODEL_PROVIDER_ALLOWLIST:
+  RAKAZO_AUTO_REVIEW:
   RAKAZO_AUTO_REVIEW_PROVIDER:
   RAKAZO_AUTO_REVIEW_MODEL:
   RAKAZO_AUTO_REVIEW_MIN_CONFIDENCE:
@@ -152,8 +155,8 @@ x-app-environment: &app-environment # Runtime
   MEDIA_GENERATION_BASE_URL:
   MEDIA_GENERATION_API_KEY:
   MEDIA_GENERATION_IMAGE_MODEL:
-  MEDIA_GENERATION_VIDEO_MODEL:
-  # Optional: publish only webhooks and other inbound deliveries at a public address, so the app
+  MEDIA_GENERATION_VIDEO_MODEL: # Optional: publish only webhooks and other inbound deliveries at a public address, so the app
+
   # can stay private. Off unless INGRESS_PROVIDER is set (docs/self-host-webhooks.md).
   INGRESS_PROVIDER:
   INGRESS_PUBLIC_URL:
@@ -176,8 +179,8 @@ x-app-environment: &app-environment # Runtime
   MEETING_CALENDAR_WEBHOOK_SECRET:
   PAID_SERVICES_PROVIDER:
   PAID_SERVICES_API_KEY:
-  PAID_SERVICES_BASE_URL:
-  # Provider keys Pi reads itself when a model has no stored credential
+  PAID_SERVICES_BASE_URL: # Provider keys Pi reads itself when a model has no stored credential
+
   AI_GATEWAY_API_KEY:
   ANTHROPIC_AUTH_TOKEN:
   ANTHROPIC_FEDERATION_RULE_ID:
@@ -221,8 +224,8 @@ x-app-environment: &app-environment # Runtime
   XIAOMI_TOKEN_PLAN_CN_API_KEY:
   XIAOMI_TOKEN_PLAN_SGP_API_KEY:
   ZAI_API_KEY:
-  ZAI_CODING_CN_API_KEY:
-  # Host credentials for PI_DEFAULT_CREDENTIALS=host (Bedrock, Vertex)
+  ZAI_CODING_CN_API_KEY: # Host credentials for PI_DEFAULT_CREDENTIALS=host (Bedrock, Vertex)
+
   AWS_ACCESS_KEY_ID:
   AWS_SECRET_ACCESS_KEY:
   AWS_SESSION_TOKEN:
@@ -237,8 +240,8 @@ x-app-environment: &app-environment # Runtime
   GOOGLE_APPLICATION_CREDENTIALS:
   GOOGLE_CLOUD_PROJECT:
   GCLOUD_PROJECT:
-  GOOGLE_CLOUD_LOCATION:
-  # Computers and cloud agents
+  GOOGLE_CLOUD_LOCATION: # Computers and cloud agents
+
   SANDBOX_PROVIDER: ${SANDBOX_PROVIDER:-docker}
   SANDBOX_SUPERVISOR_URL: http://supervisor:7091
   SANDBOX_SUPERVISOR_TOKEN: ${SANDBOX_SUPERVISOR_TOKEN:?Set SANDBOX_SUPERVISOR_TOKEN in .env}
@@ -246,6 +249,7 @@ x-app-environment: &app-environment # Runtime
   SANDBOX_HOST_TOKEN: ${SANDBOX_HOST_TOKEN:-}
   SANDBOX_COMMAND_TIMEOUT_MS:
   SANDBOX_IDLE_MS:
+  COMPUTER_ALLOWANCE_MODE:
   SANDBOX_MAX_COMPUTERS_PER_USER:
   COMPUTER_DEFAULT_MODE:
   COMPUTER_MAX_ACTIVE_MS:
@@ -295,6 +299,8 @@ x-app-environment: &app-environment # Runtime
   CURSOR_API_KEY: ${CURSOR_API_KEY:-}
   # Tools and integrations
   WEB_PROVIDER:
+  WEB_SEARCH_API_KEY:
+  WEB_SEARCH_URL:
   KEENABLE_API_KEY:
   PARALLEL_API_KEY:
   COMPOSIO_API_KEY:
@@ -312,8 +318,8 @@ x-app-environment: &app-environment # Runtime
   MCP_MAX_TOOLS:
   MCP_MAX_PAGES:
   MCP_PACKAGES_DIR:
-  MCP_ALLOW_PRIVATE_ENDPOINT:
-  # Messaging (outbound delivery runs in the worker)
+  MCP_ALLOW_PRIVATE_ENDPOINT: # Messaging (outbound delivery runs in the worker)
+
   MESSAGING_OPEN_SIGNUP:
   SENDBLUE_API_KEY_ID:
   SENDBLUE_API_SECRET:
@@ -344,10 +350,11 @@ x-app-environment: &app-environment # Runtime
   LARK_DOMAIN:
   PHOTON_PROJECT_ID:
   PHOTON_PROJECT_SECRET:
-  PHOTON_WEBHOOK_SECRET:
-  # Optional egress proxy (Mainland / corporate). Empty = unset; either case works.
+  PHOTON_WEBHOOK_SECRET: # Optional egress proxy (Mainland / corporate). Empty = unset; either case works.
+
   HTTP_PROXY: ${HTTP_PROXY:-${http_proxy:-}}
   HTTPS_PROXY: ${HTTPS_PROXY:-${https_proxy:-}}
+  NODE_USE_ENV_PROXY: ${NODE_USE_ENV_PROXY:-0}
   NO_PROXY: ${NO_PROXY:-${no_proxy:-}}
   http_proxy: ${http_proxy:-${HTTP_PROXY:-}}
   https_proxy: ${https_proxy:-${HTTPS_PROXY:-}}
@@ -380,7 +387,7 @@ services:
 
   # Pull-only stub so `compose up` fetches the published desktop image without a checkout.
   computer:
-    image: ${RAKAZO_COMPUTER_IMAGE:-ghcr.io/elie222/rakazo/computer}:${RAKAZO_COMPUTER_IMAGE_TAG:-latest}
+    image: ${RAKAZO_COMPUTER_IMAGE:-ghcr.io/tasksmart/taskilo/computer}:${RAKAZO_COMPUTER_IMAGE_TAG:-latest}
     # Keep locally cached rollback images; latest still refreshes when explicitly pulled.
     pull_policy: missing
     command: ["true"]
@@ -418,7 +425,7 @@ services:
   # Runs from the app image. Not published as its own image and not exposed on the host:
   # access to the supervisor is equivalent to control of the Docker host.
   supervisor:
-    image: ${RAKAZO_IMAGE:-ghcr.io/elie222/rakazo/app}:${RAKAZO_IMAGE_TAG:-latest}
+    image: ${RAKAZO_IMAGE:-ghcr.io/tasksmart/taskilo/app}:${RAKAZO_IMAGE_TAG:-latest}
     restart: unless-stopped
     command: ["pnpm", "--filter", "@rakazo/sandbox-supervisor", "start"]
     init: true
@@ -434,7 +441,7 @@ services:
       SUPERVISOR_HOST: "0.0.0.0"
       SUPERVISOR_PORT: "7091"
       DOCKER_SOCKET: /var/run/docker.sock
-      RAKAZO_COMPUTER_IMAGE: ${RAKAZO_COMPUTER_IMAGE:-ghcr.io/elie222/rakazo/computer}:${RAKAZO_COMPUTER_IMAGE_TAG:-latest}
+      RAKAZO_COMPUTER_IMAGE: ${RAKAZO_COMPUTER_IMAGE:-ghcr.io/tasksmart/taskilo/computer}:${RAKAZO_COMPUTER_IMAGE_TAG:-latest}
       RAKAZO_COMPUTER_MEMORY: ${RAKAZO_COMPUTER_MEMORY:-2g}
       RAKAZO_COMPUTER_CPUS: ${RAKAZO_COMPUTER_CPUS:-2}
       RAKAZO_COMPUTER_PIDS_LIMIT: ${RAKAZO_COMPUTER_PIDS_LIMIT:-2048}
@@ -443,7 +450,7 @@ services:
       SANDBOX_MAX_COMPUTERS_PER_SPACE: ${SANDBOX_MAX_COMPUTERS_PER_SPACE:-0}
       SANDBOX_SUPERVISOR_TOKEN: ${SANDBOX_SUPERVISOR_TOKEN:?Set SANDBOX_SUPERVISOR_TOKEN in .env}
       SANDBOX_SCREEN_NETWORK: isolated
-      SANDBOX_COMPUTER_EGRESS: ${SANDBOX_COMPUTER_EGRESS:-auto}
+      SANDBOX_COMPUTER_EGRESS: ${SANDBOX_COMPUTER_EGRESS:-restricted}
       SANDBOX_COMPUTER_DNS: ${SANDBOX_COMPUTER_DNS:-}
       SANDBOX_COMPUTER_MOUNTS: ${SANDBOX_COMPUTER_MOUNTS:-}
       SANDBOX_COMPUTER_GPU: ${SANDBOX_COMPUTER_GPU:-}
@@ -482,7 +489,7 @@ services:
   # container gets the owner login: the API and worker connect as rakazo_app, which row-level
   # security binds, so code running in either cannot find a login that bypasses it.
   migrate:
-    image: ${RAKAZO_IMAGE:-ghcr.io/elie222/rakazo/app}:${RAKAZO_IMAGE_TAG:-latest}
+    image: ${RAKAZO_IMAGE:-ghcr.io/tasksmart/taskilo/app}:${RAKAZO_IMAGE_TAG:-latest}
     working_dir: /app/apps/api
     command: ["pnpm", "db:deploy"]
     restart: "no"
@@ -493,8 +500,9 @@ services:
     pids_limit: 256
     mem_limit: 1536m
     environment:
-      DATABASE_URL: postgres://rakazo_app:${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-rakazo}
-      DATABASE_MIGRATION_URL: postgres://${POSTGRES_USER:-rakazo}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-rakazo}
+      DATABASE_URL: "postgres://rakazo_app:${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-rakazo}"
+      DATABASE_MIGRATION_URL: postgres://${POSTGRES_USER:-rakazo}:${POSTGRES_PASSWORD:?Set
+        POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-rakazo}
     networks:
       - data
     depends_on:
@@ -502,7 +510,7 @@ services:
         condition: service_healthy
 
   api:
-    image: ${RAKAZO_IMAGE:-ghcr.io/elie222/rakazo/app}:${RAKAZO_IMAGE_TAG:-latest}
+    image: ${RAKAZO_IMAGE:-ghcr.io/tasksmart/taskilo/app}:${RAKAZO_IMAGE_TAG:-latest}
     restart: unless-stopped
     # Node runs directly, not through pnpm: pnpm does not pass SIGTERM on, so a stop would kill the
     # process before its graceful shutdown finishes in-flight requests and jobs.
@@ -531,9 +539,10 @@ services:
       AUTH_PASSWORD_ENABLED: ${AUTH_PASSWORD_ENABLED:-true}
       AUTH_BREACHED_PASSWORD_CHECK_ENABLED: ${AUTH_BREACHED_PASSWORD_CHECK_ENABLED:-false}
       PASSKEY_APPLE_APP_IDS:
+      PASSKEY_ANDROID_PACKAGE:
       PASSKEY_ANDROID_CERT_SHA256:
-      COMPUTER_SETTINGS_ENABLED:
-      # Proxies whose X-Forwarded-For is believed. Unset trusts this stack's own networks: the web
+      COMPUTER_SETTINGS_ENABLED: # Proxies whose X-Forwarded-For is believed. Unset trusts this stack's own networks: the web
+
       # proxy and a reverse proxy on the host. See docs/self-host-production.md#client-addresses.
       TRUSTED_PROXIES:
       CLIENT_IP_HEADER:
@@ -574,9 +583,47 @@ services:
       RAKAZO_MIN_CLIENT_BUILD:
       RAKAZO_NAV_LINKS:
       RAKAZO_ADMIN_EMAILS:
+      ADMIN_DASHBOARD_EMAIL:
+      ADMIN_DASHBOARD_ORIGIN:
+      ADMIN_DASHBOARD_PROXY_TOKEN:
+      BETA_ACCESS_ENABLED:
+      BOT_CHALLENGE_SECRET:
+      PAYPAL_SANDBOX_CLIENT_ID:
+      PAYPAL_SANDBOX_CLIENT_SECRET:
+      PAYPAL_SANDBOX_PLAN_ID:
+      TASKILO_ANDROID_BETA_URL:
+      TASKILO_IOS_BETA_URL:
+      USER_DEVICE_INTERNAL_URL:
+      USER_MODEL_CREDENTIALS_ENABLED:
       CREDIT_CODES:
       DEPLOYMENT_VOICE:
+      DEPLOYMENT_LIVE_VOICE:
       VOICE_SUMMARY_MIN_CHARS:
+      RAKAZO_LOOPBACK_HOST: ${RAKAZO_LOOPBACK_HOST-host.docker.internal}
+      SECRET_STORE: ${SECRET_STORE:-encrypted}
+      INFISICAL_URL: ${INFISICAL_URL:-}
+      INFISICAL_ALLOW_INSECURE_HTTP: ${INFISICAL_ALLOW_INSECURE_HTTP:-false}
+      INFISICAL_CLIENT_ID: ${INFISICAL_CLIENT_ID:-}
+      INFISICAL_CLIENT_SECRET: ${INFISICAL_CLIENT_SECRET:-}
+      INFISICAL_PROJECT_ID: ${INFISICAL_PROJECT_ID:-}
+      INFISICAL_ENVIRONMENT: ${INFISICAL_ENVIRONMENT:-}
+      INFISICAL_FOLDER: ${INFISICAL_FOLDER:-}
+      NODE_ENV: production
+      API_URL: ${API_URL:-http://127.0.0.1:5173}
+      DATA_DIR: /data
+      SANDBOX_PROVIDER: ${SANDBOX_PROVIDER:-docker}
+      CLOUD_AGENT_PROVIDER: ${CLOUD_AGENT_PROVIDER:-none}
+      CLOUD_AGENT_SPACE_ID: ${CLOUD_AGENT_SPACE_ID:-}
+      CURSOR_API_KEY: ${CURSOR_API_KEY:-}
+      SANDBOX_SUPERVISOR_URL: http://supervisor:7091
+      WAKEUP_DRIVER: graphile
+      AGENT_RUNTIME: pi
+      HTTP_PROXY: ${HTTP_PROXY:-${http_proxy:-}}
+      HTTPS_PROXY: ${HTTPS_PROXY:-${https_proxy:-}}
+      NO_PROXY: ${NO_PROXY:-${no_proxy:-}}
+      http_proxy: ${http_proxy:-${HTTP_PROXY:-}}
+      https_proxy: ${https_proxy:-${HTTPS_PROXY:-}}
+      no_proxy: ${no_proxy:-${NO_PROXY:-}}
     ports:
       - "127.0.0.1:${RAKAZO_API_PORT:-3100}:3100"
     volumes:
@@ -605,7 +652,7 @@ services:
       retries: 20
 
   worker:
-    image: ${RAKAZO_IMAGE:-ghcr.io/elie222/rakazo/app}:${RAKAZO_IMAGE_TAG:-latest}
+    image: ${RAKAZO_IMAGE:-ghcr.io/tasksmart/taskilo/app}:${RAKAZO_IMAGE_TAG:-latest}
     restart: unless-stopped
     # Directly, not through pnpm, so a stop reaches it (see the api command).
     working_dir: /app/apps/worker
@@ -635,6 +682,30 @@ services:
       WEB_ORIGIN: ${WEB_ORIGIN:-http://127.0.0.1:5173}
       GRAPHILE_WORKER_CONCURRENCY:
       RUN_DRAIN_ENABLED:
+      RAKAZO_LOOPBACK_HOST: ${RAKAZO_LOOPBACK_HOST-host.docker.internal}
+      SECRET_STORE: ${SECRET_STORE:-encrypted}
+      INFISICAL_URL: ${INFISICAL_URL:-}
+      INFISICAL_ALLOW_INSECURE_HTTP: ${INFISICAL_ALLOW_INSECURE_HTTP:-false}
+      INFISICAL_CLIENT_ID: ${INFISICAL_CLIENT_ID:-}
+      INFISICAL_CLIENT_SECRET: ${INFISICAL_CLIENT_SECRET:-}
+      INFISICAL_PROJECT_ID: ${INFISICAL_PROJECT_ID:-}
+      INFISICAL_ENVIRONMENT: ${INFISICAL_ENVIRONMENT:-}
+      INFISICAL_FOLDER: ${INFISICAL_FOLDER:-}
+      NODE_ENV: production
+      DATA_DIR: /data
+      SANDBOX_PROVIDER: ${SANDBOX_PROVIDER:-docker}
+      CLOUD_AGENT_PROVIDER: ${CLOUD_AGENT_PROVIDER:-none}
+      CLOUD_AGENT_SPACE_ID: ${CLOUD_AGENT_SPACE_ID:-}
+      CURSOR_API_KEY: ${CURSOR_API_KEY:-}
+      SANDBOX_SUPERVISOR_URL: http://supervisor:7091
+      WAKEUP_DRIVER: graphile
+      AGENT_RUNTIME: pi
+      HTTP_PROXY: ${HTTP_PROXY:-${http_proxy:-}}
+      HTTPS_PROXY: ${HTTPS_PROXY:-${https_proxy:-}}
+      NO_PROXY: ${NO_PROXY:-${no_proxy:-}}
+      http_proxy: ${http_proxy:-${HTTP_PROXY:-}}
+      https_proxy: ${https_proxy:-${HTTPS_PROXY:-}}
+      no_proxy: ${no_proxy:-${NO_PROXY:-}}
     volumes:
       - appdata:/data
     networks:
@@ -651,7 +722,7 @@ services:
         condition: service_healthy
 
   web:
-    image: ${RAKAZO_IMAGE:-ghcr.io/elie222/rakazo/app}:${RAKAZO_IMAGE_TAG:-latest}
+    image: ${RAKAZO_IMAGE:-ghcr.io/tasksmart/taskilo/app}:${RAKAZO_IMAGE_TAG:-latest}
     restart: unless-stopped
     # Directly, not through pnpm, so a stop reaches it (see the api command).
     working_dir: /app/apps/web
@@ -683,6 +754,7 @@ services:
       RAKAZO_CSP_CONNECT_SRC: ${RAKAZO_CSP_CONNECT_SRC:-}
       RAKAZO_THEME: ${RAKAZO_THEME:-}
       CRISP_WEBSITE_ID:
+      TASKILO_HOST: ${TASKILO_HOST:-${RAKAZO_HOST:-localhost}}
     ports:
       - "${RAKAZO_WEB_BIND:-127.0.0.1}:${RAKAZO_WEB_PORT:-5173}:5173"
     networks:
@@ -720,7 +792,7 @@ services:
   # Opt-in only: this process has root-equivalent Docker access, never a published port.
   updater:
     profiles: [updater]
-    image: ${RAKAZO_UPDATER_IMAGE:-ghcr.io/elie222/rakazo/updater}:${RAKAZO_UPDATER_IMAGE_TAG:-latest}
+    image: ${RAKAZO_UPDATER_IMAGE:-ghcr.io/tasksmart/taskilo/updater}:${RAKAZO_UPDATER_IMAGE_TAG:-latest}
     restart: unless-stopped
     # Allow a 10-minute pull, 90-minute recreate and 90-minute recovery, plus checks.
     stop_grace_period: 4h
@@ -735,8 +807,8 @@ services:
       RAKAZO_UPDATER_TOKEN: ${RAKAZO_UPDATER_TOKEN:-}
       RAKAZO_UPDATER_HOST: "0.0.0.0"
       RAKAZO_UPDATER_PORT: "7092"
-      RAKAZO_IMAGE: ${RAKAZO_IMAGE:-ghcr.io/elie222/rakazo/app}
-      RAKAZO_COMPUTER_IMAGE: ${RAKAZO_COMPUTER_IMAGE:-ghcr.io/elie222/rakazo/computer}
+      RAKAZO_IMAGE: ${RAKAZO_IMAGE:-ghcr.io/tasksmart/taskilo/app}
+      RAKAZO_COMPUTER_IMAGE: ${RAKAZO_COMPUTER_IMAGE:-ghcr.io/tasksmart/taskilo/computer}
       COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-rakazo}
       RAKAZO_DEPLOY_DIR: ${RAKAZO_DEPLOY_DIR:-/srv/rakazo}
       RAKAZO_COMPOSE_FILE: ${RAKAZO_COMPOSE_FILE:-docker-compose.images.yml}

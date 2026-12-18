@@ -7,6 +7,7 @@ import type {
   ConnectorTool,
   ManagedConnectorProvider,
 } from "@rakazo/adapter-kit";
+import type { DashboardConnectorField } from "@rakazo/contracts";
 import { readResponseWithin } from "@rakazo/core";
 import { isVitestRuntime } from "@rakazo/core/node/test-runtime";
 import { getLogger } from "@rakazo/logging";
@@ -121,6 +122,22 @@ class PipedreamHttpError extends Error {
 }
 
 export class PipedreamConnector implements ManagedConnectorProvider {
+  static readonly displayName = "Pipedream";
+  static readonly setupFields = [
+    { id: "clientId", label: "Client ID", type: "text" },
+    { id: "clientSecret", label: "Client secret", type: "password" },
+    { id: "projectId", label: "Project ID", type: "text" },
+    {
+      id: "environment",
+      label: "Environment",
+      type: "select",
+      defaultValue: "production",
+      options: [
+        { value: "production", label: "Production" },
+        { value: "development", label: "Development" },
+      ],
+    },
+  ] satisfies DashboardConnectorField[];
   private accessToken?: { value: string; expiresAt: number };
   private accessTokenRequest?: Promise<string>;
   private directory?: { value: PipedreamApp[]; expiresAt: number };

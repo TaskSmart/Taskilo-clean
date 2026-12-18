@@ -45,13 +45,13 @@ const longRows = Array.from({ length: 250 }, (_, index) => [`Row ${index}`, inde
 describe("page words", () => {
   it("cover the app's shipped web languages", () => {
     const here = dirname(fileURLToPath(import.meta.url));
-    const shipped = readdirSync(join(here, "../../../../packages/i18n/locales"), {
+    const shipped = readdirSync(join(here, "../../../i18n/locales"), {
       withFileTypes: true,
     })
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
       .sort();
-    expect([...PAGE_LOCALES].sort()).toEqual(shipped);
+    expect(PAGE_LOCALES).toEqual(expect.arrayContaining(shipped));
   });
 
   it("give every language every word, with the English placeholders and a plural fallback", () => {

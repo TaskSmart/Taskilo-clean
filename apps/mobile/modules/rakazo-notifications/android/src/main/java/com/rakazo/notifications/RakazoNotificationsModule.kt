@@ -32,9 +32,10 @@ class RakazoNotificationsModule : Module() {
     AsyncFunction("configureIncomingSession") { endpoint: String, headers: Map<String, String> ->
       if (!isAllowedNotificationEndpoint(endpoint)) throw IllegalArgumentException("Invalid notification endpoint")
       val storage = NotificationStorage(context())
-      storage.endpoint = endpoint
-      storage.token = headers["authorization"]?.removePrefix("Bearer ") ?: ""
-      storage.headers = org.json.JSONObject(headers.filterKeys { it.lowercase() != "authorization" && it.lowercase() != "x-rakazo-space-id" }).toString()
+      val custom = headers.filterKeys { it.lowercase() != "authorization" && it.lowercase() != "x-rakazo-space-id" }
+      val token = headers.entries.firstOrNull { it.key.equals("authorization", ignoreCase = true) }?.value?.removePrefix("Bearer ") ?: ""
+      val spaceId = if (storage.endpoint == endpoint) storage.spaceId else ""
+      updateSession(endpoint, token, spaceId, storage.locale, custom)
     }
     AsyncFunction("reportIncomingCall") { call: Map<String, String> ->
       IncomingCalls.report(context(), org.json.JSONObject(call), fromApp = true)
@@ -49,22 +50,7 @@ class RakazoNotificationsModule : Module() {
     }
 
     AsyncFunction("setSettings") { value: Map<String, Boolean>, endpoint: String, token: String, spaceId: String, locale: String, headers: String ->
-      val context = context()
-      val storage = NotificationStorage(context)
-      if (endpoint.isNotBlank() && !isAllowedNotificationEndpoint(endpoint)) {
-        throw IllegalArgumentException("Public servers need https://. HTTP only works on your local network.")
-      }
-      storage.endpoint = endpoint
-      storage.token = token
-      storage.headers = headers
-      storage.spaceId = spaceId
-      storage.locale = locale
-      storage.settings = NotificationSettings.fromMap(value)
-      if (storage.settings.liveConnection && endpoint.isNotBlank() && token.isNotBlank()) {
-        RakazoNotificationService.start(context)
-      } else {
-        RakazoNotificationService.stop(context)
-      }
+      updateSession(endpoint, token, spaceId, locale, parseHeaders(headers), NotificationSettings.fromMap(value))
     }
 
     AsyncFunction("resume") { endpoint: String, token: String, spaceId: String, locale: String, headers: String ->
@@ -75,13 +61,21 @@ class RakazoNotificationsModule : Module() {
       resume(endpoint, token, spaceId, locale, headers, mutedBotId = botId)
     }
 
+    AsyncFunction("setSettingsWithHeaders") { value: Map<String, Boolean>, endpoint: String, token: String, spaceId: String, headers: Map<String, String> ->
+      updateSession(endpoint, token, spaceId, NotificationStorage(context()).locale, headers, NotificationSettings.fromMap(value))
+    }
+
+    AsyncFunction("resumeWithHeaders") { endpoint: String, token: String, spaceId: String, headers: Map<String, String> ->
+      updateSession(endpoint, token, spaceId, NotificationStorage(context()).locale, headers)
+    }
+
     AsyncFunction("stop") { clearSession: Boolean ->
       val context = context()
       if (clearSession) {
         RakazoNotificationService.clearSession(context)
         val storage = NotificationStorage(context)
         storage.token = ""
-        storage.headers = ""
+        storage.headers = emptyMap()
         storage.spaceId = ""
       } else {
         RakazoNotificationService.stop(context)
@@ -148,19 +142,46 @@ class RakazoNotificationsModule : Module() {
     headers: String,
     mutedBotId: String? = null,
   ) {
-    val context = context()
     if (endpoint.isNotBlank() && !isAllowedNotificationEndpoint(endpoint)) {
-      RakazoNotificationService.stop(context)
+      RakazoNotificationService.stop(context())
+      return
+    }
+    updateSession(endpoint, token, spaceId, locale, parseHeaders(headers), mutedBotId = mutedBotId)
+  }
+
+  private fun parseHeaders(encoded: String): Map<String, String> {
+    if (encoded.isBlank()) return emptyMap()
+    val json = org.json.JSONObject(encoded)
+    return json.keys().asSequence().associateWith { key ->
+      json.get(key) as? String ?: throw IllegalArgumentException("Invalid custom headers")
+    }
+  }
+
+  private fun updateSession(
+    endpoint: String,
+    token: String,
+    spaceId: String,
+    locale: String,
+    headers: Map<String, String>,
+    settings: NotificationSettings? = null,
+    mutedBotId: String? = null,
+  ) {
+    require((endpoint.isBlank() || isAllowedNotificationEndpoint(endpoint)) && allowedNotificationHeaders(endpoint, headers)) { "Invalid server settings" }
+    val context = context()
+    val storage = NotificationStorage(context)
+    if (storage.endpoint != endpoint || storage.token != token || storage.spaceId != spaceId || storage.headers != headers) {
+      RakazoNotificationService.clearSession(context)
+    }
+    storage.endpoint = endpoint
+    storage.token = token
+    storage.spaceId = spaceId
+    storage.locale = locale
+    storage.headers = headers
+    if (settings != null) storage.settings = settings
+    if (storage.settings.liveConnection && endpoint.isNotBlank() && token.isNotBlank() && spaceId.isNotBlank()) {
+      RakazoNotificationService.start(context, mutedBotId = mutedBotId)
     } else {
-      val storage = NotificationStorage(context)
-      storage.endpoint = endpoint
-      storage.token = token
-      storage.headers = headers
-      storage.spaceId = spaceId
-      storage.locale = locale
-      if (storage.settings.liveConnection && endpoint.isNotBlank() && token.isNotBlank()) {
-        RakazoNotificationService.start(context, mutedBotId = mutedBotId)
-      }
+      RakazoNotificationService.stop(context)
     }
   }
 

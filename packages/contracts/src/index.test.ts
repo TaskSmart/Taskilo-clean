@@ -321,9 +321,12 @@ describe("contracts", () => {
     expect(UpdateBotInput.safeParse({ botId: "bot-1", replyMode: "quiet" }).success).toBe(false);
   });
 
-  it("drops a title that installed apps still send", () => {
-    expect(CreateBotInput.parse({ name: "Chief", title: "Lead" })).not.toHaveProperty("title");
-    expect(UpdateBotInput.parse({ botId: "bot-1", title: "Lead" })).toEqual({ botId: "bot-1" });
+  it("preserves a bot title from installed apps", () => {
+    expect(CreateBotInput.parse({ name: "Chief", title: "Lead" })).toHaveProperty("title", "Lead");
+    expect(UpdateBotInput.parse({ botId: "bot-1", title: "Lead" })).toEqual({
+      botId: "bot-1",
+      title: "Lead",
+    });
   });
 
   it("normalizes bot names and rejects whitespace-only values at the contract boundary", () => {
@@ -537,6 +540,14 @@ describe("contracts", () => {
         data: rows.slice(0, 2_501),
       }).success,
     ).toBe(false);
+  });
+
+  it("preserves an optional bot title on creation and trims edits", () => {
+    expect(CreateBotInput.parse({ name: "Chief", title: "Lead" })).toHaveProperty("title", "Lead");
+    expect(UpdateBotInput.parse({ botId: "bot-1", title: " Lead " })).toEqual({
+      botId: "bot-1",
+      title: "Lead",
+    });
   });
 });
 

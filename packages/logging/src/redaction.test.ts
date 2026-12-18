@@ -267,6 +267,32 @@ describe("redaction", () => {
     expect(redacted).toContain("[Redacted]");
   });
 
+  it.each([
+    "authorization: Basic dXNlcjpmYWtlLXBhc3M=",
+    "authorization=Token fake-credential",
+    "proxyAuthorization: Digest fake-credential",
+    "x-api-key: fake-credential",
+    "api_key=fake-credential",
+  ])("redacts entire credential assignments: %s", (text) => {
+    const redacted = redactSensitiveText(text);
+    expect(redacted).toContain("[Redacted]");
+    expect(redacted).not.toMatch(/dXNlcjpmYWtlLXBhc3M=|fake-credential/);
+  });
+
+  it("redacts compound JSON credential keys, including escaped values", () => {
+    const text = JSON.stringify({
+      access_token: 'fake-"credential',
+      proxyAuthorization: "Basic fake-basic",
+      client_secret: "fake-secret",
+      refreshToken: "fake-refresh",
+      credential: "fake-credential",
+      safe: "readable",
+    });
+    const redacted = redactSensitiveText(text);
+    expect(redacted).not.toContain("fake-");
+    expect(redacted).toContain('"safe":"readable"');
+  });
+
   it("redacts quoted JSON credential fields", () => {
     const redacted = redactSensitiveText(
       '{"password":"hunter2","token":"abc","authorization":"Bearer secret"}',

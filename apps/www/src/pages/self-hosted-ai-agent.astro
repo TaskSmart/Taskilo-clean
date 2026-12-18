@@ -1,0 +1,54 @@
+---
+import Button from "../components/Button.astro";
+import Footer from "../components/Footer.astro";
+import GetStartedDialog from "../components/GetStartedDialog.astro";
+import Header from "../components/Header.astro";
+import { fetchGithubStars, formatStarCount } from "../github";
+import { getHomeCopy } from "../i18n/home";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { ogPublicPath } from "../og-pages";
+import { DOWNLOAD_PATH, SIGN_UP_URL } from "../site";
+
+const home = getHomeCopy("en");
+const stars = await fetchGithubStars();
+const starsLabel = stars === null ? "Star" : formatStarCount(stars);
+---
+
+<BaseLayout
+  title="Taskilo self-hosted — coming soon"
+  description="A supported self-hosted edition of Taskilo is coming soon. Sign up to use Taskilo online or check app availability."
+  localeAlternates={false}
+  ogImage={ogPublicPath("self-hosted-ai-agent")}
+>
+  <div class="container">
+    <Header starsLabel={starsLabel} />
+    <GetStartedDialog copy={home.getStartedDialog} />
+    <main id="main" class="privacy-copy guide">
+      <p class="eyebrow">Coming soon</p>
+      <h1>Self-hosted Taskilo is on the way</h1>
+      <p>
+        We are preparing a supported self-hosted edition with a reliable installer, secure defaults,
+        upgrades, backups, and clear operating guidance. It is not available for general use yet.
+      </p>
+      <p>
+        You can sign up to use Taskilo online now, with no server address or personal AI key to
+        configure. Desktop and mobile app availability is listed separately on the download page.
+      </p>
+      <div class="cta-actions">
+        <Button href={SIGN_UP_URL} external>Sign up for Taskilo</Button>
+        <Button href={DOWNLOAD_PATH} variant="secondary">Check app availability</Button>
+      </div>
+
+      <h2>What we are preparing</h2>
+      <ul>
+        <li>A guided installation instead of a manual server runbook.</li>
+        <li>Secure configuration, health checks, upgrades, and backup recovery.</li>
+        <li>Supported connections for the web, desktop, and mobile applications.</li>
+      </ul>
+
+      <h2>Follow availability</h2>
+      <p>We will update this page when a supported self-hosted release is ready. No installation is required to use Taskilo online.</p>
+    </main>
+    <Footer />
+  </div>
+</BaseLayout>

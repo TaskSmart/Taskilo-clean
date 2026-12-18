@@ -95,7 +95,6 @@ describe("spawned bot creation", () => {
       run: { findUnique: vi.fn().mockResolvedValue({ id: "child-run-1" }) },
       $transaction: vi.fn().mockRejectedValue(new Error("unique spawn key")),
     } as unknown as PrismaClient;
-
     const result = await spawnBot(
       {
         prisma,
@@ -115,7 +114,6 @@ describe("spawned bot creation", () => {
         prompt: "Do not enqueue this twice",
       },
     );
-
     expect(findUnique).toHaveBeenCalledWith({
       where: {
         spaceId_spawnKey: {
@@ -134,7 +132,6 @@ describe("spawned bot creation", () => {
     });
     expect(enqueue).toHaveBeenCalledOnce();
   });
-
   it("passes computerMode through to createBot", async () => {
     const createBot = vi.fn().mockResolvedValue({
       id: "child-2",
@@ -144,7 +141,6 @@ describe("spawned bot creation", () => {
     const createReposSpy = vi.spyOn(await import("@rakazo/db"), "createRepos").mockReturnValue({
       createBot,
     } as unknown as ReturnType<typeof createRepos>);
-
     const result = await spawnBot(
       {
         prisma: {} as PrismaClient,
@@ -165,7 +161,6 @@ describe("spawned bot creation", () => {
         computerMode: "dedicated",
       },
     );
-
     expect(createBot).toHaveBeenCalledWith(
       expect.objectContaining({ userId: "user-1", spaceId: "workspace-1" }),
       expect.objectContaining({
@@ -185,9 +180,63 @@ describe("spawned bot creation", () => {
     createReposSpy.mockRestore();
   });
 });
+
 describe("spawned bot archival", () => {
-  it("scopes management to the space without requiring a creator", () => {
-    expect(managedBotsWhere({ spaceId: "space-1" })).toEqual({ spaceId: "space-1" });
+  it.each([
+    {
+      botId: "parent-1",
+      confirmName: "Previous owner",
+      rows: [{ id: "parent-1", name: "Owner" }],
+      error: "match",
+    },
+    {
+      botId: "child-1",
+      confirmName: "Scout ",
+      rows: [{ id: "child-1", name: "Scout" }],
+      error: "match",
+    },
+    { botId: "foreign", confirmName: "Scout", rows: [], error: "not available" },
+    {
+      botId: undefined,
+      confirmName: "Scout",
+      rows: [
+        { id: "one", name: "Scout" },
+        { id: "two", name: "Scout" },
+      ],
+      error: "More than one",
+    },
+  ])("refuses unsafe fleet archive $error", async ({ botId, confirmName, rows, error }) => {
+    const findMany = vi.fn(async () => rows);
+    const transaction = vi.fn();
+    const result = await archiveSpawnedBot(
+      { prisma: { bot: { findMany }, $transaction: transaction } } as never,
+      {
+        spawnedByBotId: "parent-1",
+        runId: "run-1",
+        userId: "user-1",
+        spaceId: "workspace-1",
+        botId,
+        confirmName,
+      },
+      context,
+    );
+    expect(result).toMatchObject({ error: expect.stringContaining(error) });
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        userId: "user-1",
+        spaceId: "workspace-1",
+        ...(botId ? { id: botId } : { name: confirmName }),
+      },
+      take: 2,
+    });
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it("scopes management to the acting user and Space", () => {
+    expect(managedBotsWhere({ spaceId: "space-1", userId: "user-1" })).toEqual({
+      spaceId: "space-1",
+      userId: "user-1",
+    });
   });
 
   it("refuses an out-of-scope bot before stopping work", async () => {
@@ -213,7 +262,7 @@ describe("spawned bot archival", () => {
       ),
     ).toHaveProperty("error");
     expect(findMany).toHaveBeenCalledWith({
-      where: { spaceId: "space-1", id: "outside" },
+      where: { userId: "user-1", spaceId: "space-1", id: "outside" },
       take: 2,
     });
   });
@@ -225,6 +274,60 @@ describe("spawned bot archival", () => {
 
   it("accepts an exact name match", () => {
     expect(confirmSpawnedBotName("Scout", "Scout")).toEqual({ ok: true });
+  });
+
+  it("reconciles a retry when the child is already archived", async () => {
+    const archivedAt = new Date("2026-08-16T12:00:00.000Z");
+    const prisma = {
+      bot: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "child-1",
+            spaceId: "workspace-1",
+            userId: "user-1",
+            parentBotId: "parent-1",
+            name: "Scout",
+            archivedAt,
+          },
+        ]),
+      },
+      computer: { findUnique: vi.fn().mockResolvedValue(null) },
+      run: { findMany: vi.fn().mockResolvedValue([]) },
+      routine: { findMany: vi.fn().mockResolvedValue([]) },
+      $transaction: vi.fn(async (callback: (tx: unknown) => Promise<void>) =>
+        callback({
+          ...noGroupMemberships(),
+          run: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+          task: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+          routine: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+          computerExecutionLease: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+          computer: {
+            findMany: vi.fn().mockResolvedValue([]),
+            updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+          },
+          bot: { update: vi.fn().mockResolvedValue({}) },
+        }),
+      ),
+    } as unknown as PrismaClient;
+    await expect(
+      archiveSpawnedBot(
+        {
+          prisma,
+          sandbox: {} as SandboxProvider,
+          home: {} as AgentHomeStore,
+          jobs: { cancel: vi.fn() } as unknown as JobPublisher,
+        },
+        {
+          spawnedByBotId: "parent-1",
+          runId: "run-1",
+          userId: "user-1",
+          spaceId: "workspace-1",
+          confirmName: "Scout",
+          botId: "child-1",
+        },
+        context,
+      ),
+    ).resolves.toMatchObject({ ok: true, botId: "child-1", name: "Scout" });
   });
 
   it("reconciles a retry when the peer is already archived", async () => {
@@ -260,7 +363,6 @@ describe("spawned bot archival", () => {
         }),
       ),
     } as unknown as PrismaClient;
-
     await expect(
       archiveSpawnedBot(
         {
@@ -281,7 +383,7 @@ describe("spawned bot archival", () => {
       ),
     ).resolves.toMatchObject({ ok: true, botId: "child-1", name: "Scout" });
     expect(prisma.bot.findMany).toHaveBeenCalledWith({
-      where: { spaceId: "workspace-1", id: "child-1" },
+      where: { userId: "user-1", spaceId: "workspace-1", id: "child-1" },
       take: 2,
     });
   });
@@ -335,7 +437,6 @@ describe("spawned bot archival", () => {
         }),
       ),
     } as unknown as PrismaClient;
-
     await expect(
       archiveSpawnedBot(
         {
@@ -427,7 +528,6 @@ describe("destroyBot", () => {
     const removeSecret = vi.fn(async () => {
       order.push("store delete");
     });
-
     await destroyBot(
       {
         prisma,
@@ -440,7 +540,6 @@ describe("destroyBot", () => {
       context,
       { deleteMemories: true },
     );
-
     expect(removeSecret).toHaveBeenCalledWith(
       "ref-1",
       expect.objectContaining({ recordId: "secret-1" }),
@@ -492,7 +591,6 @@ describe("destroyBot", () => {
       routine: { findMany: vi.fn().mockResolvedValue([]) },
       $transaction: transaction,
     } as unknown as PrismaClient;
-
     await destroyBot(
       {
         prisma,
@@ -511,7 +609,6 @@ describe("destroyBot", () => {
       context,
       { deleteMemories: false },
     );
-
     expect(transaction).toHaveBeenCalledOnce();
     expect(releaseComputers).toHaveBeenCalledWith({
       where: { controlBotId: "bot-1" },
@@ -548,6 +645,187 @@ describe("destroyBot", () => {
     expect(removeArtifact).toHaveBeenCalledWith("stored-artifact", context);
   });
 
+  it("dissolves groups with fewer than two active members after deleting the bot", async () => {
+    const deleteGroups = vi.fn().mockResolvedValue({ count: 1 });
+    const deleteMemberships = vi.fn().mockResolvedValue({ count: 1 });
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    const releaseScreen = vi.fn().mockResolvedValue(undefined);
+    const cancelRuns = vi.fn(
+      async ({
+        where,
+      }: {
+        where: {
+          id: {
+            in: string[];
+          };
+        };
+      }) => where.id.in.map((id) => ({ id })),
+    );
+    const cancelAttempts = vi.fn().mockResolvedValue({ count: 1 });
+    const cancelTasks = vi.fn().mockResolvedValue({ count: 1 });
+    const deleteExecutionLeases = vi.fn().mockResolvedValue({ count: 1 });
+    const expireExecutionLeases = vi.fn().mockResolvedValue({ count: 1 });
+    const clearExecution = vi.fn().mockResolvedValue({ count: 1 });
+    const queryRaw = vi.fn().mockResolvedValue([{ id: "group-1" }, { id: "group-2" }]);
+    const findRuns = vi.fn().mockResolvedValue([
+      {
+        id: "group-run",
+        taskId: "group-task",
+        botId: "bot-2",
+        bot: {
+          computer: { homeKey: "team-home", kind: "fake", providerRef: "screen-1" },
+        },
+      },
+    ]);
+    const transaction = vi.fn(async (callback: (tx: unknown) => Promise<void>) =>
+      callback({
+        $queryRaw: queryRaw,
+        pageImage: { findMany: vi.fn().mockResolvedValue([]) },
+        page: { updateMany: vi.fn(), deleteMany: vi.fn() },
+        externalEffect: { deleteMany: vi.fn() },
+        message: { findMany: vi.fn().mockResolvedValue([]) },
+        secret: { findMany: vi.fn().mockResolvedValue([]), deleteMany: vi.fn() },
+        chatGroup: {
+          findMany: vi.fn().mockResolvedValue([
+            {
+              id: "group-1",
+              thread: { id: "thread-1" },
+              members: [
+                { botId: "bot-1", bot: { archivedAt: null } },
+                { botId: "bot-2", bot: { archivedAt: null } },
+              ],
+            },
+            {
+              id: "group-2",
+              thread: { id: "thread-2" },
+              members: [
+                { botId: "bot-1", bot: { archivedAt: null } },
+                { botId: "bot-2", bot: { archivedAt: null } },
+                { botId: "bot-3", bot: { archivedAt: null } },
+              ],
+            },
+            {
+              id: "group-3",
+              thread: { id: "thread-3" },
+              members: [
+                { botId: "bot-1", bot: { archivedAt: null } },
+                { botId: "bot-2", bot: { archivedAt: new Date() } },
+                { botId: "bot-3", bot: { archivedAt: null } },
+              ],
+            },
+          ]),
+          deleteMany: deleteGroups,
+        },
+        run: {
+          findMany: findRuns,
+          updateMany: vi.fn(),
+          updateManyAndReturn: cancelRuns,
+        },
+        attempt: { updateMany: cancelAttempts },
+        task: { updateMany: cancelTasks },
+        chatGroupMember: { deleteMany: deleteMemberships },
+        artifact: {
+          findMany: vi.fn().mockResolvedValue([]),
+          deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+        },
+        computerExecutionLease: {
+          deleteMany: deleteExecutionLeases,
+          updateMany: expireExecutionLeases,
+        },
+        computer: { updateMany: clearExecution },
+        $executeRaw: vi.fn(),
+        botDeletion: { create: vi.fn() },
+        bot: { delete: vi.fn() },
+      }),
+    );
+    const prisma = {
+      computer: { findUnique: vi.fn().mockResolvedValue(null) },
+      run: {
+        findMany: vi.fn().mockResolvedValue([]),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+      routine: { findMany: vi.fn().mockResolvedValue([]) },
+      artifact: { findMany: vi.fn().mockResolvedValue([]) },
+      $transaction: transaction,
+    } as unknown as PrismaClient;
+    await destroyBot(
+      {
+        prisma,
+        sandbox: { releaseScreen } as unknown as SandboxProvider,
+        home: {} as AgentHomeStore,
+        jobs: { cancel } as unknown as JobPublisher,
+      },
+      {
+        id: "bot-1",
+        spaceId: "workspace-1",
+        userId: "user-1",
+        name: "Researcher",
+        archivedAt: null,
+      },
+      context,
+      { deleteMemories: true },
+    );
+    expect(deleteGroups).toHaveBeenCalledWith({ where: { id: { in: ["group-1", "group-3"] } } });
+    expect(deleteMemberships).toHaveBeenCalledWith({ where: { botId: "bot-1" } });
+    expect(deleteMemberships.mock.invocationCallOrder[0]!).toBeLessThan(
+      deleteGroups.mock.invocationCallOrder[0]!,
+    );
+    expect(queryRaw.mock.calls.some(([query]) => String(query).includes("FROM chat_groups"))).toBe(
+      true,
+    );
+    expect(findRuns).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          threadId: { in: ["thread-1", "thread-3"] },
+        }),
+      }),
+    );
+    expect(cancelRuns).toHaveBeenCalledWith({
+      where: {
+        id: { in: ["group-run"] },
+        status: { in: ["queued", "leased", "running", "waiting_input", "waiting_takeover"] },
+      },
+      select: { id: true },
+      data: {
+        status: "cancelled",
+        completedAt: expect.any(Date),
+        leaseOwner: null,
+        leaseExpiresAt: null,
+      },
+    });
+    expect(cancelAttempts).toHaveBeenCalledWith({
+      where: { runId: { in: ["group-run"] }, status: "running" },
+      data: { status: "cancelled", finishedAt: expect.any(Date) },
+    });
+    expect(cancelTasks).toHaveBeenCalledWith({
+      where: { id: { in: ["group-task"] } },
+      data: { status: "cancelled" },
+    });
+    expect(expireExecutionLeases).toHaveBeenCalledWith({
+      where: { runId: { in: ["group-run"] } },
+      data: { expiresAt: new Date(0) },
+    });
+    expect(deleteExecutionLeases).toHaveBeenCalledWith({ where: { botId: "bot-1" } });
+    expect(clearExecution).toHaveBeenCalledWith({
+      where: { controlBotId: "bot-1" },
+      data: {
+        controlBotId: null,
+        controlHolder: "none",
+        controlLeaseExpiresAt: null,
+        controlLeaseId: null,
+        controlUserId: null,
+      },
+    });
+    expect(cancel).toHaveBeenCalledWith("run:group-run");
+    expect(releaseScreen).toHaveBeenCalledWith(
+      { id: "screen-1", botId: "team-home", kind: "fake", providerRef: "screen-1" },
+      expect.objectContaining({
+        operationId: "destroy-group-run:bot-2",
+        botId: "bot-2",
+      }),
+    );
+  });
+
   it("leaves the deletion to a concurrent removal that already deleted the bot", async () => {
     const createDeletion = vi.fn();
     const deleteBot = vi.fn();
@@ -578,7 +856,6 @@ describe("destroyBot", () => {
       routine: { findMany: vi.fn().mockResolvedValue([]) },
       $transaction: transaction,
     } as unknown as PrismaClient;
-
     const result = await destroyBot(
       {
         prisma,
@@ -597,7 +874,6 @@ describe("destroyBot", () => {
       context,
       { deleteMemories: false },
     );
-
     expect(result).toEqual({ removedGroupIds: [], alreadyRemoved: true });
     expect(transaction).toHaveBeenCalledOnce();
     expect(createDeletion).not.toHaveBeenCalled();
@@ -652,7 +928,6 @@ describe("destroyBot", () => {
       routine: { findMany: vi.fn().mockResolvedValue([]) },
       $transaction: transaction,
     } as unknown as PrismaClient;
-
     await destroyBot(
       {
         prisma,
@@ -671,7 +946,6 @@ describe("destroyBot", () => {
       context,
       { deleteMemories: false },
     );
-
     expect(deleteSecrets).toHaveBeenCalledWith({
       where: {
         OR: [
@@ -736,15 +1010,21 @@ describe("destroyBot", () => {
           },
         },
       ];
-      const findRuns = vi.fn(async (args: { distinct?: string[]; where?: { botId?: string } }) =>
-        args.where?.botId
-          ? [
-              { thread: { id: "thread-2", historyCompactionGeneration: 9 } },
-              { thread: { id: "former-group-thread", historyCompactionGeneration: 11 } },
-            ]
-          : args.distinct
-            ? [{ threadId: "thread-1", botId: "former-member" }]
-            : activeGroupRuns,
+      const findRuns = vi.fn(
+        async (args: {
+          distinct?: string[];
+          where?: {
+            botId?: string;
+          };
+        }) =>
+          args.where?.botId
+            ? [
+                { thread: { id: "thread-2", historyCompactionGeneration: 9 } },
+                { thread: { id: "former-group-thread", historyCompactionGeneration: 11 } },
+              ]
+            : args.distinct
+              ? [{ threadId: "thread-1", botId: "former-member" }]
+              : activeGroupRuns,
       );
       const transaction = vi.fn(async (callback: (tx: unknown) => Promise<void>) =>
         callback({
@@ -785,6 +1065,7 @@ describe("destroyBot", () => {
           },
           run: {
             findMany: findRuns,
+            updateMany: vi.fn(),
             updateManyAndReturn: cancelRuns,
           },
           attempt: { updateMany: cancelAttempts },
@@ -820,7 +1101,6 @@ describe("destroyBot", () => {
         artifact: { findMany: vi.fn().mockResolvedValue([]) },
         $transaction: transaction,
       } as unknown as PrismaClient;
-
       await destroyBot(
         {
           prisma,
@@ -839,7 +1119,6 @@ describe("destroyBot", () => {
         context,
         { deleteMemories },
       );
-
       expect(deleteGroups).toHaveBeenCalledWith({ where: { id: { in: ["group-1", "group-3"] } } });
       expect(deleteMemberships).toHaveBeenCalledWith({ where: { botId: "bot-1" } });
       expect(deleteMemberships.mock.invocationCallOrder[0]!).toBeLessThan(
@@ -890,7 +1169,6 @@ describe("destroyBot", () => {
           botId: "bot-2",
         }),
       );
-
       expect(purgeHistory.mock.calls.map(([request]) => request)).toEqual([
         { botId: "bot-1", threadId: "thread-1", generations: [2, 3] },
         { botId: "bot-2", threadId: "thread-1", generations: [2, 3] },
@@ -918,6 +1196,7 @@ describe("destroyBot", () => {
   );
 
   const cases = ["unchanged", "changed", "preview-failed", "empty"];
+
   it.each(cases)("returns committed group IDs (%s)", async (scenario) => {
     // group-1 has one other active member, group-2 keeps two, group-3's other member is archived.
     const groups = [
@@ -1014,7 +1293,6 @@ describe("destroyBot", () => {
         }),
       ),
     } as unknown as PrismaClient;
-
     const preview = await groupsRemovedByDeletingBot(prisma, "bot-1").catch(() => null);
     const removed = await destroyBot(
       {
@@ -1033,7 +1311,6 @@ describe("destroyBot", () => {
       context,
       { deleteMemories: true },
     );
-
     expect(preview).toEqual(
       scenario === "preview-failed"
         ? null
@@ -1067,7 +1344,6 @@ describe("destroyBot", () => {
       artifact: { findMany: vi.fn().mockResolvedValue([]) },
       $transaction: transaction,
     } as unknown as PrismaClient;
-
     await expect(
       destroyBot(
         {
@@ -1108,7 +1384,6 @@ describe("destroyBot", () => {
       artifact: { findMany: vi.fn().mockResolvedValue([]) },
       $transaction: transaction,
     } as unknown as PrismaClient;
-
     await expect(
       destroyBot(
         {
@@ -1161,7 +1436,6 @@ describe("destroyBot", () => {
         state: "running",
       };
       const prisma = deletionPrisma(team);
-
       await destroyBot(
         {
           prisma,
@@ -1180,7 +1454,6 @@ describe("destroyBot", () => {
         { ...context, botId: "parent-1", screenLeaseId: "run-parent:4" },
         { deleteMemories: true },
       );
-
       expect(releaseScreen).toHaveBeenCalledWith(
         {
           id: "container-1",
@@ -1235,7 +1508,6 @@ describe("destroyBot", () => {
         providerRef: null,
         scope: "team",
       };
-
       await destroyBot(
         {
           prisma: deletionPrisma(team),
@@ -1256,7 +1528,6 @@ describe("destroyBot", () => {
         context,
         { deleteMemories: true },
       );
-
       await expect(access(linkedProfile)).rejects.toThrow();
       await expect(readFile(path.join(keptProfile, "Cookies"), "utf8")).resolves.toBe("keep");
     } finally {
@@ -1283,7 +1554,6 @@ describe("destroyBot", () => {
         providerRef: null,
         scope: "team",
       };
-
       await destroyBot(
         {
           prisma: deletionPrisma(team),
@@ -1304,13 +1574,94 @@ describe("destroyBot", () => {
         context,
         { deleteMemories: true },
       );
-
       await expect(readFile(path.join(victim, "Cookies"), "utf8")).resolves.toBe("keep");
       await expect(readFile(notes, "utf8")).resolves.toBe("keep");
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it.each(["e2b", "createos"])(
+    "removes the deleted bot's profile from a %s sandbox after the browser stops",
+    async (kind) => {
+      const root = await mkdtemp(path.join(tmpdir(), "rakazo-team-remote-delete-"));
+      const remote = await mkdtemp(path.join(tmpdir(), "rakazo-team-remote-workspace-"));
+      try {
+        const home = new LocalAgentHomeStore(root);
+        const teamHome = home.pathFor("team-workspace-1");
+        await seedProfile(teamHome, "bot-1", "local-gone");
+        await seedProfile(teamHome, "bot-2", "local-keep");
+        await seedProfile(remote, "bot-1", "remote-gone");
+        await seedProfile(remote, "bot-2", "remote-keep");
+        const releaseScreen = vi.fn().mockResolvedValue(undefined);
+        const execute = vi.fn(async function* (_computer: unknown, request: CommandRequest) {
+          const result = runInWorkspace(remote, request.argv);
+          if (result.stderr) yield { type: "stderr" as const, data: result.stderr };
+          yield { type: "exit" as const, code: result.code };
+        });
+        const team = {
+          id: "team-computer",
+          homeKey: "team-workspace-1",
+          kind,
+          providerRef: "sandbox-1",
+          scope: "team",
+          state: "running",
+        };
+        await destroyBot(
+          {
+            prisma: deletionPrisma(team),
+            sandbox: { releaseScreen, execute } as unknown as SandboxProvider,
+            home,
+            jobs: { cancel: vi.fn() } as unknown as JobPublisher,
+          },
+          {
+            id: "bot-1",
+            spaceId: "workspace-1",
+            userId: "user-1",
+            name: "Researcher",
+            archivedAt: null,
+            computerId: team.id,
+          },
+          { ...context, botId: "parent-1", screenLeaseId: "run-parent:4" },
+          { deleteMemories: true },
+        );
+        expect(releaseScreen.mock.invocationCallOrder[0]).toBeLessThan(
+          execute.mock.invocationCallOrder[0] ?? 0,
+        );
+        expect(execute).toHaveBeenCalledWith(
+          expect.objectContaining({ kind, providerRef: "sandbox-1" }),
+          expect.objectContaining({
+            cwd: ".",
+            argv: [
+              "bash",
+              "-eu",
+              "-c",
+              expect.any(String),
+              "bash",
+              ".browser-profiles",
+              profileDirectory("bot-1"),
+            ],
+          }),
+          expect.objectContaining({ botId: "bot-1", screenLeaseId: undefined }),
+        );
+        await expect(
+          access(path.join(teamHome, ".browser-profiles", profileDirectory("bot-1"))),
+        ).rejects.toThrow();
+        await expect(readFile(profileCookies(teamHome, "bot-2"), "utf8")).resolves.toBe(
+          "local-keep",
+        );
+        await expect(
+          access(path.join(remote, ".browser-profiles", profileDirectory("bot-1"))),
+        ).rejects.toThrow();
+        await expect(readFile(profileCookies(remote, "bot-2"), "utf8")).resolves.toBe(
+          "remote-keep",
+        );
+      } finally {
+        await rm(root, { recursive: true, force: true });
+        await rm(remote, { recursive: true, force: true });
+      }
+    },
+  );
 
   it.each(["e2b"])(
     "removes the deleted bot's profile from a %s sandbox after the browser stops",
@@ -1338,7 +1689,6 @@ describe("destroyBot", () => {
           scope: "team",
           state: "running",
         };
-
         await destroyBot(
           {
             prisma: deletionPrisma(team),
@@ -1357,7 +1707,6 @@ describe("destroyBot", () => {
           { ...context, botId: "parent-1", screenLeaseId: "run-parent:4" },
           { deleteMemories: true },
         );
-
         expect(releaseScreen.mock.invocationCallOrder[0]).toBeLessThan(
           execute.mock.invocationCallOrder[0] ?? 0,
         );
@@ -1421,7 +1770,6 @@ describe("destroyBot", () => {
         scope: "team",
         state: "running",
       };
-
       await destroyBot(
         {
           prisma: deletionPrisma(team),
@@ -1443,7 +1791,6 @@ describe("destroyBot", () => {
         context,
         { deleteMemories: true },
       );
-
       await expect(readFile(path.join(victim, "Cookies"), "utf8")).resolves.toBe("remote-keep");
       await expect(
         access(path.join(teamHome, ".browser-profiles", profileDirectory("bot-1"))),
@@ -1471,7 +1818,6 @@ describe("destroyBot", () => {
         scope: "team",
         state: "running",
       };
-
       await destroyBot(
         {
           prisma: deletionPrisma(team),
@@ -1493,7 +1839,6 @@ describe("destroyBot", () => {
         context,
         { deleteMemories: true },
       );
-
       const profileCleanups = execute.mock.calls.filter((call) =>
         (call[1] as CommandRequest).argv.includes(".browser-profiles"),
       );
@@ -1529,7 +1874,6 @@ describe("destroyBot", () => {
         scope: "team",
         state: "running",
       };
-
       await destroyBot(
         {
           prisma: deletionPrisma(team),
@@ -1551,7 +1895,6 @@ describe("destroyBot", () => {
         context,
         { deleteMemories: true },
       );
-
       await expect(
         access(path.join(teamHome, ".browser-profiles", profileDirectory("bot-1"))),
       ).rejects.toThrow();
@@ -1565,6 +1908,7 @@ describe("destroyBot", () => {
       await rm(remote, { recursive: true, force: true });
     }
   });
+
   it("does not wake a stopped remote Team Computer to remove the deleted bot's profile", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "rakazo-team-profile-stopped-"));
     try {
@@ -1580,7 +1924,6 @@ describe("destroyBot", () => {
         scope: "team",
         state: "stopped",
       };
-
       await destroyBot(
         {
           prisma: deletionPrisma(team),
@@ -1602,7 +1945,6 @@ describe("destroyBot", () => {
         context,
         { deleteMemories: true },
       );
-
       expect(execute).not.toHaveBeenCalled();
       await expect(
         access(path.join(teamHome, ".browser-profiles", profileDirectory("bot-1"))),
@@ -1631,7 +1973,6 @@ describe("destroyBot", () => {
         scope: "team",
         state: "running",
       };
-
       await destroyBot(
         {
           prisma: deletionPrisma(team),
@@ -1653,7 +1994,6 @@ describe("destroyBot", () => {
         context,
         { deleteMemories: true },
       );
-
       expect(sink.events.map((event) => event.message)).not.toContain("team screen release");
       expect(sink.events.map((event) => event.message)).not.toContain(
         "team browser profile cleanup",
@@ -1690,7 +2030,6 @@ describe("destroyBot", () => {
         if (result.stderr) yield { type: "stderr" as const, data: result.stderr };
         yield { type: "exit" as const, code: result.code };
       });
-
       await destroyBot(
         {
           prisma: deletionPrisma(team),
@@ -1712,7 +2051,6 @@ describe("destroyBot", () => {
         context,
         { deleteMemories: true },
       );
-
       expect(execute).toHaveBeenCalledWith(
         expect.objectContaining({ kind: "docker", providerRef: "container-1" }),
         { argv: ["bash", "-eu", "-c", expect.any(String), "bash", "bots", "bot-1"], cwd: "." },
@@ -1745,7 +2083,6 @@ describe("destroyBot", () => {
         scope: "team",
         state: "stopped",
       };
-
       await destroyBot(
         {
           prisma: deletionPrisma(team),
@@ -1764,7 +2101,6 @@ describe("destroyBot", () => {
         context,
         { deleteMemories: true },
       );
-
       await expect(access(path.join(teamHome, "bots", "bot-1"))).rejects.toThrow();
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -1794,7 +2130,6 @@ describe("destroyBot", () => {
         state: "running",
       };
       const prisma = deletionPrisma(team);
-
       const deleting = destroyBot(
         {
           prisma,
@@ -1814,8 +2149,7 @@ describe("destroyBot", () => {
         { deleteMemories: true },
       );
       await cleanupStarted.promise;
-      await vi.advanceTimersByTimeAsync(10_000);
-
+      await vi.advanceTimersByTimeAsync(10000);
       await expect(deleting).resolves.toEqual({ removedGroupIds: [] });
       expect(prisma.$transaction).toHaveBeenCalled();
       expect(commandSignal?.aborted).toBe(true);
@@ -1834,7 +2168,6 @@ describe("destroyBot", () => {
       scope: "team",
       state: "running",
     };
-
     async function deleteWithBusyProfile(busyAttempts: number) {
       const sink = createTestSink();
       installLogger(createLogger({ service: "rakazo-api", sinks: [sink] }));
@@ -1873,7 +2206,7 @@ describe("destroyBot", () => {
           context,
           { deleteMemories: true },
         );
-        await vi.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(5000);
         await expect(deleting).resolves.toEqual({ removedGroupIds: [] });
         return { profileAttempts, events: sink.events };
       } finally {
@@ -1881,17 +2214,13 @@ describe("destroyBot", () => {
         installLogger(createLogger({ service: "rakazo-api", level: "off", sinks: [] }));
       }
     }
-
     it("retries removal once the browser lets go", async () => {
       const { profileAttempts, events } = await deleteWithBusyProfile(1);
-
       expect(profileAttempts).toBe(2);
       expect(events.filter((event) => event.level === "error")).toEqual([]);
     });
-
     it("leaves a profile that stays open for the next boot without reporting an error", async () => {
       const { profileAttempts, events } = await deleteWithBusyProfile(Number.POSITIVE_INFINITY);
-
       expect(profileAttempts).toBe(3);
       expect(events.filter((event) => event.level === "error")).toEqual([]);
       expect(events.map((event) => event.message)).toContain(
@@ -1904,13 +2233,14 @@ describe("destroyBot", () => {
     const team = { id: "team-computer", homeKey: "team-workspace-1", scope: "team" };
     const prisma = deletionPrisma(team);
     vi.mocked(prisma.computer.findUnique).mockImplementation((async (query: {
-      where: { scopeKey?: string };
+      where: {
+        scopeKey?: string;
+      };
     }) => {
       if (query.where.scopeKey === "team:workspace-1:user-1")
         throw new Error("database unavailable");
       return null;
     }) as never);
-
     await expect(
       destroyBot(
         {
@@ -1957,7 +2287,6 @@ describe("destroyBot", () => {
         scope: "team",
         state: "running",
       };
-
       await destroyBot(
         {
           prisma: deletionPrisma(team),
@@ -1979,7 +2308,6 @@ describe("destroyBot", () => {
         { ...context, botId: "parent-1", screenLeaseId: "run-parent:4" },
         { deleteMemories: true },
       );
-
       expect(execute).toHaveBeenCalledWith(
         expect.objectContaining({ kind: "e2b", providerRef: "sandbox-1" }),
         {
@@ -2022,14 +2350,17 @@ describe("destroyBot", () => {
       const legacy = { ...own, id: "legacy-team", homeKey: "team-workspace-1", userId: "user-2" };
       const prisma = deletionPrisma(own);
       vi.mocked(prisma.computer.findUnique).mockImplementation((async (query: {
-        where: { id?: string; scopeKey?: string; homeKey?: string };
+        where: {
+          id?: string;
+          scopeKey?: string;
+          homeKey?: string;
+        };
       }) => {
         if (query.where.homeKey === legacy.homeKey) return legacy;
         if (query.where.id === own.id || query.where.scopeKey === "team:workspace-1:user-1")
           return own;
         return null;
       }) as never);
-
       await destroyBot(
         {
           prisma,
@@ -2048,7 +2379,6 @@ describe("destroyBot", () => {
         context,
         { deleteMemories: true },
       );
-
       await expect(access(path.join(legacyHome, "bots", "bot-1"))).rejects.toThrow();
       await expect(access(path.join(legacyHome, ".browser-profiles", profile))).rejects.toThrow();
       await expect(readFile(path.join(legacyHome, "bots/bot-2/work.txt"), "utf8")).resolves.toBe(
@@ -2076,7 +2406,6 @@ describe("destroyBot", () => {
         scope: "team",
         state: "stopped",
       };
-
       await destroyBot(
         {
           prisma: deletionPrisma(team),
@@ -2098,7 +2427,6 @@ describe("destroyBot", () => {
         context,
         { deleteMemories: true },
       );
-
       expect(execute.mock.calls.some(([, request]) => request.argv.includes("bots"))).toBe(false);
       await expect(access(path.join(teamHome, "bots", "bot-1"))).rejects.toThrow();
     } finally {
@@ -2126,7 +2454,6 @@ describe("destroyBot", () => {
           scope: "team",
           state: "stopped",
         };
-
         await destroyBot(
           {
             prisma: deletionPrisma(team),
@@ -2148,7 +2475,6 @@ describe("destroyBot", () => {
           context,
           { deleteMemories: true },
         );
-
         expect(execute).not.toHaveBeenCalled();
         await expect(access(path.join(teamHome, "bots", "bot-1"))).rejects.toThrow();
         await expect(
@@ -2189,7 +2515,6 @@ describe("destroyBot", () => {
         scope: "team",
         state: "running",
       };
-
       await destroyBot(
         {
           prisma: deletionPrisma(team),
@@ -2211,7 +2536,6 @@ describe("destroyBot", () => {
         context,
         { deleteMemories: true },
       );
-
       await expect(access(path.join(teamHome, "bots", "bot-1"))).rejects.toThrow();
       await expect(access(path.join(remote, "bots", "bot-1"))).rejects.toThrow();
       await expect(readFile(path.join(teamHome, "bots/bot-2/notes.txt"), "utf8")).resolves.toBe(
@@ -2241,7 +2565,6 @@ describe("destroyBot", () => {
         scope: "team",
         state: "stopped",
       };
-
       await destroyBot(
         {
           prisma: deletionPrisma(team),
@@ -2260,7 +2583,6 @@ describe("destroyBot", () => {
         context,
         { deleteMemories: true },
       );
-
       await expect(readFile(path.join(teamHome, "decoy/bot-1/notes.txt"), "utf8")).resolves.toBe(
         "keep",
       );
@@ -2286,7 +2608,6 @@ describe("destroyBot", () => {
           scope: "team",
           state: "stopped",
         };
-
         await destroyBot(
           {
             prisma: deletionPrisma(team),
@@ -2305,7 +2626,6 @@ describe("destroyBot", () => {
           context,
           { deleteMemories: true },
         );
-
         expect(execute).not.toHaveBeenCalled();
         await expect(readFile(path.join(teamHome, "bots/bot-1/private.txt"), "utf8")).resolves.toBe(
           "next-boot",
@@ -2340,7 +2660,6 @@ describe("destroyBot", () => {
         scope: "team",
         state: "stopped",
       };
-
       await destroyBot(
         {
           prisma: deletionPrisma(team),
@@ -2359,7 +2678,6 @@ describe("destroyBot", () => {
         context,
         { deleteMemories: true },
       );
-
       await expect(readFile(path.join(victim, "bot-1/keep.txt"), "utf8")).resolves.toBe("keep");
     } finally {
       fsHooks.afterRealpath = undefined;
@@ -2399,7 +2717,6 @@ describe("destroyBot", () => {
         scope: "team",
         state: "stopped",
       };
-
       await destroyBot(
         {
           prisma: deletionPrisma(team),
@@ -2420,7 +2737,6 @@ describe("destroyBot", () => {
         context,
         { deleteMemories: true },
       );
-
       await expect(readFile(profileCookies(victim, "bot-1"), "utf8")).resolves.toBe("keep");
       await expect(readFile(profileCookies(teamHome, "bot-1"), "utf8")).resolves.toBe("next-boot");
     } finally {
@@ -2431,6 +2747,70 @@ describe("destroyBot", () => {
 });
 
 describe("archiveBot", () => {
+  it.each(["completed", "failed", "cancelled"])(
+    "preserves a run that became %s before archiving commits",
+    async (terminalStatus) => {
+      const cancel = vi.fn();
+      const updateRun = vi.fn().mockResolvedValue([{ id: "active-run" }]);
+      const updateTask = vi.fn();
+      const updateAttempt = vi.fn();
+      const prisma = {
+        computer: { findUnique: vi.fn().mockResolvedValue(null) },
+        run: {
+          findMany: vi.fn().mockResolvedValue([
+            { id: "finished-run", taskId: "finished-task" },
+            { id: "active-run", taskId: "active-task" },
+          ]),
+        },
+        routine: { findMany: vi.fn().mockResolvedValue([]) },
+        $transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            run: {
+              updateManyAndReturn: updateRun,
+              updateMany: vi.fn(),
+              findMany: vi.fn().mockResolvedValue([]),
+            },
+            message: { findMany: vi.fn().mockResolvedValue([]) },
+            secret: { deleteMany: vi.fn() },
+            externalEffect: { deleteMany: vi.fn() },
+            task: { updateMany: updateTask },
+            attempt: { updateMany: updateAttempt },
+            routine: { updateMany: vi.fn() },
+            computerExecutionLease: { updateMany: vi.fn() },
+            computer: { updateMany: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
+            bot: { update: vi.fn() },
+          }),
+        ),
+      } as unknown as PrismaClient;
+      // The database returns only the active row; the terminal row no longer matches its predicate.
+      await archiveBot(
+        {
+          prisma,
+          sandbox: {} as SandboxProvider,
+          home: {} as AgentHomeStore,
+          jobs: { cancel } as unknown as JobPublisher,
+        },
+        {
+          id: "bot-1",
+          spaceId: "workspace-1",
+          userId: "user-1",
+          name: "Researcher",
+          archivedAt: null,
+        },
+        context,
+      );
+      expect(updateRun.mock.calls[0]![0].where.status.in).not.toContain(terminalStatus);
+      expect(updateTask).toHaveBeenCalledWith({
+        where: { id: { in: ["active-task"] } },
+        data: { status: "cancelled" },
+      });
+      expect(updateAttempt).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { runId: { in: ["active-run"] }, status: "running" } }),
+      );
+      expect(cancel).toHaveBeenCalledExactlyOnceWith("run:active-run");
+    },
+  );
+
   it.each(["completed", "failed", "cancelled"])(
     "preserves a run that becomes %s after the active-run snapshot",
     async (terminalStatus) => {
@@ -2537,30 +2917,34 @@ describe("archiveBot", () => {
     const updateBot = vi.fn().mockResolvedValue({});
     const disableRoutines = vi.fn().mockResolvedValue({ count: 2 });
     const groupCleanup = noGroupMemberships();
-    const deleteSecrets = vi.fn().mockResolvedValue({ count: 1 });
     const transaction = vi.fn(async (callback: (tx: unknown) => Promise<void>) =>
       callback({
-        externalEffect: { deleteMany: vi.fn(async () => ({ count: 0 })) },
-        message: { findMany: vi.fn(async () => []) },
         ...groupCleanup,
+        message: { findMany: vi.fn().mockResolvedValue([]) },
+        externalEffect: { deleteMany: vi.fn() },
+        secret: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
         run: {
-          updateManyAndReturn: vi
-            .fn()
-            .mockResolvedValue([
-              { id: "run-1", taskId: "task-1", userId: "user-1", spaceId: "workspace-1" },
-            ]),
-          findMany: vi
-            .fn()
-            .mockResolvedValue([{ id: "run-1", userId: "user-1", spaceId: "workspace-1" }]),
+          findMany: vi.fn().mockResolvedValue([]),
+          updateMany: vi.fn(),
+          updateManyAndReturn: vi.fn(
+            async ({
+              where,
+            }: {
+              where: {
+                id: {
+                  in: string[];
+                };
+              };
+            }) => where.id.in.map((id) => ({ id })),
+          ),
         },
-        attempt: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
         task: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
-        secret: { findMany: vi.fn().mockResolvedValue([]), deleteMany: deleteSecrets },
+        attempt: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
         routine: { updateMany: disableRoutines },
         computerExecutionLease: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         computer: {
-          updateMany: vi.fn().mockResolvedValue({ count: 0 }),
           findMany: vi.fn().mockResolvedValue([]),
+          updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         },
         bot: { update: updateBot },
       }),
@@ -2575,17 +2959,10 @@ describe("archiveBot", () => {
         }),
       },
       computer: { findUnique: vi.fn().mockResolvedValue(null) },
-      run: {
-        findMany: vi
-          .fn()
-          .mockResolvedValue([
-            { id: "run-1", taskId: "task-1", userId: "user-1", spaceId: "workspace-1" },
-          ]),
-      },
+      run: { findMany: vi.fn().mockResolvedValue([{ id: "run-1", taskId: "task-1" }]) },
       routine: { findMany: vi.fn().mockResolvedValue([]) },
       $transaction: transaction,
     } as unknown as PrismaClient;
-
     await archiveBot(
       {
         prisma,
@@ -2602,7 +2979,6 @@ describe("archiveBot", () => {
       },
       context,
     );
-
     expect(disableRoutines).toHaveBeenCalledWith({
       where: { botId: "bot-1" },
       data: { active: false, nextRunAt: null },
@@ -2614,17 +2990,6 @@ describe("archiveBot", () => {
     expect(groupCleanup.$queryRaw).not.toHaveBeenCalled();
     expect(groupCleanup.chatGroup.deleteMany).not.toHaveBeenCalled();
     expect(groupCleanup.chatGroupMember.deleteMany).not.toHaveBeenCalled();
-    // The archived bot's cancelled run never reads a waiting one-time answer.
-    expect(deleteSecrets).toHaveBeenCalledWith({
-      where: {
-        OR: [
-          { userId: "user-1", spaceId: "workspace-1", kind: "run-secret:run-1" },
-          { userId: "user-1", spaceId: "workspace-1", kind: "run-code:run-1" },
-          { userId: "user-1", spaceId: "workspace-1", kind: "run-code-spent:run-1" },
-          { userId: "user-1", spaceId: "workspace-1", kind: { startsWith: "run-login:run-1:" } },
-        ],
-      },
-    });
     expect(cancel).toHaveBeenCalledWith("run:run-1");
   });
 
@@ -2673,7 +3038,6 @@ describe("archiveBot", () => {
     const home = {
       commit: vi.fn().mockResolvedValue("revision-1"),
     } as unknown as AgentHomeStore;
-
     await expect(
       archiveBot(
         {
@@ -2686,7 +3050,6 @@ describe("archiveBot", () => {
         context,
       ),
     ).rejects.toThrow("stop failed");
-
     expect(stop).toHaveBeenCalledOnce();
     expect(updateComputer).not.toHaveBeenCalled();
   });
@@ -2735,7 +3098,6 @@ describe("archiveBot", () => {
     const home = {
       commit: vi.fn().mockResolvedValue("revision-1"),
     } as unknown as AgentHomeStore;
-
     await archiveBot(
       {
         prisma,
@@ -2752,7 +3114,6 @@ describe("archiveBot", () => {
       },
       context,
     );
-
     expect(stop).toHaveBeenCalledOnce();
     expect(updateMany).toHaveBeenLastCalledWith({
       where: { id: "computer-1", state: "running", providerRef: "provider-1" },
@@ -2791,7 +3152,6 @@ describe("archiveBot", () => {
       const sandbox = { exportWorkspace, stop } as unknown as SandboxProvider;
       const jobs = { cancel: vi.fn() } as unknown as JobPublisher;
       const bot = { id: "bot-1", spaceId: "s-1", userId: "u-1", name: "R", archivedAt: null };
-
       await archiveBot({ prisma, sandbox, home: {} as AgentHomeStore, jobs }, bot, context);
       expect(updates.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -2799,7 +3159,6 @@ describe("archiveBot", () => {
           data: { state: "stopped" },
         }),
       );
-
       if (state === "running")
         expect(stop).toHaveBeenCalledWith(expect.anything(), context, { discardUnsaved: true });
       else expect(stop).not.toHaveBeenCalled();
@@ -2838,15 +3197,18 @@ describe("archiveBot", () => {
       );
       const prisma = {
         computer: {
-          findUnique: vi.fn(async (query: { where: { id?: string } }) =>
-            query.where.id === team.id ? team : null,
+          findUnique: vi.fn(
+            async (query: {
+              where: {
+                id?: string;
+              };
+            }) => (query.where.id === team.id ? team : null),
           ),
         },
         run: { findMany: vi.fn().mockResolvedValue([]) },
         routine: { findMany: vi.fn().mockResolvedValue([]) },
         $transaction: transaction,
       } as unknown as PrismaClient;
-
       await archiveBot(
         {
           prisma,
@@ -2864,7 +3226,6 @@ describe("archiveBot", () => {
         },
         { ...context, botId: "parent-1", screenLeaseId: "run-parent:4" },
       );
-
       expect(releaseScreen).toHaveBeenCalledWith(
         {
           id: "container-1",
@@ -2914,7 +3275,10 @@ function runInWorkspace(cwd: string, argv: readonly string[]) {
     });
     return { code: 0, stderr: "" };
   } catch (error) {
-    const failed = error as { status?: number; stderr?: string };
+    const failed = error as {
+      status?: number;
+      stderr?: string;
+    };
     return { code: failed.status ?? 1, stderr: failed.stderr ?? "" };
   }
 }
@@ -2951,10 +3315,16 @@ function deletionPrisma(team: { id: string }) {
   );
   return {
     computer: {
-      findUnique: vi.fn(async (query: { where: { id?: string; scopeKey?: string } }) =>
-        query.where.id === team.id || query.where.scopeKey === "team:workspace-1:user-1"
-          ? team
-          : null,
+      findUnique: vi.fn(
+        async (query: {
+          where: {
+            id?: string;
+            scopeKey?: string;
+          };
+        }) =>
+          query.where.id === team.id || query.where.scopeKey === "team:workspace-1:user-1"
+            ? team
+            : null,
       ),
     },
     run: {

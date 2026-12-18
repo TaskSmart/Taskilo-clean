@@ -436,6 +436,14 @@ describePostgres("chat replies during screen takeover (PostgreSQL)", () => {
       expect.objectContaining({ status: "queued", checkpoint: "takeover" }),
     ]);
 
+    await system.userActionApprovalRule.createMany({
+      data: ["computer_act", "browser_navigate"].map((matchValue) => ({
+        userId: fixture.actor.userId,
+        effect: "always_allow",
+        matchKind: "tool",
+        matchValue,
+      })),
+    });
     const requests: AgentRunRequest[] = [];
     const runtime = {
       describe: () => ({
@@ -1141,8 +1149,20 @@ describePostgres("chat replies during screen takeover (PostgreSQL)", () => {
           { ...removeAda, expectedBotIds: [ada.id, ben.id, cy.id] },
         ),
       );
-    /** The removed bot's next chat gets the computer now, not when the takeover hold ends. */
     const expectComputerFreed = async () => {
+      // Cancelling the group's work frees the run lease, not the person's active screen.
+      expect((await leaseOf(ada.id)).expiresAt.getTime()).toBeLessThanOrEqual(Date.now());
+      expect((await control()).controlLeaseId).toBe(fixture.leaseId);
+      await expect(
+        runAsSystem("test lease", () =>
+          acquireComputerExecutionLease(prisma, {
+            computerId: computer.id,
+            runId: randomUUID(),
+            botId: ada.id,
+          }),
+        ),
+      ).rejects.toBeInstanceOf(ComputerBusyError);
+      expect((await fixture.call("release")).status).toBe(200);
       await expect(
         runAsSystem("test lease", () =>
           acquireComputerExecutionLease(prisma, {

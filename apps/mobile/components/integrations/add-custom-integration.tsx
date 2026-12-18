@@ -1,16 +1,18 @@
-import { MenuView } from "@expo/ui/community/menu";
 import { ph } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import type { McpSourcePreset } from "@rakazo/contracts";
 import type { ConnectionOwnerChoice } from "@rakazo/core";
-import { Text, TextInput, View } from "react-native";
-import { native, useResolvedAppearance, useThemedStyles } from "../../lib/native/native";
-import type { ScreenHeaderMenuProps } from "../../lib/navigation/screen-header";
+import { Modal, ScrollView, Text, TextInput, View } from "react-native";
+import { useSheetPadding } from "../../lib/layout/side-insets";
+import { native, useThemedStyles } from "../../lib/native/native";
 import { openExternalUrl } from "../../lib/platform/open-url";
 import { NativeActionButton } from "../native/native-action-button";
 import { NativeSymbol } from "../native/native-symbol";
+import { SheetBar, SheetBarClose } from "../native/sheet-bar";
+import { SettingsGroup, SettingsRow } from "../settings/settings-group";
 import { MenuPicker } from "../ui/menu-picker";
 import { ConnectionOwnerPicker } from "./connection-owner-picker";
+import { ConnectorIcon } from "./connector-icon";
 import { createIntegrationsStyles } from "./integrations-styles";
 
 export type SourceAuth = "none" | "bearer" | "header" | "oauth";
@@ -23,27 +25,57 @@ export type AddCustomOption = {
   preset?: McpSourcePreset;
 };
 
-export function AddCustomMenu({ label, items, onSelect }: ScreenHeaderMenuProps) {
+const sourceIcons = {
+  github: { ios: "arrow.down.to.line", android: "download-outline" },
+  mcp: { ios: "powerplug", android: "flash-outline" },
+  api: { ios: "doc.text", android: "code-slash-outline" },
+  graphql: { ios: "point.3.connected.trianglepath.dotted", android: "git-network-outline" },
+} as const;
+
+export function AddCustomSheet({
+  githubLogo,
+  items,
+  onClose,
+  onSelect,
+}: {
+  githubLogo?: string | null;
+  items: readonly AddCustomOption[];
+  onClose: () => void;
+  onSelect: (option: AddCustomOption) => void;
+}) {
+  const { t } = useLingui();
   const styles = useThemedStyles(createIntegrationsStyles);
-  const scheme = useResolvedAppearance();
+  const padding = useSheetPadding();
   return (
-    <MenuView
-      colorScheme={scheme}
-      title={label}
-      actions={items.map((item) => ({ id: item.id, title: item.label }))}
-      onPressAction={({ nativeEvent }) => onSelect(nativeEvent.event)}
-    >
-      {/* A plain view: on Android the menu opens from its own Pressable, which a
-          nested Pressable would take the touch from. */}
-      <View
-        accessible
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        style={styles.addCustom}
-      >
-        <NativeSymbol ios="plus" android="add" size={20} />
+    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <View accessibilityViewIsModal style={[styles.screen, padding]}>
+        <SheetBar leading={<SheetBarClose label={t`Close`} onPress={onClose} />} />
+        <ScrollView contentContainerStyle={styles.content}>
+          <SettingsGroup label={t`Add custom`}>
+            {items.map((item) => {
+              const logo = item.preset?.logo ?? (item.kind === "github" ? githubLogo : undefined);
+              const brand = item.preset?.name ?? (logo ? "GitHub" : null);
+              return (
+                <SettingsRow
+                  key={item.id}
+                  title={item.label}
+                  onPress={() => onSelect(item)}
+                  leading={
+                    brand ? (
+                      <ConnectorIcon name={brand} logo={logo} size={28} />
+                    ) : (
+                      <View style={styles.sourceIcon}>
+                        <NativeSymbol {...sourceIcons[item.kind]} size={18} />
+                      </View>
+                    )
+                  }
+                />
+              );
+            })}
+          </SettingsGroup>
+        </ScrollView>
       </View>
-    </MenuView>
+    </Modal>
   );
 }
 

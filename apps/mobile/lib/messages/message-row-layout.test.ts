@@ -12,6 +12,12 @@ describe("messageRowLayout", () => {
     expect(row.menuFullWidth).toBe(true);
   });
 
+  it("gives a Coach card the bubble's width even with no text beside it", () => {
+    const card = layout([{ kind: "coach_check_in", check: "food", date: "2026-12-10" }]);
+    expect(card.width).toBe("90%");
+    expect(card.menuFullWidth).toBe(true);
+  });
+
   it("keeps an ordinary text bubble to its content", () => {
     expect(layout([{ kind: "text", text: "Hi" }]).menuFullWidth).toBe(false);
   });

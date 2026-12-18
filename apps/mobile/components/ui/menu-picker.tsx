@@ -3,19 +3,23 @@ import type { ReactElement } from "react";
 import { cloneElement, useState } from "react";
 import type { ViewProps } from "react-native";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+
 import {
   native,
   useMobileTokens,
   useResolvedAppearance,
   useThemedStyles,
 } from "../../lib/native/native";
+
+import { ProviderLogo, providerLogoSource } from "../models/provider-logo";
 import { NativeSymbol } from "../native/native-symbol";
+
 import { Chevron } from "./row-accessories";
 
 export type MenuPickerChoice = {
   key: string;
   label: string;
-  /** An action shown in red, such as removing the item the row picks for. */
+  logo?: string | null;
   destructive?: boolean;
   /** Shown but not choosable. */
   disabled?: boolean;
@@ -56,6 +60,7 @@ export function MenuPickerMenu({
               // MenuView reports an empty id as the title, so prefix keys to keep "" distinct.
               id: `choice:${choice.key}`,
               title: choice.label,
+              image: providerLogoSource(choice.logo),
               state: choice.key === value ? ("on" as const) : ("off" as const),
               attributes: { disabled: disabled || choice.disabled },
             })),
@@ -122,8 +127,8 @@ export function MenuPicker({
   const styles = useThemedStyles(createStyles);
   const tokens = useMobileTokens();
   const rowStyle = [styles.row, plain && { paddingHorizontal: 0, minHeight: 44 }];
-  const current =
-    choices.find((choice) => choice.key === value)?.label ?? placeholder ?? choices[0]?.label ?? "";
+  const selected = choices.find((choice) => choice.key === value);
+  const current = selected?.label ?? placeholder ?? choices[0]?.label ?? "";
   const row = {
     accessibilityLabel: label,
     accessibilityRole: "button",
@@ -137,16 +142,15 @@ export function MenuPicker({
           {label}
         </Text>
       ) : null}
-      <Text
-        numberOfLines={1}
-        style={[
-          styles.value,
-          plain && { color: tokens.foreground, fontSize: 14 },
-          !showLabel && { textAlign: "left" },
-        ]}
-      >
-        {current}
-      </Text>
+      <View style={[styles.selection, !showLabel && styles.selectionStart]}>
+        {selected?.logo !== undefined ? <ProviderLogo asset={selected.logo} /> : null}
+        <Text
+          numberOfLines={1}
+          style={[styles.value, plain && { color: tokens.foreground, fontSize: 14 }]}
+        >
+          {current}
+        </Text>
+      </View>
       {onPress ? (
         <Chevron />
       ) : (
@@ -203,10 +207,17 @@ function createStyles() {
       color: native.label,
       fontSize: 16,
     },
-    value: {
+    selection: {
       flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "flex-end",
+      gap: 6,
+    },
+    selectionStart: { justifyContent: "flex-start" },
+    value: {
+      flexShrink: 1,
       color: native.secondaryLabel,
-      textAlign: "right",
       fontSize: 16,
     },
     pressed: {

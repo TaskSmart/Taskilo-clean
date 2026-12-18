@@ -48,7 +48,7 @@ export type GraphqlOperation = z.infer<typeof GraphqlOperationSchema>;
 export type GraphqlConfig = z.infer<typeof GraphqlConfigSchema>;
 export type RemoteGraphqlDependencies = RemoteTransportDependencies & RemoteUrlPolicy;
 
-const INTROSPECTION_QUERY = `query RakazoIntrospection {
+const INTROSPECTION_QUERY = `query TaskiloIntrospection {
   __schema {
     queryType { name }
     mutationType { name }
@@ -157,7 +157,7 @@ export async function prepareGraphqlInstall(input: {
   credential?: string;
   signal?: AbortSignal;
   remote?: RemoteTransportDependencies;
-  /** Loopback / LAN endpoint escape: operator-configured instance flag. */
+  /** Loopback / LAN endpoint escape: deployment owner or instance flag. */
   allowPrivateEndpoint?: boolean;
 }): Promise<{ source: string; config: Record<string, unknown>; operationCount: number }> {
   const auth = parseConnectorSetting(AuthSchema, input.config.auth);
@@ -373,7 +373,7 @@ async function introspectGraphqlEndpoint(
     const response = await safeFetch(url, {
       method: "POST",
       headers,
-      body: JSON.stringify({ query: INTROSPECTION_QUERY, operationName: "RakazoIntrospection" }),
+      body: JSON.stringify({ query: INTROSPECTION_QUERY, operationName: "TaskiloIntrospection" }),
       signal: combineSignals(signal, AbortSignal.timeout(15_000)),
     });
     if (!response.ok)
@@ -495,60 +495,6 @@ function graphqlTypeToJsonSchema(
   };
 }
 
-function graphqlNonNullTypeToJsonSchema(
-  type: GqlTypeRef | undefined,
-  typeMap: Map<string, GqlType>,
-  depth: number,
-): Record<string, unknown> {
-  if (!type) return {};
-  if (type.kind === "LIST") {
-    return {
-      type: "array",
-      items: graphqlTypeToJsonSchema(type.ofType ?? undefined, typeMap, depth),
-    };
-  }
-  if (type.kind === "SCALAR") {
-    switch (type.name) {
-      case "Int":
-      case "Long":
-        return { type: "integer" };
-      case "Float":
-        return { type: "number" };
-      case "Boolean":
-        return { type: "boolean" };
-      default:
-        return { type: "string" };
-    }
-  }
-  if (type.kind === "ENUM" && type.name) {
-    const values = (typeMap.get(type.name)?.enumValues ?? [])
-      .map((value) => value.name)
-      .filter((name): name is string => Boolean(name));
-    return values.length > 0 ? { type: "string", enum: values } : { type: "string" };
-  }
-  if ((type.kind === "INPUT_OBJECT" || type.kind === "OBJECT") && type.name && depth < 2) {
-    const resolved = typeMap.get(type.name);
-    const fields = resolved?.inputFields ?? resolved?.fields ?? [];
-    const properties: Record<string, unknown> = {};
-    const required: string[] = [];
-    for (const field of fields) {
-      if (!field.name) continue;
-      properties[field.name] = {
-        ...graphqlTypeToJsonSchema(field.type, typeMap, depth + 1),
-        ...(field.description ? { description: field.description } : {}),
-      };
-      const defaultValue = "defaultValue" in field ? field.defaultValue : undefined;
-      if (isNonNull(field.type) && defaultValue == null) required.push(field.name);
-    }
-    return {
-      type: "object",
-      properties,
-      ...(required.length > 0 ? { required } : {}),
-    };
-  }
-  return { type: "object" };
-}
-
 function printGraphqlType(type: GqlTypeRef | undefined): string {
   if (!type) return "String";
   if (type.kind === "NON_NULL") return `${printGraphqlType(type.ofType ?? undefined)}!`;
@@ -611,4 +557,58 @@ function boundUtf8Text(value: string, maximumBytes: number): { text: string; tru
     }
   }
   return { text: "", truncated: true };
+}
+
+function graphqlNonNullTypeToJsonSchema(
+  type: GqlTypeRef | undefined,
+  typeMap: Map<string, GqlType>,
+  depth: number,
+): Record<string, unknown> {
+  if (!type) return {};
+  if (type.kind === "LIST") {
+    return {
+      type: "array",
+      items: graphqlTypeToJsonSchema(type.ofType ?? undefined, typeMap, depth),
+    };
+  }
+  if (type.kind === "SCALAR") {
+    switch (type.name) {
+      case "Int":
+      case "Long":
+        return { type: "integer" };
+      case "Float":
+        return { type: "number" };
+      case "Boolean":
+        return { type: "boolean" };
+      default:
+        return { type: "string" };
+    }
+  }
+  if (type.kind === "ENUM" && type.name) {
+    const values = (typeMap.get(type.name)?.enumValues ?? [])
+      .map((value) => value.name)
+      .filter((name): name is string => Boolean(name));
+    return values.length > 0 ? { type: "string", enum: values } : { type: "string" };
+  }
+  if ((type.kind === "INPUT_OBJECT" || type.kind === "OBJECT") && type.name && depth < 2) {
+    const resolved = typeMap.get(type.name);
+    const fields = resolved?.inputFields ?? resolved?.fields ?? [];
+    const properties: Record<string, unknown> = {};
+    const required: string[] = [];
+    for (const field of fields) {
+      if (!field.name) continue;
+      properties[field.name] = {
+        ...graphqlTypeToJsonSchema(field.type, typeMap, depth + 1),
+        ...(field.description ? { description: field.description } : {}),
+      };
+      const defaultValue = "defaultValue" in field ? field.defaultValue : undefined;
+      if (isNonNull(field.type) && defaultValue == null) required.push(field.name);
+    }
+    return {
+      type: "object",
+      properties,
+      ...(required.length > 0 ? { required } : {}),
+    };
+  }
+  return { type: "object" };
 }

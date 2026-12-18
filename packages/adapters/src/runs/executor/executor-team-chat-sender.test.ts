@@ -250,7 +250,7 @@ async function teamChatRun(input: {
     task: {
       findUniqueOrThrow: vi.fn(async () => ({
         id: run.taskId,
-        prompt: "Use @Private recipe and @Rakazo and @Interrogate",
+        prompt: "Use @Private recipe and @Taskilo and @Interrogate",
       })),
     },
     connection: { findMany: vi.fn(async () => []) },
@@ -445,13 +445,13 @@ describe("team chat runs from the owner", () => {
   it.each([
     ["the person who installed the workspace", { ownerAddress: "T1:U-OWNER" }],
     ["a sender the owner linked", { ownerAddress: null, linkedAddresses: ["T1:U-OWNER"] }],
-  ])("keep full owner context for %s", async (_who, owner) => {
+  ])("keep owner memory but withhold private tool history for %s", async (_who, owner) => {
     const result = await teamChatRun({
       senders: [{ senderId: "T1:U-OWNER" }, { senderId: "T1:U-OWNER" }],
       ...owner,
     });
     expect(result.sawOwnerState).toBe(true);
-    expect(result.sawOwnerToolResult).toBe(true);
+    expect(result.sawOwnerToolResult).toBe(false);
     expect(result.toldNonOwner).toBe(false);
     for (const tool of ownerOnlyTools) expect(result.tools).toContain(tool);
   });
@@ -516,7 +516,7 @@ describe("private skills in shared-channel prompts", () => {
     const result = await teamChatRun({ senders: [{ senderId: "member" }], sharedChannel: true });
     expect(result.context).not.toContain("PRIVATE_SKILL");
     expect(result.context).not.toContain("PRIVATE_TAUGHT");
-    expect(result.context).toContain("Use skill: Rakazo");
+    expect(result.context).toContain("Use skill: Taskilo");
     expect(result.context).toContain("Use skill: Interrogate");
   });
 

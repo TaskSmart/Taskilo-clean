@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "source": "vector/*.svg",
+  "size": 512,
+  "companions": ["kilo", "sora", "miko", "nori"],
+  "themes": ["light", "dark"],
+  "states": ["idle", "working", "listening", "speaking", "celebrating"]
+}

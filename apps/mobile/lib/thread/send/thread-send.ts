@@ -79,7 +79,7 @@ export function useThreadSend({
   const { t } = useLingui();
   const router = useRouter();
   const navigation = useNavigation();
-  const { pendingAttachments, setPendingAttachments, setAttachmentNotice, importingShare } =
+  const { pendingAttachments, setPendingAttachments, setAttachmentNotice, shareImporting } =
     attachments;
   const { setError } = feedback;
   const composerRef = useRef<ThreadComposerHandle>(null);
@@ -142,7 +142,7 @@ export function useThreadSend({
   }
 
   async function send() {
-    if (readOnly || importingShare.current) return;
+    if (readOnly || shareImporting) return;
     const initialBotTarget = botId;
     const initialGroupTarget = groupId;
     if ((!initialBotTarget && !initialGroupTarget) || preparingSend.current) return;

@@ -3,6 +3,7 @@ import { useListSearch } from "@rakazo/chat-ui/hooks";
 import type { ConnectionModel } from "@rakazo/core";
 import { ListSearchInput, SectionHeading } from "@rakazo/ui-web";
 import type { ReactNode } from "react";
+import { ModelIdentityLogo } from "../../components/models/ModelMarkIcon";
 import { SettingsPageHeader } from "../../components/settings/SettingsPageHeader";
 import { SettingsListRow } from "./providers-section";
 
@@ -12,12 +13,14 @@ type ProviderModel = ConnectionModel;
 export function ProviderPage({
   title,
   connection,
+  provider,
   footer,
   models,
   onBack,
   onOpenModel,
 }: {
   title: string;
+  provider: string;
   /** The connection's sign-in or key controls. */
   connection: ReactNode;
   /** Rename and disconnect, after everything else. */
@@ -62,6 +65,11 @@ export function ProviderPage({
               <li key={model.id}>
                 <SettingsListRow
                   onClick={() => onOpenModel(model.id)}
+                  icon={
+                    <ModelIdentityLogo
+                      model={{ provider, modelId: model.id, modelLabel: model.label }}
+                    />
+                  }
                   label={model.label}
                   className="last:rounded-b-xl"
                 />

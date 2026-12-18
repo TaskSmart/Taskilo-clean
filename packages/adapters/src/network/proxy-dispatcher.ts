@@ -149,3 +149,13 @@ function normalizeHost(hostname: string): string {
     .replace(/^\[|\]$/g, "")
     .replace(/\.$/, "");
 }
+
+/** Use the operator's Node proxy opt-in for the operator-configured local model server. */
+export function createNodeFetchDispatcher(
+  timeouts: Pick<Agent.Options, "headersTimeout" | "bodyTimeout">,
+): Dispatcher {
+  const flags = [...process.execArgv, ...(process.env.NODE_OPTIONS?.split(/\s+/) ?? [])];
+  const useProxy = process.env.NODE_USE_ENV_PROXY === "1" || flags.includes("--use-env-proxy");
+  const options = { ...timeouts, connect: { autoSelectFamilyAttemptTimeout: 2000 } };
+  return useProxy ? new EnvHttpProxyAgent(options) : new Agent(options);
+}

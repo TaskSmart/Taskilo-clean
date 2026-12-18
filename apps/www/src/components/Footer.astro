@@ -1,28 +1,27 @@
 ---
 import {
   DEFAULT_LOCALE,
-  LOCALE_HREFLANG,
-  LOCALE_HTML_LANG,
-  LOCALE_LABELS,
-  LOCALES,
   isLocale,
   localeHomePath,
   type Locale,
 } from "../i18n/locales";
 import { getHomeCopy } from "../i18n/home";
-import { localizedHref, pageVersions } from "../i18n/translations";
+import { getAccessCopy } from "../i18n/access";
+import { localizedHref } from "../i18n/translations";
 import type { HomeCopy } from "../i18n/home";
 import {
-  AFFILIATE_PROGRAM_URL,
+  ANDROID_APK_URL,
   CHANGELOG_URL,
+  DOWNLOAD_PATH,
   GITHUB_URL,
-  INBOX_ZERO_URL,
+  IOS_APP_URL,
   PLUGIN_SUBMIT_PATH,
   SELF_HOST_GUIDE_PATH,
+  USE_CASES_PATH,
+  WEB_APP_URL,
 } from "../site";
-import { marketing } from "../marketing-site";
+import LanguageLinks from "./LanguageLinks.astro";
 import Logo from "./Logo.astro";
-import ProductHuntBadge from "./ProductHuntBadge.astro";
 
 type Props = {
   locale?: Locale;
@@ -37,7 +36,7 @@ const currentLocale: Locale = isLocale(Astro.currentLocale)
   ? Astro.currentLocale
   : (Astro.props.locale ?? DEFAULT_LOCALE);
 const localeCopy = getHomeCopy(currentLocale);
-
+const accessCopy = getAccessCopy(currentLocale);
 const {
   languagesLabel = localeCopy.footer.languagesLabel,
   navLabel = localeCopy.footer.navLabel,
@@ -47,12 +46,6 @@ const {
 } = Astro.props;
 
 const currentPath = Astro.url.pathname.replace(/\/+$/, "") || "/";
-const versions = pageVersions(Astro.url.pathname);
-
-/** The current page in `locale` when it is translated, otherwise that locale's home page. */
-function languageHref(locale: Locale): string {
-  return versions.find((version) => version.locale === locale)?.path ?? localeHomePath(locale);
-}
 
 function isCurrentPage(href: string): boolean {
   return (href.replace(/\/+$/, "") || "/") === currentPath;
@@ -64,25 +57,22 @@ const columns: Array<{ heading: string; links: FooterLink[] }> = [
   {
     heading: linkLabels.product,
     links: [
-      { href: "/download/", label: linkLabels.download },
-      { href: "/docs/", label: linkLabels.docs },
-      { href: SELF_HOST_GUIDE_PATH, label: localeCopy.selfHost.heading },
-      { href: "/enterprise/", label: linkLabels.enterprise },
-      { href: "/sandboxes/", label: linkLabels.sandboxes },
-      { href: "/integration-platforms/", label: linkLabels.integrationPlatforms },
-      { href: "/voice-providers/", label: linkLabels.voiceProviders },
-      { href: "/ai-agent-cost-calculator/", label: linkLabels.costCalculator },
-      { href: PLUGIN_SUBMIT_PATH, label: linkLabels.submitPlugin },
-      { href: CHANGELOG_URL, label: linkLabels.changelog, external: true },
-      { href: GITHUB_URL, label: "GitHub", external: true },
-      { href: "/black-friday/", label: "Black Friday" },
+      { href: WEB_APP_URL, label: accessCopy.online, external: true },
+      { href: DOWNLOAD_PATH, label: accessCopy.downloads },
+      { href: `${DOWNLOAD_PATH}#desktop`, label: "Mac, Windows & Linux" },
+      { href: IOS_APP_URL, label: linkLabels.iosApp },
+      { href: ANDROID_APK_URL, label: linkLabels.androidApp },
     ],
   },
   {
-    heading: linkLabels.alternatives,
+    heading: linkLabels.resources,
     links: [
-      ...marketing.footerAlternatives.map((card) => ({ href: card.href, label: card.name })),
-      { href: "/alternatives/", label: linkLabels.all },
+      { href: SELF_HOST_GUIDE_PATH, label: linkLabels.docs },
+      { href: USE_CASES_PATH, label: accessCopy.playbooks },
+      { href: "/integrations/", label: linkLabels.integrations },
+      { href: PLUGIN_SUBMIT_PATH, label: linkLabels.submitPlugin },
+      { href: CHANGELOG_URL, label: linkLabels.changelog, external: true },
+      { href: GITHUB_URL, label: "GitHub", external: true },
     ],
   },
   {
@@ -90,8 +80,6 @@ const columns: Array<{ heading: string; links: FooterLink[] }> = [
     links: [
       { href: "/blog/", label: linkLabels.blog },
       { href: "/about/", label: linkLabels.about },
-      { href: "/brand/", label: linkLabels.brand },
-      { href: AFFILIATE_PROGRAM_URL, label: linkLabels.affiliates, external: true },
       { href: "/support/", label: linkLabels.support },
       { href: "/privacy/", label: linkLabels.privacy },
       { href: "/terms/", label: linkLabels.terms },
@@ -100,64 +88,38 @@ const columns: Array<{ heading: string; links: FooterLink[] }> = [
 ];
 ---
 
-<footer class="site-footer">
-  <div class="site-footer__brand">
-    <Logo href={homeHref} label={homeLabel} />
-    <nav class="site-footer__languages" aria-label={languagesLabel}>
-      <details class="language-menu">
-        <summary>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></svg>
-          {LOCALE_LABELS[currentLocale]}
-          <svg class="language-menu__chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
-        </summary>
-        <ul>
-          {
-            LOCALES.map((locale) => (
-              <li>
-                <a
-                  href={languageHref(locale)}
-                  hreflang={LOCALE_HREFLANG[locale]}
-                  lang={LOCALE_HTML_LANG[locale]}
-                  aria-current={locale === currentLocale ? "true" : undefined}
-                >
-                  {LOCALE_LABELS[locale]}
-                </a>
-              </li>
-            ))
-          }
-        </ul>
-      </details>
+<footer class="site-footer" id="site-footer">
+  <div class="site-footer__main">
+    <div>
+      <Logo href={homeHref} label={homeLabel} />
+    </div>
+    <nav class="site-footer__columns" aria-label={navLabel}>
+      {
+        columns.map((column) => (
+          <div class="site-footer__column">
+            <h2>{column.heading}</h2>
+            <ul>
+              {column.links.map((link) => (
+                <li>
+                  <a
+                    href={localizedHref(link.href, currentLocale)}
+                    aria-current={!link.external && isCurrentPage(localizedHref(link.href, currentLocale)) ? "page" : undefined}
+                    {...(link.external ? { target: "_blank", rel: "noreferrer" } : {})}
+                  >
+                    {link.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
+      }
     </nav>
-    <ProductHuntBadge />
-    <span class="site-footer__legal">
-      <span>© 2026 <a href={INBOX_ZERO_URL} target="_blank" rel="noopener">Inbox Zero Inc.</a></span>
-      <span>Apache-2.0</span>
-    </span>
   </div>
-  <nav class="site-footer__columns" aria-label={navLabel}>
-    {
-      columns.map((column) => (
-        <div class="site-footer__column">
-          <h2>{column.heading}</h2>
-          <ul>
-            {column.links.map((link) => (
-              <li>
-                <a
-                  href={link.external ? link.href : localizedHref(link.href, currentLocale)}
-                  aria-current={
-                    !link.external && isCurrentPage(localizedHref(link.href, currentLocale))
-                      ? "page"
-                      : undefined
-                  }
-                  {...(link.external ? { target: "_blank", rel: "noopener" } : {})}
-                >
-                  {link.label}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))
-    }
-  </nav>
+  <div class="site-footer__meta">
+    <nav class="site-footer__languages" aria-label={languagesLabel}>
+      <LanguageLinks {currentLocale} />
+    </nav>
+    <small>© {new Date().getUTCFullYear()} Taskilo</small>
+  </div>
 </footer>

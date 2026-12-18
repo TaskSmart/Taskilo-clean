@@ -58,6 +58,7 @@ describe("desktop preload bridge", () => {
       "clipboard",
       "computer",
       "device",
+      "localAgent",
       "locale",
       "mcpBrowser",
       "menu",
@@ -329,4 +330,19 @@ describe("setup preload bridge", () => {
     ];
     expect(refused.locale).toEqual({ lang: "en", dir: "ltr", messages: {} });
   });
+});
+
+it("forwards local CLI pairing and folder selection through the scoped bridge", async () => {
+  const { invoke, exposeInMainWorld } = runPreload("preload.cjs");
+  const bridge = exposeInMainWorld.mock.calls[0]?.[1] as RakazoDesktop;
+  await bridge.localAgent?.state("space-1");
+  await bridge.localAgent?.pair("space-1");
+  await bridge.localAgent?.refresh("space-1");
+  await bridge.localAgent?.selectFolder({ botId: "bot-1", spaceId: "space-1" });
+  expect(invoke.mock.calls).toEqual([
+    ["desktop.localAgent.state", "space-1"],
+    ["desktop.localAgent.pair", "space-1"],
+    ["desktop.localAgent.refresh", "space-1"],
+    ["desktop.localAgent.selectFolder", { botId: "bot-1", spaceId: "space-1" }],
+  ]);
 });

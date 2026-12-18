@@ -28,6 +28,7 @@ const keys = [
 
 const resourceDirectories = {
   en: "values",
+  am: "values-am",
   "zh-CN": "values-zh-rCN",
   "zh-TW": "values-zh-rTW",
   ru: "values-ru",

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { formatApprovalAnswer } from "../../components/thread/approval-answer";
 import { resetI18nForTests } from "../i18n/i18n";
 import { askActionLabel } from "./ask-action-label";
 
@@ -55,6 +56,16 @@ describe("askActionLabel", () => {
       }
     },
   );
+
+  it("distinguishes a one-time computer approval from the Space option on the same card", () => {
+    const actions = [
+      { id: "allow", label: "Allow once" },
+      { id: "always", label: "Allow in this space" },
+    ];
+    expect(askActionLabel(actions[1]!, { approval: true })).toBe("Allow in this space");
+    expect(formatApprovalAnswer("allow", actions, true)).toBe("Allowed once");
+    expect(formatApprovalAnswer("always", actions, true)).toBe("Allowed in this space");
+  });
 
   it("uses the real mobile translator with site interpolation", () => {
     resetI18nForTests("de");

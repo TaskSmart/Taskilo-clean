@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-
 import type { Deferred } from "@rakazo/core/test-async";
 import { deferred } from "@rakazo/core/test-async";
 import type { ReactNode } from "react";
@@ -8,7 +7,52 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { closeUnterminatedFence } from "./markdown";
+import { MarkdownPageLinksProvider } from "./markdown.js";
+
+it("renders displayed and inline TeX in streamed and saved chat replies", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const source = String.raw`The heat equation is
+
+\[
+\frac{\partial u}{\partial t}
+=
+\alpha\frac{\partial^2 u}{\partial x^2}.
+\]
+
+Here \(\alpha>0\) is thermal diffusivity.`;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    for (const streaming of [false, true]) {
+      await act(async () => {
+        root.render(<ChatMarkdown streaming={streaming}>{source}</ChatMarkdown>);
+      });
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(container.querySelectorAll('math[display="block"] mfrac')).toHaveLength(2);
+      });
+      expect(container.querySelector('math[display="block"] mo')?.textContent).toBe("=");
+      expect(container.querySelector("p math mi")?.textContent).toBe("α");
+      expect(container.querySelector("h1")).toBeNull();
+    }
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("keeps prices and literal equations in code unchanged", () => {
+  const source = ["It costs $5 and $10.", "", "`\\(x\\)`", "", "```math", "\\[x\\]", "```"].join(
+    "\n",
+  );
+  const html = renderToStaticMarkup(<ChatMarkdown>{source}</ChatMarkdown>);
+  expect(html).toContain("It costs $5 and $10.");
+  expect(html).toContain(String.raw`\(x\)`);
+  expect(html).toContain(String.raw`\[x\]`);
+  expect(html).not.toContain("<math");
+});
+
 import type { LinkFavicons } from "./markdown.web";
+
 import {
   ChatMarkdown,
   defaultMarkdownCopy,
@@ -31,7 +75,6 @@ describe("web markdown remote images", () => {
       root.render(<ChatMarkdown>{markdown}</ChatMarkdown>);
     });
     expect(container.querySelector("img")).toBeNull();
-
     const button = container.querySelector("button");
     expect(button?.textContent).toBe("chartimages.example.test");
     await act(async () => {
@@ -45,13 +88,11 @@ describe("web markdown remote images", () => {
       root.unmount();
     });
     container.remove();
-
     // The reader's choice holds for the session, so a remounted bubble keeps the image.
     expect(renderToStaticMarkup(<ChatMarkdown>{markdown}</ChatMarkdown>)).toContain(
       'src="https://images.example.test/tap.png"',
     );
   });
-
   it("shows a placeholder when a tapped image is replaced with another url", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const container = document.createElement("div");
@@ -69,19 +110,16 @@ describe("web markdown remote images", () => {
     expect(container.querySelector("img")?.getAttribute("src")).toBe(
       "https://images.example.test/first.png",
     );
-
     await act(async () => {
       render("https://images.example.test/second.png");
     });
     expect(container.querySelector("img")).toBeNull();
     expect(container.querySelector("button")?.textContent).toContain("images.example.test");
-
     await act(async () => {
       root.unmount();
     });
     container.remove();
   });
-
   it("loads a linked image from a placeholder that is not inside the anchor", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const markdown =
@@ -95,7 +133,6 @@ describe("web markdown remote images", () => {
     expect(container.querySelector("img")).toBeNull();
     expect(container.innerHTML).not.toContain("tap-linked.svg");
     expect(container.querySelector("a button")).toBeNull();
-
     const button = container.querySelector("button");
     const link = container.querySelector("a");
     expect(button?.closest("a")).toBeNull();
@@ -104,7 +141,6 @@ describe("web markdown remote images", () => {
     expect(link?.getAttribute("href")).toBe("https://ci.example.test/tap-linked");
     expect(link?.textContent).toBe("ci.example.test");
     expect(container.querySelectorAll("a")).toHaveLength(1);
-
     await act(async () => {
       button?.click();
     });
@@ -113,13 +149,11 @@ describe("web markdown remote images", () => {
     expect(image?.getAttribute("referrerpolicy")).toBe("no-referrer");
     expect(container.querySelector("a button")).toBeNull();
     expect(container.querySelector("button")).toBeNull();
-
     await act(async () => {
       root.unmount();
     });
     container.remove();
   });
-
   it("keeps an image inside a rejected link as text when automatic loading is on", () => {
     const html = renderToStaticMarkup(
       <RemoteImagesContext.Provider value={true}>
@@ -144,7 +178,9 @@ const ICON = "data:image/png;base64,iVBORw0KGgo=";
 async function renderLinks(
   markdown: string,
   favicons: LinkFavicons,
-  options: { streaming?: boolean } = {},
+  options: {
+    streaming?: boolean;
+  } = {},
 ) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
@@ -174,7 +210,11 @@ async function renderLinks(
 
 describe("web markdown website links", () => {
   it("isolates cached misses and pending answers when the API endpoint changes", async () => {
-    let oldAnswer: Deferred<{ icon: string | null }> | undefined;
+    let oldAnswer:
+      | Deferred<{
+          icon: string | null;
+        }>
+      | undefined;
     const oldLoad = vi.fn<LinkFavicons["load"]>((origin) => {
       if (!origin.includes("pending")) return Promise.resolve({ icon: null });
       oldAnswer = deferred();
@@ -248,7 +288,11 @@ describe("web markdown website links", () => {
   });
 
   it("shows the globe until an icon arrives, and when there is none", async () => {
-    let answer: Deferred<{ icon: string | null }> | undefined;
+    let answer:
+      | Deferred<{
+          icon: string | null;
+        }>
+      | undefined;
     const view = await renderLinks("[Docs](https://icon-c.example.test/docs)", {
       load: () => {
         answer = deferred();
@@ -295,7 +339,6 @@ describe("web markdown website links", () => {
     expect(second.container.querySelectorAll(".rk-chat-link-tile svg")).toHaveLength(2);
     expect(load).toHaveBeenCalledTimes(1);
     await second.cleanup();
-
     // After an outage, a later mount tries once more.
     const now = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(now + 6 * 60 * 1000);
@@ -317,9 +360,8 @@ describe("web markdown website links", () => {
       const view = await renderLinks("[Busy](https://icon-l.example.test/)", { load });
       expect(view.container.querySelector(".rk-chat-link-tile svg")).not.toBeNull();
       expect(load).toHaveBeenCalledTimes(1);
-
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(10000);
       });
       expect(load).toHaveBeenCalledTimes(2);
       expect(view.container.querySelector(".rk-chat-link-tile img")?.getAttribute("src")).toBe(
@@ -342,10 +384,9 @@ describe("web markdown website links", () => {
       expect(load).toHaveBeenCalledTimes(1);
       await view.cleanup();
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(60_000);
+        await vi.advanceTimersByTimeAsync(60000);
       });
       expect(load).toHaveBeenCalledTimes(1);
-
       // Nothing was remembered, so the next link to that site asks again.
       load.mockResolvedValue({ icon: ICON });
       const again = await renderLinks("[A](https://icon-n.example.test/)", { load });
@@ -363,7 +404,7 @@ describe("web markdown website links", () => {
       const load = vi.fn<LinkFavicons["load"]>(async () => ({ icon: null, retry: true }));
       const view = await renderLinks("[Busy](https://icon-m.example.test/)", { load });
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(60_000);
+        await vi.advanceTimersByTimeAsync(60000);
       });
       expect(load).toHaveBeenCalledTimes(3);
       await view.cleanup();
@@ -529,7 +570,6 @@ describe("web external link confirmation", () => {
     );
     const link = view.container.querySelector("a");
     expect(link?.textContent).toBe("Docs");
-
     await act(async () => {
       link?.click();
     });
@@ -538,13 +578,11 @@ describe("web external link confirmation", () => {
     expect(dialog?.textContent).toContain("https://example.test/docs?x=1");
     expect(dialog?.querySelector("strong")?.textContent).toBe("example.test");
     expect(open).not.toHaveBeenCalled();
-
     await act(async () => {
       buttonNamed(document, "Cancel")?.click();
     });
     expect(open).not.toHaveBeenCalled();
     expect(document.querySelector("[role='alertdialog']")).toBeNull();
-
     await act(async () => {
       view.container.querySelector("a")?.click();
     });
@@ -693,6 +731,38 @@ describe("web external link confirmation", () => {
   });
 });
 
+describe("internal page links", () => {
+  it("opens only validated page ids in the app, never as external navigation", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const open = vi.fn();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () =>
+      root.render(
+        <MarkdownPageLinksProvider value={open}>
+          <ChatMarkdown>
+            {"[Plan](page:page-1) [Invalid](page:../../secret) [Script](javascript:alert(1))"}
+          </ChatMarkdown>
+        </MarkdownPageLinksProvider>,
+      ),
+    );
+    const button = container.querySelector("button");
+    expect(button?.textContent).toBe("Plan");
+    expect(open).not.toHaveBeenCalled();
+    expect(container.querySelectorAll("a")).toHaveLength(0);
+    await act(async () => button?.click());
+    expect(open).toHaveBeenCalledExactlyOnceWith("page-1");
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  it("leaves a page label inert without a page navigation owner", () => {
+    const html = renderToStaticMarkup(<ChatMarkdown>{"[Plan](page:page-1)"}</ChatMarkdown>);
+    expect(html).toContain("Plan");
+    expect(html).not.toMatch(/<a|<button/);
+  });
+});
+
 describe("web markdown code copy", () => {
   it("copies a fence's code exactly as written, then reads Copied", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -717,7 +787,6 @@ describe("web markdown code copy", () => {
     container.remove();
     Reflect.deleteProperty(navigator, "clipboard");
   });
-
   it("gives an empty fence no copy button, as on mobile", () => {
     const html = renderToStaticMarkup(
       <ChatMarkdown>{"```ts\n```\n\n```\n\n\n```\n\n    indented"}</ChatMarkdown>,
@@ -725,7 +794,6 @@ describe("web markdown code copy", () => {
     expect(html.match(/<pre/g)).toHaveLength(3);
     expect(html.match(/aria-label="Copy code"/g)).toHaveLength(1);
   });
-
   it("renders provider copy in place of the English defaults", () => {
     const rows = Array.from({ length: 12 }, (_, i) => `| ${i + 1} | v${i + 1} |`).join("\n");
     const markdown = ["```ts", "const a = 1;", "```", "", "| N | V |", "|---|---|", rows].join(
@@ -764,23 +832,19 @@ describe("web markdown line breaks", () => {
 describe("web markdown prose fences", () => {
   const draft =
     "Dear team, this line of prose is far wider than a bubble, so it wraps instead of scrolling.";
-
   function renderMarkdown(markdown: string) {
     const holder = document.createElement("div");
     holder.innerHTML = renderToStaticMarkup(<ChatMarkdown>{markdown}</ChatMarkdown>);
     return holder;
   }
-
   it.each(["text", "txt", "plaintext", "Text"])("wraps a fence marked %j as prose", (language) => {
     const html = renderMarkdown(`\`\`\`${language}\n${draft}\n\`\`\``);
     expect(html.querySelector("pre")?.className).toBe("rk-chat-markdown-pre-prose");
   });
-
   it.each(["ts", ""])("keeps a fence marked %j as code", (language) => {
     const html = renderMarkdown(`\`\`\`${language}\nconst a = 1;\n\`\`\``);
     expect(html.querySelector("pre")?.className).toBe("");
   });
-
   it("copies a text fence's code exactly as written", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const writeText = vi.fn(async () => undefined);
@@ -818,7 +882,6 @@ describe("web markdown mentions", () => {
     expect(html).toContain("<span>Other</span>");
     expect(html).not.toContain("<a");
   });
-
   it("keeps a mention added in front of the text out of a selection, but not one in the text", () => {
     const renderMention = (_id: string, name: string) => <b>{name}</b>;
     const added = renderToStaticMarkup(
@@ -899,7 +962,6 @@ describe("web markdown streaming", () => {
       wholeRoot.unmount();
     });
   });
-
   it("keeps a streamed table's sort when text before it changes", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const table = "| Item | Qty |\n| --- | --- |\n| a | 2 |\n| b | 1 |";
@@ -958,7 +1020,6 @@ describe("web markdown page links", () => {
       root.unmount();
     });
     container.remove();
-
     const html = renderToStaticMarkup(
       <ChatMarkdown>{"See [Duplex voice](page:page_1)"}</ChatMarkdown>,
     );
@@ -972,7 +1033,7 @@ describe("web markdown parser failure", () => {
   it("shows a message the parser cannot handle as plain text", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const nested = `${">".repeat(20_000)} deep`;
+    const nested = `${">".repeat(20000)} deep`;
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -980,12 +1041,10 @@ describe("web markdown parser failure", () => {
       root.render(<ChatMarkdown>{nested}</ChatMarkdown>);
     });
     expect(container.querySelector(".rk-chat-markdown p")?.textContent).toBe(nested);
-
     await act(async () => {
       root.render(<ChatMarkdown>{"**fine**"}</ChatMarkdown>);
     });
     expect(container.querySelector("strong")?.textContent).toBe("fine");
-
     await act(async () => {
       root.unmount();
     });

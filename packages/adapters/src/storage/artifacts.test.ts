@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -15,6 +15,26 @@ afterEach(async () => {
 });
 
 describe("LocalArtifactStore", () => {
+  it("writes a preregistered handle exclusively and refuses unsafe ids", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "taskilo-reserved-artifact-"));
+    dirs.push(root);
+    const store = new LocalArtifactStore(root);
+    const id = randomUUID();
+    const artifact = {
+      name: "private.txt",
+      mimeType: "text/plain",
+      bytes: new TextEncoder().encode("first"),
+    };
+    await store.putReserved(id, artifact, context);
+    expect(await store.get(id, context)).toEqual(artifact.bytes);
+    await expect(
+      store.putReserved(id, { ...artifact, bytes: new Uint8Array() }, context),
+    ).rejects.toThrow();
+    expect(await store.get(id, context)).toEqual(artifact.bytes);
+    await expect(store.putReserved("../escape", artifact, context)).rejects.toThrow(
+      "Invalid reserved artifact id",
+    );
+  });
   it("creates artifact files with owner-only permissions", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "rakazo-artifacts-"));
     dirs.push(root);

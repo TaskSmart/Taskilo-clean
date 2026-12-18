@@ -1,19 +1,28 @@
 import type { AdapterContext } from "@rakazo/adapter-kit";
+
 import { ATTACHMENT_MAX_BYTES } from "@rakazo/contracts";
+
 import { toolRequiresApproval } from "@rakazo/core";
+
 import type { PrismaClient } from "@rakazo/db";
+
 import { describe, expect, it, vi } from "vitest";
+
 import { selectBuiltinToolsForRun } from "../runs/tools/run-tool-selection.js";
+
 import { FakeMediaGenerationProvider } from "./media-generation-provider.js";
+
 import { generateMediaFromTool } from "./media-generation-tools.js";
 
 const run = { id: "run", threadId: "thread", botId: "bot", spaceId: "space", userId: "owner" };
+
 const context: AdapterContext = {
   ...run,
   operationId: "op",
   traceId: "trace",
   signal: new AbortController().signal,
 };
+
 function setup() {
   const provider = new FakeMediaGenerationProvider();
   const row = {
@@ -24,6 +33,7 @@ function setup() {
   };
   const externalEffect = {
     findFirst: vi.fn().mockResolvedValue(null),
+    findUnique: vi.fn().mockResolvedValue(null),
     create: vi
       .fn()
       .mockResolvedValue({ ...row, status: "media_submitting", result: { provider: "fake" } }),
@@ -42,6 +52,8 @@ function setup() {
     provider,
     source: { kind: "hosted" as const },
     prisma: {
+      $queryRaw: vi.fn(async () => []),
+      $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(options.prisma),
       externalEffect,
       artifact: { findFirst: vi.fn().mockResolvedValue(null) },
     } as unknown as PrismaClient,
@@ -81,6 +93,7 @@ describe("bot media tools", () => {
       names({ mediaVideoEnabled: true, disabledBuiltinTools: ["generate_video"] }),
     ).not.toContain("generate_video");
   });
+
   it("reserves before generation and posts stored attachments", async () => {
     const { options, provider, attach, publish, externalEffect } = setup();
     const generate = vi.spyOn(provider, "generateImage");
@@ -98,9 +111,10 @@ describe("bot media tools", () => {
     );
     expect(publish).toHaveBeenCalledTimes(1);
   });
+
   it("saves the submission's price and charges it with the stored image", async () => {
     const { options, externalEffect, attach } = setup();
-    const charge = { organizationId: "org", micros: 40_000 };
+    const charge = { organizationId: "org", micros: 40000 };
     externalEffect.create.mockImplementation(async ({ data }) => ({
       id: "local-job",
       status: "media_submitting",
@@ -113,15 +127,16 @@ describe("bot media tools", () => {
     expect(attach.mock.calls[0]?.[2].charge).toEqual({
       organizationId: "org",
       kind: "image",
-      amountMicros: 40_000,
+      amountMicros: 40000,
     });
   });
+
   it("charges what the provider reported instead of the saved price", async () => {
     const { options, externalEffect, attach, provider } = setup();
     vi.spyOn(provider, "generateImage").mockResolvedValue({
       bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
       mimeType: "image/png",
-      costMicros: 12_000,
+      costMicros: 12000,
     });
     externalEffect.create.mockImplementation(async ({ data }) => ({
       id: "local-job",
@@ -129,10 +144,11 @@ describe("bot media tools", () => {
       request: data.request,
       result: data.result,
     }));
-    const charge = { organizationId: "org", micros: 40_000 };
+    const charge = { organizationId: "org", micros: 40000 };
     await generateMediaFromTool({ ...options, price: async () => ({ charge }) });
-    expect(attach.mock.calls[0]?.[2].charge.amountMicros).toBe(12_000);
+    expect(attach.mock.calls[0]?.[2].charge.amountMicros).toBe(12000);
   });
+
   it("submits nothing when the media balance cannot cover the price", async () => {
     const { options, externalEffect, provider } = setup();
     const generate = vi.spyOn(provider, "generateImage");
@@ -143,12 +159,13 @@ describe("bot media tools", () => {
     expect(externalEffect.create).not.toHaveBeenCalled();
     expect(generate).not.toHaveBeenCalled();
   });
+
   it("hands an own-key image's model and cost to be recorded, and none for a hosted one", async () => {
     const { options, provider, attach } = setup();
     vi.spyOn(provider, "generateImage").mockResolvedValue({
       bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
       mimeType: "image/png",
-      costMicros: 40_000,
+      costMicros: 40000,
     });
     await generateMediaFromTool({
       ...options,
@@ -158,21 +175,23 @@ describe("bot media tools", () => {
       role: "image",
       provider: "fake",
       model: "lab/draw",
-      costMicros: 40_000,
+      costMicros: 40000,
       estimated: false,
     });
     await generateMediaFromTool({ ...options, executionId: "hosted" });
     expect(attach.mock.calls[1]![2].spend).toBeUndefined();
   });
+
   it("counts an own-key image whose response names no cost at the model's saved price", async () => {
     const { options, provider, attach } = setup();
-    Object.assign(provider, { prices: { imageMicros: 52_000, videoMicros: 0 } });
+    Object.assign(provider, { prices: { imageMicros: 52000, videoMicros: 0 } });
     await generateMediaFromTool({
       ...options,
       source: { kind: "connection", connectionId: "connection", model: "lab/draw" },
     });
-    expect(attach.mock.calls[0]![2].spend).toMatchObject({ costMicros: 52_000, estimated: true });
+    expect(attach.mock.calls[0]![2].spend).toMatchObject({ costMicros: 52000, estimated: true });
   });
+
   it("names an attached image after the format the provider returned", async () => {
     const { options, provider, attach } = setup();
     vi.spyOn(provider, "generateImage").mockResolvedValue({
@@ -186,6 +205,7 @@ describe("bot media tools", () => {
       expect.anything(),
     );
   });
+
   it("refuses an image in a format generated media does not support", async () => {
     const { options, provider, attach } = setup();
     vi.spyOn(provider, "generateImage").mockResolvedValue({
@@ -195,6 +215,7 @@ describe("bot media tools", () => {
     expect(await generateMediaFromTool(options)).toHaveProperty("error");
     expect(attach).not.toHaveBeenCalled();
   });
+
   it("rejects invalid inputs before reserving or billing", async () => {
     const { options, externalEffect } = setup();
     for (const args of [{ prompt: " " }, { prompt: "draw", jobId: "job" }, { jobId: 42 }]) {
@@ -202,16 +223,23 @@ describe("bot media tools", () => {
     }
     expect(externalEffect.create).not.toHaveBeenCalled();
   });
+
   it("enforces durable two-submission limit", async () => {
     const { options, externalEffect, provider } = setup();
-    externalEffect.create.mockRejectedValue({ code: "P2002" });
+    externalEffect.create.mockRejectedValue(
+      Object.assign(new Error("Occupied slot"), { code: "P2002" }),
+    );
     const generate = vi.spyOn(provider, "generateImage");
     expect(await generateMediaFromTool(options)).toMatchObject({
       error: expect.stringContaining("limit reached"),
     });
     expect(externalEffect.create).toHaveBeenCalledTimes(2);
+    expect(externalEffect.create.mock.calls.map(([input]) => input.data.idempotencyKey)).toEqual(
+      [0, 1].map((slot) => `media:${options.run.id}:${slot}`),
+    );
     expect(generate).not.toHaveBeenCalled();
   });
+
   it("does not rebill a replayed execution", async () => {
     const { options, externalEffect, row, provider } = setup();
     externalEffect.findFirst.mockResolvedValue(row);
@@ -220,6 +248,7 @@ describe("bot media tools", () => {
     expect(generate).not.toHaveBeenCalled();
     expect(externalEffect.create).not.toHaveBeenCalled();
   });
+
   it("submits and persists async jobs without posting a pending result as a message", async () => {
     const { options, externalEffect, publish } = setup();
     expect(await generateMediaFromTool({ ...options, name: "generate_video" })).toMatchObject({
@@ -233,6 +262,7 @@ describe("bot media tools", () => {
     );
     expect(publish).not.toHaveBeenCalled();
   });
+
   it("scopes polling to the owner, bot and thread and never accepts arbitrary provider IDs", async () => {
     const { options, externalEffect, provider } = setup();
     const poll = vi.spyOn(provider, "pollVideo");
@@ -253,6 +283,7 @@ describe("bot media tools", () => {
     });
     expect(poll).not.toHaveBeenCalled();
   });
+
   it("resumes a saved job and posts completed video once", async () => {
     const { options, externalEffect, row, provider, publish, attach } = setup();
     externalEffect.findFirst.mockResolvedValue(row);
@@ -275,6 +306,7 @@ describe("bot media tools", () => {
     expect(poll).toHaveBeenCalledTimes(1);
     expect(publish).toHaveBeenCalledTimes(1);
   });
+
   it.each(["generate_image", "generate_video"] as const)(
     "recovers %s after storage succeeds and publication fails without generating again",
     async (name) => {
@@ -317,6 +349,7 @@ describe("bot media tools", () => {
       );
     },
   );
+
   it("never submits or reserves new work in recovery-only mode", async () => {
     const { options, externalEffect, provider } = setup();
     const submit = vi.spyOn(provider, "generateImage");
@@ -324,6 +357,7 @@ describe("bot media tools", () => {
     expect(submit).not.toHaveBeenCalled();
     expect(externalEffect.create).not.toHaveBeenCalled();
   });
+
   it("returns the existing running job when an interrupted poll is still claimed", async () => {
     const { options, externalEffect, row, provider } = setup();
     externalEffect.findFirst.mockResolvedValue(row);
@@ -339,6 +373,7 @@ describe("bot media tools", () => {
     ).toEqual({ jobId: row.id, status: "running" });
     expect(poll).not.toHaveBeenCalled();
   });
+
   it("does not concurrently poll a claimed job", async () => {
     const { options, externalEffect, row, provider } = setup();
     externalEffect.findFirst.mockResolvedValue(row);
@@ -349,6 +384,7 @@ describe("bot media tools", () => {
     ).toHaveProperty("error");
     expect(poll).not.toHaveBeenCalled();
   });
+
   it("releases failed polling claims without resubmitting", async () => {
     const { options, externalEffect, row, provider } = setup();
     externalEffect.findFirst.mockResolvedValue(row);
@@ -361,6 +397,7 @@ describe("bot media tools", () => {
       data: { status: "media_pending" },
     });
   });
+
   it("rejects oversized or wrong-MIME adapter output before storage", async () => {
     const { options, provider, attach } = setup();
     vi.spyOn(provider, "generateImage")

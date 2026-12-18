@@ -1,4 +1,6 @@
 import type { BillingProvider } from "@rakazo/adapter-kit";
+import type { BillingSandbox } from "@rakazo/adapters";
+import { BILLING_SANDBOX_RETURN_PATH } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
 import { MOBILE_BILLING_CALLBACK_URL } from "@rakazo/contracts";
 import { getLogger } from "@rakazo/logging";
@@ -9,6 +11,15 @@ import { BILLING_RETURN_PATH } from "./billing.js";
 
 export const BILLING_WEBHOOK_PATH = "/api/v1/billing/webhook";
 export const BILLING_WEBHOOK_MAX_BODY_BYTES = 512 * 1024;
+
+export function mountBillingSandboxReturn(app: Hono, sandbox: BillingSandbox) {
+  app.get(BILLING_SANDBOX_RETURN_PATH, async (c) => {
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    const url = await sandbox.complete(new URL(c.req.url).searchParams, c.req.raw.signal);
+    return c.redirect(url.href, 303);
+  });
+}
 
 export function mountBillingRoutes(
   app: Hono,

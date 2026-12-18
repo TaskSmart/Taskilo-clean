@@ -12,6 +12,9 @@ import {
   withoutLastToolStepNotes,
 } from "@rakazo/core";
 import { getLogger } from "@rakazo/logging";
+import { canShowCoachCard, withCoachCardFallback } from "../../coach/coach-chat.js";
+import { PROPOSE_COACH_PLAN } from "../../coach/coach-plan.tool-definition.js";
+import { coachDraftTool } from "../../coach/coach-recipe.tool-definition.js";
 import { resolveBotWorkspacePath } from "../../computers/screens/computer-support.js";
 import {
   answeredSteeringMessageIds,
@@ -324,10 +327,22 @@ async function finalReply(ctx: RunContext) {
       skipEmptyFallback: reply.publishedTerminalSubagent || reply.publishedMidTurnUserMessage,
     });
   }
+  const proposedPlan = completionBlocks.find((block) => block.kind === "coach_plan");
+  const proposedLogs = completionBlocks.filter((block) => block.kind === "coach_log");
+  if (proposedPlan || proposedLogs.length) {
+    completionBlocks = completionBlocks.filter(
+      (block) => block.kind !== "coach_plan" && block.kind !== "coach_log",
+    );
+    if (proposedPlan && (await canShowCoachCard(ctx, PROPOSE_COACH_PLAN)))
+      completionBlocks.push(proposedPlan);
+    for (const log of proposedLogs)
+      if (await canShowCoachCard(ctx, coachDraftTool(log.proposal.kind)))
+        completionBlocks.push(log);
+  }
   const blocks = ctx.state.handedOff
     ? []
     : finalBlocksAfterMidTurnProgress(
-        redactBlocks(completionBlocks, ctx.secrets),
+        withCoachCardFallback(redactBlocks(completionBlocks, ctx.secrets)),
         reply.publishedMidTurnUserMessage || runAllowsSilentEmpty(run.trigger),
       );
   const text = ctx.state.handedOff

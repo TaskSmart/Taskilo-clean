@@ -1,4 +1,5 @@
 import type { AttachmentMimeType, HistoryToolStep, MessageBlock } from "@rakazo/contracts";
+
 import {
   AGENT_IMPORT_ASK_ACTION_ID,
   ATTACHMENT_COUNT_CEILING,
@@ -7,8 +8,11 @@ import {
   isAllowedAttachmentMimeType,
   isAttachmentImageMimeType,
 } from "@rakazo/contracts";
+
 import { askOptionLetter, isQuestionAskBlock } from "../asks/ask-kind.js";
+
 import { sliceWellFormed } from "../primitives/utf8.js";
+
 import { isApprovalAskBlock, isSecretAskBlock } from "../runs/action-approval.js";
 
 export class AttachmentValidationError extends Error {
@@ -337,6 +341,7 @@ const EXTENSION_MIME_TYPES: Record<string, AttachmentMimeType> = {
   ".mp3": "audio/mpeg",
   ".wav": "audio/wav",
   ".ogg": "audio/ogg",
+  ".oga": "audio/ogg",
   ".m4a": "audio/mp4",
   ".mp4": "video/mp4",
   ".mov": "video/quicktime",

@@ -95,7 +95,7 @@ it.each(["google", "openai"])(
         builtinModels(),
         model,
         context,
-        { apiKey: "fixture-key", onPayload, maxRetries: 0 },
+        withGoogleToolHistory(model, { apiKey: "fixture-key", onPayload, maxRetries: 0 }),
         () => undefined,
       );
       const result = await events.result();
@@ -146,7 +146,7 @@ async function wireCalls(context: Context): Promise<WirePart[]> {
       builtinModels(),
       model,
       context,
-      { apiKey: "fixture-key", maxRetries: 0 },
+      withGoogleToolHistory(model, { apiKey: "fixture-key", maxRetries: 0 }),
       () => undefined,
     ).result();
     expect(result.stopReason).toBe("stop");
@@ -244,7 +244,7 @@ it("keeps the caller's payload hook and its replacement", async () => {
   const replacement = { fixture: true };
   const onPayload = vi.fn(() => replacement);
   const options = withGoogleToolHistory(model, { onPayload });
-  expect(await options.onPayload?.(payload, model)).toBe(replacement);
+  expect(await options?.onPayload?.(payload, model)).toBe(replacement);
   expect(payload.contents[1]?.parts[0]).toHaveProperty(
     "thoughtSignature",
     "skip_thought_signature_validator",

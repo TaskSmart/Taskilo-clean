@@ -10,12 +10,14 @@ import { restoreArchivedBot } from "../../lib/bots/bot-lifecycle";
 import { notifyArchivedChatsChanged } from "../../lib/inbox/archived/archived-chats";
 import { useResolvedAppearance } from "../../lib/native/native";
 import { chatTitleRoute } from "../../lib/navigation/chat-settings-route";
+import { rpcQuery } from "../../lib/query/query";
+import { useScreenQuery } from "../../lib/query/screen-query";
 import { onConversationCleared } from "../../lib/thread/conversation-cleared";
 import { threadEdgeOptions } from "../../lib/thread/scroll/thread-edges";
 import { trailingHeaderOptions } from "../native/sheet-header";
 import type { ChatTitle } from "./header/chat-header-title";
 import { publishChatTitle } from "./header/chat-header-title";
-import { openInvite, threadHeaderRight } from "./header/thread-header-right";
+import { openBotMeetings, openInvite, threadHeaderRight } from "./header/thread-header-right";
 
 /**
  * The chat's navigation header: its title (which opens the bot's profile), the invite gift (or
@@ -58,6 +60,9 @@ export function useThreadHeader({
   const router = useRouter();
   const [restoring, setRestoring] = useState(false);
   const canInvite = Boolean(useReferral());
+  const coach = useScreenQuery(rpcQuery("coach/status", { botId: botId ?? "" }), {
+    enabled: Boolean(botId && !inGroup && !readOnly),
+  }).data?.available;
 
   const cleared = useRef(onCleared);
   cleared.current = onCleared;
@@ -106,6 +111,9 @@ export function useThreadHeader({
         color: tokens.foreground,
         onGroupSettings: () =>
           router.push({ pathname: "/group-settings", params: { groupId: groupId ?? "" } }),
+        onToday:
+          botId && coach ? () => router.push({ pathname: "/coach", params: { botId } }) : undefined,
+        onMeetings: botId ? () => openBotMeetings(router, botId) : undefined,
         onInvite: canInvite && botId ? () => openInvite(router) : undefined,
       }),
       ...(readOnly
@@ -117,6 +125,7 @@ export function useThreadHeader({
     restoring,
     botId,
     canInvite,
+    coach,
     displayName,
     groupId,
     inGroup,

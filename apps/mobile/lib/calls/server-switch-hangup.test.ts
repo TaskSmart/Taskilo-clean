@@ -36,6 +36,7 @@ vi.mock("../voice/voice", () => ({
   stopSpeaking: vi.fn(),
 }));
 
+import { currentApiEndpointGeneration } from "../api/api";
 import { resetApiBase, saveApiBase } from "../api/api-server";
 import { currentSessionGeneration, saveSessionToken } from "../api/session";
 import type { CallDeps } from "./call-session";
@@ -81,6 +82,7 @@ it.each([
         apiBase: first,
         headers: { authorization: "Bearer token-a" },
         sessionGeneration: currentSessionGeneration(),
+        endpointGeneration: currentApiEndpointGeneration(),
       },
     },
     idleDeps,

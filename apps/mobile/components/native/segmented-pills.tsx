@@ -1,5 +1,6 @@
 import { Pressable, Text, View } from "react-native";
 import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
+
 import type { NativeSegmentedControlProps } from "../../lib/native/native-controls";
 
 /** The pre-native segmented control, kept for Android and for an empty selection. */
@@ -12,7 +13,7 @@ export function SegmentedPills<T extends string>({
 }: NativeSegmentedControlProps<T>) {
   const tokens = useMobileTokens();
   // The selected segment sits lighter than the track in both palettes.
-  const selectedFill = useResolvedAppearance() === "light" ? tokens.popover : tokens.chatUser;
+  const selectedFill = useResolvedAppearance() === "light" ? tokens.card : tokens.chatUser;
   return (
     <View
       accessibilityLabel={accessibilityLabel}

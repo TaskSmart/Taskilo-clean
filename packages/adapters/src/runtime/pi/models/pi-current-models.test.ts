@@ -1,10 +1,43 @@
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
+
 import { describe, expect, it } from "vitest";
 import { modelsForRequest } from "../pi-runtime-models.js";
+import { applyPiModelCompatibility } from "./pi-model-compat.js";
+
 import { listPiCatalog } from "./pi-models.js";
 
 describe("current model compatibility", () => {
+  it("exposes OpenRouter Auto in both manual selection and the runtime", () => {
+    const provider = "openrouter";
+    const id = "openrouter/auto";
+    expect(
+      listPiCatalog().find((entry) => entry.provider === provider && entry.id === id),
+    ).toMatchObject({ auth: "both" });
+    const model = modelsForRequest(
+      { model: { provider, id } } as Parameters<typeof modelsForRequest>[0],
+      provider,
+    ).getModel(provider, id);
+    expect(model).toMatchObject({ id, provider, api: "openai-completions" });
+    expect(model?.input).toContain("image");
+  });
+
+  it("does not replace a provider library model when applying the supplement again", () => {
+    const models = applyPiModelCompatibility(builtinModels());
+    const model = models.getModel("anthropic", "claude-sonnet-5-5");
+    applyPiModelCompatibility(models);
+    expect(models.getModel("anthropic", "claude-sonnet-5-5")).toBe(model);
+    expect(model?.compat).toMatchObject({
+      forceAdaptiveThinking: true,
+      supportsTemperature: false,
+      supportsStrictTools: true,
+      supportsMidConvoEffort: true,
+      supportsMidConvoSystemMessages: true,
+      supportsMidConvoToolChanges: true,
+    });
+  });
+
   it("disables strict tools for Bedrock Haiku in India", () => {
     const provider = "amazon-bedrock";
     const id = "in.anthropic.claude-haiku-4-5-20251001-v1:0";
@@ -64,6 +97,7 @@ describe("current model compatibility", () => {
       ).getModel(provider, id),
     ).toBeDefined();
   });
+
   it.each([
     ["anthropic", "claude-sonnet-5-5"],
     ["openai", "gpt-6.2-sol"],
@@ -94,6 +128,7 @@ describe("current model compatibility", () => {
         ?.thinkingLevels,
     ).toEqual(levels);
   });
+
   it.each([
     ["us.anthropic.claude-sonnet-5-5", "us.anthropic.claude-sonnet-5"],
     ["global.anthropic.claude-sonnet-5-5", "global.anthropic.claude-sonnet-5"],
@@ -110,6 +145,7 @@ describe("current model compatibility", () => {
     expect(model?.baseUrl).toBe(models.getModel("amazon-bedrock", baseId)?.baseUrl);
     expect(model?.input).toContain("image");
   });
+
   it.each([
     [
       "us.openai.gpt-6.1-sol",
@@ -131,9 +167,12 @@ describe("current model compatibility", () => {
     const models = builtinModels();
     expect(models.getModel("amazon-bedrock", id)?.cost).toEqual(cost);
   });
+
   const allLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
   // Sonnet 5.5 always thinks, as on Anthropic's own API.
   const alwaysThinking = allLevels.filter((level) => level !== "off");
+
   it.each([
     ["opencode", "claude-haiku-5-5", "claude-haiku-4-5", allLevels],
     ["opencode", "claude-sonnet-5-5", "claude-sonnet-5", alwaysThinking],

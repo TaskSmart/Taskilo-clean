@@ -2,7 +2,7 @@ import { ph } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import { ChatMarkdown } from "@rakazo/chat-ui/native";
 import type { Bot, BotTemplateListing } from "@rakazo/contracts";
-import { isBotTemplateChanged } from "@rakazo/contracts";
+import { COACH_TEMPLATE_ID, isBotTemplateChanged } from "@rakazo/contracts";
 import { botTemplateApps, formatCron } from "@rakazo/core";
 import { cronLabels } from "@rakazo/i18n/cron";
 import { useQuery } from "@tanstack/react-query";
@@ -27,6 +27,7 @@ import {
   useThemedStyles,
 } from "../../lib/native/native";
 import { queryClient, rpcQuery, useSave } from "../../lib/query/query";
+import { useScreenQuery } from "../../lib/query/screen-query";
 import type { SearchInboxSession } from "../../lib/search/search-inbox";
 import { addToSearchInbox, searchInboxSession } from "../../lib/search/search-inbox";
 import { openFromSettingsSheet } from "../../lib/settings/settings-sheet";
@@ -38,7 +39,7 @@ export default function BotTemplateScreen() {
   const styles = useThemedStyles(createStyles);
   const tokens = useMobileTokens();
   const { t } = useLingui();
-  const templates = useQuery(rpcQuery("bots/templates"), queryClient);
+  const templates = useScreenQuery(rpcQuery("bots/templates"));
   const template = templates.data?.find((item) => item.id === id);
 
   return (
@@ -169,7 +170,15 @@ function TemplateDetail({
         </View>
       </View>
       <NativeActionButton
-        label={botId ? t`Open` : t`Create bot`}
+        label={
+          template.id === COACH_TEMPLATE_ID
+            ? botId
+              ? t`Open Coach`
+              : t`Create Coach`
+            : botId
+              ? t`Open`
+              : t`Create bot`
+        }
         busy={open.pending}
         onPress={() => open.run({ existingId: botId, askedIn: searchInboxSession() })}
       />
@@ -178,6 +187,9 @@ function TemplateDetail({
           {sample}
         </ChatMarkdown>
       </View>
+      {template.id === COACH_TEMPLATE_ID ? (
+        <Text style={styles.secondary}>{t`Only you can open Coach in this Space.`}</Text>
+      ) : null}
       <SettingsGroup label={t`Adds`}>
         {rows.flatMap((row) => {
           const open = expanded === row.key;

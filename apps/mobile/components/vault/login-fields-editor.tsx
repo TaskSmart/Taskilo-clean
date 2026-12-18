@@ -8,11 +8,16 @@ import type { TextInputInstance } from "react-native";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 import { mobileTokens } from "../../lib/appearance/appearance";
 import { useThemedStyles } from "../../lib/native/native";
+
 import { loginFieldTraits } from "../../lib/vault/secret-field-traits";
+
 import { NativeActionButton } from "../native/native-action-button";
+
 import { NativeSwitch } from "../native/native-switch";
 
-export type LoginFieldRow = LoginFieldInput & { id: number };
+export type LoginFieldRow = LoginFieldInput & {
+  id: number;
+};
 
 export function emptyLoginField(fields: readonly LoginFieldRow[]): LoginFieldRow {
   return {
@@ -80,7 +85,6 @@ export function LoginFieldsEditor({
     onChange((current) =>
       current.map((field) => (field.id === id ? { ...field, ...patch } : field)),
     );
-
   return (
     <>
       {fields.map((field, index) => {

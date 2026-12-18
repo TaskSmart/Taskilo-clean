@@ -87,6 +87,8 @@ function setup(rows: SavedSkillRow[] = []) {
     }),
   };
   const tx = {
+    $rowSecurityBypassKey: () => "fixture",
+
     agentSkill,
     routine,
     $executeRaw: vi.fn(async () => 0),

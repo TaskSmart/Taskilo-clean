@@ -1,18 +1,30 @@
 (() => {
   const bridge = window.rakazoSetup;
-  document.documentElement.dataset.platform = bridge?.platform ?? "browser";
+  const root = document.documentElement;
+  root.dataset.platform = bridge?.platform ?? "browser";
+  const lightAppearance = window.matchMedia?.("(prefers-color-scheme: light)");
+  if (lightAppearance) {
+    const applyAppearance = () => {
+      root.dataset.theme = lightAppearance.matches ? "light" : "dark";
+    };
+    applyAppearance();
+    lightAppearance.addEventListener("change", applyAppearance);
+  }
   const lang = bridge?.locale?.lang ?? "en";
   const messages = bridge?.locale?.messages ?? {};
-
   /** Core's `translate`, which this plain page cannot import: English-keyed, `{name}` placeholders. */
   function t(message, values) {
-    const template = Object.hasOwn(messages, message) ? messages[message] : message;
+    const template =
+      Object.hasOwn(messages, message) &&
+      typeof messages[message] === "string" &&
+      messages[message].trim()
+        ? messages[message]
+        : message;
     if (!values) return template;
     return template.replace(/\{([A-Za-z0-9_]+)\}/g, (match, key) =>
       Object.hasOwn(values, key) ? String(values[key]) : match,
     );
   }
-
   /** The page is written in English; it switches to the app's language before it first paints. */
   function translatePage() {
     document.documentElement.lang = lang;
@@ -31,7 +43,6 @@
     }
   }
   translatePage();
-
   const form = document.getElementById("setup");
   const serverUrl = document.getElementById("server-url");
   const serverHeaders = document.getElementById("server-headers");
@@ -50,7 +61,6 @@
   const checkButton = document.getElementById("check");
   const continueButton = document.getElementById("continue");
   const quitButton = document.getElementById("quit");
-
   const STACK_POLL_MS = 1000;
   /** How often setup looks for Docker again while it waits for the person to install or open it. */
   const DOCKER_RECHECK_MS = 3000;
@@ -59,10 +69,10 @@
   const PHASE_LABELS = {
     "checking-docker": t("Getting ready…"),
     preparing: t("Getting ready…"),
-    pulling: t("Downloading Rakazo…"),
-    starting: t("Starting Rakazo…"),
+    pulling: t("Downloading Taskilo…"),
+    starting: t("Starting Taskilo…"),
     "waiting-healthy": t("Almost ready…"),
-    ready: t("Rakazo is ready."),
+    ready: t("Taskilo is ready."),
   };
   const TERMINAL_PHASES = new Set([
     "idle",
@@ -82,7 +92,6 @@
   const PULL_SPAN = 0.6;
   /** Docker reports bytes pulled but never a total, so its pulls approach the next phase without reaching it. */
   const PULL_SCALE_BYTES = 1.2e9;
-
   let defaultLocalUrl = "";
   let cloudUrl = "";
   /** Bumped on user edits, mode switches, and new async runs; a run left behind is stale. */
@@ -101,46 +110,37 @@
   let dockerRecheckTimer = null;
   /** True from a background look for Docker until it reports something other than its own check. */
   let dockerRechecking = false;
-
   function selectedMode() {
     const checked = form.querySelector('input[name="mode"]:checked');
     return checked === null ? "cloud" : checked.value;
   }
-
   function setStatus(message, tone, fromCheck = false) {
     showingCheckStatus = fromCheck;
     status.textContent = message;
     if (tone === undefined) status.removeAttribute("data-tone");
     else status.setAttribute("data-tone", tone);
   }
-
   function setBusy(busy) {
     checkButton.disabled = busy;
     continueButton.disabled = busy;
   }
-
   /** A save in flight cannot be cancelled, so the choice it commits must not change under it. */
   function lockChoice(locked) {
     for (const input of form.querySelectorAll('input[name="mode"]')) input.disabled = locked;
     serverUrl.disabled = locked;
     serverHeaders.disabled = locked;
   }
-
   function syncPanels() {
     const mode = selectedMode();
     panelNew.hidden = mode !== "new";
     panelExisting.hidden = mode !== "existing";
     checkButton.hidden = mode !== "existing";
-    // Only This computer can be waiting on Docker, where setup looks again on its own.
-    continueButton.hidden = false;
-    if (mode !== "new") continueButton.textContent = t("Continue");
+    continueButton.textContent = t("Continue");
     setStatus("");
   }
-
   function isDockerPhase(phase) {
     return phase === "docker-missing" || phase === "docker-not-running";
   }
-
   /** Downloads with a known size are measured against it; the rest count only while none has one. */
   function downloadProgress(stack) {
     const totals = stack.layerTotals ?? {};
@@ -153,20 +153,17 @@
     const total = Object.values(totals).reduce((sum, size) => sum + size, 0);
     return { done, total, unsized };
   }
-
   const wholeSize = new Intl.NumberFormat(lang, { maximumFractionDigits: 0 });
   const gigabytes = new Intl.NumberFormat(lang, {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
   });
-
   function formatBytes(bytes) {
     if (bytes >= 1e9) return `${gigabytes.format(bytes / 1e9)} GB`;
     if (bytes >= 1e6) return `${wholeSize.format(bytes / 1e6)} MB`;
     if (bytes >= 1e3) return `${wholeSize.format(bytes / 1e3)} kB`;
     return `${wholeSize.format(bytes)} B`;
   }
-
   function progressFor(stack) {
     const base = PHASE_PROGRESS[stack.phase] ?? 0;
     if (stack.phase !== "pulling") return base;
@@ -174,7 +171,6 @@
     if (total > 0) return base + PULL_SPAN * Math.min(1, done / total);
     return base + PULL_SPAN * (1 - Math.exp(-unsized / PULL_SCALE_BYTES));
   }
-
   function renderProgress(stack) {
     const running = stack.phase in PHASE_PROGRESS;
     stackProgress.hidden = !running;
@@ -193,17 +189,14 @@
     stackProgressFill.style.width = `${percent}%`;
     stackProgress.setAttribute("aria-valuenow", percent);
   }
-
   function downloadDetail(stack) {
     const { done, total, unsized } = downloadProgress(stack);
     if (total > 0)
       return t("{done} of {total}", { done: formatBytes(done), total: formatBytes(total) });
     return unsized > 0 ? t("{size} downloaded", { size: formatBytes(unsized) }) : "";
   }
-
   function renderDetails(stack) {
     stackDetail.textContent = stack.phase === "pulling" ? downloadDetail(stack) : "";
-
     // A new attempt clears the output, so drop an expansion the person did not ask for.
     if (stack.phase === "checking-docker" && detailsOpenedByFailure) {
       detailsOpen = false;
@@ -223,7 +216,6 @@
       stackOutput.scrollTop = stackOutput.scrollHeight;
     }
   }
-
   function renderStack(stack) {
     const { phase } = stack;
     // A background re-check for Docker would flash "Getting ready…"; keep the waiting view until it
@@ -232,7 +224,6 @@
     dockerRechecking = false;
     lastStack = stack;
     stackSection.hidden = phase === "idle";
-    continueButton.hidden = phase === "docker-not-running";
     if (phase === "idle") {
       continueButton.textContent = t("Continue");
       return;
@@ -240,34 +231,31 @@
     const waitingForDocker = isDockerPhase(phase);
     stackPhase.textContent =
       (waitingForDocker || phase === "failed" ? stack.message : PHASE_LABELS[phase]) ?? "";
-    // Waiting for Docker is a step the person takes, not an error.
+    // Docker can still become available while setup waits.
     if (phase === "failed") stackPhase.setAttribute("data-tone", "error");
     else if (phase === "ready") stackPhase.setAttribute("data-tone", "ok");
     else stackPhase.removeAttribute("data-tone");
-
     renderProgress(stack);
     renderDetails(stack);
     renderDockerHelp(phase);
-
     if (phase === "docker-missing")
       continueButton.textContent = dockerDesktop
         ? t("Download Docker Desktop")
         : t("Install Docker");
-    else if (phase === "failed") continueButton.textContent = t("Retry");
+    else if (phase === "docker-not-running" || phase === "failed")
+      continueButton.textContent = t("Retry");
     else continueButton.textContent = t("Continue");
     setBusy(!TERMINAL_PHASES.has(phase));
     if (waitingForDocker) scheduleDockerRecheck();
   }
-
   function renderDockerHelp(phase) {
     stackHint.hidden = phase !== "docker-missing";
     stackHint.textContent = dockerDesktop
       ? t(
-          "Docker Desktop is a free app that runs Rakazo in the background. Install it and open it once.",
+          "Docker Desktop is a free app that runs Taskilo in the background. Install it and open it once.",
         )
       : t("Install Docker Engine and start it.");
   }
-
   /** Looks for Docker again on a timer, so installing or opening it is all the person has to do. */
   function scheduleDockerRecheck() {
     if (dockerRecheckTimer !== null) return;
@@ -288,19 +276,74 @@
         });
     }, DOCKER_RECHECK_MS);
   }
-
   /** One "Name: value" per line; null when a line has no name. The main process validates the rest. */
+  const headerRows = document.getElementById("header-rows");
+  const savedHeaderNames = document.getElementById("saved-header-names");
+  const clearHeaders = document.getElementById("clear-headers");
+  const addHeader = document.getElementById("add-header");
+  function syncHeaderAction() {
+    const hasRows = headerRows.childElementCount > 0;
+    const hasSaved = Boolean(savedHeaderNames.textContent);
+    savedHeaderNames.hidden = hasRows;
+    addHeader.textContent = hasSaved && !hasRows ? t("Replace headers") : t("Add header");
+    clearHeaders.hidden = !hasSaved && !hasRows;
+  }
+  let savedAddress = "";
+  let replacingHeaders = false;
+  function resetHeaders(replacing) {
+    headerRows.replaceChildren();
+    savedHeaderNames.textContent = "";
+    syncHeaderAction();
+    replacingHeaders = replacing;
+    retireCheck();
+  }
+  function headerInput(label, type) {
+    const input = document.createElement("input");
+    input.className = "field";
+    input.type = type;
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.dir = "ltr";
+    input.placeholder = label;
+    input.setAttribute("aria-label", label);
+    return input;
+  }
+  addHeader.addEventListener("click", () => {
+    const row = document.createElement("div");
+    row.className = "header-row";
+    const name = headerInput(t("Header name"), "text");
+    const value = headerInput(t("Value"), "password");
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "icon-button";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", t("Remove header"));
+    remove.addEventListener("click", () => {
+      row.remove();
+      syncHeaderAction();
+      retireCheck();
+    });
+    row.append(name, value, remove);
+    headerRows.append(row);
+    syncHeaderAction();
+    retireCheck();
+    name.focus();
+  });
+  clearHeaders.addEventListener("click", () => resetHeaders(true));
   function readHeaders() {
-    const headers = {};
-    for (const line of serverHeaders.value.split("\n")) {
-      if (line.trim() === "") continue;
-      const colon = line.indexOf(":");
-      if (colon <= 0) return null;
-      headers[line.slice(0, colon).trim()] = line.slice(colon + 1).trim();
+    if (!headerRows.children.length && !replacingHeaders && serverUrl.value === savedAddress)
+      return undefined;
+    const headers = Object.create(null);
+    const seen = new Set();
+    for (const row of headerRows.children) {
+      const [key, field] = row.querySelectorAll("input");
+      const name = key.value.trim();
+      if (!name || !field.value.trim() || seen.has(name.toLowerCase())) return null;
+      seen.add(name.toLowerCase());
+      headers[name] = field.value.trim();
     }
     return headers;
   }
-
   async function save(mode, url, headers) {
     const generation = ++requestGeneration;
     // Locking the address blurs it; a failed save hands focus back so Enter can retry.
@@ -321,7 +364,6 @@
       if (generation === requestGeneration) setBusy(false);
     }
   }
-
   /** Wakes on the next pushed state, and on the timer if a push is ever missed. */
   function waitForStackChange() {
     return new Promise((resolve) => {
@@ -336,7 +378,6 @@
       setTimeout(finish, STACK_POLL_MS);
     });
   }
-
   /**
    * Follows a start already in flight until it settles. Leaving "This computer"
    * ends the follow so the stack becoming ready never saves over that choice.
@@ -373,14 +414,13 @@
       stackPolling = false;
     }
   }
-
-  async function runStack() {
+  async function runStack(retryRuntime = false) {
     const generation = ++requestGeneration;
     setStatus("");
     setBusy(true);
     try {
       // A queued start still reads `idle`; leave the panel as it is and let the follow render it.
-      const started = await bridge.stack.start();
+      const started = await bridge.stack.start(retryRuntime);
       // The person left "This computer" mid-start; the next pushed state re-attaches the follow.
       if (generation !== requestGeneration) return;
       if (started !== null && started.phase !== "idle") renderStack(started);
@@ -393,11 +433,10 @@
     }
     await followStack();
   }
-
   function setCheckStatus(message, tone) {
     setStatus(message, tone, true);
+    if (tone) checkButton.textContent = t("Check again");
   }
-
   async function check() {
     const value = serverUrl.value;
     if (value.trim() === "") {
@@ -409,7 +448,6 @@
       setCheckStatus(t("Invalid custom headers"), "error");
       return null;
     }
-
     const generation = ++requestGeneration;
     activeCheck = generation;
     setBusy(true);
@@ -420,7 +458,7 @@
       if (generation !== requestGeneration) return result;
       if (result.ok) {
         serverUrl.value = result.url;
-        setCheckStatus(t("Rakazo answered at {url}.", { url: result.url }), "ok");
+        setCheckStatus(t("Taskilo answered at {url}.", { url: result.url }), "ok");
       } else {
         setCheckStatus(result.error ?? t("Could not reach that address."), "error");
       }
@@ -436,62 +474,56 @@
       if (generation === requestGeneration) setBusy(false);
     }
   }
-
   form.addEventListener("change", (event) => {
     if (event.target instanceof HTMLInputElement && event.target.name === "mode") {
+      if (event.target.disabled || !bridge) return;
+      if (selectedMode() !== "existing" && headerRows.children.length) {
+        headerRows.replaceChildren();
+        syncHeaderAction();
+      }
       requestGeneration++;
-      // The interrupted check completes stale and stays silent, so retire its lock here.
-      const interruptedCheck = activeCheck !== 0;
       activeCheck = 0;
       syncPanels();
-      // Unlock immediately when nothing on this mode owns the controls; followStack exits on its
-      // next poll.
-      if (selectedMode() !== "new" || interruptedCheck) setBusy(false);
-      // Coming back to a stack still waiting for Docker resumes the look for it. Any other stack
-      // waits for Continue, which follows it again and saves it once it is ready.
-      if (selectedMode() === "new" && lastStack !== null && isDockerPhase(lastStack.phase)) {
-        renderStack(lastStack);
-      }
+      if (selectedMode() === "new") void runStack();
+      else setBusy(false);
     }
   });
-
   function retireCheck() {
     // A check result (including a completed result) describes the previous inputs.
     if (showingCheckStatus) setStatus("");
+    checkButton.textContent = t("Check connection");
     // Retire a pending check without unlocking controls held by a different operation.
     if (activeCheck === 0) return;
     requestGeneration++;
     activeCheck = 0;
     setBusy(false);
   }
-  serverUrl.addEventListener("input", retireCheck);
+  serverUrl.addEventListener("input", () => resetHeaders(true));
   serverHeaders.addEventListener("input", retireCheck);
-
   checkButton.addEventListener("click", () => {
     void check();
   });
-
   stackDetails.addEventListener("click", () => {
     detailsOpen = !detailsOpen;
     detailsOpenedByFailure = false;
     if (lastStack !== null) renderDetails(lastStack);
   });
-
   quitButton.addEventListener("click", () => {
     if (bridge === undefined) {
+      lockChoice(true);
       window.close();
       return;
     }
     void bridge.quit();
   });
-
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (continueButton.disabled) return;
     const mode = selectedMode();
     // Without Docker the main button is the download; setup keeps looking for Docker meanwhile.
     if (mode === "new" && lastStack?.phase === "docker-missing")
       void bridge.openLink("docker-download");
-    else if (mode === "new") void runStack();
+    else if (mode === "new") void runStack(lastStack?.phase === "docker-not-running");
     // Cloud is an existing server at a fixed address.
     else if (mode === "cloud") void save("existing", cloudUrl);
     else {
@@ -500,7 +532,6 @@
       else void save("existing", serverUrl.value, headers);
     }
   });
-
   /** Pushed state keeps progress moving even when the OS throttles this window's timers. */
   function watchStack() {
     bridge.stack.onChange(() => {
@@ -514,32 +545,31 @@
       }
     });
   }
-
   async function init() {
     if (bridge === undefined) {
+      lockChoice(true);
       setStatus(t("Setup bridge unavailable."), "error");
       setBusy(true);
       return;
     }
-
     watchStack();
-    // Continue needs the Cloud address and any saved choice before it can submit.
+    lockChoice(true);
     setBusy(true);
     try {
       const state = await bridge.state();
       if (state === null) throw new Error("Setup is not active");
       defaultLocalUrl = state.defaultLocalUrl;
-      cloudUrl = state.cloudUrl;
+      cloudUrl = state.taskiloServerUrl;
       if (state.saved !== null) {
         const savedCloud = state.saved.mode === "existing" && state.saved.serverUrl === cloudUrl;
         const mode = savedCloud ? "cloud" : state.saved.mode;
         const modeInput = document.querySelector(`input[name="mode"][value="${mode}"]`);
         if (modeInput !== null) modeInput.checked = true;
         if (mode === "existing") serverUrl.value = state.saved.serverUrl;
-        if (mode === "existing" && state.saved.headers) {
-          serverHeaders.value = Object.entries(state.saved.headers)
-            .map(([name, value]) => `${name}: ${value}`)
-            .join("\n");
+        if (mode === "existing" && state.saved.headerNames?.length) {
+          savedAddress = state.saved.serverUrl;
+          savedHeaderNames.textContent = state.saved.headerNames.join(", ");
+          syncHeaderAction();
           serverHeadersSection.open = true;
         }
       }
@@ -549,6 +579,7 @@
       const attached = stack !== null && stack.phase !== "idle";
       if (attached) document.getElementById("mode-new").checked = true;
       syncPanels();
+      lockChoice(false);
       setBusy(false);
       if (state.error) setStatus(state.error, "error");
       if (attached) {
@@ -560,10 +591,9 @@
         continueButton.focus();
       }
     } catch {
-      setStatus(t("Setup could not start. Quit Rakazo and try again."), "error");
+      setStatus(t("Setup could not start. Quit Taskilo and try again."), "error");
       setBusy(true);
     }
   }
-
   void init();
 })();

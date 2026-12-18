@@ -55,13 +55,14 @@ import {
   resolveBot,
 } from "../../tools/fleet-tools.js";
 import { assertConnectorToolArgs, CATALOG_EXECUTE } from "../../tools/lazy-tool-catalog.js";
-import { SCHEDULE_TOOL_NAMES } from "../../tools/schedule-tools.js";
+import { ROUTINE_RUN_HIDDEN_TOOLS, SCHEDULE_TOOL_NAMES } from "../../tools/schedule-tools.js";
 import { SKILL_TOOL_NAMES } from "../../tools/skill-tools.js";
 import type { RunContext } from "../assembly/run-context.js";
 import {
   markReadOutsideContent,
   neverAsks,
   OWN_INSTRUCTIONS_BASELINE_UNKNOWN_ERROR,
+  OWN_INSTRUCTIONS_CHANGED_ERROR,
 } from "../assembly/run-context.js";
 import {
   approvalReplayEffectToolName,
@@ -415,6 +416,8 @@ export async function prepareToolRequest(
   const { deps, run, bot } = ctx;
   const { name, executionId, nextApprovedTool } = request;
   let { args } = request;
+  if (run.trigger === "routine" && ROUTINE_RUN_HIDDEN_TOOLS.has(name))
+    return refusal("tool_disabled", "A routine cannot create or edit routines.");
   // A bot that archived itself only finishes its reply; retrying its own archive still reconciles.
   if ((ctx.state.selfArchived || bot.archivedAt) && !archivesItself(bot, name, args))
     return refusal("bot_archived", "You are archived, so no more tools can run. Send your reply.");
@@ -773,6 +776,7 @@ const OWNER_SETTINGS = ["model", "thinkingLevel", "voice", "readAloud", ...BOT_S
 const OWN_FIELDS = new Set([
   ...OWNER_SETTINGS,
   "name",
+  "title",
   "description",
   "instructions",
   "instructions_offset",
@@ -810,9 +814,8 @@ async function currentModelNames(
 }
 
 /**
- * `update_bot` on this bot itself. Under Never ask instructions are written at once; otherwise
- * they go through approval like any other action, and runs someone else started cannot change
- * them, except a run nobody is watching, whose owner answers its card.
+ * Instruction changes always require the owner's approval. Reject known conflicts before
+ * showing a card. The write still checks for concurrent changes after approval.
  */
 async function prepareOwnBotUpdate(
   ctx: RunContext,
@@ -908,7 +911,6 @@ async function prepareOwnBotUpdate(
   if (redactSecrets(instructions, ctx.secrets) !== instructions)
     return refusal("instructions_contain_credentials", "Instructions cannot contain credentials.");
   request.args = { ...args, instructions };
-  if (unguarded) return undefined;
   // A run someone else started acts with their authority, and its card is theirs to answer. A new
   // bot's first run sets the instructions its creator asked for, and the owner answers the card of
   // a run nobody is watching.
@@ -925,6 +927,8 @@ async function prepareOwnBotUpdate(
   // An older checkpoint predates the baseline; this attempt must not guess.
   if (ctx.state.ownInstructionsBaseline === undefined)
     return refusal("instructions_baseline_unknown", OWN_INSTRUCTIONS_BASELINE_UNKNOWN_ERROR);
+  if (current && (current.instructions ?? "") !== ctx.state.ownInstructionsBaseline)
+    return refusal("instructions_changed", OWN_INSTRUCTIONS_CHANGED_ERROR);
   request.args = {
     instructions,
     reason: "Set in chat",

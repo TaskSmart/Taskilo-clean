@@ -37,7 +37,7 @@ describe("PWA build", () => {
   it("names the cache after the build id the client-update handshake uses", () => {
     const code = "install(self,__RAKAZO_SW_PRECACHE__,__RAKAZO_SW_CACHE__)";
     expect(injectShell(code, ["/", "/assets/a.js"], "20261023113220")).toBe(
-      'install(self,["/","/assets/a.js"],"rakazo-shell-20261023113220")',
+      'install(self,["/","/assets/a.js"],"taskilo-shell-20261023113220")',
     );
     expect(() => injectShell(code, [], "")).toThrow();
     expect(() => injectShell("install(self)", [], "20261023113220")).toThrow();
@@ -53,6 +53,8 @@ describe("PWA build", () => {
       background_color: webDarkTokens.background,
       theme_color: webDarkTokens.background,
     });
-    expect(manifest.icons.filter((icon) => icon.purpose === "maskable")).toHaveLength(2);
+    expect(manifest.name).toBe("Taskilo");
+    expect(manifest.short_name).toBe("Taskilo");
+    expect(manifest.icons.every((icon) => icon.purpose === "any")).toBe(true);
   });
 });

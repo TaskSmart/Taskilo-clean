@@ -1,6 +1,5 @@
 import type { BotAvatarSet } from "@rakazo/contracts";
 import type { ChildBotBlock } from "@rakazo/core";
-import { resolvePersonaColorDef } from "@rakazo/core";
 import type { ColorTokens } from "@rakazo/ui-tokens";
 import type { ReactNode } from "react";
 import { Text, View } from "react-native";
@@ -10,7 +9,7 @@ import { NativeSymbol } from "../native/native-symbol";
 
 const ICON_SIZE = 16;
 
-/** A bot named inline in its color. A deleted, archived, or missing bot keeps only its name. */
+/** A bot announcement with a link while the bot is available. */
 export function BotMention({
   block,
   color,
@@ -30,8 +29,9 @@ export function BotMention({
       accessibilityRole={live ? "link" : undefined}
       onPress={live ? () => onOpenBot(block.botId, block.name) : undefined}
       style={{
-        color: live ? resolvePersonaColorDef(block.botId, color).hex : tokens.foreground,
+        color: tokens.foreground,
         fontWeight: "500",
+        textDecorationLine: live ? "underline" : "none",
       }}
     >
       {/* An inline view sits on the baseline; this lowers it to centre on the capitals. */}
@@ -69,7 +69,6 @@ export function MessageMentions({
     const color = colorOf(id);
     if (block?.status !== "created" || !color) return undefined;
     return {
-      color: resolvePersonaColorDef(id, color).hex,
       open: () => onOpenBot(block.botId, block.name),
     };
   };

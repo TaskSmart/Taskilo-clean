@@ -193,6 +193,8 @@ export async function browserActFromTool(
 ) {
   // Each saved login or card fill with its action, and whether the page was asked.
   const fills: Array<{ index: number; typed: () => Promise<void> }> = [];
+  const resolvedSecrets: string[] = [];
+  const redactions = () => [...resolvedSecrets, ...(options.redactions?.() ?? [])];
   let asked = false;
   try {
     const actions: BrowserActStep[] = [];
@@ -208,7 +210,18 @@ export async function browserActFromTool(
     // half-filled form.
     for (const step of parseBrowserActions(args.actions)) {
       if (step.kind === "upload") {
-        const resolve = options.resolveUploadPath ?? ((path: string) => path);
+        const resolve = options.resolveUploadPath;
+        if (!resolve)
+          return formatBrowserResult(
+            {
+              ok: false,
+              completed: 0,
+              uncertain: false,
+              error: "A workspace is required to upload files.",
+              fallback: "computer_act" as const,
+            },
+            options,
+          );
         let paths: string[];
         try {
           paths = step.paths.map(resolve);
@@ -237,6 +250,7 @@ export async function browserActFromTool(
           return { ...refusedInput("This pay token could not be loaded."), completed: 0 };
         }
         if ("error" in resolved) return { ...refusedInput(resolved.error), completed: 0 };
+        resolvedSecrets.push(resolved.text);
         const { text, origin, merchantAccountId } = resolved;
         actions.push({ kind: "pay_token", text, origin, merchantAccountId });
         continue;
@@ -257,6 +271,7 @@ export async function browserActFromTool(
           return { ...refusedInput("This code could not be loaded."), completed: 0 };
         }
         if ("error" in resolved) return { ...refusedInput(resolved.error), completed: 0 };
+        resolvedSecrets.push(resolved.text);
         const { claim, restore, typed } = resolved;
         codeTyped = { index: actions.length, claim, restore };
         if (typed) fills.push({ index: actions.length, typed });
@@ -303,6 +318,7 @@ export async function browserActFromTool(
         };
       }
       if ("error" in resolved) return { ...refusedInput(resolved.error), completed: 0 };
+      resolvedSecrets.push(resolved.text);
       const { text, origin } = resolved;
       if (resolved.typed) fills.push({ index: actions.length, typed: resolved.typed });
       if (step.ref === undefined) {
@@ -380,7 +396,7 @@ export async function browserActFromTool(
     }
     return redactBrowserResult(
       formatBrowserResult(withBotPaths(result, options), options),
-      options.redactions?.() ?? [],
+      redactions(),
     );
   } catch (error) {
     // Asked with no answer, the page may have typed any of them.
@@ -388,14 +404,17 @@ export async function browserActFromTool(
     context.signal.throwIfAborted();
     if (error instanceof BrowserToolInputError)
       return { ...refusedInput(error.message), completed: 0 };
-    return formatBrowserResult(
-      {
-        ok: false,
-        uncertain: true,
-        error: error instanceof Error ? error.message : String(error),
-        fallback: "computer_act",
-      },
-      options,
+    return redactBrowserResult(
+      formatBrowserResult(
+        {
+          ok: false,
+          uncertain: true,
+          error: error instanceof Error ? error.message : String(error),
+          fallback: "computer_act",
+        },
+        options,
+      ),
+      redactions(),
     );
   }
 }
@@ -454,7 +473,10 @@ export function parseBrowserActions(value: unknown): BrowserActInput[] {
       const paths = Array.isArray(action.paths)
         ? action.paths.map((path) => (typeof path === "string" ? path.trim() : ""))
         : [];
-      if (paths.length === 0 || paths.some((path) => !path)) {
+      if (
+        paths.length === 0 ||
+        paths.some((path) => !path || path.includes("\0") || path.length > 4096)
+      ) {
         throw new BrowserToolInputError(
           "browser_act upload requires paths: one or more file paths",
         );
@@ -536,27 +558,34 @@ function withBotPaths<T extends { downloads?: BrowserDownload[] }>(
 }
 
 function formatBrowserResult<
-  T extends { fallback?: "computer_act"; error?: string; dialog?: string },
+  T extends { fallback?: "computer_act"; error?: string; dialog?: string; note?: string },
 >(result: T, { desktopTools = true }: PageToolOptions) {
   if (result.fallback !== "computer_act") return result;
+  const explain = (guidance: string) => (result.note ? `${result.note} ${guidance}` : guidance);
   // A confirm, prompt or "Leave site?" dialog asks something; page tools never answer it.
   if (result.dialog) {
     if (desktopTools) {
       return {
         ...result,
-        note: "Answer it with computer_act, or request_takeover if the user should decide. Do not repeat the step that opened it.",
+        note: explain(
+          "Answer it with computer_act, or request_takeover if the user should decide. Do not repeat the step that opened it.",
+        ),
       };
     }
     const { fallback: _fallback, ...rest } = result;
     return {
       ...rest,
-      note: "Use request_takeover so the user can answer it. Do not repeat the step that opened it.",
+      note: explain(
+        "Use request_takeover so the user can answer it. Do not repeat the step that opened it.",
+      ),
     };
   }
   if (desktopTools) {
     return {
       ...result,
-      note: "Page browser could not complete this step. Inspect the current state before continuing with computer_act if available, otherwise request_takeover. Do not replay completed or uncertain actions.",
+      note: explain(
+        "Page browser could not complete this step. Inspect the current state before continuing with computer_act if available, otherwise request_takeover. Do not replay completed or uncertain actions.",
+      ),
     };
   }
   // Without desktop tools, pointing at computer_act leaves only request_takeover. A browser
@@ -564,6 +593,8 @@ function formatBrowserResult<
   const { fallback: _fallback, ...rest } = result;
   return {
     ...rest,
-    note: "Page browser could not complete this step. The computer or its browser may still be starting, so call browser_snapshot again to check the page. Use request_takeover only if it keeps failing. Do not replay completed or uncertain actions.",
+    note: explain(
+      "Page browser could not complete this step. The computer or its browser may still be starting, so call browser_snapshot again to check the page. Use request_takeover only if it keeps failing. Do not replay completed or uncertain actions.",
+    ),
   };
 }

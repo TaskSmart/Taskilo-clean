@@ -48,8 +48,9 @@ export async function admitSpeech(
   prisma: Pick<PrismaClient, "$transaction">,
   scope: { userId: string; spaceId: string; callId?: string },
   provider: string,
-  operation: "synthesize" | "transcribe",
+  operation: "synthesize" | "transcribe" | "live",
   price: SpeechPrice,
+  dailySessions?: number,
 ) {
   const context = currentDbContext();
   if (!context) throw new Error("Speech admission requires the owning account context");
@@ -61,6 +62,15 @@ export async function admitSpeech(
   const id = randomUUID();
   await runAsSystem("Admit operator-funded speech for the authenticated account", () =>
     prisma.$transaction(async (tx) => {
+      if (operation === "live" && dailySessions !== undefined) {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(
+          'live-voice:' || ${scope.userId}, 0))::text`;
+        const [today] = await tx.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) AS count
+          FROM speech_costs WHERE "userId" = ${scope.userId} AND operation = 'live'
+          AND "createdAt" >= now() - interval '24 hours'`;
+        if ((today?.count ?? 0n) >= BigInt(dailySessions))
+          throw new ClientError("TOO_MANY_REQUESTS", "Daily live voice allowance reached.");
+      }
       // One organization's admissions run one at a time, so concurrent requests cannot overspend.
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(
         'speech:' || (SELECT "organizationId" FROM spaces WHERE id = ${scope.spaceId}), 0))::text`;

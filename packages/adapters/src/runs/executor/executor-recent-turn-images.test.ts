@@ -1,9 +1,15 @@
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
+
 import type { MessageBlock } from "@rakazo/contracts";
+
 import type { Deferred } from "@rakazo/core/test-async";
+
 import { deferred } from "@rakazo/core/test-async";
+
 import { describe, expect, it, vi } from "vitest";
+
 import type * as ComputerLifecycleModule from "../../computers/computer-lifecycle.js";
+
 import { createRunExecutor } from "./executor.js";
 
 const lifecycleMocks = vi.hoisted(() => ({
@@ -15,11 +21,19 @@ vi.mock("../../computers/computer-lifecycle.js", async (importOriginal) => ({
   acquireComputerExecutionLease: async () => null,
   waitForRunComputerLease: async (
     _prisma: unknown,
-    input: { computerId: string; botId: string; runId: string },
+    input: {
+      computerId: string;
+      botId: string;
+      runId: string;
+    },
   ) => ({ ...input, fence: 7 }),
   acquireDedicatedScreenLeaseFence: async (
     _prisma: unknown,
-    input: { computerId: string; botId: string; runId: string },
+    input: {
+      computerId: string;
+      botId: string;
+      runId: string;
+    },
   ) => ({
     computerId: input.computerId,
     botId: input.botId,
@@ -31,11 +45,24 @@ vi.mock("../../computers/computer-lifecycle.js", async (importOriginal) => ({
 }));
 
 const TEXT_ONLY_MODEL = "deepseek/deepseek-v4-flash-0731";
+
 const VISION_MODEL = "openai/gpt-4o";
 
-type Gate = { reached: Deferred<void>; release: Deferred<void> };
+type Gate = {
+  reached: Deferred<void>;
+  release: Deferred<void>;
+};
+
 type RunHooks = {
-  computer?: { defaultModelId?: string; checkpoint?: string; kind?: string };
+  legacyVariables?: boolean;
+  computer?: {
+    mainConnection?: string;
+    computerConnection?: string;
+    savedConnection?: string;
+    defaultModelId?: string;
+    checkpoint?: string;
+    kind?: string;
+  };
   runtimeGate?: Gate;
   notificationGate?: Gate;
   computerLeaseRenewal?: () => Promise<boolean>;
@@ -48,10 +75,15 @@ type RunHooks = {
   /** Run in a group thread with this stored history (newest first) and these bot records. */
   group?: {
     messages: ReturnType<typeof historyMessages>;
-    bots: Array<{ id: string; name: string }>;
+    bots: Array<{
+      id: string;
+      name: string;
+    }>;
   };
   /** The newest user message points at this run, sends a picture and may wait for its own run. */
-  pictureMessage?: { waiting: boolean };
+  pictureMessage?: {
+    waiting: boolean;
+  };
 };
 
 function historyMessages(pictureMessage?: { waiting: boolean }): Array<{
@@ -64,7 +96,9 @@ function historyMessages(pictureMessage?: { waiting: boolean }): Array<{
   replyToMessageId: null;
   replyQuote: null;
   replyTo: null;
-  steeringMessages: Array<{ id: string }>;
+  steeringMessages: Array<{
+    id: string;
+  }>;
 }> {
   return [
     {
@@ -108,7 +142,11 @@ function historyMessages(pictureMessage?: { waiting: boolean }): Array<{
 
 async function runWithModel(
   modelId: string,
-  switchModel?: { provider: string; modelId: string; credentialId?: string },
+  switchModel?: {
+    provider: string;
+    modelId: string;
+    credentialId?: string;
+  },
   backupReadFails = false,
   scripted = false,
   finalizeSuccessfully = true,
@@ -176,7 +214,7 @@ async function runWithModel(
     run: {
       findUnique: vi.fn(async () => run),
       findUniqueOrThrow: vi.fn(async () => run),
-      findFirst: vi.fn(async () => ({
+      findFirst: vi.fn<() => Promise<Record<string, unknown> | null>>(async () => ({
         bot: {
           id: run.botId,
           name: "Boris",
@@ -212,11 +250,18 @@ async function runWithModel(
         memoryScope: null,
         computer: { id: "computer-1", scope: "dedicated", kind: hooks?.computer?.kind },
       })),
-      findMany: vi.fn(async (args?: { where?: { id?: { in?: string[] } } }) =>
-        (hooks?.group?.bots ?? []).filter((bot) => args?.where?.id?.in?.includes(bot.id)),
+      findMany: vi.fn(
+        async (args?: {
+          where?: {
+            id?: {
+              in?: string[];
+            };
+          };
+        }) => (hooks?.group?.bots ?? []).filter((bot) => args?.where?.id?.in?.includes(bot.id)),
       ),
     },
     attempt: {
+      findMany: vi.fn(async () => []),
       create: vi.fn(async () => ({ id: "attempt-1" })),
       update: vi.fn(),
       updateMany: vi.fn(async () => ({ count: 1 })),
@@ -231,10 +276,15 @@ async function runWithModel(
       })),
     },
     message: {
-      findMany: vi.fn(async (args: { where?: { threadId?: string } }) =>
-        args.where?.threadId
-          ? (hooks?.group?.messages ?? historyMessages(hooks?.pictureMessage))
-          : [],
+      findMany: vi.fn(
+        async (args: {
+          where?: {
+            threadId?: string;
+          };
+        }) =>
+          args.where?.threadId
+            ? (hooks?.group?.messages ?? historyMessages(hooks?.pictureMessage))
+            : [],
       ),
       findUnique: vi.fn(async () => null),
       // A claimed steering reply looks up the message it quotes; this one quotes nothing.
@@ -242,6 +292,7 @@ async function runWithModel(
     },
     task: { findUniqueOrThrow: vi.fn(async () => ({ id: run.taskId, prompt: "Look again" })) },
     computer: {
+      findUnique: vi.fn(async () => ({ controlHolder: "none", controlRunId: null })),
       updateMany: vi.fn(async () => ({ count: 1 })),
       findFirst: vi.fn(async () => ({
         state: "running",
@@ -258,17 +309,24 @@ async function runWithModel(
     secret: { findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null) },
     userModelCredential: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
     userModelRoleChoice: {
-      findMany: vi.fn(async ({ where }: { where: { role: string } }) => {
-        if (where.role !== "main") return [];
-        // The run reads its main model first and its fallbacks just before the model call.
-        if (backupReadFails && prisma.userModelRoleChoice.findMany.mock.calls.length > 1)
-          throw new Error("Backup list unavailable");
-        return switchModel
-          ? [{ ...switchModel, position: 1, thinkingLevel: null as string | null }]
-          : [];
-      }),
+      findMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where: {
+            role: string;
+          };
+        }) => {
+          if (where.role !== "main") return [];
+          // The run reads its main model first and its fallbacks just before the model call.
+          if (backupReadFails && prisma.userModelRoleChoice.findMany.mock.calls.length > 1)
+            throw new Error("Backup list unavailable");
+          return switchModel
+            ? [{ ...switchModel, position: 1, thinkingLevel: null as string | null }]
+            : [];
+        },
+      ),
     },
-
     deploymentSettings: {
       findUnique: vi.fn(async () => ({
         defaultModelProvider: "openrouter",
@@ -276,7 +334,26 @@ async function runWithModel(
       })),
     },
     taughtSkill: { findMany: vi.fn(async () => []) },
-    vaultCredential: { findMany: vi.fn(async () => []) },
+    agentSecret: {
+      findMany: vi.fn(async () =>
+        hooks?.legacyVariables ? [{ name: "REMOVED_LEGACY_TOKEN" }] : [],
+      ),
+    },
+    vaultCredential: {
+      findMany: vi.fn(async () =>
+        hooks?.legacyVariables
+          ? [
+              {
+                id: "fixture-token",
+                name: "CURRENT_TOKEN",
+                auth: { type: "command" },
+                origin: "",
+                ciphertext: "encrypted",
+              },
+            ]
+          : [],
+      ),
+    },
     agentSkill: { findMany: vi.fn(async () => []) },
     scratchpadItem: { findMany: vi.fn(async () => []), count: vi.fn(async () => 0) },
     externalEffect: { findMany: vi.fn(async () => []) },
@@ -292,13 +369,18 @@ async function runWithModel(
   };
   if (hooks?.computer) {
     const computerModelId = hooks.computer.defaultModelId;
+    const {
+      mainConnection = "main-conn",
+      computerConnection = mainConnection,
+      savedConnection,
+    } = hooks.computer;
     prisma.userModelRoleChoice.findMany.mockImplementation(async ({ where }) =>
       where.role === "main"
         ? [
             {
               provider: "openrouter",
               modelId,
-              credentialId: "main-conn",
+              credentialId: mainConnection,
               position: 0,
               thinkingLevel: "high",
             },
@@ -308,7 +390,7 @@ async function runWithModel(
               {
                 provider: "openrouter",
                 modelId: computerModelId,
-                credentialId: "main-conn",
+                credentialId: computerConnection,
                 position: 0,
                 thinkingLevel: null,
               },
@@ -316,7 +398,7 @@ async function runWithModel(
           : [],
     );
     const credential = {
-      id: "main-conn",
+      id: mainConnection,
       userId: run.userId,
       provider: "openrouter",
       secretId: "test-secret",
@@ -332,15 +414,28 @@ async function runWithModel(
       credential,
     });
     prisma.userModelCredential.findFirst.mockImplementation(async (...args: unknown[]) => {
-      const input = args[0] as { where: { id?: string } };
-      return (!input.where.id || input.where.id === "main-conn" ? credential : null) as never;
+      const input = args[0] as {
+        where: {
+          id?: string;
+        };
+      };
+      const id = input.where.id ?? mainConnection;
+      return (
+        [mainConnection, computerConnection, savedConnection].includes(id)
+          ? { ...credential, id }
+          : null
+      ) as never;
     });
     prisma.secret.findFirst.mockResolvedValue({
       id: "test-secret",
       ciphertext: "encrypted",
     } as never);
     prisma.externalEffect.findMany.mockImplementation(async (...args: unknown[]) => {
-      const input = args[0] as { where: { kind?: string } };
+      const input = args[0] as {
+        where: {
+          kind?: string;
+        };
+      };
       return (
         input.where.kind === "runtime_checkpoint" && hooks.computer?.checkpoint
           ? [{ result: hooks.computer.checkpoint }]
@@ -391,9 +486,8 @@ async function runWithModel(
     jobs: { enqueue: vi.fn(async () => undefined) },
     notifications: hooks?.notificationGate ? { send: notificationSend } : undefined,
     secrets: [],
-    secretStore: { load: async () => "fake-key" },
+    secretStore: { load: async () => "synthetic-account-key" },
   } as unknown as Parameters<typeof createRunExecutor>[0]);
-
   const execution = executor.continueRun(run.id, "worker-1");
   if (hooks?.runtimeGate) await hooks.runtimeGate.reached.promise;
   else if (hooks?.notificationGate) await hooks.notificationGate.reached.promise;
@@ -486,6 +580,7 @@ describe("computer settings reach the shared API/worker executor", () => {
       systemPrompt: "fixture",
       messages: [],
       pendingToolCallId: "call",
+      selection: pin,
       computerMode: {
         version: 1,
         mode: "computer",
@@ -513,16 +608,24 @@ describe("computer settings reach the shared API/worker executor", () => {
 });
 
 describe("recent turn images follow model vision", () => {
+  it("advertises current Vault variables without reviving retained legacy variables", async () => {
+    const { request, prisma } = await runWithModel(TEXT_ONLY_MODEL, undefined, false, false, true, {
+      legacyVariables: true,
+    });
+    expect(request.instructions).toContain("CURRENT_TOKEN");
+    expect(request.instructions).not.toContain("REMOVED_LEGACY_TOKEN");
+    expect(request.instructions).not.toContain("synthetic-account-key");
+    expect(prisma.agentSecret.findMany).not.toHaveBeenCalled();
+  });
+
   it("does not send history images to a text-only model", async () => {
     const { request } = await runWithModel(TEXT_ONLY_MODEL);
-
     expect(request.model.id).toBe(TEXT_ONLY_MODEL);
     expect(request.history.find((entry) => entry.id === "earlier")?.images).toBeUndefined();
   });
 
   it("lists an earlier turn's image without starting the computer for it", async () => {
     const { request, writeFile, releaseScreen } = await runWithModel(TEXT_ONLY_MODEL);
-
     expect(writeFile).not.toHaveBeenCalled();
     expect(releaseScreen).not.toHaveBeenCalled();
     expect(request.prompt).toContain(
@@ -539,7 +642,6 @@ describe("recent turn images follow model vision", () => {
       true,
       { useComputer: true },
     );
-
     expect(writeFile.mock.calls.map(([, file]) => file)).toEqual([
       { path: "attachments/art-1.png", content: new Uint8Array([1, 2, 3, 4]) },
     ]);
@@ -566,7 +668,6 @@ describe("recent turn images follow model vision", () => {
         ],
       },
     );
-
     expect(request.currentRunRequiresImageInput).toBeFalsy();
     expect(steering).toHaveLength(1);
     expect(steering[0]?.text).toContain('"attachments/art-2.png"');
@@ -579,7 +680,6 @@ describe("recent turn images follow model vision", () => {
 
   it("attaches an earlier turn's image for a model that can see it", async () => {
     const { request, get } = await runWithModel(VISION_MODEL);
-
     expect(request.model.id).toBe(VISION_MODEL);
     expect(request.history.find((entry) => entry.id === "earlier")?.images?.[0]).toMatchObject({
       name: "shot.png",
@@ -595,7 +695,6 @@ describe("recent turn images follow model vision", () => {
       pictureMessage: { waiting: true },
     });
     expect(held.request.currentTurnImages).toBeUndefined();
-
     const bound = await runWithModel(VISION_MODEL, undefined, false, false, true, {
       pictureMessage: { waiting: false },
     });
@@ -608,15 +707,30 @@ describe("recent turn images follow model vision", () => {
     const { prisma, request } = await runWithModel(TEXT_ONLY_MODEL, undefined, true);
     expect(request.fallbackModels).toEqual([]);
     expect(request.resolveFallbackModel).toBeUndefined();
-    expect(prisma.userModelRoleChoice.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { userId: "user-1", role: "main" } }),
-    );
+    expect(prisma.userModelRoleChoice.findMany).toHaveBeenCalledWith({
+      where: { userId: "user-1", role: "main" },
+      orderBy: [{ position: "asc" }],
+      select: {
+        role: true,
+        position: true,
+        thinkingLevel: true,
+        provider: true,
+        modelId: true,
+        credentialId: true,
+        creditOfferingId: true,
+      },
+    });
   });
 
   it("does not read or configure backups for scripted runs", async () => {
     const { prisma, request } = await runWithModel(TEXT_ONLY_MODEL, undefined, false, true);
+
     expect(prisma.userModelRoleChoice.findMany).toHaveBeenCalledTimes(1);
+
+    expect(prisma.userModelRoleChoice.findMany).toHaveBeenCalledTimes(1);
+
     expect(request.fallbackModels).toEqual([]);
+
     expect(request.resolveFallbackModel).toBeUndefined();
   });
 
@@ -628,6 +742,7 @@ describe("recent turn images follow model vision", () => {
     if (!resolve) throw new Error("Backup resolver is missing");
     prisma.userModelPreference.findFirst.mockResolvedValue({
       modelId: backup.modelId,
+      isDefault: false,
       thinkingLevel: null,
       credential: {
         id: "backup-credential",
@@ -707,7 +822,6 @@ describe("recent turn images follow model vision", () => {
   it("persists the switched model against the current run lease", async () => {
     const backup = { provider: "openrouter", modelId: "openai/gpt-4o" };
     const { prisma, request, run } = await runWithModel(TEXT_ONLY_MODEL, backup);
-
     expect(request?.model.id).toBe(TEXT_ONLY_MODEL);
     expect(run).toMatchObject({ modelProvider: backup.provider, modelId: backup.modelId });
     expect(prisma.run.updateMany).toHaveBeenCalledWith({
@@ -717,7 +831,7 @@ describe("recent turn images follow model vision", () => {
         leaseOwner: "worker-1",
         leaseFence: expect.any(Number),
       },
-      data: { modelProvider: backup.provider, modelId: backup.modelId },
+      data: { modelProvider: backup.provider, modelId: backup.modelId, modelCredentialId: null },
     });
   });
 });
@@ -732,7 +846,6 @@ describe("screen lifecycle after run completion", () => {
       keepScreenWarm: true,
       screenLeaseId: "run-1:7",
     });
-
     const unfinished = await runWithModel(VISION_MODEL, undefined, false, false, false, {
       useComputer: true,
     });
@@ -740,7 +853,6 @@ describe("screen lifecycle after run completion", () => {
     expect(unfinished.releaseScreen.mock.calls[0]?.[1]).not.toHaveProperty("keepScreenWarm");
     expect(unfinished.releaseScreen.mock.calls[0]?.[1]).toMatchObject({ screenLeaseId: "run-1:7" });
   });
-
   it("ignores in-flight lease renewal after successful completion", async () => {
     vi.useFakeTimers();
     const runtimeGate = { reached: deferred<void>(), release: deferred<void>() };
@@ -748,7 +860,6 @@ describe("screen lifecycle after run completion", () => {
     const renewalStarted = deferred<void>();
     const renewalResult = deferred<boolean>();
     let completed: Awaited<ReturnType<typeof runWithModel>> | undefined;
-
     try {
       completed = await runWithModel(VISION_MODEL, undefined, false, false, true, {
         runtimeGate,
@@ -759,20 +870,16 @@ describe("screen lifecycle after run completion", () => {
           return renewalResult.promise;
         },
       });
-
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(60000);
       await renewalStarted.promise;
       expect(lifecycleMocks.renewComputerExecutionLease).toHaveBeenCalledOnce();
-
       runtimeGate.release.resolve(undefined);
       await notificationGate.reached.promise;
-      await vi.advanceTimersByTimeAsync(120_000);
-
+      await vi.advanceTimersByTimeAsync(120000);
       renewalResult.resolve(false);
       await vi.advanceTimersByTimeAsync(0);
       notificationGate.release.resolve(undefined);
       await completed.execution;
-
       const releaseContext = completed.releaseScreen.mock.calls[0]?.[1] as {
         keepScreenWarm?: boolean;
         signal: AbortSignal;
@@ -789,6 +896,100 @@ describe("screen lifecycle after run completion", () => {
       if (completed) await completed.execution;
       vi.useRealTimers();
     }
+  });
+});
+
+describe("executor computer-role handoff", () => {
+  it("resolves the owned computer role while keeping text-only main history free of images", async () => {
+    const { request, prisma } = await runWithModel(TEXT_ONLY_MODEL, undefined, false, false, true, {
+      computer: {
+        defaultModelId: VISION_MODEL,
+        mainConnection: "main-account",
+        computerConnection: "computer-account",
+      },
+    });
+    expect(request.model).toMatchObject({
+      id: TEXT_ONLY_MODEL,
+      connectionId: "main-account",
+      apiKey: "synthetic-account-key",
+    });
+    expect(request.computerModel).toMatchObject({
+      id: VISION_MODEL,
+      connectionId: "computer-account",
+      apiKey: "synthetic-account-key",
+    });
+    expect(request.history.flatMap((message) => message.images ?? [])).toEqual([]);
+    const before = prisma.run.updateMany.mock.calls.length;
+    await request.onModelChange!("openrouter", VISION_MODEL, true);
+    expect(prisma.run.findFirst).toHaveBeenLastCalledWith({
+      where: { id: "run-1", status: "running", leaseOwner: "worker-1", leaseFence: 1 },
+      select: { id: true },
+    });
+    prisma.run.findFirst.mockResolvedValueOnce(null);
+    await expect(request.onModelChange!("openrouter", VISION_MODEL, true)).rejects.toThrow(
+      /lease was lost/,
+    );
+    // No backups were configured. An unrelated account has no fallback resolver.
+    expect(request.resolveFallbackModel).toBeUndefined();
+    await expect(request.onModelChange!("openrouter", "unselected-model", true)).rejects.toThrow(
+      /not selected/,
+    );
+    expect(prisma.run.updateMany.mock.calls.length).toBe(before);
+    prisma.run.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(request.onModelChange!("openrouter", TEXT_ONLY_MODEL, false)).rejects.toThrow(
+      /lease was lost/,
+    );
+  });
+  it("resolves only the saved pair after the selected computer role changes", async () => {
+    const main = {
+      provider: "openrouter",
+      id: TEXT_ONLY_MODEL,
+      connectionId: "main-account",
+      auth: "api-key",
+      thinkingLevel: "low",
+    };
+    const computer = {
+      provider: "openrouter",
+      id: "openai/gpt-4o-mini",
+      connectionId: "saved-computer-account",
+      auth: "api-key",
+      thinkingLevel: "medium",
+    };
+    const checkpoint = JSON.stringify({
+      version: 1,
+      provider: computer.provider,
+      model: computer.id,
+      selection: computer,
+      systemPrompt: "Saved prompt",
+      pendingToolCallId: "pending",
+      messages: [],
+      computerMode: { version: 1, mode: "computer", main, computer },
+    });
+    const { request } = await runWithModel(TEXT_ONLY_MODEL, undefined, false, false, true, {
+      computer: {
+        defaultModelId: VISION_MODEL,
+        mainConnection: "main-account",
+        computerConnection: "computer-account",
+        savedConnection: computer.connectionId,
+        checkpoint,
+      },
+    });
+    expect(request.model).toMatchObject({
+      id: main.id,
+      connectionId: main.connectionId,
+      thinkingLevel: "low",
+    });
+    expect(request.computerModel).toMatchObject({
+      id: computer.id,
+      connectionId: computer.connectionId,
+    });
+    expect(request.fallbackModels).toEqual([]);
+    expect(
+      await request.resolveFallbackModel!(computer.provider, computer.id, computer.connectionId),
+    ).toMatchObject({ connectionId: computer.connectionId });
+    await expect(
+      request.resolveFallbackModel!(computer.provider, VISION_MODEL, "computer-account"),
+    ).rejects.toThrow(/not selected/);
   });
 });
 
@@ -827,7 +1028,6 @@ describe("group history speakers", () => {
     // Archived bots are still found: the lookup does not filter on archivedAt.
     { id: "bot-3", name: "Renamed Anya" },
   ];
-
   it("labels the user and the other bots, and leaves this bot's own replies plain", async () => {
     const { request, prisma } = await runWithModel(VISION_MODEL, undefined, false, false, true, {
       group: { messages: stored, bots },
@@ -848,29 +1048,55 @@ describe("group history speakers", () => {
     ]);
     // One lookup for every other bot; the receiving bot's own id is not asked for.
     const lookups = prisma.bot.findMany.mock.calls.filter(
-      ([args]) => (args as { where?: { id?: { in?: unknown } } } | undefined)?.where?.id?.in,
+      ([args]) =>
+        (
+          args as
+            | {
+                where?: {
+                  id?: {
+                    in?: unknown;
+                  };
+                };
+              }
+            | undefined
+        )?.where?.id?.in,
     );
     expect(lookups).toHaveLength(1);
-    expect((lookups[0]![0] as { where: { id: { in: string[] } } }).where.id.in.sort()).toEqual([
-      "bot-2",
-      "bot-3",
-      "bot-gone",
-    ]);
+    expect(
+      (
+        lookups[0]![0] as {
+          where: {
+            id: {
+              in: string[];
+            };
+          };
+        }
+      ).where.id.in.sort(),
+    ).toEqual(["bot-2", "bot-3", "bot-gone"]);
     expect(request.promptSpeaker).toBe("User");
     expect(request.instructions).toContain('messages from other members start with "[Name]:"');
   });
-
   it("adds no speakers or prompt label in a direct chat", async () => {
     const { request, prisma } = await runWithModel(VISION_MODEL);
     expect(request.history.some((entry) => "speaker" in entry)).toBe(false);
     expect(request.promptSpeaker).toBeUndefined();
     expect(
       prisma.bot.findMany.mock.calls.some(
-        ([args]) => (args as { where?: { id?: { in?: unknown } } } | undefined)?.where?.id?.in,
+        ([args]) =>
+          (
+            args as
+              | {
+                  where?: {
+                    id?: {
+                      in?: unknown;
+                    };
+                  };
+                }
+              | undefined
+          )?.where?.id?.in,
       ),
     ).toBe(false);
   });
-
   const file = {
     kind: "file",
     artifactId: "art-2",
@@ -924,7 +1150,6 @@ describe("group history speakers", () => {
       content: new Uint8Array([1, 2, 3, 4]),
     });
   });
-
   it("labels the prompt only for runs the user started", async () => {
     const { request } = await runWithModel(VISION_MODEL, undefined, false, false, true, {
       group: { messages: stored, bots },

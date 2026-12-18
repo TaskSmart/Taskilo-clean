@@ -1,8 +1,13 @@
 import type { MiddlewareHandler } from "hono";
+
 import { enrichLogContext, getLogContext } from "./context.js";
+
 import { correlationBindings, establishRequestCorrelation } from "./correlation.js";
+
 import { formatTraceparent } from "./ids.js";
+
 import { getLogger } from "./logger.js";
+
 import type { Logger } from "./types.js";
 
 export function requestLogging(logger?: Logger): MiddlewareHandler {
@@ -48,10 +53,7 @@ export function requestLogging(logger?: Logger): MiddlewareHandler {
   };
 }
 
-/**
- * The handler answers 5xx for a condition it already logged as a warning (a provider outage, the
- * user's own provider account), so the request's completion is a warning too, not a report.
- */
+/** A known temporary outage was already recorded at its source. */
 export function markExpectedFailure(): void {
   enrichLogContext({ "error.expected": true });
 }

@@ -1,3 +1,4 @@
+vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 vi.mock("../settings/ai-consent", () => ({ promptAiConsent: vi.fn() }));
 
 import { IDLE_TIMEOUT_MS } from "@rakazo/core";

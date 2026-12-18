@@ -8,6 +8,8 @@ import {
   isUnreachableStatus,
 } from "@rakazo/core";
 import { identityLabels } from "@rakazo/i18n/identity-display";
+import { bestEffort } from "@rakazo/logging/best-effort";
+import { AppState } from "react-native";
 import {
   beginMobileAvatarFeed,
   mobileLogoAvatarActivity,
@@ -20,6 +22,7 @@ import {
   httpError,
   MAX_MOBILE_RPC_RESPONSE_BYTES,
   noteServerReachable,
+  rpc,
 } from "./api";
 import { fetchServer } from "./server-headers";
 import { currentSessionGeneration } from "./session";
@@ -178,6 +181,19 @@ async function subscribeRpcEvents(
       if (!data || data === "[DONE]") return;
       try {
         const parsed = JSON.parse(data) as { json?: ThreadEvent; error?: { message?: string } };
+        const signalType: string | undefined = parsed.json?.type;
+        if (
+          procedure === "notifications/subscribe" &&
+          (signalType === "heartbeat" || signalType === "roster") &&
+          current() &&
+          !signal.aborted &&
+          AppState.currentState === "active"
+        ) {
+          bestEffort(
+            "record foreground session",
+            rpc("notifications/foreground", undefined, { requestContext: context, signal }),
+          );
+        }
         // Heartbeats prove liveness only; forwarding one would advance the caller's cursor.
         if (parsed.json?.type && parsed.json.type !== "heartbeat") {
           if (!current()) {

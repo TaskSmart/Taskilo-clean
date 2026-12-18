@@ -44,12 +44,12 @@ describe("self-hosted support offer", () => {
     resetSelfHostedSupportForTests();
   });
 
-  it("asks once per device and opens the chosen payment page", async () => {
+  it("asks once per device and opens the Taskilo support page", async () => {
     await offerSelfHostedSupportOnce(() => true);
     expect(native.alert).toHaveBeenCalledTimes(1);
 
     buttons()[1]?.onPress?.();
-    expect(native.openUrl).toHaveBeenCalledWith("https://rakazo.com/priority-support");
+    expect(native.openUrl).toHaveBeenCalledWith("https://taskilo.ai/support/");
 
     resetSelfHostedSupportForTests();
     await offerSelfHostedSupportOnce(() => true);

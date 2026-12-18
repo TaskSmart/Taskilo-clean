@@ -6,9 +6,7 @@ import { clearEndedRunState } from "./run-secrets.js";
  * The caller selects authorized runs and owns the surrounding transaction and cleanup. Returns
  * the runs this cancelled: one that finished after the caller's read keeps its outcome.
  */
-export async function cancelRunsInTransaction<
-  Run extends { id: string; taskId: string; userId: string; spaceId: string },
->(
+export async function cancelRunsInTransaction<Run extends { id: string; taskId: string }>(
   tx: Pick<
     Prisma.TransactionClient,
     "run" | "attempt" | "task" | "externalEffect" | "secret" | "message"

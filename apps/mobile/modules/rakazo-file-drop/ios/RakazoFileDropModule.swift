@@ -40,7 +40,7 @@ public class RakazoFileDropModule: Module {
       DispatchQueue.main.async { Self.limits = next }
     }
     AsyncFunction("release") { (uri: String) in
-      guard let url = URL(string: uri), url.isFileURL else { return }
+      guard let url = URL(string: uri), url.isFileURL, url.host == nil || url.host == "" else { return }
       let root = Self.root.resolvingSymlinksInPath().path
       let target = url.resolvingSymlinksInPath()
       guard target.path.hasPrefix(root + "/") else { return }

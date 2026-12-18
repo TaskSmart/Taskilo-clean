@@ -1,7 +1,11 @@
 import { createRouterClient } from "@orpc/server";
+
 import type { Actor } from "@rakazo/contracts";
+
 import { describe, expect, it, vi } from "vitest";
+
 import type { RouterDeps } from "../router.js";
+
 import { createRouter } from "../router.js";
 
 const actor: Actor = {
@@ -62,7 +66,6 @@ it("rejects an out-of-range ticket reference before querying tickets", async () 
   const client = createRouterClient(createRouter({ prisma, env: {} } as unknown as RouterDeps), {
     context: { actor },
   });
-
   await expect(client.tickets.get({ ref: `RAK-${"9".repeat(115)}` })).rejects.toMatchObject({
     code: "BAD_REQUEST",
     message: "Invalid ticket reference.",
@@ -109,10 +112,18 @@ it("serves the board to every account without reading labs when the deployment t
 
 function meDeps(labs: string[], deploymentLabs: string[] = []) {
   let saved = labs;
-  const update = vi.fn(async ({ data }: { data: { labs?: string[] } }) => {
-    if (data.labs) saved = data.labs;
-    return {};
-  });
+  const update = vi.fn(
+    async ({
+      data,
+    }: {
+      data: {
+        labs?: string[];
+      };
+    }) => {
+      if (data.labs) saved = data.labs;
+      return {};
+    },
+  );
   const prisma = {
     user: {
       findUniqueOrThrow: vi.fn(async () => ({

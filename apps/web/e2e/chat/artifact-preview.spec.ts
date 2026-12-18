@@ -11,6 +11,7 @@ test("agent-attached files appear as cards with previews and downloads", async (
   const composer = page.getByPlaceholder(/Message/);
   await composer.fill("write path notes/result.txt and attach it to the thread says Result notes");
   await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Allow once", exact: true }).click();
 
   // Text files open in the viewer instead of downloading.
   const fileCard = page.getByRole("button", { name: "Preview result.txt" });
@@ -33,6 +34,7 @@ test("agent-attached files appear as cards with previews and downloads", async (
     "write path notes/preview.md and attach it to the thread says # Project preview",
   );
   await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Allow once", exact: true }).click();
 
   const previewButton = page.getByRole("button", { name: "Preview preview.md" });
   await expect(previewButton).toBeVisible({ timeout: 30_000 });
@@ -78,6 +80,7 @@ test("agent-attached files appear as cards with previews and downloads", async (
     "write path notes/page.html and attach it to the thread says <h1>Rendered page</h1><p id=ran></p><script>document.getElementById('ran').textContent = 'script ran'</script>",
   );
   await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Allow once", exact: true }).click();
 
   const htmlPreviewButton = page.getByRole("button", { name: "Preview page.html" });
   await expect(htmlPreviewButton).toBeVisible({ timeout: 30_000 });

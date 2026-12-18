@@ -1,10 +1,12 @@
+import { rmSync } from "node:fs";
 import { EmailEmulator } from "@rakazo/adapters";
+import { writeEmailCopyDir } from "@rakazo/auth/test-email-copy";
 import {
   INTEGRATION_CLAIMS_PATH,
   PLUGIN_SUBMISSIONS_PATH,
   PluginSubmissionSchema,
 } from "@rakazo/contracts";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const preview = vi.hoisted(() => vi.fn());
 vi.mock("@rakazo/adapters", async (original) => ({
@@ -19,6 +21,23 @@ const {
   pluginSubmissionRoutes,
   reviewPluginSubmission,
 } = await import("./plugin-submissions.js");
+
+const reviewerId = "test-reviewer";
+const copyDir = writeEmailCopyDir({
+  "plugin-received": true,
+  "plugin-admin": true,
+  "plugin-approved": true,
+  "plugin-rejected": true,
+  "integration-claim": true,
+  "claim-admin": true,
+  "claim-approved": true,
+  "claim-rejected": true,
+});
+
+afterAll(() => {
+  vi.unstubAllEnvs();
+  rmSync(copyDir, { recursive: true, force: true });
+});
 
 const SHA = "a".repeat(40);
 const valid = {
@@ -40,6 +59,7 @@ const claim = {
 type Row = Record<string, unknown> & {
   id: string;
   status: string;
+  revision: number;
   source: string | null;
   claim: string | null;
 };
@@ -78,6 +98,7 @@ function fakePrisma(users: Array<{ id: string; email: string; emailVerified: boo
     create: async ({ data }: { data: Record<string, unknown> }) => {
       const row = stamp({
         status: "pending",
+        revision: 0,
         ...data,
         id: `sub-${rows.length + 1}`,
         createdAt: new Date(),
@@ -90,21 +111,24 @@ function fakePrisma(users: Array<{ id: string; email: string; emailVerified: boo
       rows.find((row) => row.id === where.id)!,
     update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
       const row = rows.find((candidate) => candidate.id === where.id)!;
-      Object.assign(row, data);
+      Object.assign(row, data, { revision: row.revision + (data.revision ? 1 : 0) });
       return row;
     },
     updateMany: async ({
       where,
       data,
     }: {
-      where: { id: string; status: Status; updatedAt?: Date; confirmToken?: string };
+      where: { id: string; status: Status; revision?: number; confirmToken?: string };
       data: Record<string, unknown>;
     }) => {
       const row = rows.find((candidate) => candidate.id === where.id);
       if (!row || !statusIs(row.status, where.status)) return { count: 0 };
       if (where.confirmToken && where.confirmToken !== row.confirmToken) return { count: 0 };
-      if (where.updatedAt && where.updatedAt !== row.updatedAt) return { count: 0 };
-      Object.assign(row, data, { updatedAt: new Date() });
+      if (where.revision !== undefined && where.revision !== row.revision) return { count: 0 };
+      Object.assign(row, data, {
+        revision: row.revision + (data.revision ? 1 : 0),
+        updatedAt: new Date(),
+      });
       return { count: 1 };
     },
     findMany: async ({ where }: { where: { status: string; claim?: unknown } }) =>
@@ -119,7 +143,19 @@ function fakePrisma(users: Array<{ id: string; email: string; emailVerified: boo
     findUnique: async ({ where }: { where: { id: string } }) =>
       users.find((candidate) => candidate.id === where.id) ?? null,
   };
-  return { rows, prisma: { pluginSubmission, user } as never };
+  const tx = {
+    pluginSubmission,
+    user,
+    $queryRaw: async () => [],
+    deploymentSettings: { findUnique: async () => ({ ownerUserId: reviewerId }) },
+  };
+  return {
+    rows,
+    prisma: {
+      ...tx,
+      $transaction: async <T>(work: (client: typeof tx) => Promise<T>) => work(tx),
+    } as never,
+  };
 }
 
 function routes(
@@ -151,6 +187,7 @@ function routes(
 
 // A returned function would run as the test's cleanup, so the mock itself must not be returned.
 beforeEach(() => {
+  vi.stubEnv("EMAIL_COPY_DIR", copyDir);
   preview.mockReset();
 });
 
@@ -265,11 +302,16 @@ describe("reviewing submissions", () => {
 
   it("rejects with a reason the submitter is emailed", async () => {
     const { deps, email } = await submitted();
-    const result = await reviewPluginSubmission(deps, {
-      id: "sub-1",
-      decision: "reject",
-      reason: "The MCP server returned errors.",
-    });
+    const result = await reviewPluginSubmission(
+      deps,
+      {
+        id: "sub-1",
+        revision: 0,
+        decision: "reject",
+        reason: "The MCP server returned errors.",
+      },
+      reviewerId,
+    );
     expect(result).toMatchObject({
       status: "rejected",
       reason: "The MCP server returned errors.",
@@ -290,12 +332,16 @@ describe("reviewing submissions", () => {
       skills: [{ name: "a" }, { name: "b" }],
       skipped: [],
     });
-    await reviewPluginSubmission(deps, { id: "sub-1", decision: "approve" });
+    await reviewPluginSubmission(
+      deps,
+      { id: "sub-1", revision: 0, decision: "approve" },
+      reviewerId,
+    );
     expect(await approvedPluginEntries(prisma)).toEqual([
       expect.objectContaining({
         name: "acme-tickets",
         displayName: "Acme Tickets",
-        registry: "Rakazo",
+        registry: "Taskilo",
         source: `https://github.com/acme/plugins@${SHA}#tickets`,
         installedSource: "https://github.com/acme/plugins#tickets",
         hasConnector: false,
@@ -314,7 +360,11 @@ describe("reviewing submissions", () => {
       skipped: [],
       builtinNames: ["interrogate"],
     });
-    await reviewPluginSubmission(deps, { id: "sub-1", decision: "approve" });
+    await reviewPluginSubmission(
+      deps,
+      { id: "sub-1", revision: 0, decision: "approve" },
+      reviewerId,
+    );
     expect(rows[0]!.status).toBe("approved");
   });
 
@@ -322,7 +372,7 @@ describe("reviewing submissions", () => {
     const { deps, rows } = await submitted();
     preview.mockRejectedValue(new Error("No plugin manifest found"));
     await expect(
-      reviewPluginSubmission(deps, { id: "sub-1", decision: "approve" }),
+      reviewPluginSubmission(deps, { id: "sub-1", revision: 0, decision: "approve" }, reviewerId),
     ).rejects.toMatchObject({
       code: "BAD_REQUEST",
       message: "Could not preview a supported plugin from this repository",
@@ -336,7 +386,7 @@ describe("reviewing submissions", () => {
       new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED 203.0.113.10:443") }),
     );
     await expect(
-      reviewPluginSubmission(deps, { id: "sub-1", decision: "approve" }),
+      reviewPluginSubmission(deps, { id: "sub-1", revision: 0, decision: "approve" }, reviewerId),
     ).rejects.toMatchObject({
       code: "BAD_REQUEST",
       message: "Could not preview a supported plugin from this repository",
@@ -348,11 +398,16 @@ describe("reviewing submissions", () => {
     const { deps, rows } = await submitted();
     preview.mockRejectedValue(new Error("socket closed"));
     await expect(
-      reviewPluginSubmission(deps, { id: "sub-1", decision: "approve" }, AbortSignal.abort()),
+      reviewPluginSubmission(
+        deps,
+        { id: "sub-1", revision: 0, decision: "approve" },
+        reviewerId,
+        AbortSignal.abort(new Error("socket closed")),
+      ),
     ).rejects.toThrow("socket closed");
     preview.mockRejectedValue(new TypeError("Cannot read properties of undefined"));
     await expect(
-      reviewPluginSubmission(deps, { id: "sub-1", decision: "approve" }),
+      reviewPluginSubmission(deps, { id: "sub-1", revision: 0, decision: "approve" }, reviewerId),
     ).rejects.toThrow("Cannot read properties of undefined");
     expect(rows[0]!.status).toBe("pending");
   });
@@ -367,7 +422,7 @@ describe("reviewing submissions", () => {
       skipped: [],
     });
     await expect(
-      reviewPluginSubmission(deps, { id: "sub-1", decision: "approve" }),
+      reviewPluginSubmission(deps, { id: "sub-1", revision: 0, decision: "approve" }, reviewerId),
     ).rejects.toThrow("This plugin has no skills or MCP servers");
     expect(rows[0]!.status).toBe("pending");
   });
@@ -385,7 +440,7 @@ describe("reviewing submissions", () => {
       };
     });
     await expect(
-      reviewPluginSubmission(deps, { id: "sub-1", decision: "approve" }),
+      reviewPluginSubmission(deps, { id: "sub-1", revision: 0, decision: "approve" }, reviewerId),
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(rows[0]!.status).toBe("rejected");
     expect(email.sent).toHaveLength(0);
@@ -394,7 +449,8 @@ describe("reviewing submissions", () => {
   it("does not approve a listing the author changed during the preview", async () => {
     const { deps, rows } = await submitted();
     preview.mockImplementation(async () => {
-      Object.assign(rows[0]!, { name: "Changed", updatedAt: new Date() });
+      const response = await routes(deps.prisma).submit({ ...valid, name: "Changed" });
+      expect(response.status).toBe(200);
       return {
         source: { gitUrl: "https://github.com/acme/plugins" },
         resolvedSha: SHA,
@@ -404,7 +460,7 @@ describe("reviewing submissions", () => {
       };
     });
     await expect(
-      reviewPluginSubmission(deps, { id: "sub-1", decision: "approve" }),
+      reviewPluginSubmission(deps, { id: "sub-1", revision: 0, decision: "approve" }, reviewerId),
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(rows[0]!.status).toBe("pending");
   });
@@ -419,7 +475,7 @@ describe("reviewing submissions", () => {
       skipped: [{ kind: "stdio_server" }],
     });
     await expect(
-      reviewPluginSubmission(deps, { id: "sub-1", decision: "approve" }),
+      reviewPluginSubmission(deps, { id: "sub-1", revision: 0, decision: "approve" }, reviewerId),
     ).rejects.toThrow("This plugin would only install in part");
     expect(rows[0]!.status).toBe("pending");
   });
@@ -464,13 +520,13 @@ describe("integration page claims", () => {
     const opened = await open(confirmLink(confirm!));
     expect(opened.status).toBe(303);
     expect(opened.headers.get("location")).toBe(
-      "https://rakazo.com/integrations/acme-tickets/claim/?confirmed",
+      "https://taskilo.ai/integrations/acme-tickets/claim/?confirmed",
     );
     expect(rows[0]).toMatchObject({ status: "pending", confirmToken: null });
     await vi.waitFor(() => expect(email.sent).toHaveLength(2));
     expect(email.sent[1]).toMatchObject({
       to: "admin@example.test",
-      subject: "New page claim: Acme Tickets",
+      subject: expect.stringContaining(claim.name),
     });
     // The admin RPC validates its output with this schema, so a claim must pass it.
     const pending = await listPluginSubmissions(prisma, "pending");
@@ -487,7 +543,7 @@ describe("integration page claims", () => {
     rows[0]!.confirmExpiresAt = new Date(Date.now() - 1);
     const opened = await open(confirmLink(email.sent[0]!));
     expect(opened.headers.get("location")).toBe(
-      "https://rakazo.com/integrations/acme-tickets/claim/?expired",
+      "https://taskilo.ai/integrations/acme-tickets/claim/?expired",
     );
     expect(rows[0]!.status).toBe("unconfirmed");
   });
@@ -515,11 +571,17 @@ describe("integration page claims", () => {
 
   it.each([
     ["acme.test", "https://acme.test"],
-    ["acme.test:8443", "https://acme.test:8443"],
+    ["acme.test:443", "https://acme.test:443"],
   ])("accepts the bare domain %s as the website", async (website, stored) => {
     const { rows, prisma } = fakePrisma();
     expect((await routes(prisma).submit({ ...claim, website })).status).toBe(201);
     expect(rows[0]!.website).toBe(stored);
+  });
+
+  it("rejects a claim website on a nonstandard HTTPS port", async () => {
+    const { rows, prisma } = fakePrisma();
+    expect((await routes(prisma).submit({ ...claim, website: "acme.test:8443" })).status).toBe(400);
+    expect(rows).toHaveLength(0);
   });
 
   it("only takes a page's URL slug, which is what the site matches", async () => {
@@ -545,8 +607,16 @@ describe("integration page claims", () => {
     await submit(claim);
     await submit({ ...claim, email: "other@acme.test", website: "https://acme.test/app" });
     for (const row of rows) Object.assign(row, { status: "pending" });
-    await reviewPluginSubmission(reviewDeps(prisma), { id: "sub-1", decision: "approve" });
-    await reviewPluginSubmission(reviewDeps(prisma), { id: "sub-2", decision: "approve" });
+    await reviewPluginSubmission(
+      reviewDeps(prisma),
+      { id: "sub-1", revision: 0, decision: "approve" },
+      reviewerId,
+    );
+    await reviewPluginSubmission(
+      reviewDeps(prisma),
+      { id: "sub-2", revision: 0, decision: "approve" },
+      reviewerId,
+    );
     rows[0]!.reviewedAt = new Date(1);
     rows[1]!.reviewedAt = new Date(2);
     expect(preview).not.toHaveBeenCalled();

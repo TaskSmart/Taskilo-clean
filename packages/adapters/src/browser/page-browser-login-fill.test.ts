@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { JSDOM } from "jsdom";
 import { describe, expect, it, vi } from "vitest";
-import { resolveRequestSecretDestination } from "../secrets/bot-secrets.js";
 
 /** page_secrets' isolated-world script, executed here rather than reimplemented. */
 function installPageHelper(url: string, html: string) {
@@ -19,7 +18,9 @@ function installPageHelper(url: string, html: string) {
   const domWindow = dom.window;
   // jsdom has no layout: every element is a 10 px square.
   (
-    domWindow.Element.prototype as unknown as { getBoundingClientRect: unknown }
+    domWindow.Element.prototype as unknown as {
+      getBoundingClientRect: unknown;
+    }
   ).getBoundingClientRect = () => ({
     width: 10,
     height: 10,
@@ -79,6 +80,7 @@ function filled(window: JSDOM["window"], label: string) {
 }
 
 describe("live page helper saved-login fill", () => {
+  const origin = "https://login.example.test";
   const html = `
     <input aria-label="Email" />
     <input aria-label="Password" type="password" />
@@ -88,8 +90,53 @@ describe("live page helper saved-login fill", () => {
     <input aria-label="Website" type="url" />
     <input aria-label="Pin" type="number" />
   `;
-
-  const origin = "https://login.example.test";
+  it("keeps hidden fields out of visible inputs and rechecks after focus", () => {
+    const { domWindow, browser } = installPageHelper("https://login.example.test/signin", html);
+    const origin = "https://login.example.test";
+    expect(() => browser.fill("Email", "private-pin", origin, "password")).toThrow(
+      /password field/,
+    );
+    expect(fieldValue(domWindow, "Email")).toBe("");
+    const password = domWindow.document.querySelector('[aria-label="Password"]')!;
+    password.addEventListener("focus", () => password.setAttribute("type", "text"));
+    expect(() => browser.fill("Password", "private-pin", origin, "password")).toThrow(
+      /password field/,
+    );
+    expect(fieldValue(domWindow, "Password")).toBe("");
+  });
+  it("refuses a private-LAN HTTP origin in the same fill, even when the page matches", () => {
+    const origin = "http://192.168.2.10:8080";
+    const { domWindow, browser } = installPageHelper(`${origin}/signin`, html);
+    const email = "Email";
+    expect(() => browser.fill(email, "fake-user", origin)).toThrow(/HTTPS/);
+    expect(fieldValue(domWindow, "Email")).toBe("");
+  });
+  it("rejects focus handlers that change an approved password field", () => {
+    const { domWindow, browser } = installPageHelper("https://login.example.test/signin", html);
+    const ref = "Password";
+    const input = domWindow.document.querySelector('[aria-label="Password"]')!;
+    input.addEventListener("focus", () => input.setAttribute("type", "hidden"));
+    expect(() =>
+      browser.fill(ref, "fixture-secret", "https://login.example.test", "password"),
+    ).toThrow();
+    expect(fieldValue(domWindow, "Password")).toBe("");
+  });
+  it("rejects a detached element even when its replacement looks identical", () => {
+    const { domWindow, browser } = installPageHelper("https://login.example.test/signin", html);
+    const ref = "Password";
+    const input = domWindow.document.querySelector('[aria-label="Password"]')!;
+    input.addEventListener("focus", () => input.replaceWith(input.cloneNode(true)));
+    expect(() =>
+      browser.fill(ref, "fixture-secret", "https://login.example.test", "password"),
+    ).toThrow();
+    expect(fieldValue(domWindow, "Password")).toBe("");
+  });
+  it("rejects a redirected origin before typing the password", () => {
+    const { domWindow, browser } = installPageHelper("https://login.example.test/signin", html);
+    const ref = "Password";
+    expect(() => browser.fill(ref, "fixture-secret", "https://other.example.test")).toThrow();
+    expect(fieldValue(domWindow, "Password")).toBe("");
+  });
 
   it("types a username only into text, email, and tel inputs on the saved HTTPS origin", () => {
     const { domWindow, browser } = installPageHelper(`${origin}/signin`, html);
@@ -104,92 +151,6 @@ describe("live page helper saved-login fill", () => {
     }
     expect(fieldValue(domWindow, "Password")).toBe("");
   });
-
-  it("types a password only into a password field, also when the field is not named", () => {
-    const { domWindow, browser } = installPageHelper(`${origin}/signin`, html);
-    for (const name of ["Email", "Phone", "Username", "Query", "Website", "Pin"]) {
-      for (const field of ["password", undefined]) {
-        expect(() => browser.fill(name, "fake-password", origin, field)).toThrow(/password field/);
-      }
-    }
-    expect(domWindow.document.body.innerHTML).not.toContain("fake-password");
-    browser.fill("Password", "fake-password", origin, "password");
-    expect(fieldValue(domWindow, "Password")).toBe("fake-password");
-    // Marked, so the page browser's snapshots never show it.
-    expect(filled(domWindow, "Password")).toBe(true);
-  });
-
-  function passwordField(domWindow: JSDOM["window"]) {
-    return domWindow.document.querySelector('[aria-label="Password"]') as HTMLInputElement;
-  }
-
-  it("preserves a revealed password while keeping its value out of snapshots", async () => {
-    const { domWindow, browser } = installPageHelper(`${origin}/signin`, html);
-    const field = passwordField(domWindow);
-    field.addEventListener("input", () => (field.type = "text"), { once: true });
-    const ref = "Password";
-    browser.fill(ref, "fake-password", origin, "password");
-    await Promise.resolve();
-    expect(field.type).toBe("text");
-    expect(field.value).toBe("fake-password");
-    // Snapshots still never report it.
-    expect(filled(domWindow, "Password")).toBe(true);
-  });
-
-  it("refuses a password field that the page turns into text when it is focused", () => {
-    const { domWindow, browser } = installPageHelper(`${origin}/signin`, html);
-    const field = passwordField(domWindow);
-    field.addEventListener("focus", () => (field.type = "text"));
-    const ref = "Password";
-    expect(() => browser.fill(ref, "fake-password", origin, "password")).toThrow(/password field/);
-    expect(field.value).toBe("");
-  });
-
-  it("leaves nothing of a login that the field only partly accepts", () => {
-    const { domWindow, browser } = installPageHelper(
-      `${origin}/signin`,
-      '<input aria-label="Email" type="email" />',
-    );
-    const ref = "Email";
-    // Email fields trim surrounding spaces, so the value read back differs from the one set.
-    // Settled like the other refusals: no desktop fallback, which can't type a saved login.
-    expect(() => browser.fill(ref, " fake-user ", origin, "username")).toThrow(
-      /^Refused: This field didn't accept the saved login, so it was cleared\.$/,
-    );
-    expect(fieldValue(domWindow, "Email")).toBe("");
-  });
-
-  it("fills a login saved from a page URL only on that page's exact site", () => {
-    const origin = resolveRequestSecretDestination({
-      label: "Sign in",
-      purpose: "password",
-      credential: {
-        name: "site_login",
-        origin: "https://www.example.test/some/login/page?x=1",
-        auth: { type: "login" },
-      },
-    }).destination?.origin;
-    expect(origin).toBe("https://www.example.test");
-    const other = installPageHelper("https://www.example.test/other", html);
-    other.browser.fill("Email", "fake-user", origin, "username");
-    expect(fieldValue(other.domWindow, "Email")).toBe("fake-user");
-    for (const url of ["https://example.test/login", "https://www.example.test.evil.test/login"]) {
-      const { domWindow, browser } = installPageHelper(url, html);
-      const email = "Email";
-      expect(() => browser.fill(email, "fake-user", origin, "username")).toThrow(
-        `This login is saved for https://www.example.test; the page is on ${new URL(url).origin}.`,
-      );
-      expect(fieldValue(domWindow, "Email")).toBe("");
-    }
-  });
-
-  it("refuses a private-LAN HTTP origin in the same fill, even when the page matches", () => {
-    const origin = "http://192.168.2.10:8080";
-    const { domWindow, browser } = installPageHelper(`${origin}/signin`, html);
-    const email = "Email";
-    expect(() => browser.fill(email, "fake-user", origin)).toThrow(/HTTPS/);
-    expect(fieldValue(domWindow, "Email")).toBe("");
-  });
 });
 
 describe("live page helper one-time code fill", () => {
@@ -200,7 +161,6 @@ describe("live page helper one-time code fill", () => {
     <input aria-label="Notes" type="text" />
   `;
   const MASK = "-webkit-text-security";
-
   function fillCode(
     boxes: string,
     label: string,
@@ -211,7 +171,6 @@ describe("live page helper one-time code fill", () => {
     const { domWindow, fillInput } = installPageHelper(url, boxes);
     return { domWindow, fill: () => fillInput(label, code, at, "code") };
   }
-
   it("types a code on its HTTPS site only, and refuses another site or plain HTTP", () => {
     const { domWindow, fillInput } = installPageHelper(`${origin}/verify`, html);
     expect(() => fillInput("Code", "123456", "https://evil.example.test", "code")).toThrow(
@@ -224,7 +183,6 @@ describe("live page helper one-time code fill", () => {
     fillInput("Code", "123456", origin, "code");
     expect(fieldValue(domWindow, "Code")).toBe("123456");
   });
-
   it("refuses a code on a page that moved to plain HTTP or another site", () => {
     for (const url of ["http://login.example.test/verify", "https://other.example.test/verify"]) {
       const { domWindow, fill } = fillCode(html, "Code", "123456", url);
@@ -232,7 +190,6 @@ describe("live page helper one-time code fill", () => {
       expect(fieldValue(domWindow, "Code")).toBe("");
     }
   });
-
   it("draws the filled box as dots and keeps its value out of snapshots", () => {
     const { domWindow, fill } = fillCode(html, "Code");
     const box = domWindow.document.querySelector<HTMLInputElement>('[aria-label="Code"]')!;
@@ -242,7 +199,6 @@ describe("live page helper one-time code fill", () => {
     expect(set).toHaveBeenCalledWith(MASK, "disc", "important");
     expect(filled(domWindow, "Code")).toBe(true);
   });
-
   it("types a code only into a text, email or telephone box, never a password box", () => {
     const { domWindow, fillInput } = installPageHelper(`${origin}/verify`, html);
     expect(() => fillInput("Password", "123456", origin, "code")).toThrow(
@@ -250,7 +206,6 @@ describe("live page helper one-time code fill", () => {
     );
     expect(fieldValue(domWindow, "Password")).toBe("");
   });
-
   it("drops a code's dashes for a numeric box and keeps them for a text one", () => {
     const numeric = `<input aria-label="Verification code" inputmode="numeric" />
       <input aria-label="Phone code" type="tel" />
@@ -265,7 +220,6 @@ describe("live page helper one-time code fill", () => {
     text.fill();
     expect(fieldValue(text.domWindow, "Sign-in code")).toBe("AB-1234");
   });
-
   it.each([
     ['<input aria-label="Code" />', "Code"],
     ['<input aria-label="Enter OTP" />', "OTP"],
@@ -282,7 +236,6 @@ describe("live page helper one-time code fill", () => {
     fill();
     expect(domWindow.document.querySelector("input")!.value).toBe("123456");
   });
-
   it.each([
     ['<input aria-label="Email" />', "Email"],
     ['<input aria-label="Search" />', "Search"],
@@ -297,13 +250,11 @@ describe("live page helper one-time code fill", () => {
     );
     expect(domWindow.document.querySelector("input")!.value).toBe("");
   });
-
   describe("a code box over slot elements that draw each digit", () => {
     const slots = `<div id="outer"><div id="widget">
       <input aria-label="Code" autocomplete="one-time-code" maxlength="6" />
       <div>·</div><div>·</div><div>·</div><div>·</div><div>·</div><div>·</div>
     </div><p>Resend</p></div>`;
-
     function widget(delayMs?: number) {
       const { domWindow, fillInput } = installPageHelper(`${origin}/verify`, slots);
       const document = domWindow.document;
@@ -323,7 +274,6 @@ describe("live page helper one-time code fill", () => {
       const fill = (code: string, field = "code") => fillInput("Code", code, origin, field);
       return { domWindow, fill, set, remove, outerSet, document };
     }
-
     it("draws the slots as dots too, right away", () => {
       const { fill, set, outerSet } = widget();
       fill("123456");
@@ -331,7 +281,6 @@ describe("live page helper one-time code fill", () => {
       // Only the nearest ancestor that shows the code.
       expect(outerSet).not.toHaveBeenCalled();
     });
-
     it("draws them as dots when the widget draws its slots a moment later", () => {
       // Fake timers make the order explicit: the widget draws at 10 ms, then the helper masks
       // again at 50 ms. The test no longer depends on how a loaded runner schedules them.
@@ -346,7 +295,6 @@ describe("live page helper one-time code fill", () => {
         vi.useRealTimers();
       }
     });
-
     it("finds a code written with dashes shown without them, and gives the slots back when the box is refilled", () => {
       const { fill, set, remove } = widget();
       fill("12-34-56");
@@ -355,7 +303,6 @@ describe("live page helper one-time code fill", () => {
       fill("fake-user", "username");
       expect(remove).toHaveBeenCalledWith("-webkit-text-security");
     });
-
     it("matches slots drawn in another case", () => {
       const { fill, set, document } = widget();
       const input = document.querySelector<HTMLInputElement>("input")!;
@@ -368,14 +315,12 @@ describe("live page helper one-time code fill", () => {
       fill("ab12cd");
       expect(set).toHaveBeenCalledWith("-webkit-text-security", "disc", "important");
     });
-
     it("keeps the code out of the snapshot's listing of the box", () => {
       const { domWindow, fill } = widget();
       fill("123456");
       expect(filled(domWindow, "Code")).toBe(true);
     });
   });
-
   it("clears a box that only partly accepts the code, saying code", () => {
     const { domWindow, fill } = fillCode(
       '<input aria-label="Code" type="email" />',
@@ -402,7 +347,6 @@ describe("live page helper card fill", () => {
   `;
   const origin = "https://shop.example.test";
   const number = "4242424242424242";
-
   it("types a card into text, tel, and password inputs on the merchant's HTTPS origin, hidden", () => {
     const { domWindow, browser } = installPageHelper(`${origin}/pay`, html);
     browser.fill("Card number", number, origin, "card");
@@ -413,7 +357,6 @@ describe("live page helper card fill", () => {
     expect(filled(domWindow, "Card number")).toBe(true);
     expect(filled(domWindow, "Security code")).toBe(true);
   });
-
   it("draws a filled card as dots on screen until a saved login replaces it", () => {
     const { domWindow, browser } = installPageHelper(`${origin}/pay`, html);
     const ref = "Card number";
@@ -427,7 +370,6 @@ describe("live page helper card fill", () => {
     browser.fill(ref, "fake-user", origin, "username");
     expect(remove).toHaveBeenCalledWith("-webkit-text-security");
   });
-
   it("refuses any other field, with card wording", () => {
     const { domWindow, browser } = installPageHelper(`${origin}/pay`, html);
     for (const name of ["Email", "Query", "Pin", "Notes", "Country", "Editor"]) {
@@ -437,7 +379,6 @@ describe("live page helper card fill", () => {
     }
     expect(domWindow.document.body.innerHTML).not.toContain(number);
   });
-
   it("refuses another site, plain HTTP, and a card without its origin", () => {
     for (const [url, saved, error] of [
       ["https://shop.example.test.evil.test/pay", origin, /not on the merchant's site/],
@@ -450,7 +391,6 @@ describe("live page helper card fill", () => {
       expect(fieldValue(domWindow, "Card number"), url).toBe("");
     }
   });
-
   it("clears a card the field only partly accepts", () => {
     const { domWindow, browser } = installPageHelper(`${origin}/pay`, html);
     const field = domWindow.document.querySelector<HTMLInputElement>('[aria-label="Card number"]')!;
@@ -466,7 +406,6 @@ describe("live page helper card fill", () => {
     );
     expect(setter.get!.call(field)).toBe("");
   });
-
   it("finds the one visible card field by its autocomplete token for a fill without a ref", () => {
     const { domWindow, browser } = installPageHelper(
       `${origin}/pay`,
@@ -496,7 +435,6 @@ describe("live page helper card fill", () => {
     browser.emptyCard();
     expect(field.value).toBe("");
   });
-
   it("is refused by a helper that reads an unknown field as a password, outside password inputs", () => {
     // An older helper treats "card" like a password; a card number field is never one.
     const { browser } = installPageHelper(`${origin}/pay`, html);

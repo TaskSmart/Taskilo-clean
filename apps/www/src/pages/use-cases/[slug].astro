@@ -1,0 +1,168 @@
+---
+import Button from "../../components/Button.astro";
+import { LandingBotAvatar } from "../../components/LandingBotAvatar";
+import SiteFrame from "../../components/SiteFrame.astro";
+import { useCaseStructuredData } from "../../use-case-content";
+import { DOWNLOAD_PATH } from "../../site";
+import { TASKILO_USE_CASES, relatedUseCases, type TaskiloUseCase } from "../../use-cases";
+
+export function getStaticPaths() {
+  return TASKILO_USE_CASES.map((item) => ({ params: { slug: item.slug }, props: { item } }));
+}
+
+const { item } = Astro.props as { item: TaskiloUseCase };
+const related = relatedUseCases(item, 3);
+const downloadUrl = `${DOWNLOAD_PATH}?source=use-case&playbook=${item.slug}`;
+const structuredData = useCaseStructuredData(item);
+---
+
+<SiteFrame
+  title={`${item.title} | Taskilo Playbook`}
+  description={item.description}
+  structuredData={structuredData}
+  mainClass="use-case-detail-page"
+  ogImageAlt={`${item.shortTitle}, a Taskilo AI companion playbook.`}
+>
+  <article class="use-case-detail">
+    <nav class="use-case-breadcrumbs" aria-label="Breadcrumb">
+      <a href="/">Home</a>
+      <span aria-hidden="true">/</span>
+      <a href="/use-cases/">Playbooks</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">{item.shortTitle}</span>
+    </nav>
+
+    <header class="use-case-detail__hero">
+      <div class="use-case-detail__identity">
+        <LandingBotAvatar botId={item.companionId} size={112} className="use-case-detail__avatar" />
+        <div>
+          <p class="use-case-eyebrow">{item.category} · Ready to configure</p>
+          <h1>{item.title}</h1>
+          <p class="use-case-detail__lead">{item.description}</p>
+        </div>
+      </div>
+      <aside class="use-case-outcome" aria-label="Expected outcome">
+        <span>Expected outcome</span>
+        <strong>{item.outcome}</strong>
+        <Button href={downloadUrl}>Download Taskilo</Button>
+        <small>Configure and review this workflow after installation.</small>
+      </aside>
+    </header>
+
+    <dl class="use-case-facts" aria-label="Playbook summary">
+      <div><dt>Companion</dt><dd>{item.companion}</dd></div>
+      <div><dt>Setup time</dt><dd>{item.setupTime}</dd></div>
+      <div><dt>Cadence</dt><dd>{item.cadence}</dd></div>
+      <div><dt>Last reviewed</dt><dd><time datetime={item.reviewed}>{item.reviewed}</time></dd></div>
+    </dl>
+
+    <div class="use-case-detail__body">
+      <div class="use-case-detail__main">
+        <section aria-labelledby="setup-heading">
+          <p class="use-case-eyebrow">Setup</p>
+          <h2 id="setup-heading">How to configure this playbook</h2>
+          <ol class="use-case-steps">
+            {item.steps.map((step, index) => (
+              <li id={`step-${index + 1}`}>
+                <span>{String(index + 1).padStart(2, "0")}</span>
+                <div><h3>{step.title}</h3><p>{step.body}</p></div>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <section class="use-case-instruction" aria-labelledby="instruction-heading">
+          <div class="use-case-instruction__heading">
+            <div>
+              <p class="use-case-eyebrow">Starter instruction</p>
+              <h2 id="instruction-heading">Give {item.companion} a clear first brief.</h2>
+            </div>
+            <button
+              class="button button--secondary button--small"
+              type="button"
+              data-copy-instruction
+              data-slug={item.slug}
+            >
+              <span data-copy-label>Copy instruction</span>
+            </button>
+          </div>
+          <pre><code data-instruction>{item.starterInstruction}</code></pre>
+          <p>Adjust names, sources, and approval limits before the first run.</p>
+        </section>
+      </div>
+
+      <aside class="use-case-detail__sidebar">
+        <section>
+          <h2>Works with</h2>
+          <ul class="use-case-chip-list">{item.apps.map((app) => <li>{app}</li>)}</ul>
+        </section>
+        <section>
+          <h2>Run it through</h2>
+          <ul class="use-case-chip-list">{item.modes.map((mode) => <li>{mode}</li>)}</ul>
+        </section>
+        <section>
+          <h2>Permissions</h2>
+          <ul class="use-case-permission-list">
+            {item.permissions.map((permission) => <li>{permission}</li>)}
+          </ul>
+        </section>
+        <section class="use-case-guardrail">
+          <p class="use-case-eyebrow">Safety boundary</p>
+          <h2>Keep a human at the consequential step.</h2>
+          <p>{item.guardrail}</p>
+        </section>
+      </aside>
+    </div>
+
+    <section class="use-case-related" aria-labelledby="related-heading">
+      <div class="use-case-related__heading">
+        <div><p class="use-case-eyebrow">Keep exploring</p><h2 id="related-heading">Related playbooks</h2></div>
+        <a href="/use-cases/">See all playbooks <span aria-hidden="true">→</span></a>
+      </div>
+      <div class="use-case-related__grid">
+        {related.map((entry) => (
+          <a href={`/use-cases/${entry.slug}/`}>
+            <LandingBotAvatar botId={entry.companionId} size={48} />
+            <span>{entry.category}</span>
+            <strong>{entry.shortTitle}</strong>
+            <p>{entry.outcome}</p>
+          </a>
+        ))}
+      </div>
+    </section>
+
+    <section class="use-case-final-cta">
+      <LandingBotAvatar botId={item.companionId} size={84} className="use-case-final-cta__avatar" />
+      <div><p class="use-case-eyebrow">Make it yours</p><h2>Start with this plan, then teach Taskilo your way of working.</h2></div>
+      <Button href={downloadUrl}>Download Taskilo</Button>
+    </section>
+  </article>
+</SiteFrame>
+
+<script>
+  const copyButton = document.querySelector<HTMLButtonElement>("[data-copy-instruction]");
+  const instruction = document.querySelector<HTMLElement>("[data-instruction]");
+  const label = copyButton?.querySelector<HTMLElement>("[data-copy-label]");
+
+  copyButton?.addEventListener("click", async () => {
+    if (!instruction || !label) return;
+    try {
+      await navigator.clipboard.writeText(instruction.textContent || "");
+      label.textContent = "Copied";
+      window.dispatchEvent(new CustomEvent("taskilo:analytics", {
+        detail: { event: "use_case_instruction_copied", properties: { slug: copyButton.dataset.slug || "unknown" } },
+      }));
+      window.setTimeout(() => { label.textContent = "Copy instruction"; }, 2200);
+    } catch {
+      label.textContent = "Copy failed";
+    }
+  });
+
+  document.querySelectorAll<HTMLAnchorElement>('a[href*="source=use-case"]').forEach((link) => {
+    link.addEventListener("click", () => {
+      window.dispatchEvent(new CustomEvent("taskilo:analytics", {
+        detail: { event: "use_case_download_clicked", properties: { slug: copyButton?.dataset.slug || "unknown" } },
+      }));
+    });
+  });
+</script>

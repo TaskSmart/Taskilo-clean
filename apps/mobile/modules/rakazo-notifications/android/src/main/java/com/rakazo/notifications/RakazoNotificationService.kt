@@ -394,7 +394,7 @@ class RakazoNotificationService : Service() {
   }
 
   companion object {
-    private const val TAG = "RakazoNotifications"
+    private const val TAG = "TaskiloNotifications"
     private const val LIVE_NOTIFICATION_ID = 1101
     private const val ACTION_THREAD_CHANGED = "com.rakazo.notifications.THREAD_CHANGED"
     private const val PROMOTED_ONGOING_EXTRA = "android.requestPromotedOngoing"
@@ -492,7 +492,7 @@ private fun runs(
   endpoint: String,
   token: String,
   spaceId: String,
-  headers: String,
+  headers: Map<String, String>,
   filter: String,
 ): List<RunRecord> {
   val root = rpc(endpoint, token, spaceId, headers, "runs/list", JSONObject().put("filter", filter))
@@ -518,14 +518,14 @@ private fun runs(
 private fun isWorking(run: RunRecord): Boolean =
   run.status == "queued" || run.status == "leased" || run.status == "running"
 
-private fun avatarStyle(endpoint: String, token: String, spaceId: String, headers: String): String =
+private fun avatarStyle(endpoint: String, token: String, spaceId: String, headers: Map<String, String>): String =
   rpc(endpoint, token, spaceId, headers, "me", JSONObject()).optString("avatarStyle", "organic")
 
 private fun latestReply(
   endpoint: String,
   token: String,
   spaceId: String,
-  headers: String,
+  headers: Map<String, String>,
   run: RunRecord,
 ): String? {
   val target = JSONObject().apply {
@@ -1009,7 +1009,7 @@ internal fun rpc(
   endpoint: String,
   token: String,
   spaceId: String,
-  headers: String,
+  headers: Map<String, String>,
   procedure: String,
   input: JSONObject,
 ): JSONObject {
@@ -1023,7 +1023,8 @@ internal fun rpc(
     // An access proxy in front of the server answers a refused request with a redirect to its login
     // page; following it would read that page as the server's answer.
     connection.instanceFollowRedirects = false
-    serverHeaders(headers).forEach { (name, value) -> connection.setRequestProperty(name, value) }
+    require(allowedNotificationHeaders(endpoint, headers)) { "Invalid custom headers" }
+    headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
     connection.setRequestProperty("Content-Type", "application/json")
     connection.setRequestProperty("Origin", "rakazo://")
     connection.setRequestProperty("Authorization", "Bearer $token")
@@ -1055,19 +1056,6 @@ internal fun rpc(
   } finally {
     connection.disconnect()
   }
-}
-
-/** The saved headers; a value that is not a JSON object of strings sends none. */
-private fun serverHeaders(headers: String): Map<String, String> {
-  if (headers.isBlank()) return emptyMap()
-  val root = try {
-    JSONObject(headers)
-  } catch (_: JSONException) {
-    return emptyMap()
-  }
-  return root.keys().asSequence().mapNotNull { name ->
-    (root.opt(name) as? String)?.let { name to it }
-  }.toMap()
 }
 
 private fun JSONObject.requiredString(name: String): String =

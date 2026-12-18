@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+
 import { commitSpaceRename, countUnreadChats, sidebarGroupsForSpaces } from "./space-sidebar";
 
 function chat(id: string, name: string) {
@@ -16,7 +17,11 @@ function chat(id: string, name: string) {
 function space(
   id: string,
   name: string,
-  options: { canRename?: boolean; canDelete?: boolean; bots?: ReturnType<typeof chat>[] } = {},
+  options: {
+    canRename?: boolean;
+    canDelete?: boolean;
+    bots?: ReturnType<typeof chat>[];
+  } = {},
 ) {
   return {
     id,
@@ -101,6 +106,17 @@ describe("sidebarGroupsForSpaces", () => {
     ]);
   });
 
+  it("names the only space so its settings stay accessible", () => {
+    const [group] = sidebarGroupsForSpaces([space("space-1", "Personal", { canRename: true })], "");
+    expect(group).toMatchObject({
+      title: "Personal",
+      spaceName: "Personal",
+      canOpenSpaceSettings: true,
+      showLock: false,
+    });
+    expect(group?.bots).toHaveLength(1);
+  });
+
   it("shows pinned chats as untitled tiles and names the list after them by its Space", () => {
     const input = space("space-1", "Personal", {
       canRename: true,
@@ -133,7 +149,6 @@ describe("sidebarGroupsForSpaces", () => {
 
   it("names the only space on the header that holds its settings", () => {
     const [group] = sidebarGroupsForSpaces([space("space-1", "Personal", { canRename: true })], "");
-
     expect(group).toMatchObject({
       title: "Personal",
       spaceName: "Personal",
@@ -151,7 +166,6 @@ describe("sidebarGroupsForSpaces", () => {
       ],
       "",
     );
-
     expect(groups.map((group) => group.title)).toEqual(["Personal", "Support"]);
     expect(groups[0]).toMatchObject({ canOpenSpaceSettings: true });
     expect(groups[1]).toMatchObject({
@@ -165,7 +179,6 @@ describe("sidebarGroupsForSpaces", () => {
       [space("space-1", "Personal", { canRename: true }), space("space-2", "Shared")],
       "",
     );
-
     expect(groups[1]).toMatchObject({
       title: "Shared",
       canOpenSpaceSettings: true,
@@ -196,17 +209,14 @@ describe("commitSpaceRename", () => {
     const refresh = vi.fn(async () => {
       throw new Error("list failed");
     });
-
     await expect(commitSpaceRename({ rename, apply, refresh })).resolves.toBeUndefined();
     expect(rename).toHaveBeenCalledOnce();
     expect(apply).toHaveBeenCalledOnce();
     expect(refresh).toHaveBeenCalledOnce();
   });
-
   it("does not apply a name when the rename itself fails", async () => {
     const apply = vi.fn();
     const refresh = vi.fn(async () => undefined);
-
     await expect(
       commitSpaceRename({
         rename: async () => {
@@ -219,6 +229,28 @@ describe("commitSpaceRename", () => {
     expect(apply).not.toHaveBeenCalled();
     expect(refresh).not.toHaveBeenCalled();
   });
+});
+
+it("hides future snoozes from the roster and badge, retains search, and restores expired chats", () => {
+  const now = Date.parse("2026-11-15T12:00:00Z");
+  const later = new Date(now + 3600000).toISOString();
+  const input = {
+    ...space("s", "Work"),
+    bots: [
+      { ...chat("awake", "Awake"), unread: true },
+      { ...chat("sleep", "Sleeping"), unread: true, pinned: true, snoozedUntil: later },
+    ],
+    groups: [{ ...chat("group", "Sleeping team"), unread: true, snoozedUntil: later }],
+  };
+  const normal = sidebarGroupsForSpaces([input], "", undefined, now);
+  expect(normal.flatMap((group) => group.bots).map((row) => row.id)).toEqual(["awake"]);
+  expect(countUnreadChats(normal)).toBe(1);
+  expect(
+    sidebarGroupsForSpaces([input], "sleep", undefined, now)
+      .flatMap((group) => group.bots)
+      .map((row) => row.id),
+  ).toEqual(["sleep", "group"]);
+  expect(countUnreadChats(sidebarGroupsForSpaces([input], "", undefined, now + 3600000))).toBe(3);
 });
 
 it("counts unread bots and groups from the sidebar across spaces", () => {
@@ -259,14 +291,12 @@ describe("snoozed chats", () => {
       undefined,
       now,
     ).flatMap((section) => section.bots.map((item) => ({ id: item.id, woke: item.woke })));
-
   it("leaves snoozed chats out of the list and marks woken ones", () => {
     expect(roster("")).toEqual([
       { id: "woken", woke: true },
       { id: "plain", woke: false },
     ]);
   });
-
   it("still finds a snoozed chat by search", () => {
     expect(roster("later")).toEqual([{ id: "later", woke: false }]);
   });

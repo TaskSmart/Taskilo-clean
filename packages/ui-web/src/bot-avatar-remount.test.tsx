@@ -12,7 +12,7 @@ it("gives another bot a fresh Rakazo avatar, so its new loops join the shared cl
   const root = createRoot(container);
   // Small enough to stay still, which keeps motion observers out of jsdom.
   const avatar = (identity: string, color: string) => (
-    <BotAvatar avatarSet="rakazo" identity={identity} color={color} size={20} />
+    <BotAvatar avatarSet="rakazo" identity={identity} color={`${color}::shape_0`} size={20} />
   );
   act(() => root.render(avatar("bot-a", "#8B5CF6")));
   const first = container.querySelector("svg");

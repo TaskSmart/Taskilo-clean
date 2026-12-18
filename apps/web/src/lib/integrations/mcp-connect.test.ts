@@ -46,7 +46,7 @@ it("gives the desktop shell a per-server sign-in window and completes its captur
   openPopup();
 
   try {
-    const connecting = connectMcpOauth("clx123");
+    const connecting = connectMcpOauth("clx123", { spaceId: "space-a" });
     await vi.waitFor(() => expect(captured).toBeTypeOf("function"));
     expect(window.open).toHaveBeenCalledWith(
       authorizationUrl,
@@ -64,11 +64,14 @@ it("gives the desktop shell a per-server sign-in window and completes its captur
     captured?.({ serverId: "clx123", code: "code-1", state: "session-1" });
     await expect(connecting).resolves.toBe("connected");
     expect(rpcMock.mcp.oauth.complete).toHaveBeenCalledOnce();
-    expect(rpcMock.mcp.oauth.complete).toHaveBeenCalledWith({
-      sessionId: "session-1",
-      code: "code-1",
-      state: "session-1",
-    });
+    expect(rpcMock.mcp.oauth.complete).toHaveBeenCalledWith(
+      {
+        sessionId: "session-1",
+        code: "code-1",
+        state: "session-1",
+      },
+      { context: { spaceId: "space-a" }, signal: undefined },
+    );
     expect(unsubscribe).toHaveBeenCalled();
   } finally {
     delete window.rakazoDesktop;
@@ -191,13 +194,16 @@ it("lets the desktop shell finish a sign-in the provider sent to a loopback addr
   openPopup();
 
   try {
-    const connecting = connectMcpOauth("clx123");
+    const connecting = connectMcpOauth("clx123", { spaceId: "space-a" });
     await vi.waitFor(() => expect(loopback).toBeTypeOf("function"));
-    expect(rpcMock.mcp.oauth.begin).toHaveBeenCalledWith({
-      serverId: "clx123",
-      redirectUri: `${window.location.origin}/mcp/oauth/callback`,
-      capturesLoopback: true,
-    });
+    expect(rpcMock.mcp.oauth.begin).toHaveBeenCalledWith(
+      {
+        serverId: "clx123",
+        redirectUri: `${window.location.origin}/mcp/oauth/callback`,
+        capturesLoopback: true,
+      },
+      { context: { spaceId: "space-a" }, signal: undefined },
+    );
 
     // Another sign-in's loopback code, or one without a state, is not this session's.
     loopback?.({ code: "code-0", state: "session-0" });
@@ -208,11 +214,14 @@ it("lets the desktop shell finish a sign-in the provider sent to a loopback addr
     loopback?.({ code: "code-1", state: "session-1" });
     await expect(connecting).resolves.toBe("connected");
     expect(rpcMock.mcp.oauth.complete).toHaveBeenCalledOnce();
-    expect(rpcMock.mcp.oauth.complete).toHaveBeenCalledWith({
-      sessionId: "session-1",
-      code: "code-1",
-      state: "session-1",
-    });
+    expect(rpcMock.mcp.oauth.complete).toHaveBeenCalledWith(
+      {
+        sessionId: "session-1",
+        code: "code-1",
+        state: "session-1",
+      },
+      { context: { spaceId: "space-a" }, signal: undefined },
+    );
     expect(releaseLoopback).toHaveBeenCalled();
     expect(releaseCallback).toHaveBeenCalled();
   } finally {

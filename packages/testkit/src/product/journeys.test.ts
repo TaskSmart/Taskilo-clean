@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runJobKey } from "@rakazo/adapter-kit";
@@ -25,6 +25,7 @@ import {
   ACTIVE_RUN_STATUSES,
   answerableAskMessageIds,
   ONCE_ROUTINE_CRON,
+  STOPPED_HELPER_RESULT,
   settleRunSubagents,
   stuckWorkStatusMessages,
 } from "@rakazo/core";
@@ -45,25 +46,52 @@ import { sessionCookieHeader } from "../index.js";
 import { createModelConnectionFixtureFetch } from "../model-connection-fixture.js";
 import { asSystem } from "../system-db.js";
 
-type App = { request: (input: string, init?: RequestInit) => Response | Promise<Response> };
+type App = {
+  request: (input: string, init?: RequestInit) => Response | Promise<Response>;
+};
+
+async function controlReleaseInput(app: App, cookie: string, botId: string, reason = "done") {
+  const status = await rpc<{
+    controlLeaseId: string | null;
+  }>(app, cookie, "computer/status", { botId });
+  return {
+    botId,
+    reason,
+    leaseId: status.controlLeaseId ?? undefined,
+  };
+}
+
 process.env.WAKEUP_DRIVER = "memory";
+
 process.env.SANDBOX_PROVIDER = "fake";
+
 process.env.AGENT_RUNTIME = "scripted";
 
 const hasDb = process.env.VERIFY_DATABASE === "1" && Boolean(process.env.DATABASE_URL);
+
 const describeJourneys = hasDb ? describe : describe.skip;
+
 let botIntroHarness: BotIntroHarness | undefined;
 
 describeJourneys("required product journeys", () => {
   let app: App;
+
   let stop: () => Promise<void>;
+
   let prisma: Awaited<ReturnType<typeof createApp>>["prisma"];
+
   let appPrisma: Awaited<ReturnType<typeof createApp>>["prisma"];
+
   const connector = new DestinationEmulator();
+
   let executor: Awaited<ReturnType<typeof createApp>>["executor"];
+
   let jobs: Awaited<ReturnType<typeof createApp>>["jobs"];
+
   let sandbox: Awaited<ReturnType<typeof createApp>>["sandbox"];
+
   const stamp = Date.now();
+
   const dataDir = mkdtempSync(path.join(tmpdir(), "rakazo-journey-"));
 
   /** Runs every action without a card, for journeys about something other than approvals. */
@@ -71,9 +99,22 @@ describeJourneys("required product journeys", () => {
     await rpc(app, cookie, "autoReview/set", { mode: "never" });
   }
 
+  async function allowTool(cookie: string, matchValue: string) {
+    await rpc(app, cookie, "approvalRules/set", {
+      effect: "always_allow",
+      matchKind: "tool",
+      matchValue,
+    });
+  }
+
   async function sendAndWait(app: App, cookie: string, botId: string, text: string) {
-    const { runId } = await rpc<{ runId: string }>(app, cookie, "threads/send", { botId, text });
-    let terminal = null as { status: string; error: string | null } | null;
+    const { runId } = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", { botId, text });
+    let terminal = null as {
+      status: string;
+      error: string | null;
+    } | null;
     await waitForDatabase(async () => {
       terminal = await prisma.run.findUnique({
         where: { id: runId },
@@ -110,15 +151,13 @@ describeJourneys("required product journeys", () => {
     text: string,
     waitForBotId?: string,
   ) {
-    const { runIds, runId } = await rpc<{ runId: string; runIds?: string[] }>(
-      app,
-      cookie,
-      "threads/send",
-      {
-        groupId,
-        text,
-      },
-    );
+    const { runIds, runId } = await rpc<{
+      runId: string;
+      runIds?: string[];
+    }>(app, cookie, "threads/send", {
+      groupId,
+      text,
+    });
     let targets = runIds ?? [runId];
     if (waitForBotId) {
       const runs = await prisma.run.findMany({
@@ -131,7 +170,10 @@ describeJourneys("required product journeys", () => {
       }
     }
     for (const runId of targets) {
-      let terminal = null as { status: string; error: string | null } | null;
+      let terminal = null as {
+        status: string;
+        error: string | null;
+      } | null;
       await waitForDatabase(async () => {
         terminal = await prisma.run.findUnique({
           where: { id: runId },
@@ -222,7 +264,9 @@ describeJourneys("required product journeys", () => {
         yield* exportWorkspace(ref, context);
       });
     try {
-      const update = await rpc<{ id: string }>(app, cookie, "computer/update", { botId: bot.id });
+      const update = await rpc<{
+        id: string;
+      }>(app, cookie, "computer/update", { botId: bot.id });
       await waitForDatabase(
         async () =>
           (await prisma.computerUpdate.findUniqueOrThrow({ where: { id: update.id } })).stage ===
@@ -331,7 +375,9 @@ describeJourneys("required product journeys", () => {
     await rpc(app, cookie, "computer/boot", { botId: bot.id });
     // Opening the Shell tab holds a user takeover with no run waiting on it.
     await rpc(app, cookie, "computer/takeover", { botId: bot.id });
-    const update = await rpc<{ id: string }>(app, cookie, "computer/update", { botId: bot.id });
+    const update = await rpc<{
+      id: string;
+    }>(app, cookie, "computer/update", { botId: bot.id });
     await waitForDatabase(
       async () =>
         (await prisma.computerUpdate.findUniqueOrThrow({ where: { id: update.id } })).status ===
@@ -360,7 +406,9 @@ describeJourneys("required product journeys", () => {
     );
     await rpc(app, cookie, "computer/boot", { botId: bot.id });
     await rpc(app, cookie, "computer/takeover", { botId: bot.id });
-    const update = await rpc<{ id: string }>(app, cookie, "computer/recover", { botId: bot.id });
+    const update = await rpc<{
+      id: string;
+    }>(app, cookie, "computer/recover", { botId: bot.id });
     await waitForDatabase(
       async () =>
         (await prisma.computerUpdate.findUniqueOrThrow({ where: { id: update.id } })).status ===
@@ -426,12 +474,10 @@ describeJourneys("required product journeys", () => {
       });
       return computer.controlHolder === "user" && computer.controlBotId === bot.id;
     });
-
     for (const proc of ["computer/update", "computer/recover", "computer/reset"] as const) {
       const response = await raw(app, cookie, proc, { botId: bot.id });
       expect(response.status).toBe(409);
     }
-
     const run = await prisma.run.findUniqueOrThrow({ where: { id: runId } });
     expect(run.status).toBe("waiting_takeover");
     const computer = await prisma.computer.findFirstOrThrow({
@@ -448,12 +494,11 @@ describeJourneys("required product journeys", () => {
 
   it("1+2: users are isolated and workspace bots share the Team Computer", async () => {
     const ada = await signup(app, `ada-j-${stamp}@rakazo.test`, "Ada Journey");
+    await allowTool(ada, "write_file");
     const bob = await signup(app, `bob-j-${stamp}@rakazo.test`, "Bob Journey");
-
     const adaMe = await rpc<Me>(app, ada, "me");
     const bobMe = await rpc<Me>(app, bob, "me");
     expect(adaMe.spaceId).not.toBe(bobMe.spaceId);
-
     const chief = await rpc<Bot>(app, ada, "bots/create", {
       name: "Chief",
       title: "Chief of staff",
@@ -484,29 +529,37 @@ describeJourneys("required product journeys", () => {
     expect(coder.computerMode).toBe("team");
     expect(chiefRecord!.computerId).toBe(coderRecord!.computerId);
     expect(chiefRecord!.computerId).not.toBe(bobRecord!.computerId);
-
     const bobList = await rpc<Bot[]>(app, bob, "bots/list");
     expect(bobList.map((b) => b.id)).not.toContain(chief.id);
     const forbidden = await raw(app, bob, "bots/get", { botId: chief.id });
     expect(forbidden.status).toBeGreaterThanOrEqual(400);
-
     const pinned = await rpc<Bot>(app, ada, "bots/update", { botId: coder.id, pinned: true });
     expect(pinned.pinned).toBe(true);
     const [section, concurrentSection] = await Promise.all([
-      rpc<{ id: string; name: string }>(app, ada, "botSections/create", {
+      rpc<{
+        id: string;
+        name: string;
+      }>(app, ada, "botSections/create", {
         botId: chief.id,
         name: "Planning",
       }),
-      rpc<{ id: string; name: string }>(app, ada, "botSections/create", {
+      rpc<{
+        id: string;
+        name: string;
+      }>(app, ada, "botSections/create", {
         botId: coder.id,
         name: "Planning",
       }),
     ]);
     expect(section.name).toBe("Planning");
     expect(concurrentSection.id).toBe(section.id);
-    expect(await rpc<Array<{ id: string }>>(app, ada, "botSections/list")).toEqual([
-      expect.objectContaining({ id: section.id }),
-    ]);
+    expect(
+      await rpc<
+        Array<{
+          id: string;
+        }>
+      >(app, ada, "botSections/list"),
+    ).toEqual([expect.objectContaining({ id: section.id })]);
     expect(
       (await rpc<Bot[]>(app, ada, "bots/list")).find((bot) => bot.id === chief.id)?.sectionId,
     ).toBe(section.id);
@@ -519,15 +572,26 @@ describeJourneys("required product journeys", () => {
     });
     expect(foreignSection.status).toBeGreaterThanOrEqual(400);
     expect(await rpc<unknown[]>(app, bob, "botSections/list")).toEqual([]);
-    const renamed = await rpc<{ id: string; name: string }>(app, ada, "botSections/update", {
+    const renamed = await rpc<{
+      id: string;
+      name: string;
+    }>(app, ada, "botSections/update", {
       sectionId: section.id,
       name: "Delivery",
     });
     expect(renamed).toMatchObject({ id: section.id, name: "Delivery" });
-    expect(await rpc<Array<{ id: string; name: string }>>(app, ada, "botSections/list")).toEqual([
-      expect.objectContaining({ id: section.id, name: "Delivery" }),
-    ]);
-    await rpc<{ id: string; name: string }>(app, ada, "botSections/create", {
+    expect(
+      await rpc<
+        Array<{
+          id: string;
+          name: string;
+        }>
+      >(app, ada, "botSections/list"),
+    ).toEqual([expect.objectContaining({ id: section.id, name: "Delivery" })]);
+    await rpc<{
+      id: string;
+      name: string;
+    }>(app, ada, "botSections/create", {
       botId: coder.id,
       name: "Archive",
     });
@@ -541,7 +605,14 @@ describeJourneys("required product journeys", () => {
       name: "Stolen",
     });
     expect(foreignRename.status).toBeGreaterThanOrEqual(400);
-    expect(await rpc<Array<{ id: string; name: string }>>(app, ada, "botSections/list")).toEqual(
+    expect(
+      await rpc<
+        Array<{
+          id: string;
+          name: string;
+        }>
+      >(app, ada, "botSections/list"),
+    ).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: section.id, name: "Delivery" })]),
     );
     const foreignDelete = await raw(app, bob, "botSections/remove", { sectionId: section.id });
@@ -552,7 +623,13 @@ describeJourneys("required product journeys", () => {
       releasedGroups: 0,
     });
     expect(
-      (await rpc<Array<{ id: string }>>(app, ada, "botSections/list")).map((item) => item.id),
+      (
+        await rpc<
+          Array<{
+            id: string;
+          }>
+        >(app, ada, "botSections/list")
+      ).map((item) => item.id),
     ).not.toContain(section.id);
     expect(
       (await rpc<Bot[]>(app, ada, "bots/list")).find((bot) => bot.id === chief.id)?.sectionId,
@@ -571,7 +648,6 @@ describeJourneys("required product journeys", () => {
     });
     expect(duplicate.id).not.toBe(chief.id);
     expect((await rpc<Bot[]>(app, ada, "bots/list"))[0]?.id).toBe(coder.id);
-
     await sendAndWait(
       app,
       ada,
@@ -590,23 +666,33 @@ describeJourneys("required product journeys", () => {
       (await rpc<Bot[]>(app, ada, "bots/list")).find((bot) => bot.id === chief.id)?.unread,
     ).toBe(true);
     await sendAndWait(app, ada, coder.id, "remember that coder prefers rust");
-
-    const chiefFile = await rpc<{ path: string; content: string }>(app, ada, "computer/readFile", {
+    const chiefFile = await rpc<{
+      path: string;
+      content: string;
+    }>(app, ada, "computer/readFile", {
       botId: chief.id,
       path: "notes/result.txt",
     });
     expect(chiefFile.content).toContain("isolation-ok");
-    const computer = await rpc<{ state: string }>(app, ada, "computer/status", { botId: chief.id });
+    const computer = await rpc<{
+      state: string;
+    }>(app, ada, "computer/status", { botId: chief.id });
     expect(computer.state).toBe("running");
     // Stop is refused while another bot's run still holds the shared computer.
     await waitForComputerRelease(coder.id);
     await rpc(app, ada, "computer/stop", { botId: chief.id });
-    const persisted = await rpc<{ content: string }>(app, ada, "computer/readFile", {
+    const persisted = await rpc<{
+      content: string;
+    }>(app, ada, "computer/readFile", {
       botId: chief.id,
       path: "notes/result.txt",
     });
     expect(persisted.content).toContain("isolation-ok");
-    const coderMem = await rpc<Array<{ content: string }>>(app, ada, "memory/list", {
+    const coderMem = await rpc<
+      Array<{
+        content: string;
+      }>
+    >(app, ada, "memory/list", {
       botId: coder.id,
     });
     expect(coderMem.some((m) => m.content.toLowerCase().includes("rust"))).toBe(true);
@@ -638,7 +724,12 @@ describeJourneys("required product journeys", () => {
       instructions: "",
       notifyOnFinish: true,
     });
-    const [doc] = await rpc<Array<{ id: string; revision: number }>>(app, cookie, "memory/list", {
+    const [doc] = await rpc<
+      Array<{
+        id: string;
+        revision: number;
+      }>
+    >(app, cookie, "memory/list", {
       botId: bot.id,
     });
     if (!doc) throw new Error("Missing seeded memory");
@@ -678,7 +769,11 @@ describeJourneys("required product journeys", () => {
       description: "",
       instructions: "",
     });
-    const [doc] = await rpc<Array<{ id: string }>>(app, cookie, "memory/list", {
+    const [doc] = await rpc<
+      Array<{
+        id: string;
+      }>
+    >(app, cookie, "memory/list", {
       botId: bot.id,
     });
     await rpc(app, cookie, "memory/update", {
@@ -690,6 +785,7 @@ describeJourneys("required product journeys", () => {
 
   it("clears a conversation without removing the bot, computer, memory, or routines", async () => {
     const cookie = await signup(app, `clear-j-${stamp}@rakazo.test`, "Clear Journey");
+    await allowTool(cookie, "write_file");
     const bot = await rpc<Bot>(app, cookie, "bots/create", {
       name: "Keeper",
       title: "Keeps its setup",
@@ -703,14 +799,20 @@ describeJourneys("required product journeys", () => {
       bot.id,
       "write a file in your home called notes/result.txt that says kept-after-clear",
     );
-    const memories = await rpc<Array<{ id: string }>>(app, cookie, "memory/list", {
+    const memories = await rpc<
+      Array<{
+        id: string;
+      }>
+    >(app, cookie, "memory/list", {
       botId: bot.id,
     });
     await rpc(app, cookie, "memory/update", {
       documentId: memories[0]!.id,
       content: "# Keeper\n\nRemember this after clearing.",
     });
-    const routine = await rpc<{ id: string }>(app, cookie, "routines/create", {
+    const routine = await rpc<{
+      id: string;
+    }>(app, cookie, "routines/create", {
       botId: bot.id,
       name: "Kept routine",
       prompt: "Check in",
@@ -749,9 +851,7 @@ describeJourneys("required product journeys", () => {
         historyCompactionGeneration: 3,
       },
     });
-
     await rpc(app, cookie, "threads/clear", { botId: bot.id });
-
     const snap = await rpc<Snap>(app, cookie, "threads/get", { botId: bot.id });
     expect(snap.messages).toEqual([]);
     expect(snap.run).toBeNull();
@@ -788,7 +888,6 @@ describeJourneys("required product journeys", () => {
     expect(await rpc(app, cookie, "routines/list", { botId: bot.id })).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: routine.id })]),
     );
-
     await expect(
       runAsSystem("background job run.continue", () =>
         appendEvent(appPrisma, {
@@ -815,7 +914,6 @@ describeJourneys("required product journeys", () => {
     expect(await prisma.event.findMany({ where: { threadId: thread.id } })).toMatchObject([
       { type: "thread.cleared" },
     ]);
-
     const after = await sendAndWait(
       app,
       cookie,
@@ -828,6 +926,7 @@ describeJourneys("required product journeys", () => {
 
   it("2b: two Team bots send at once on distinct screens", async () => {
     const cookie = await signup(app, `parallel-j-${stamp}@rakazo.test`, "Parallel");
+    await allowTool(cookie, "computer_act");
     const writer = await rpc<Bot>(app, cookie, "bots/create", {
       name: "Writer",
       title: "",
@@ -850,22 +949,30 @@ describeJourneys("required product journeys", () => {
     expect(researcherSnap.run?.status).toBe("completed");
     expect(
       (
-        await rpc<{ busyBotName: string | null }>(app, cookie, "computer/status", {
+        await rpc<{
+          busyBotName: string | null;
+        }>(app, cookie, "computer/status", {
           botId: writer.id,
         })
       ).busyBotName,
     ).toBeNull();
     expect(
       (
-        await rpc<{ busyBotName: string | null }>(app, cookie, "computer/status", {
+        await rpc<{
+          busyBotName: string | null;
+        }>(app, cookie, "computer/status", {
           botId: researcher.id,
         })
       ).busyBotName,
     ).toBeNull();
-    const writerScreen = await rpc<{ url: string | null }>(app, cookie, "computer/screenUrl", {
+    const writerScreen = await rpc<{
+      url: string | null;
+    }>(app, cookie, "computer/screenUrl", {
       botId: writer.id,
     });
-    const researcherScreen = await rpc<{ url: string | null }>(app, cookie, "computer/screenUrl", {
+    const researcherScreen = await rpc<{
+      url: string | null;
+    }>(app, cookie, "computer/screenUrl", {
       botId: researcher.id,
     });
     const screenOf = (url: string | null) => {
@@ -882,6 +989,7 @@ describeJourneys("required product journeys", () => {
 
   it("3: disconnect and reconnect from a cursor reconstructs the thread", async () => {
     const cookie = await signup(app, `cursor-j-${stamp}@rakazo.test`, "Cursor");
+    await allowTool(cookie, "write_file");
     const bot = await rpc<Bot>(app, cookie, "bots/create", {
       name: "Chief",
       title: "",
@@ -926,7 +1034,7 @@ describeJourneys("required product journeys", () => {
     expect(JSON.stringify(waiting.messages)).not.toMatch(/password|secret|token/i);
     await rpc(app, cookie, "computer/boot", { botId: bot.id });
     await rpc(app, cookie, "computer/takeover", { botId: bot.id });
-    await rpc(app, cookie, "computer/release", { botId: bot.id, reason: "done" });
+    await rpc(app, cookie, "computer/release", await controlReleaseInput(app, cookie, bot.id));
     const done = await waitFor(
       app,
       cookie,
@@ -935,11 +1043,10 @@ describeJourneys("required product journeys", () => {
     );
     expect(JSON.stringify(done.messages).toLowerCase()).toMatch(/signed in|session/);
     expect(done.run?.status ?? "completed").not.toBe("waiting_takeover");
-
     const releaseEvents = await prisma.event.count({
       where: { botId: bot.id, type: "computer.takeover.released" },
     });
-    await rpc(app, cookie, "computer/release", { botId: bot.id });
+    await rpc(app, cookie, "computer/release", await controlReleaseInput(app, cookie, bot.id));
     expect(
       await prisma.event.count({
         where: { botId: bot.id, type: "computer.takeover.released" },
@@ -968,7 +1075,12 @@ describeJourneys("required product journeys", () => {
     );
     await rpc(app, cookie, "computer/boot", { botId: bot.id });
     await rpc(app, cookie, "computer/takeover", { botId: bot.id });
-    await rpc(app, cookie, "computer/release", { botId: bot.id, reason: "skipped" });
+    await rpc(
+      app,
+      cookie,
+      "computer/release",
+      await controlReleaseInput(app, cookie, bot.id, "skipped"),
+    );
     const done = await waitFor(
       app,
       cookie,
@@ -988,6 +1100,75 @@ describeJourneys("required product journeys", () => {
     });
   });
 
+  it("4b: an old tab cannot drive a renewed takeover or answer for its new holder", async () => {
+    const cookie = await signup(app, `takeover-expiry-j-${stamp}@rakazo.test`, "Expiry");
+    const bot = await rpc<Bot>(app, cookie, "bots/create", {
+      name: "Chief",
+      title: "",
+      description: "",
+      instructions: "",
+      notifyOnFinish: true,
+    });
+    await rpc(app, cookie, "threads/send", {
+      botId: bot.id,
+      text: "install the gsc cli and sign in",
+    });
+    const waiting = await waitFor(
+      app,
+      cookie,
+      bot.id,
+      (snap) => snap.run?.status === "waiting_takeover",
+    );
+    await rpc(app, cookie, "computer/boot", { botId: bot.id });
+    const lease = await rpc<{
+      leaseId: string;
+      expiresAt: string;
+    }>(app, cookie, "computer/takeover", { botId: bot.id });
+    await prisma.computer.update({
+      where: { id: (await prisma.bot.findUniqueOrThrow({ where: { id: bot.id } })).computerId! },
+      data: { controlLeaseExpiresAt: new Date(0) },
+    });
+    await rpc(app, cookie, "computer/status", { botId: bot.id });
+    const next = await rpc<{ leaseId: string }>(app, cookie, "computer/takeover", {
+      botId: bot.id,
+    });
+    expect(next.leaseId).not.toBe(lease.leaseId);
+    expect(
+      (
+        await raw(app, cookie, "computer/input", {
+          botId: bot.id,
+          controlLeaseId: lease.leaseId,
+          kind: "key",
+          payload: { key: "b" },
+        })
+      ).status,
+    ).toBeGreaterThanOrEqual(400);
+    await raw(app, cookie, "computer/release", {
+      botId: bot.id,
+      leaseId: lease.leaseId,
+      reason: "done",
+    });
+    expect((await controlReleaseInput(app, cookie, bot.id)).leaseId).toBe(next.leaseId);
+    expect((await prisma.run.findUniqueOrThrow({ where: { id: waiting.run!.id } })).status).toBe(
+      "waiting_takeover",
+    );
+    await rpc(
+      app,
+      cookie,
+      "computer/release",
+      await controlReleaseInput(app, cookie, bot.id, "skipped"),
+    );
+    const done = await waitFor(
+      app,
+      cookie,
+      bot.id,
+      (snap) => !snap.run || ["completed", "failed", "cancelled"].includes(snap.run.status),
+    );
+    expect(JSON.stringify(done.messages).toLowerCase()).toMatch(/skipped/);
+    expect(JSON.stringify(done.messages).toLowerCase()).not.toMatch(/signed in/);
+    expect(done.run?.status ?? "completed").not.toBe("waiting_takeover");
+  });
+
   it("4e: deleting a group with a run waiting on takeover frees its bot's computer", async () => {
     const cookie = await signup(app, `takeover-group-delete-${stamp}@rakazo.test`, "Group Delete");
     const createBot = (name: string) =>
@@ -1000,7 +1181,10 @@ describeJourneys("required product journeys", () => {
       });
     const chief = await createBot("Chief");
     const mate = await createBot("Mate");
-    const group = await rpc<{ id: string; threadId: string }>(app, cookie, "groups/create", {
+    const group = await rpc<{
+      id: string;
+      threadId: string;
+    }>(app, cookie, "groups/create", {
       name: "Launch room",
       botIds: [chief.id, mate.id],
     });
@@ -1021,10 +1205,8 @@ describeJourneys("required product journeys", () => {
     const held = await prisma.computerExecutionLease.findFirstOrThrow({
       where: { botId: chief.id, runId: waitingRunId },
     });
-    expect(held.expiresAt.getTime()).toBeGreaterThan(Date.now() + 60 * 60_000);
-
+    expect(held.expiresAt.getTime()).toBeGreaterThan(Date.now() + 60 * 60000);
     await rpc(app, cookie, "groups/remove", { groupId: group.id });
-
     expect(await prisma.run.findUnique({ where: { id: waitingRunId } })).toBeNull();
     // Chief's next run, in its own chat, takes the computer instead of waiting a day for it.
     const direct = await sendAndWait(app, cookie, chief.id, "hello again");
@@ -1035,7 +1217,7 @@ describeJourneys("required product journeys", () => {
   });
 
   it("4b: control lapses when the page stops checking in, and the bot keeps waiting", async () => {
-    const cookie = await signup(app, `takeover-expiry-j-${stamp}@rakazo.test`, "Expiry");
+    const cookie = await signup(app, `takeover-expiry-j-second-${stamp}@rakazo.test`, "Expiry");
     const bot = await rpc<Bot>(app, cookie, "bots/create", {
       name: "Chief",
       title: "",
@@ -1054,30 +1236,35 @@ describeJourneys("required product journeys", () => {
       (snap) => snap.run?.status === "waiting_takeover",
     );
     await rpc(app, cookie, "computer/boot", { botId: bot.id });
-    const lease = await rpc<{ leaseId: string; expiresAt: string }>(
-      app,
-      cookie,
-      "computer/takeover",
-      { botId: bot.id },
-    );
-    expect(new Date(lease.expiresAt).getTime() - Date.now()).toBeLessThanOrEqual(90_000);
+    const lease = await rpc<{
+      leaseId: string;
+      expiresAt: string;
+    }>(app, cookie, "computer/takeover", { botId: bot.id });
+    expect(new Date(lease.expiresAt).getTime() - Date.now()).toBeLessThanOrEqual(90000);
     expect(
-      (await rpc<{ url: string | null }>(app, cookie, "computer/screenUrl", { botId: bot.id })).url,
+      (
+        await rpc<{
+          url: string | null;
+        }>(app, cookie, "computer/screenUrl", { botId: bot.id })
+      ).url,
     ).toContain("view_only=false");
     await rpc(app, cookie, "computer/input", {
       botId: bot.id,
+      controlLeaseId: lease.leaseId,
       kind: "key",
       payload: { key: "a" },
     });
-
     // The page went quiet for a minute.
     await prisma.computer.updateMany({
       where: { controlLeaseId: lease.leaseId },
-      data: { controlLeaseExpiresAt: new Date(Date.now() - 1_000) },
+      data: { controlLeaseExpiresAt: new Date(Date.now() - 1000) },
     });
     expect(
-      (await rpc<{ controlHolder: string }>(app, cookie, "computer/status", { botId: bot.id }))
-        .controlHolder,
+      (
+        await rpc<{
+          controlHolder: string;
+        }>(app, cookie, "computer/status", { botId: bot.id })
+      ).controlHolder,
     ).toBe("none");
     await waitForDatabase(async () => {
       const storedBot = await prisma.bot.findUniqueOrThrow({
@@ -1087,12 +1274,17 @@ describeJourneys("required product journeys", () => {
       return storedBot.computer?.controlLeaseId === null;
     });
     expect(
-      (await rpc<{ url: string | null }>(app, cookie, "computer/screenUrl", { botId: bot.id })).url,
+      (
+        await rpc<{
+          url: string | null;
+        }>(app, cookie, "computer/screenUrl", { botId: bot.id })
+      ).url,
     ).toContain("view_only=true");
     expect(
       (
         await raw(app, cookie, "computer/input", {
           botId: bot.id,
+          controlLeaseId: lease.leaseId,
           kind: "key",
           payload: { key: "b" },
         })
@@ -1108,7 +1300,12 @@ describeJourneys("required product journeys", () => {
     expect((await prisma.run.findUniqueOrThrow({ where: { id: waiting.run!.id } })).status).toBe(
       "waiting_takeover",
     );
-    await rpc(app, cookie, "computer/release", { botId: bot.id, reason: "skipped" });
+    await rpc(
+      app,
+      cookie,
+      "computer/release",
+      await controlReleaseInput(app, cookie, bot.id, "skipped"),
+    );
     await waitFor(
       app,
       cookie,
@@ -1133,7 +1330,6 @@ describeJourneys("required product journeys", () => {
       instructions: "",
       notifyOnFinish: true,
     });
-
     await rpc(app, cookie, "computer/boot", { botId: writer.id });
     await rpc(app, cookie, "computer/takeover", { botId: writer.id });
     expect(
@@ -1145,7 +1341,7 @@ describeJourneys("required product journeys", () => {
         })
       ).status,
     ).toBeGreaterThanOrEqual(400);
-    await rpc(app, cookie, "computer/release", { botId: writer.id });
+    await rpc(app, cookie, "computer/release", await controlReleaseInput(app, cookie, writer.id));
   });
 
   it("4d: a stale Team release cannot clear a newer bot takeover", async () => {
@@ -1168,24 +1364,19 @@ describeJourneys("required product journeys", () => {
       instructions: "",
       notifyOnFinish: true,
     });
-
     await rpc(app, cookie, "computer/boot", { botId: writer.id });
     await rpc(app, cookie, "threads/send", {
       botId: researcher.id,
       text: "install the gsc cli and sign in",
     });
     await waitFor(app, cookie, researcher.id, (snap) => snap.run?.status === "waiting_takeover");
-
-    const writerLease = await rpc<{ leaseId: string; expiresAt: string }>(
-      app,
-      cookie,
-      "computer/takeover",
-      { botId: writer.id },
-    );
+    const writerLease = await rpc<{
+      leaseId: string;
+      expiresAt: string;
+    }>(app, cookie, "computer/takeover", { botId: writer.id });
     const releaseEventsBefore = await prisma.event.count({
       where: { botId: researcher.id, type: "computer.takeover.released" },
     });
-
     const originalSetScreenControl = sandbox.setScreenControl;
     const releaseRevocationReached = deferred();
     const releaseRevocationAllowed = deferred();
@@ -1199,20 +1390,26 @@ describeJourneys("required product journeys", () => {
       releaseRevocationReached.resolve();
       await releaseRevocationAllowed.promise;
     };
-
-    let staleRelease: Promise<{ ok: true }> | undefined;
-    let researcherLease!: { leaseId: string; expiresAt: string };
+    let staleRelease:
+      | Promise<{
+          ok: true;
+        }>
+      | undefined;
+    let researcherLease!: {
+      leaseId: string;
+      expiresAt: string;
+    };
     try {
       // Pause Release after it captures Writer's lease but before database finalization. The
       // replacement takeover then commits first, so the resumed Release must lose its lease CAS.
-      staleRelease = rpc<{ ok: true }>(app, cookie, "computer/release", { botId: writer.id });
+      staleRelease = rpc<{
+        ok: true;
+      }>(app, cookie, "computer/release", { botId: writer.id });
       await releaseRevocationReached.promise;
-      researcherLease = await rpc<{ leaseId: string; expiresAt: string }>(
-        app,
-        cookie,
-        "computer/takeover",
-        { botId: researcher.id },
-      );
+      researcherLease = await rpc<{
+        leaseId: string;
+        expiresAt: string;
+      }>(app, cookie, "computer/takeover", { botId: researcher.id });
       releaseRevocationAllowed.resolve();
       await staleRelease;
     } finally {
@@ -1220,10 +1417,8 @@ describeJourneys("required product journeys", () => {
       await staleRelease?.catch(() => undefined);
       sandbox.setScreenControl = originalSetScreenControl;
     }
-
     expect(researcherLease.leaseId).not.toBe(writerLease.leaseId);
     expect(revokedLeases).toEqual([writerLease.leaseId, writerLease.leaseId]);
-
     const writerRecord = await prisma.bot.findUniqueOrThrow({
       where: { id: writer.id },
       include: { computer: true },
@@ -1253,7 +1448,6 @@ describeJourneys("required product journeys", () => {
         })
       ).status,
     ).toBe("waiting_takeover");
-
     await rpc(app, cookie, "computer/release", { botId: researcher.id });
     const afterOwnerRelease = await prisma.computer.findUniqueOrThrow({
       where: { id: computerId },
@@ -1282,7 +1476,6 @@ describeJourneys("required product journeys", () => {
         })
       ).status,
     ).toBe("waiting_takeover");
-
     await rpc(app, cookie, "computer/release", { botId: researcher.id, reason: "done" });
     await waitFor(
       app,
@@ -1324,16 +1517,16 @@ describeJourneys("required product journeys", () => {
       instructions: "",
       notifyOnFinish: true,
     });
-
     await rpc(app, cookie, "computer/boot", { botId: writer.id });
-    const writerLease = await rpc<{ leaseId: string }>(app, cookie, "computer/takeover", {
+    const writerLease = await rpc<{
+      leaseId: string;
+    }>(app, cookie, "computer/takeover", {
       botId: writer.id,
     });
-
     const originalSetScreenControl = sandbox.setScreenControl;
     let revocations = 0;
     const bothRevocationsReached = deferred();
-    const barrierTimeout = setTimeout(bothRevocationsReached.resolve, 1_000);
+    const barrierTimeout = setTimeout(bothRevocationsReached.resolve, 1000);
     sandbox.setScreenControl = async (_computer, interactive, _context, controlToken) => {
       expect(interactive).toBe(false);
       expect(controlToken).toBe(writerLease.leaseId);
@@ -1341,7 +1534,6 @@ describeJourneys("required product journeys", () => {
       if (revocations === 2) bothRevocationsReached.resolve();
       await bothRevocationsReached.promise;
     };
-
     let responses: Response[] = [];
     try {
       responses = await Promise.all([
@@ -1353,7 +1545,6 @@ describeJourneys("required product journeys", () => {
       bothRevocationsReached.resolve();
       sandbox.setScreenControl = originalSetScreenControl;
     }
-
     expect(revocations).toBe(2);
     expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
     const computer = await prisma.computer.findFirstOrThrow({
@@ -1365,8 +1556,7 @@ describeJourneys("required product journeys", () => {
     await expect(successfulResponse.clone().json()).resolves.toMatchObject({
       json: { leaseId: computer.controlLeaseId },
     });
-
-    await rpc(app, cookie, "computer/release", { botId: winner.id });
+    await rpc(app, cookie, "computer/release", await controlReleaseInput(app, cookie, winner.id));
   });
 
   it("5: a routine wakes the bot and posts into the existing thread", async () => {
@@ -1378,22 +1568,20 @@ describeJourneys("required product journeys", () => {
       instructions: "",
       notifyOnFinish: true,
     });
-    const routine = await rpc<{ id: string; nextRunAt: string | null }>(
-      app,
-      cookie,
-      "routines/create",
-      {
-        botId: bot.id,
-        name: "Monday briefing",
-        prompt: "write a file in your home called notes/result.txt that says routine-ok",
-        crons: ["0 9 * * 1"],
-        timezone: "UTC",
-        notify: true,
-        active: true,
-      },
-    );
+    const routine = await rpc<{
+      id: string;
+      nextRunAt: string | null;
+    }>(app, cookie, "routines/create", {
+      botId: bot.id,
+      name: "Monday briefing",
+      prompt: "write a file in your home called notes/result.txt that says routine-ok",
+      crons: ["0 9 * * 1"],
+      timezone: "UTC",
+      notify: true,
+      active: true,
+    });
     expect(routine.nextRunAt).toBeTruthy();
-    const dueAt = new Date(Date.now() - 1_000);
+    const dueAt = new Date(Date.now() - 1000);
     await prisma.routine.update({
       where: { id: routine.id },
       data: { nextRunAt: dueAt },
@@ -1420,11 +1608,10 @@ describeJourneys("required product journeys", () => {
     expect(routineRuns).toBe(1);
     const advanced = await prisma.routine.findUniqueOrThrow({ where: { id: routine.id } });
     expect(advanced.nextRunAt?.getTime()).toBeGreaterThan(dueAt.getTime());
-
     const legacyRunsBefore = await prisma.run.count({
       where: { botId: bot.id, trigger: "routine" },
     });
-    const legacyDueAt = new Date(Date.now() - 1_000);
+    const legacyDueAt = new Date(Date.now() - 1000);
     const legacy = await prisma.routine.create({
       data: {
         spaceId: advanced.spaceId,
@@ -1470,12 +1657,14 @@ describeJourneys("required product journeys", () => {
       notifyOnFinish: false,
     });
     const dmThread = await prisma.thread.findUniqueOrThrow({ where: { botId: bot.id } });
-    const group = await rpc<{ id: string; threadId: string }>(app, cookie, "groups/create", {
+    const group = await rpc<{
+      id: string;
+      threadId: string;
+    }>(app, cookie, "groups/create", {
       name: "Schedule room",
       botIds: [bot.id, peer.id],
     });
     const scheduleDeps = { prisma: appPrisma, events: createThreadEvents(appPrisma), jobs };
-
     const groupCreated = await runAsSystem("background job run.continue", () =>
       createScheduleFromTool(scheduleDeps, {
         spaceId: me.spaceId,
@@ -1495,8 +1684,7 @@ describeJourneys("required product journeys", () => {
     });
     expect(groupRoutine.threadId).toBe(group.threadId);
     expect(groupRoutine.crons).toEqual([ONCE_ROUTINE_CRON]);
-
-    const groupDueAt = new Date(Date.now() - 1_000);
+    const groupDueAt = new Date(Date.now() - 1000);
     await prisma.routine.update({
       where: { id: groupRoutine.id },
       data: { nextRunAt: groupDueAt },
@@ -1533,7 +1721,6 @@ describeJourneys("required product journeys", () => {
         },
       }),
     ).toBe(0);
-
     const dmCreated = await runAsSystem("background job run.continue", () =>
       createScheduleFromTool(scheduleDeps, {
         spaceId: me.spaceId,
@@ -1551,8 +1738,7 @@ describeJourneys("required product journeys", () => {
       where: { id: dmCreated.routineId },
     });
     expect(dmRoutine.threadId).toBe(dmThread.id);
-
-    const dmDueAt = new Date(Date.now() - 1_000);
+    const dmDueAt = new Date(Date.now() - 1000);
     await prisma.routine.update({
       where: { id: dmRoutine.id },
       data: { nextRunAt: dmDueAt },
@@ -1592,7 +1778,6 @@ describeJourneys("required product journeys", () => {
       notifyOnFinish: false,
     });
     const thread = await prisma.thread.findUniqueOrThrow({ where: { botId: bot.id } });
-
     await runAsSystem("background job run.continue", () =>
       Promise.all(
         Array.from({ length: 40 }, (_, index) =>
@@ -1617,7 +1802,6 @@ describeJourneys("required product journeys", () => {
         ),
       ),
     );
-
     const [events, messages] = await Promise.all([
       prisma.event.findMany({ where: { threadId: thread.id }, orderBy: { seq: "asc" } }),
       prisma.message.findMany({ where: { threadId: thread.id }, orderBy: { seq: "asc" } }),
@@ -1676,20 +1860,23 @@ describeJourneys("required product journeys", () => {
   it("keeps the zero data retention choice across a key replacement until it is turned off", async () => {
     const cookie = await signup(app, `zdr-j-${stamp}@rakazo.test`, "Retention");
     const connect = (extra: Record<string, unknown>) =>
-      rpc<{ id: string; zeroDataRetention?: boolean }>(app, cookie, "models/connect", {
+      rpc<{
+        id: string;
+        zeroDataRetention?: boolean;
+      }>(app, cookie, "models/connect", {
         provider: "openrouter",
         modelId: "scripted",
         ...extra,
       });
     const saved = async () =>
       (
-        await rpc<Array<{ provider: string; zeroDataRetention?: boolean }>>(
-          app,
-          cookie,
-          "models/credentials",
-        )
+        await rpc<
+          Array<{
+            provider: string;
+            zeroDataRetention?: boolean;
+          }>
+        >(app, cookie, "models/credentials")
       ).find((credential) => credential.provider === "openrouter");
-
     await connect({ apiKey: "test-zdr-key-one-not-real", zeroDataRetention: true });
     expect((await saved())?.zeroDataRetention).toBe(true);
     // A replacement key that does not mention the choice keeps it.
@@ -1697,7 +1884,6 @@ describeJourneys("required product journeys", () => {
     expect((await saved())?.zeroDataRetention).toBe(true);
     await connect({ apiKey: "test-zdr-key-three-not-real", zeroDataRetention: false });
     expect((await saved())?.zeroDataRetention).toBeUndefined();
-
     const refused = await raw(app, cookie, "models/connect", {
       provider: "anthropic",
       apiKey: "test-zdr-anthropic-not-real",
@@ -1718,7 +1904,9 @@ describeJourneys("required product journeys", () => {
       notifyOnFinish: true,
     });
     const before = connector.records.length;
-    const sent = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+    const sent = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
       botId: bot.id,
       text: "write this to the destination crm as a note",
     });
@@ -1742,6 +1930,7 @@ describeJourneys("required product journeys", () => {
 
   it("9: export includes memory and the bot's own files but not secrets or browser sessions", async () => {
     const cookie = await signup(app, `export-j-${stamp}@rakazo.test`, "Export");
+    await allowTool(cookie, "write_file");
     const bot = await rpc<Bot>(app, cookie, "bots/create", {
       name: "Chief",
       title: "",
@@ -1775,7 +1964,11 @@ describeJourneys("required product journeys", () => {
       other.id,
       "write a file in your home called notes/other.txt that says other-bot-private",
     );
-    const manifest = await rpc<{ files: Array<{ path: string }> }>(app, cookie, "export/bot", {
+    const manifest = await rpc<{
+      files: Array<{
+        path: string;
+      }>;
+    }>(app, cookie, "export/bot", {
       botId: bot.id,
     });
     const rawJson = JSON.stringify(manifest);
@@ -1789,6 +1982,7 @@ describeJourneys("required product journeys", () => {
 
   it("10: bots can be archived safely and deleted with or without their memories", async () => {
     const ada = await signup(app, `delete-j-${stamp}@rakazo.test`, "Delete Ada");
+    await allowTool(ada, "write_file");
     const bob = await signup(app, `delete-bob-j-${stamp}@rakazo.test`, "Delete Bob");
     const keep = await rpc<Bot>(app, ada, "bots/create", {
       name: "Keep",
@@ -1826,7 +2020,9 @@ describeJourneys("required product journeys", () => {
       gone.id,
       "write a file in your home called notes/result.txt that says delete-ok",
     );
-    const goneArtifact = await rpc<{ id: string }>(app, ada, "artifacts/create", {
+    const goneArtifact = await rpc<{
+      id: string;
+    }>(app, ada, "artifacts/create", {
       botId: gone.id,
       name: "delete-me.txt",
       mimeType: "text/plain",
@@ -1851,11 +2047,9 @@ describeJourneys("required product journeys", () => {
         outputTokens: 340,
       },
     });
-
     const stolen = await raw(app, bob, "bots/archive", { botId: gone.id });
     expect(stolen.status).toBeGreaterThanOrEqual(400);
     expect((await rpc<Bot[]>(app, ada, "bots/list")).map((bot) => bot.id)).toContain(gone.id);
-
     await rpc(app, ada, "bots/archive", { botId: gone.id });
     expect((await rpc<Bot[]>(app, ada, "bots/list")).map((bot) => bot.id)).not.toContain(gone.id);
     expect((await rpc<Bot[]>(app, ada, "bots/listArchived")).map((bot) => bot.id)).toContain(
@@ -1863,10 +2057,8 @@ describeJourneys("required product journeys", () => {
     );
     expect(await prisma.artifact.findUnique({ where: { id: goneArtifact.id } })).not.toBeNull();
     expect(existsSync(home)).toBe(true);
-
     await rpc(app, ada, "bots/restore", { botId: gone.id });
     expect((await rpc<Bot[]>(app, ada, "bots/list")).map((bot) => bot.id)).toContain(gone.id);
-
     await rpc(app, ada, "bots/remove", { botId: gone.id, deleteMemories: false });
     const list = await rpc<Bot[]>(app, ada, "bots/list");
     expect(list.map((bot) => bot.id)).toEqual(expect.arrayContaining([keep.id, forget.id]));
@@ -1894,7 +2086,6 @@ describeJourneys("required product journeys", () => {
     expect(
       await prisma.usageRecord.findUniqueOrThrow({ where: { id: goneSpend.id } }),
     ).toMatchObject({ botId: gone.id, inputTokens: 1200, outputTokens: 340 });
-
     await rpc(app, ada, "bots/remove", { botId: forget.id, deleteMemories: true });
     expect(await prisma.memoryDocument.findUnique({ where: { id: forgetMemory.id } })).toBeNull();
   });
@@ -1910,7 +2101,6 @@ describeJourneys("required product journeys", () => {
       instructions: "",
       notifyOnFinish: true,
     });
-
     const deleted = await app.request("/api/auth/delete-user", {
       method: "POST",
       headers: {
@@ -1920,7 +2110,6 @@ describeJourneys("required product journeys", () => {
       },
       body: JSON.stringify({ password: "password12" }),
     });
-
     expect(deleted.status).toBe(200);
     expect(await prisma.user.findUnique({ where: { id: me.userId } })).toBeNull();
     expect(await prisma.organization.findUnique({ where: { id: me.spaceId } })).toBeNull();
@@ -1951,7 +2140,6 @@ describeJourneys("required product journeys", () => {
     );
     const snap = await rpc<Snap>(app, cookie, "threads/get", { botId: parent.id });
     expect(JSON.stringify(snap.messages)).toMatch(/child_bot|Scout/);
-
     await sendAndWait(app, cookie, scout!.id, "spawn a bot named Nested");
     const afterNested = await rpc<Bot[]>(app, cookie, "bots/list");
     const nested = afterNested.find((bot) => bot.name === "Nested");
@@ -1963,22 +2151,18 @@ describeJourneys("required product journeys", () => {
       nested!.id,
       (s) => !s.run || ["completed", "failed", "cancelled"].includes(s.run.status),
     );
-
     await sendAndWait(app, cookie, parent.id, "delete the bot named Nested");
     expect((await rpc<Bot[]>(app, cookie, "bots/list")).some((bot) => bot.id === nested!.id)).toBe(
       false,
     );
-
     await sendAndWait(app, cookie, parent.id, "delete the bot named WrongName");
     expect((await rpc<Bot[]>(app, cookie, "bots/list")).some((bot) => bot.id === scout!.id)).toBe(
       true,
     );
-
     await sendAndWait(app, cookie, parent.id, "delete the bot named Scout");
     const afterScout = await rpc<Bot[]>(app, cookie, "bots/list");
     expect(afterScout.some((bot) => bot.id === scout!.id)).toBe(false);
     expect(afterScout.some((bot) => bot.id === nested!.id)).toBe(false);
-
     await rpc(app, cookie, "bots/remove", { botId: parent.id });
     expect((await rpc<Bot[]>(app, cookie, "bots/list")).map((bot) => bot.name)).toEqual([]);
   });
@@ -1994,9 +2178,7 @@ describeJourneys("required product journeys", () => {
     });
     expect(source.fleetManagement).toBe(true);
     await rpc(app, cookie, "bots/update", { botId: source.id, fleetManagement: false });
-
     const copy = await rpc<Bot>(app, cookie, "bots/duplicate", { botId: source.id });
-
     expect(copy.fleetManagement).toBe(true);
     const bots = await rpc<Bot[]>(app, cookie, "bots/list");
     expect(bots.find((bot) => bot.id === source.id)?.fleetManagement).toBe(false);
@@ -2004,6 +2186,8 @@ describeJourneys("required product journeys", () => {
 
   it("a bot_message run cannot rewrite a child's instructions without the owner", async () => {
     const cookie = await signup(app, `bot-management-trust-j-${stamp}@rakazo.test`, "Bot Manager");
+    await allowTool(cookie, "spawn_bot");
+    await allowTool(cookie, "message_bot");
     const parent = await rpc<Bot>(app, cookie, "bots/create", {
       name: "Chief",
       title: "",
@@ -2024,7 +2208,6 @@ describeJourneys("required product journeys", () => {
       where: { id: scout!.id },
       select: { instructions: true },
     });
-
     await sendAndWait(
       app,
       cookie,
@@ -2064,12 +2247,10 @@ describeJourneys("required product journeys", () => {
       notifyOnFinish: true,
     });
     expect(bot.notifyOnFinish).toBe(true);
-
     await sendAndWait(app, cookie, bot.id, "silence finish notifications");
     const silenced = (await rpc<Bot[]>(app, cookie, "bots/list")).find((row) => row.id === bot.id);
     expect(silenced?.notifyOnFinish).toBe(false);
     expect((await rpc<Bot>(app, cookie, "bots/get", { botId: bot.id })).notifyOnFinish).toBe(false);
-
     await sendAndWait(app, cookie, bot.id, "resume finish notifications");
     expect(
       (await rpc<Bot[]>(app, cookie, "bots/list")).find((row) => row.id === bot.id)?.notifyOnFinish,
@@ -2090,6 +2271,18 @@ describeJourneys("required product journeys", () => {
     const snap = await sendAndWait(app, cookie, bot.id, "run a subagent to summarize the notes");
     expect(JSON.stringify(snap.messages)).toMatch(/subagent|helper/);
     expect(await rpc<Bot[]>(app, cookie, "bots/list")).toHaveLength(before);
+  });
+
+  it("11: compose backup docs and dump tooling exist", async () => {
+    expect(existsSync(path.resolve("docs/self-host.md"))).toBe(true);
+    expect(existsSync(path.resolve("infra/compose/docker-compose.yml"))).toBe(true);
+    expect(existsSync(path.resolve("scripts/backup.sh"))).toBe(true);
+    expect(existsSync(path.resolve("scripts/restore.sh"))).toBe(true);
+    const docs = readFileSync(path.resolve("docs/self-host.md"), "utf8");
+    expect(docs).toContain("(./self-host-backups.md)");
+    const backups = readFileSync(path.resolve("docs/self-host-backups.md"), "utf8");
+    expect(backups).toMatch(/pg_dump/);
+    expect(backups).toMatch(/## Restore/);
   });
 
   async function newChief(label: string) {
@@ -2116,12 +2309,17 @@ describeJourneys("required product journeys", () => {
         .filter((block) => block.kind === "subagent")
         .map((block) => ({
           messageId: message.id,
-          ...(block as { status?: string; result?: string; task?: string }),
+          ...(block as {
+            status?: string;
+            result?: string;
+            task?: string;
+          }),
         })),
     );
   }
 
   let helperStarts = 0;
+
   /** Starts a background helper from the bot's chat the way run_subagent does. */
   async function startHelper(cookie: string, botId: string, task: string, effectKey?: string) {
     const chat = await prisma.thread.findUniqueOrThrow({ where: { botId } });
@@ -2171,7 +2369,10 @@ describeJourneys("required product journeys", () => {
   }
 
   async function waitForHelper(botId: string, status: string, sourceThreadId?: string) {
-    let helper = null as { id: string; threadId: string } | null;
+    let helper = null as {
+      id: string;
+      threadId: string;
+    } | null;
     await waitForDatabase(async () => {
       helper = await prisma.run.findFirst({
         where: {
@@ -2207,7 +2408,10 @@ describeJourneys("required product journeys", () => {
       }).loadOwnerWords();
     };
     expect(await authorizationWords(helper.id)).toBe("run a subagent to summarize the venue notes");
-    let wake = null as { id: string; status: string } | null;
+    let wake = null as {
+      id: string;
+      status: string;
+    } | null;
     await waitForDatabase(async () => {
       wake = await prisma.run.findFirst({
         where: { botId: bot.id, threadId: chat.id, trigger: "helper_result" },
@@ -2226,13 +2430,16 @@ describeJourneys("required product journeys", () => {
     const relayed = snap.messages.filter((message) => message.runId === wake?.id);
     expect(JSON.stringify(relayed)).toContain("helper result");
     // Activity lists the owner's own turn but no helper or result turn with its internal brief.
-    const recent = await rpc<{ runs: Array<{ trigger: string }> }>(app, cookie, "runs/list", {
+    const recent = await rpc<{
+      runs: Array<{
+        trigger: string;
+      }>;
+    }>(app, cookie, "runs/list", {
       filter: "recent",
     });
     expect(recent.runs.map((row) => row.trigger)).toContain("user");
     expect(recent.runs.map((row) => row.trigger)).not.toContain("helper");
     expect(recent.runs.map((row) => row.trigger)).not.toContain("helper_result");
-
     // A result the executor never handed back (a crash) comes back from the reconciler.
     const resend = async () => {
       await prisma.run.deleteMany({ where: { botId: bot.id, trigger: "helper_result" } });
@@ -2243,7 +2450,9 @@ describeJourneys("required product journeys", () => {
         select: { task: { select: { prompt: true } } },
       });
     };
-    expect((await resend())?.task.prompt).toContain("helper result");
+    expect((await resend())?.task.prompt).toContain(
+      '<helper_result from="helper" status="completed">',
+    );
     // The executor and the reconciler returning at once still answer exactly once.
     await prisma.run.deleteMany({ where: { botId: bot.id, trigger: "helper_result" } });
     await prisma.run.update({ where: { id: helper.id }, data: { botOutcomeReturnedAt: null } });
@@ -2262,7 +2471,6 @@ describeJourneys("required product journeys", () => {
     expect(await resend()).toBeNull();
     await rpc(app, cookie, "bots/restore", { botId: bot.id });
     expect(await resend()).not.toBeNull();
-
     // The helper's own thread goes with the bot.
     await rpc(app, cookie, "bots/remove", { botId: bot.id, deleteMemories: true });
     expect(await prisma.thread.findUnique({ where: { id: helper.threadId } })).toBeNull();
@@ -2276,9 +2484,13 @@ describeJourneys("required product journeys", () => {
     const answered = await sendAndWait(app, cookie, bot.id, "what is on my calendar today?");
     expect(answered.run.status).toBe("completed");
     // ...and the bot list shows the bot idle, not working.
-    const listed = await rpc<Array<{ id: string; status: string }>>(app, cookie, "bots/list");
+    const listed = await rpc<
+      Array<{
+        id: string;
+        status: string;
+      }>
+    >(app, cookie, "bots/list");
     expect(listed.find((row) => row.id === bot.id)?.status).toBe("idle");
-
     // The helper never uses the computer, so it holds neither the shared one, an update nor a switch.
     const peer = await rpc<Bot>(app, cookie, "bots/create", {
       name: "Peer",
@@ -2289,14 +2501,15 @@ describeJourneys("required product journeys", () => {
     });
     await waitForComputerRelease(bot.id);
     await rpc(app, cookie, "computer/stop", { botId: peer.id });
-    const update = await rpc<{ id: string }>(app, cookie, "computer/update", { botId: bot.id });
+    const update = await rpc<{
+      id: string;
+    }>(app, cookie, "computer/update", { botId: bot.id });
     await waitForDatabase(
       async () =>
         (await prisma.computerUpdate.findUniqueOrThrow({ where: { id: update.id } })).status ===
         "completed",
     );
     await rpc(app, cookie, "bots/setComputer", { botId: bot.id, mode: "dedicated" });
-
     // On its own computer too, a helper started now does not hold the bot's next turn.
     await startHelper(cookie, bot.id, "keep working on the agenda");
     const second = await waitForDatabase(async () =>
@@ -2326,12 +2539,12 @@ describeJourneys("required product journeys", () => {
         botId: bot.id,
         runId: second.id,
         fence: 1,
-        expiresAt: new Date(Date.now() + 60_000),
+        expiresAt: new Date(Date.now() + 60000),
       },
       update: {
         runId: second.id,
         fence: { increment: 1 },
-        expiresAt: new Date(Date.now() + 60_000),
+        expiresAt: new Date(Date.now() + 60000),
       },
     });
     expect((await sendAndWait(app, cookie, bot.id, "this is a safe test")).run.status).toBe(
@@ -2353,7 +2566,6 @@ describeJourneys("required product journeys", () => {
         }),
       ),
     );
-
     // A card's Stop leaves the other helper, the chat's own turn and its waiting message alone.
     await rpc(app, cookie, "threads/send", { botId: bot.id, text: "also check the weather" });
     const waiting = () =>
@@ -2379,14 +2591,13 @@ describeJourneys("required product journeys", () => {
     // The stopped card settles right away.
     expect(
       (await helperCards(cookie, bot.id)).find((card) => card.messageId === firstCard!.messageId),
-    ).toMatchObject({ status: "failed", result: "stopped" });
+    ).toMatchObject({ status: "failed", result: STOPPED_HELPER_RESULT });
     // Its card tells the chat; a run.cancelled there would read as the bot stopping.
     const cancelledIn = (runId: string) =>
       prisma.event
         .findMany({ where: { runId, type: "run.cancelled" }, select: { threadId: true } })
         .then((events) => events.map((event) => event.threadId));
     expect(await cancelledIn(helper.id)).not.toContain(chat.id);
-
     // Another chat cannot stop this chat's helper by naming its card.
     const secondCard = (await helperCards(cookie, bot.id)).find((c) => c.status === "running");
     await rpc(app, cookie, "threads/stopHelper", {
@@ -2512,7 +2723,6 @@ describeJourneys("required product journeys", () => {
         expect.objectContaining({ kind: "ask", status: "answered", answer: "allow" }),
       ]),
     );
-
     await runWithoutAsking(cookie);
     const before = connector.records.length;
     await startHelper(cookie, bot.id, "write this to the destination crm");
@@ -2562,7 +2772,6 @@ describeJourneys("required product journeys", () => {
       ).task.prompt,
     ).toContain("could not finish");
     await prisma.run.deleteMany({ where: { botId: bot.id, trigger: "helper_result" } });
-
     // Stuck-work expiry cancels a helper; unlike a Stop, the chat hears that it did not finish.
     await startHelper(cookie, bot.id, "keep working on the venue list");
     const stuck = await waitForHelper(bot.id, "running");
@@ -2577,7 +2786,6 @@ describeJourneys("required product journeys", () => {
     });
     expect(wake?.task.prompt).toContain("could not finish");
     expect(failed.id).not.toBe(stuck.id);
-
     // Nor to someone who has left the space.
     await prisma.run.deleteMany({ where: { botId: bot.id, trigger: "helper_result" } });
     await prisma.run.update({ where: { id: stuck.id }, data: { botOutcomeReturnedAt: null } });
@@ -2601,7 +2809,6 @@ describeJourneys("required product journeys", () => {
     });
     expect(await prisma.run.count({ where: { botId: bot.id, trigger: "helper" } })).toBe(1);
     expect(await prisma.thread.count({ where: { helperBotId: bot.id } })).toBe(1);
-
     const results = await Promise.all(
       [1, 2, 3, 4].map(() => startHelper(cookie, bot.id, "keep working on the venue list")),
     );
@@ -2630,12 +2837,12 @@ describeJourneys("required product journeys", () => {
     const { sourceMessageId } = await prisma.run.findUniqueOrThrow({ where: { id: helper.id } });
     const card = await prisma.message.findUniqueOrThrow({ where: { id: sourceMessageId! } });
     expect(card.createdAt.getTime()).toBeLessThanOrEqual(started.completedAt!.getTime());
-    const snap = await rpc<{ messages: Array<{ runId?: string; blocks: unknown[] }> }>(
-      app,
-      cookie,
-      "threads/get",
-      { botId: bot.id },
-    );
+    const snap = await rpc<{
+      messages: Array<{
+        runId?: string;
+        blocks: unknown[];
+      }>;
+    }>(app, cookie, "threads/get", { botId: bot.id });
     expect(settleRunSubagents(snap.messages, started.id)).toBe(snap.messages);
     expect((await helperCards(cookie, bot.id))[0]).toMatchObject({
       status: "running",
@@ -2648,10 +2855,12 @@ describeJourneys("required product journeys", () => {
     expect((await prisma.run.findUniqueOrThrow({ where: { id: helper.id } })).status).toBe(
       "cancelled",
     );
-    expect((await helperCards(cookie, bot.id))[0]).toMatchObject({ result: "stopped" });
-
+    expect((await helperCards(cookie, bot.id))[0]).toMatchObject({ result: STOPPED_HELPER_RESULT });
     await sendAndWait(app, cookie, bot.id, "summarize the venue notes in the background");
-    let wake = null as { id: string; status: string } | null;
+    let wake = null as {
+      id: string;
+      status: string;
+    } | null;
     await waitForDatabase(async () => {
       wake = await prisma.run.findFirst({
         where: { threadId: chat.id, trigger: "helper_result" },
@@ -2678,7 +2887,9 @@ describeJourneys("required product journeys", () => {
         }),
       ),
     );
-    const group = await rpc<{ id: string }>(app, cookie, "groups/create", {
+    const group = await rpc<{
+      id: string;
+    }>(app, cookie, "groups/create", {
       name: "Venue room",
       botIds: [bot!.id, peer!.id],
     });
@@ -2714,7 +2925,6 @@ describeJourneys("required product journeys", () => {
         message.blocks.some((block) => block.kind === "subagent" && block.status === "completed"),
       ),
     ).toBe(true);
-
     await rpc(app, cookie, "approvalRules/set", {
       effect: "require_approval",
       matchKind: "tool",
@@ -2762,7 +2972,9 @@ describeJourneys("required product journeys", () => {
           }),
         ),
       );
-      const group = await rpc<{ id: string }>(app, cookie, "groups/create", {
+      const group = await rpc<{
+        id: string;
+      }>(app, cookie, "groups/create", {
         name: "Delegation room",
         botIds: [bot.id, ...peers.map((peer) => peer.id)],
       });
@@ -2789,12 +3001,12 @@ describeJourneys("required product journeys", () => {
           botId: bot.id,
           runId: helper.id,
           fence: 1,
-          expiresAt: new Date(Date.now() + 60_000),
+          expiresAt: new Date(Date.now() + 60000),
         },
         update: {
           runId: helper.id,
           fence: { increment: 1 },
-          expiresAt: new Date(Date.now() + 60_000),
+          expiresAt: new Date(Date.now() + 60000),
         },
       });
       if (action === "remove-member")
@@ -2842,6 +3054,7 @@ describeJourneys("required product journeys", () => {
 
   it("15: ask, answer, stop, follow-up, and clientNonce stay consistent", async () => {
     const cookie = await signup(app, `ask-j-${stamp}@rakazo.test`, "Ask");
+    await allowTool(cookie, "write_file");
     const bot = await rpc<Bot>(app, cookie, "bots/create", {
       name: "Chief",
       title: "",
@@ -2853,8 +3066,9 @@ describeJourneys("required product journeys", () => {
     expect((await rpc<Bot>(app, cookie, "bots/get", { botId: bot.id })).description).toBe(
       "Updated chief",
     );
-
-    const asked = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+    const asked = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
       botId: bot.id,
       text: "ask me which city to use",
     });
@@ -2882,7 +3096,6 @@ describeJourneys("required product journeys", () => {
       (snap) => !snap.run || ["completed", "failed", "cancelled"].includes(snap.run.status),
     );
     expect(answered.run?.status ?? "completed").toBe("completed");
-
     await rpc(app, cookie, "threads/send", {
       botId: bot.id,
       text: "keep working until I stop you",
@@ -2899,7 +3112,6 @@ describeJourneys("required product journeys", () => {
     expect((await prisma.run.findUniqueOrThrow({ where: { id: hanging.id } })).status).toBe(
       "cancelled",
     );
-
     await rpc(app, cookie, "threads/followUp", {
       botId: bot.id,
       text: "write a file in your home called notes/result.txt that says followup-ok",
@@ -2912,19 +3124,24 @@ describeJourneys("required product journeys", () => {
     );
     expect(
       (
-        await rpc<{ content: string }>(app, cookie, "computer/readFile", {
+        await rpc<{
+          content: string;
+        }>(app, cookie, "computer/readFile", {
           botId: bot.id,
           path: "notes/result.txt",
         })
       ).content,
     ).toContain("followup-ok");
-
-    const first = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+    const first = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
       botId: bot.id,
       text: "write a file in your home called notes/result.txt that says nonce-ok",
       clientNonce: `nonce-${stamp}`,
     });
-    const second = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+    const second = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
       botId: bot.id,
       text: "write a file in your home called notes/result.txt that says nonce-dup",
       clientNonce: `nonce-${stamp}`,
@@ -2936,7 +3153,9 @@ describeJourneys("required product journeys", () => {
       bot.id,
       (s) => !s.run || ["completed", "failed", "cancelled"].includes(s.run.status),
     );
-    const file = await rpc<{ content: string }>(app, cookie, "computer/readFile", {
+    const file = await rpc<{
+      content: string;
+    }>(app, cookie, "computer/readFile", {
       botId: bot.id,
       path: "notes/result.txt",
     });
@@ -2953,8 +3172,9 @@ describeJourneys("required product journeys", () => {
       instructions: "",
       notifyOnFinish: true,
     });
-
-    const asked = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+    const asked = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
       botId: bot.id,
       text: "ask me which city to use",
     });
@@ -2969,8 +3189,9 @@ describeJourneys("required product journeys", () => {
         message.blocks.some((block) => block.kind === "ask" && block.status !== "answered"),
       ),
     ).toBe(true);
-
-    const reply = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+    const reply = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
       botId: bot.id,
       text: "Paris",
       clientNonce: `ask-freetext-${stamp}`,
@@ -3009,14 +3230,17 @@ describeJourneys("required product journeys", () => {
       snap.messages.flatMap((message) =>
         message.blocks.filter((block) => block.kind === "meta").map((block) => block.text),
       );
-
-    const working = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+    const working = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
       botId: bot.id,
       text: "keep working until I stop you",
     });
     await waitFor(app, cookie, bot.id, (snap) => snap.run?.status === "running");
     // With a file attached it is not just "stop": it steers like any message.
-    const file = await rpc<{ id: string }>(app, cookie, "artifacts/create", {
+    const file = await rpc<{
+      id: string;
+    }>(app, cookie, "artifacts/create", {
       botId: bot.id,
       name: "stop.txt",
       mimeType: "text/plain",
@@ -3027,7 +3251,9 @@ describeJourneys("required product journeys", () => {
       "running",
     );
     const stop = { botId: bot.id, text: " Stop now! ", clientNonce: `stop-msg-${stamp}` };
-    const stopped = await rpc<{ runId: string }>(app, cookie, "threads/send", stop);
+    const stopped = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", stop);
     expect(stopped.runId).toBe(working.runId);
     expect((await prisma.run.findUniqueOrThrow({ where: { id: working.runId } })).status).toBe(
       "cancelled",
@@ -3036,24 +3262,30 @@ describeJourneys("required product journeys", () => {
     expect(afterStop.run).toBeNull();
     expect(notes(afterStop)).toEqual(["Stopped. Anything already done stays done."]);
     expect(await prisma.steeringMessage.count({ where: { botId: bot.id } })).toBe(0);
-
     // A retried stop is the same send: it leaves newer work alone.
-    const newer = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+    const newer = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
       botId: bot.id,
       text: "keep working until I stop you",
     });
     await waitFor(app, cookie, bot.id, (snap) => snap.run?.status === "running");
-    expect((await rpc<{ runId: string }>(app, cookie, "threads/send", stop)).runId).toBe(
-      working.runId,
-    );
+    expect(
+      (
+        await rpc<{
+          runId: string;
+        }>(app, cookie, "threads/send", stop)
+      ).runId,
+    ).toBe(working.runId);
     expect((await prisma.run.findUniqueOrThrow({ where: { id: newer.runId } })).status).toBe(
       "running",
     );
     await rpc(app, cookie, "threads/stop", { botId: bot.id });
     expect(notes(await rpc<Snap>(app, cookie, "threads/get", { botId: bot.id }))).toHaveLength(1);
-
     // A waiting card is work too: stop cancels it instead of answering it.
-    const asked = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+    const asked = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
       botId: bot.id,
       text: "ask me which city to use",
     });
@@ -3063,7 +3295,9 @@ describeJourneys("required product journeys", () => {
       bot.id,
       (snap) => snap.run?.id === asked.runId && snap.run.status === "waiting_input",
     );
-    const stoppedCard = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+    const stoppedCard = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
       botId: bot.id,
       text: "stop",
     });
@@ -3076,7 +3310,6 @@ describeJourneys("required product journeys", () => {
       expect.objectContaining({ kind: "ask", answer: "stop" }),
     );
     expect(notes(afterCard)).toHaveLength(2);
-
     // Nothing running: "stop" starts an ordinary turn and adds no note.
     const idle = await sendAndWait(app, cookie, bot.id, "stop");
     expect([working.runId, asked.runId]).not.toContain(idle.run.id);
@@ -3085,6 +3318,7 @@ describeJourneys("required product journeys", () => {
 
   it("16: routine test-run and plugin connect/revoke", async () => {
     const ada = await signup(app, `plug-j-${stamp}@rakazo.test`, "Plug Ada");
+    await allowTool(ada, "write_file");
     const bob = await signup(app, `plug-bob-j-${stamp}@rakazo.test`, "Plug Bob");
     const bot = await rpc<Bot>(app, ada, "bots/create", {
       name: "Chief",
@@ -3093,7 +3327,9 @@ describeJourneys("required product journeys", () => {
       instructions: "",
       notifyOnFinish: true,
     });
-    const routine = await rpc<{ id: string }>(app, ada, "routines/create", {
+    const routine = await rpc<{
+      id: string;
+    }>(app, ada, "routines/create", {
       botId: bot.id,
       name: "Test now",
       prompt: "write a file in your home called notes/result.txt that says testrun-ok",
@@ -3102,7 +3338,9 @@ describeJourneys("required product journeys", () => {
       notify: false,
       active: false,
     });
-    const tested = await rpc<{ runId: string }>(app, ada, "routines/testRun", {
+    const tested = await rpc<{
+      runId: string;
+    }>(app, ada, "routines/testRun", {
       routineId: routine.id,
     });
     expect(tested.runId).toBeTruthy();
@@ -3112,39 +3350,51 @@ describeJourneys("required product journeys", () => {
       bot.id,
       (s) => !s.run || ["completed", "failed", "cancelled"].includes(s.run.status),
     );
-    const file = await rpc<{ content: string }>(app, ada, "computer/readFile", {
+    const file = await rpc<{
+      content: string;
+    }>(app, ada, "computer/readFile", {
       botId: bot.id,
       path: "notes/result.txt",
     });
     expect(file.content).toContain("testrun-ok");
-
-    const started = await rpc<{ connectionId: string; authorizationUrl: string | null }>(
-      app,
-      ada,
-      "connections/begin",
-      { provider: "gmail", displayName: "Gmail" },
-    );
+    const started = await rpc<{
+      connectionId: string;
+      authorizationUrl: string | null;
+    }>(app, ada, "connections/begin", { provider: "gmail", displayName: "Gmail" });
     expect(started.authorizationUrl).toBeNull();
-    const connected = await rpc<{ status: string }>(app, ada, "connections/complete", {
+    const connected = await rpc<{
+      status: string;
+    }>(app, ada, "connections/complete", {
       connectionId: started.connectionId,
     });
     expect(connected.status).toBe("connected");
     await rpc(app, bob, "connections/revoke", { connectionId: started.connectionId });
     expect(
-      (await rpc<Array<{ id: string; status: string }>>(app, ada, "connections/list")).find(
-        (row) => row.id === started.connectionId,
-      )?.status,
+      (
+        await rpc<
+          Array<{
+            id: string;
+            status: string;
+          }>
+        >(app, ada, "connections/list")
+      ).find((row) => row.id === started.connectionId)?.status,
     ).toBe("connected");
     await rpc(app, ada, "connections/revoke", { connectionId: started.connectionId });
     expect(
-      (await rpc<Array<{ id: string; status: string }>>(app, ada, "connections/list")).find(
-        (row) => row.id === started.connectionId,
-      )?.status,
+      (
+        await rpc<
+          Array<{
+            id: string;
+            status: string;
+          }>
+        >(app, ada, "connections/list")
+      ).find((row) => row.id === started.connectionId)?.status,
     ).toBe("revoked");
   });
 
   it("54: group chats share one transcript with mentions and handoffs", async () => {
     const ada = await signup(app, `ada-g-${stamp}@rakazo.test`, "Ada Groups");
+    await allowTool(ada, "handoff_to_bot");
     const adaMe = await rpc<Me>(app, ada, "me");
     const botA = await rpc<Bot>(app, ada, "bots/create", {
       name: "BotA",
@@ -3174,20 +3424,31 @@ describeJourneys("required product journeys", () => {
       instructions: "",
       notifyOnFinish: true,
     });
-    const group = await rpc<{ id: string; threadId: string; members: Array<{ botId: string }> }>(
-      app,
-      ada,
-      "groups/create",
-      { name: "Research squad", botIds: [botA.id, botB.id, botC.id, botD.id] },
-    );
-    const listed = await rpc<Array<{ id: string }>>(app, ada, "groups/list");
+    const group = await rpc<{
+      id: string;
+      threadId: string;
+      members: Array<{
+        botId: string;
+      }>;
+    }>(app, ada, "groups/create", {
+      name: "Research squad",
+      botIds: [botA.id, botB.id, botC.id, botD.id],
+    });
+    const listed = await rpc<
+      Array<{
+        id: string;
+      }>
+    >(app, ada, "groups/list");
     expect(listed.some((row) => row.id === group.id)).toBe(true);
     expect((await rpc<Bot[]>(app, ada, "bots/list")).map((b) => b.id)).toEqual(
       expect.arrayContaining([botA.id, botB.id, botC.id, botD.id]),
     );
-
     await sendGroupAndWait(app, ada, group.id, "@BotA gather sources. @BotB summarize.");
-    const mentioned = await rpc<Snap & { threadId: string }>(app, ada, "threads/get", {
+    const mentioned = await rpc<
+      Snap & {
+        threadId: string;
+      }
+    >(app, ada, "threads/get", {
       groupId: group.id,
     });
     expect(new Set(mentioned.messages.map((m) => m.seq)).size).toBeGreaterThan(0);
@@ -3198,7 +3459,6 @@ describeJourneys("required product journeys", () => {
     });
     expect(runsAfterMention.some((run) => run.botId === botA.id)).toBe(true);
     expect(runsAfterMention.some((run) => run.botId === botB.id)).toBe(true);
-
     const countUserRuns = async (botId: string) =>
       prisma.run.count({
         where: { threadId: group.threadId, trigger: "user", botId },
@@ -3223,16 +3483,20 @@ describeJourneys("required product journeys", () => {
       select: { groupReplyOptional: true },
     });
     expect(hello.map((run) => run.groupReplyOptional)).toEqual([true, true, true, true]);
-
     await sendGroupAndWait(app, ada, group.id, "@BotA hand this to Writer for the draft", botA.id);
     const handoffSnap = await rpc<Snap>(app, ada, "threads/get", { groupId: group.id });
     expect(
       handoffSnap.messages.some((message) =>
-        (message.blocks as Array<{ kind?: string }>).some((block) => block.kind === "handoff"),
+        (
+          message.blocks as Array<{
+            kind?: string;
+          }>
+        ).some((block) => block.kind === "handoff"),
       ),
     ).toBe(true);
-
-    const groupAsk = await rpc<{ runId: string }>(app, ada, "threads/send", {
+    const groupAsk = await rpc<{
+      runId: string;
+    }>(app, ada, "threads/send", {
       groupId: group.id,
       text: "@Research Writer ask me which city to use",
     });
@@ -3241,7 +3505,13 @@ describeJourneys("required product journeys", () => {
       return run?.status === "waiting_input";
     });
     const groupsWithActiveMember = await rpc<
-      Array<{ id: string; members: Array<{ botId: string; status?: string }> }>
+      Array<{
+        id: string;
+        members: Array<{
+          botId: string;
+          status?: string;
+        }>;
+      }>
     >(app, ada, "groups/list");
     expect(
       groupsWithActiveMember
@@ -3249,7 +3519,10 @@ describeJourneys("required product journeys", () => {
         ?.members.find((member) => member.botId === botD.id)?.status,
     ).toBe("waiting_input");
     const activeGroupSnapshot = await rpc<{
-      members?: Array<{ botId: string; status?: string }>;
+      members?: Array<{
+        botId: string;
+        status?: string;
+      }>;
     }>(app, ada, "threads/get", { groupId: group.id });
     expect(activeGroupSnapshot.members?.find((member) => member.botId === botD.id)?.status).toBe(
       "waiting_input",
@@ -3273,7 +3546,7 @@ describeJourneys("required product journeys", () => {
         userId: adaMe.userId,
         status: "running",
         trigger: "user",
-        createdAt: new Date(Date.now() + 1_000),
+        createdAt: new Date(Date.now() + 1000),
       },
     });
     const askSnapshot = await rpc<Snap>(app, ada, "threads/get", { groupId: group.id });
@@ -3313,7 +3586,6 @@ describeJourneys("required product journeys", () => {
       });
       await tx.task.update({ where: { id: concurrentTask.id }, data: { status: "cancelled" } });
     });
-
     const staleTask = await prisma.task.create({
       data: {
         spaceId: botB.spaceId,
@@ -3336,7 +3608,10 @@ describeJourneys("required product journeys", () => {
       },
     });
     const replayNonce = `group-replay-${stamp}`;
-    const firstSend = await rpc<{ runId: string; runIds?: string[] }>(app, ada, "threads/send", {
+    const firstSend = await rpc<{
+      runId: string;
+      runIds?: string[];
+    }>(app, ada, "threads/send", {
       groupId: group.id,
       text: "@BotA gather updates. @BotB compare them.",
       clientNonce: replayNonce,
@@ -3348,7 +3623,10 @@ describeJourneys("required product journeys", () => {
     expect((await prisma.run.findUniqueOrThrow({ where: { id: staleRun.id } })).status).toBe(
       "cancelled",
     );
-    const replayedSend = await rpc<{ runId: string; runIds?: string[] }>(app, ada, "threads/send", {
+    const replayedSend = await rpc<{
+      runId: string;
+      runIds?: string[];
+    }>(app, ada, "threads/send", {
       groupId: group.id,
       text: "this changed text must not create another message",
       clientNonce: replayNonce,
@@ -3374,10 +3652,14 @@ describeJourneys("required product journeys", () => {
     });
     expect(
       messageEvents.filter(
-        (event) => (event.payload as { messageId?: string } | null)?.messageId === replayMessage.id,
+        (event) =>
+          (
+            event.payload as {
+              messageId?: string;
+            } | null
+          )?.messageId === replayMessage.id,
       ),
     ).toHaveLength(1);
-
     const staleHandoff = await runAsSystem("background job run.continue", () =>
       handoffToGroupBot(
         { prisma: appPrisma, events: createThreadEvents(appPrisma), jobs },
@@ -3393,22 +3675,26 @@ describeJourneys("required product journeys", () => {
       ),
     );
     expect(staleHandoff).toEqual({ error: "source run is no longer active" });
-
-    const crossThread = await rpc<{ runId: string }>(app, ada, "threads/send", {
+    const crossThread = await rpc<{
+      runId: string;
+    }>(app, ada, "threads/send", {
       botId: botC.id,
       text: "the same nonce is valid in a different thread",
       clientNonce: replayNonce,
     });
     expect(crossThread.runId).not.toBe(firstSend.runId);
-
     const attachmentText = "group attachment content";
-    const artifact = await rpc<{ id: string }>(app, ada, "artifacts/create", {
+    const artifact = await rpc<{
+      id: string;
+    }>(app, ada, "artifacts/create", {
       groupId: group.id,
       name: "group-note.txt",
       mimeType: "text/plain",
       contentBase64: Buffer.from(attachmentText).toString("base64"),
     });
-    const attached = await rpc<{ runId: string }>(app, ada, "threads/send", {
+    const attached = await rpc<{
+      runId: string;
+    }>(app, ada, "threads/send", {
       groupId: group.id,
       text: "@Research Writer inspect the attachment",
       artifactIds: [artifact.id],
@@ -3422,12 +3708,13 @@ describeJourneys("required product journeys", () => {
       status: "completed",
       error: null,
     });
-    const downloaded = await rpc<{ contentBase64: string }>(app, ada, "artifacts/get", {
+    const downloaded = await rpc<{
+      contentBase64: string;
+    }>(app, ada, "artifacts/get", {
       groupId: group.id,
       artifactId: artifact.id,
     });
     expect(Buffer.from(downloaded.contentBase64, "base64").toString()).toBe(attachmentText);
-
     const artifactOwnerId = (
       await prisma.artifact.findUniqueOrThrow({ where: { id: artifact.id } })
     ).botId;
@@ -3445,16 +3732,12 @@ describeJourneys("required product journeys", () => {
       botId: null,
       groupId: group.id,
     });
-    const downloadedAfterUploaderRemoval = await rpc<{ contentBase64: string }>(
-      app,
-      ada,
-      "artifacts/get",
-      { groupId: group.id, artifactId: artifact.id },
-    );
+    const downloadedAfterUploaderRemoval = await rpc<{
+      contentBase64: string;
+    }>(app, ada, "artifacts/get", { groupId: group.id, artifactId: artifact.id });
     expect(Buffer.from(downloadedAfterUploaderRemoval.contentBase64, "base64").toString()).toBe(
       attachmentText,
     );
-
     const archiveMember = await rpc<Bot>(app, ada, "bots/create", {
       name: "Archive Member",
       title: "",
@@ -3469,7 +3752,9 @@ describeJourneys("required product journeys", () => {
       instructions: "",
       notifyOnFinish: true,
     });
-    const archiveGroup = await rpc<{ id: string }>(app, ada, "groups/create", {
+    const archiveGroup = await rpc<{
+      id: string;
+    }>(app, ada, "groups/create", {
       name: "Archive invariant",
       botIds: [archiveMember.id, archivePartner.id],
     });
@@ -3490,7 +3775,11 @@ describeJourneys("required product journeys", () => {
       ]),
       thread: archiveThread,
     });
-    const groupsWhileUndersized = await rpc<Array<{ id: string }>>(app, ada, "groups/list");
+    const groupsWhileUndersized = await rpc<
+      Array<{
+        id: string;
+      }>
+    >(app, ada, "groups/list");
     expect(groupsWhileUndersized.some((row) => row.id === archiveGroup.id)).toBe(false);
     await expect(rpc(app, ada, "threads/get", { groupId: archiveGroup.id })).rejects.toThrow();
     await expect(
@@ -3501,7 +3790,12 @@ describeJourneys("required product journeys", () => {
     ).rejects.toThrow();
     await rpc(app, ada, "bots/restore", { botId: archiveMember.id });
     const restoredArchiveGroup = await rpc<
-      Array<{ id: string; members: Array<{ botId: string }> }>
+      Array<{
+        id: string;
+        members: Array<{
+          botId: string;
+        }>;
+      }>
     >(app, ada, "groups/list");
     expect(restoredArchiveGroup.find((row) => row.id === archiveGroup.id)?.members).toEqual(
       expect.arrayContaining([
@@ -3547,7 +3841,6 @@ describeJourneys("required product journeys", () => {
     expect(await prisma.run.findUnique({ where: { id: dissolvingRun.id } })).toBeNull();
     await rpc(app, ada, "bots/restore", { botId: archiveMember.id });
     expect(await prisma.chatGroup.findUnique({ where: { id: archiveGroup.id } })).toBeNull();
-
     const deletionPartner = await rpc<Bot>(app, ada, "bots/create", {
       name: "Deletion Partner",
       title: "",
@@ -3555,7 +3848,9 @@ describeJourneys("required product journeys", () => {
       instructions: "",
       notifyOnFinish: true,
     });
-    const deletionGroup = await rpc<{ id: string }>(app, ada, "groups/create", {
+    const deletionGroup = await rpc<{
+      id: string;
+    }>(app, ada, "groups/create", {
       name: "Deletion invariant",
       botIds: [botB.id, deletionPartner.id],
     });
@@ -3563,7 +3858,6 @@ describeJourneys("required product journeys", () => {
     expect(await prisma.chatGroup.findUnique({ where: { id: deletionGroup.id } })).not.toBeNull();
     await rpc(app, ada, "bots/remove", { botId: botB.id, deleteMemories: true });
     expect(await prisma.chatGroup.findUnique({ where: { id: deletionGroup.id } })).toBeNull();
-
     await rpc(app, ada, "groups/remove", { groupId: group.id });
     expect(await prisma.artifact.findUnique({ where: { id: artifact.id } })).toBeNull();
     const remainingBotIds = (await rpc<Bot[]>(app, ada, "bots/list")).map((bot) => bot.id);
@@ -3597,8 +3891,14 @@ describeJourneys("required product journeys", () => {
     const skill = await rpc<{
       id: string;
       status: string;
-      playbook: { steps: string[] };
-      recording: { events: Array<{ kind: string }> };
+      playbook: {
+        steps: string[];
+      };
+      recording: {
+        events: Array<{
+          kind: string;
+        }>;
+      };
     }>(app, cookie, "skills/start", {
       botId: bot.id,
       goal: "Export weekly CRM list",
@@ -3606,11 +3906,13 @@ describeJourneys("required product journeys", () => {
     expect(skill.status).toBe("recording");
     await rpc(app, cookie, "computer/input", {
       botId: bot.id,
+      controlLeaseId: (await controlReleaseInput(app, cookie, bot.id)).leaseId,
       kind: "pointer",
       payload: { x: 120, y: 40, button: "left", type: "click" },
     });
     await rpc(app, cookie, "computer/input", {
       botId: bot.id,
+      controlLeaseId: (await controlReleaseInput(app, cookie, bot.id)).leaseId,
       kind: "key",
       payload: { key: "x" },
     });
@@ -3621,19 +3923,26 @@ describeJourneys("required product journeys", () => {
     expect(blocked.status).toBeGreaterThanOrEqual(400);
     const stopped = await rpc<{
       status: string;
-      playbook: { steps: string[] };
-      recording: { events: Array<{ kind: string }>; snapshots: Array<{ summary: string }> };
+      playbook: {
+        steps: string[];
+      };
+      recording: {
+        events: Array<{
+          kind: string;
+        }>;
+        snapshots: Array<{
+          summary: string;
+        }>;
+      };
     }>(app, cookie, "skills/stop", { skillId: skill.id });
     expect(stopped.status).toBe("draft");
     expect(stopped.playbook.steps.join(" ")).toMatch(/Click|120|40|x/i);
     expect(stopped.recording.events.some((event) => event.kind === "pointer")).toBe(true);
     expect(stopped.recording.snapshots.length).toBeGreaterThanOrEqual(2);
-    const computerAfterStop = await rpc<{ controlHolder: string; controlBotId: string | null }>(
-      app,
-      cookie,
-      "computer/status",
-      { botId: bot.id },
-    );
+    const computerAfterStop = await rpc<{
+      controlHolder: string;
+      controlBotId: string | null;
+    }>(app, cookie, "computer/status", { botId: bot.id });
     expect(computerAfterStop.controlHolder).toBe("none");
     expect(computerAfterStop.controlBotId).toBeNull();
     await rpc(app, cookie, "skills/updateDraft", {
@@ -3641,16 +3950,26 @@ describeJourneys("required product journeys", () => {
       name: "Export weekly CRM list",
       playbook: stopped.playbook,
     });
-    const saved = await rpc<{ status: string; name: string }>(app, cookie, "skills/save", {
+    const saved = await rpc<{
+      status: string;
+      name: string;
+    }>(app, cookie, "skills/save", {
       skillId: skill.id,
       name: "Export weekly CRM list",
     });
     expect(saved.status).toBe("saved");
-    const listed = await rpc<Array<{ id: string; name: string }>>(app, cookie, "skills/list", {
+    const listed = await rpc<
+      Array<{
+        id: string;
+        name: string;
+      }>
+    >(app, cookie, "skills/list", {
       botId: bot.id,
     });
     expect(listed.some((row) => row.id === skill.id)).toBe(true);
-    const testRun = await rpc<{ runId: string }>(app, cookie, "skills/testRun", {
+    const testRun = await rpc<{
+      runId: string;
+    }>(app, cookie, "skills/testRun", {
       skillId: skill.id,
     });
     expect(testRun.runId).toBeTruthy();
@@ -3680,12 +3999,17 @@ describeJourneys("required product journeys", () => {
       });
       await rpc(app, cookie, "computer/boot", { botId: bot.id });
       await rpc(app, cookie, "computer/takeover", { botId: bot.id });
-      const skill = await rpc<{ id: string; status: string }>(app, cookie, "skills/start", {
+      const skill = await rpc<{
+        id: string;
+        status: string;
+      }>(app, cookie, "skills/start", {
         botId: bot.id,
         goal: "Timed demo",
       });
-      await new Promise((resolve) => setTimeout(resolve, 1_500));
-      const current = await rpc<{ status: string }>(app, cookie, "skills/get", {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const current = await rpc<{
+        status: string;
+      }>(app, cookie, "skills/get", {
         skillId: skill.id,
       });
       expect(["draft", "drafting"].includes(current.status)).toBe(true);
@@ -3693,6 +4017,204 @@ describeJourneys("required product journeys", () => {
       if (previousTtl === undefined) delete process.env.TEACH_RECORDING_TTL_MS;
       else process.env.TEACH_RECORDING_TTL_MS = previousTtl;
     }
+  });
+
+  it("19: destination writes pause for approval before side effects", async () => {
+    const cookie = await signup(app, `approval-j-${stamp}@rakazo.test`, "Approval");
+    const bot = await rpc<Bot>(app, cookie, "bots/create", {
+      name: "Chief",
+      title: "",
+      description: "",
+      instructions: "",
+      notifyOnFinish: true,
+    });
+    const recordsBefore = connector.records.length;
+    await rpc(app, cookie, "approvalRules/set", {
+      effect: "require_approval",
+      matchKind: "tool",
+      matchValue: "destination.write",
+    });
+    const sent = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
+      botId: bot.id,
+      text: "write this to the destination crm as a note",
+    });
+    const waiting = await waitFor(
+      app,
+      cookie,
+      bot.id,
+      (snap) => snap.run?.status === "waiting_input",
+    );
+    expect(JSON.stringify(waiting.messages)).toMatch(/allow once|review before/i);
+    expect(connector.records).toHaveLength(recordsBefore);
+    await answerPendingApproval(app, cookie, bot.id, sent.runId, "allow", waiting);
+    await waitFor(
+      app,
+      cookie,
+      bot.id,
+      (snap) => !snap.run || ["completed", "failed", "cancelled"].includes(snap.run.status),
+    );
+    expect(connector.records.length).toBeGreaterThan(recordsBefore);
+    const task = await prisma.task.findFirstOrThrow({
+      where: { runs: { some: { id: sent.runId } } },
+    });
+    expect(task.prompt).toBe("write this to the destination crm as a note");
+    const recordsAfterAllow = connector.records.length;
+    const second = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
+      botId: bot.id,
+      text: "write this to the destination crm as a note again",
+    });
+    const waitingAgain = await waitFor(
+      app,
+      cookie,
+      bot.id,
+      (snap) => snap.run?.status === "waiting_input",
+    );
+    await answerPendingApproval(app, cookie, bot.id, second.runId, "deny", waitingAgain);
+    const denied = await waitFor(
+      app,
+      cookie,
+      bot.id,
+      (snap) => !snap.run || ["completed", "failed", "cancelled"].includes(snap.run.status),
+    );
+    expect(connector.records).toHaveLength(recordsAfterAllow);
+    expect(denied.run?.status ?? "completed").toBe("completed");
+    const deniedEffect = await prisma.externalEffect.findFirst({
+      where: { runId: second.runId, kind: "destination.write" },
+    });
+    expect(deniedEffect?.status).toBe("denied");
+  });
+
+  it("20: writes ask by default and specific exceptions override broad review rules", async () => {
+    const cookie = await signup(app, `always-j-${stamp}@rakazo.test`, "Always");
+    const bot = await rpc<Bot>(app, cookie, "bots/create", {
+      name: "Chief",
+      title: "",
+      description: "",
+      instructions: "",
+      notifyOnFinish: true,
+    });
+    const prompt = "write this to the destination crm as a note";
+    const recordsBefore = connector.records.length;
+    const first = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+      botId: bot.id,
+      text: prompt,
+    });
+    const initial = await waitFor(
+      app,
+      cookie,
+      bot.id,
+      (snap) => snap.run?.id === first.runId && snap.run.status === "waiting_input",
+    );
+    expect(connector.records.length).toBe(recordsBefore);
+    await answerPendingApproval(app, cookie, bot.id, first.runId, "allow", initial);
+    await waitFor(app, cookie, bot.id, (snap) => !snap.run || snap.run.status === "completed");
+    expect(connector.records.length).toBe(recordsBefore + 1);
+    const recordsAfterDefault = connector.records.length;
+    await rpc(app, cookie, "approvalRules/set", {
+      effect: "require_approval",
+      matchKind: "connector",
+      matchValue: "destination.write",
+    });
+    const second = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
+      botId: bot.id,
+      text: "write this to the destination crm as a note again",
+    });
+    const waiting = await waitFor(
+      app,
+      cookie,
+      bot.id,
+      (snap) => snap.run?.status === "waiting_input",
+    );
+    await answerPendingApproval(app, cookie, bot.id, second.runId, "always", waiting);
+    await waitFor(
+      app,
+      cookie,
+      bot.id,
+      (snap) => !snap.run || ["completed", "failed", "cancelled"].includes(snap.run.status),
+    );
+    expect(connector.records.length).toBe(recordsAfterDefault + 1);
+    await sendAndWait(app, cookie, bot.id, "write this to the destination crm once more");
+    expect(connector.records.length).toBe(recordsAfterDefault + 2);
+    await rpc(app, cookie, "approvalRules/set", {
+      effect: "require_approval",
+      matchKind: "tool",
+      matchValue: "destination.write",
+    });
+    const fourth = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
+      botId: bot.id,
+      text: "write this to the destination crm one final time",
+    });
+    const waitingAgain = await waitFor(
+      app,
+      cookie,
+      bot.id,
+      (snap) => snap.run?.status === "waiting_input",
+    );
+    expect(connector.records.length).toBe(recordsAfterDefault + 2);
+    await answerPendingApproval(app, cookie, bot.id, fourth.runId, "allow", waitingAgain);
+    await waitFor(
+      app,
+      cookie,
+      bot.id,
+      (snap) => !snap.run || ["completed", "failed", "cancelled"].includes(snap.run.status),
+    );
+    expect(connector.records.length).toBe(recordsAfterDefault + 3);
+  });
+
+  it("21: routine destination writes pause on the same approval card", async () => {
+    const cookie = await signup(app, `routine-approval-j-${stamp}@rakazo.test`, "Routine Approval");
+    const bot = await rpc<Bot>(app, cookie, "bots/create", {
+      name: "Chief",
+      title: "",
+      description: "",
+      instructions: "",
+      notifyOnFinish: true,
+    });
+    await rpc(app, cookie, "approvalRules/set", {
+      effect: "require_approval",
+      matchKind: "tool",
+      matchValue: "destination.write",
+    });
+    const routine = await rpc<{
+      id: string;
+    }>(app, cookie, "routines/create", {
+      botId: bot.id,
+      name: "Send note",
+      prompt: "write this to the destination crm as a note",
+      crons: ["0 9 * * 1"],
+      timezone: "UTC",
+      notify: false,
+      active: false,
+    });
+    const recordsBefore = connector.records.length;
+    const tested = await rpc<{
+      runId: string;
+    }>(app, cookie, "routines/testRun", {
+      routineId: routine.id,
+    });
+    const waiting = await waitFor(
+      app,
+      cookie,
+      bot.id,
+      (snap) => snap.run?.status === "waiting_input",
+    );
+    expect(connector.records).toHaveLength(recordsBefore);
+    await answerPendingApproval(app, cookie, bot.id, tested.runId, "allow", waiting);
+    await waitFor(
+      app,
+      cookie,
+      bot.id,
+      (snap) => !snap.run || ["completed", "failed", "cancelled"].includes(snap.run.status),
+    );
+    expect(connector.records.length).toBeGreaterThan(recordsBefore);
   });
 
   it("18b: closing the screen mid-teaching hands back control and saves the recording", async () => {
@@ -3705,23 +4227,34 @@ describeJourneys("required product journeys", () => {
       notifyOnFinish: true,
     });
     await rpc(app, cookie, "computer/boot", { botId: bot.id });
-    const lease = await rpc<{ leaseId: string }>(app, cookie, "computer/takeover", {
+    const lease = await rpc<{
+      leaseId: string;
+    }>(app, cookie, "computer/takeover", {
       botId: bot.id,
     });
-    const skill = await rpc<{ id: string }>(app, cookie, "skills/start", {
+    const skill = await rpc<{
+      id: string;
+    }>(app, cookie, "skills/start", {
       botId: bot.id,
       goal: "Close demo",
     });
     // Teaching records under the person's own control.
     const stored = await prisma.taughtSkill.findUniqueOrThrow({ where: { id: skill.id } });
-    expect((stored.recording as { controlLeaseId?: string }).controlLeaseId).toBe(lease.leaseId);
-
+    expect(
+      (
+        stored.recording as {
+          controlLeaseId?: string;
+        }
+      ).controlLeaseId,
+    ).toBe(lease.leaseId);
     // Closing the screen hands control back, which ends the recording as a saved draft.
     await rpc(app, cookie, "computer/release", { botId: bot.id });
     expect(
       await prisma.computer.findFirstOrThrow({ where: { bots: { some: { id: bot.id } } } }),
     ).toMatchObject({ controlHolder: "none", controlLeaseId: null });
-    const ended = await rpc<{ status: string }>(app, cookie, "skills/get", { skillId: skill.id });
+    const ended = await rpc<{
+      status: string;
+    }>(app, cookie, "skills/get", { skillId: skill.id });
     expect(ended.status).toBe("draft");
   });
 
@@ -3736,7 +4269,9 @@ describeJourneys("required product journeys", () => {
     });
     await rpc(app, cookie, "computer/boot", { botId: bot.id });
     await rpc(app, cookie, "computer/takeover", { botId: bot.id });
-    const skill = await rpc<{ id: string }>(app, cookie, "skills/start", {
+    const skill = await rpc<{
+      id: string;
+    }>(app, cookie, "skills/start", {
       botId: bot.id,
       goal: "Stop demo",
     });
@@ -3767,7 +4302,9 @@ describeJourneys("required product journeys", () => {
     });
     await rpc(app, cookie, "computer/boot", { botId: writer.id });
     await rpc(app, cookie, "computer/takeover", { botId: writer.id });
-    const mine = await rpc<{ id: string }>(app, cookie, "skills/start", {
+    const mine = await rpc<{
+      id: string;
+    }>(app, cookie, "skills/start", {
       botId: writer.id,
       goal: "Mine",
     });
@@ -3781,7 +4318,7 @@ describeJourneys("required product journeys", () => {
         status: "recording",
         recording: { events: [], snapshots: [], controlLeaseId: "another-members-lease" },
         startedAt: new Date(),
-        expiresAt: new Date(Date.now() + 60_000),
+        expiresAt: new Date(Date.now() + 60000),
       },
     });
     // The writer's lease lapses and its expiry runs.
@@ -3790,11 +4327,14 @@ describeJourneys("required product journeys", () => {
     });
     await prisma.computer.update({
       where: { id: computer.id },
-      data: { controlLeaseExpiresAt: new Date(Date.now() - 1_000) },
+      data: { controlLeaseExpiresAt: new Date(Date.now() - 1000) },
     });
     expect(
-      (await rpc<{ controlHolder: string }>(app, cookie, "computer/status", { botId: writer.id }))
-        .controlHolder,
+      (
+        await rpc<{
+          controlHolder: string;
+        }>(app, cookie, "computer/status", { botId: writer.id })
+      ).controlHolder,
     ).toBe("none");
     expect((await prisma.taughtSkill.findUniqueOrThrow({ where: { id: mine.id } })).status).toBe(
       "draft",
@@ -3805,7 +4345,7 @@ describeJourneys("required product journeys", () => {
   });
 
   it("19: in Ask mode, destination writes pause for approval before side effects", async () => {
-    const cookie = await signup(app, `approval-j-${stamp}@rakazo.test`, "Approval");
+    const cookie = await signup(app, `approval-j-second-${stamp}@rakazo.test`, "Approval");
     const bot = await rpc<Bot>(app, cookie, "bots/create", {
       name: "Chief",
       title: "",
@@ -3814,8 +4354,9 @@ describeJourneys("required product journeys", () => {
       notifyOnFinish: true,
     });
     const recordsBefore = connector.records.length;
-
-    const sent = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+    const sent = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
       botId: bot.id,
       text: "write this to the destination crm as a note",
     });
@@ -3835,14 +4376,14 @@ describeJourneys("required product journeys", () => {
       (snap) => !snap.run || ["completed", "failed", "cancelled"].includes(snap.run.status),
     );
     expect(connector.records.length).toBeGreaterThan(recordsBefore);
-
     const task = await prisma.task.findFirstOrThrow({
       where: { runs: { some: { id: sent.runId } } },
     });
     expect(task.prompt).toBe("write this to the destination crm as a note");
-
     const recordsAfterAllow = connector.records.length;
-    const second = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+    const second = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
       botId: bot.id,
       text: "write this to the destination crm as a note again",
     });
@@ -3876,7 +4417,9 @@ describeJourneys("required product journeys", () => {
       instructions: "",
       notifyOnFinish: true,
     });
-    const sent = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+    const sent = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
       botId: bot.id,
       text: "write this to the destination crm as a note",
     });
@@ -3888,9 +4431,7 @@ describeJourneys("required product journeys", () => {
         })
       ).status,
     ).toBe("intended");
-
     await rpc(app, cookie, "threads/stop", { botId: bot.id });
-
     const effect = await prisma.externalEffect.findFirstOrThrow({
       where: { runId: sent.runId, kind: "destination.write" },
     });
@@ -3898,7 +4439,7 @@ describeJourneys("required product journeys", () => {
   });
 
   it("20: always allow runs a tool without a card, and a block refuses it in every mode", async () => {
-    const cookie = await signup(app, `always-j-${stamp}@rakazo.test`, "Always");
+    const cookie = await signup(app, `always-j-second-${stamp}@rakazo.test`, "Always");
     const bot = await rpc<Bot>(app, cookie, "bots/create", {
       name: "Chief",
       title: "",
@@ -3907,8 +4448,9 @@ describeJourneys("required product journeys", () => {
       notifyOnFinish: true,
     });
     const recordsBefore = connector.records.length;
-
-    const first = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+    const first = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
       botId: bot.id,
       text: "write this to the destination crm as a note",
     });
@@ -3926,10 +4468,8 @@ describeJourneys("required product journeys", () => {
       (snap) => !snap.run || ["completed", "failed", "cancelled"].includes(snap.run.status),
     );
     expect(connector.records.length).toBe(recordsBefore + 1);
-
     await sendAndWait(app, cookie, bot.id, "write this to the destination crm once more");
     expect(connector.records.length).toBe(recordsBefore + 2);
-
     await rpc(app, cookie, "approvalRules/set", {
       effect: "deny",
       matchKind: "tool",
@@ -3959,7 +4499,14 @@ describeJourneys("required product journeys", () => {
     });
     const rule = { matchKind: "tool", matchValue: "destination.write" };
     const effects = async () =>
-      (await rpc<Array<{ effect: string; matchValue: string }>>(app, cookie, "approvalRules/list"))
+      (
+        await rpc<
+          Array<{
+            effect: string;
+            matchValue: string;
+          }>
+        >(app, cookie, "approvalRules/list")
+      )
         .filter((row) => row.matchValue.toLowerCase() === rule.matchValue)
         .map((row) => row.effect);
     // Rules match tool names whatever their case, so the replacement must too.
@@ -3970,11 +4517,9 @@ describeJourneys("required product journeys", () => {
     });
     await rpc(app, cookie, "approvalRules/set", { effect: "always_allow", ...rule });
     expect(await effects()).toEqual(["always_allow"]);
-
     const recordsBefore = connector.records.length;
     await sendAndWait(app, cookie, bot.id, "write this to the destination crm once more");
     expect(connector.records.length).toBe(recordsBefore + 1);
-
     await rpc(app, cookie, "approvalRules/set", { effect: "deny", ...rule });
     expect(await effects()).toEqual(["deny"]);
   });
@@ -3989,7 +4534,11 @@ describeJourneys("required product journeys", () => {
         ),
       ),
     );
-    const rows = await rpc<Array<{ matchValue: string }>>(app, cookie, "approvalRules/list");
+    const rows = await rpc<
+      Array<{
+        matchValue: string;
+      }>
+    >(app, cookie, "approvalRules/list");
     expect(rows.map((row) => row.matchValue).sort()).toEqual(values);
   });
 
@@ -4005,11 +4554,12 @@ describeJourneys("required product journeys", () => {
       matchKind: "tool",
       matchValue: "tool_a",
     });
-    const rows = await rpc<Array<{ effect: string; matchValue: string }>>(
-      app,
-      cookie,
-      "approvalRules/list",
-    );
+    const rows = await rpc<
+      Array<{
+        effect: string;
+        matchValue: string;
+      }>
+    >(app, cookie, "approvalRules/list");
     expect(rows.map((row) => `${row.effect}:${row.matchValue}`).sort()).toEqual([
       "always_allow:toolXa",
       "deny:tool_a",
@@ -4025,7 +4575,9 @@ describeJourneys("required product journeys", () => {
       instructions: "",
       notifyOnFinish: true,
     });
-    const first = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+    const first = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
       botId: bot.id,
       text: "show a paid request card",
     });
@@ -4047,14 +4599,15 @@ describeJourneys("required product journeys", () => {
     await sendAndWait(app, cookie, bot.id, "show a paid request card again");
     expect(
       (
-        await rpc<Array<{ effect: string; matchKind: string; matchValue: string }>>(
-          app,
-          cookie,
-          "approvalRules/list",
-        )
+        await rpc<
+          Array<{
+            effect: string;
+            matchKind: string;
+            matchValue: string;
+          }>
+        >(app, cookie, "approvalRules/list")
       ).map(({ effect, matchKind, matchValue }) => ({ effect, matchKind, matchValue })),
     ).toEqual([{ effect: "always_allow", matchKind: "site", matchValue: "example.test" }]);
-
     await rpc(app, cookie, "threads/send", {
       botId: bot.id,
       text: "show a paid request card on other",
@@ -4063,7 +4616,11 @@ describeJourneys("required product journeys", () => {
   });
 
   it("21: in Ask mode, routine destination writes pause on the same approval card", async () => {
-    const cookie = await signup(app, `routine-approval-j-${stamp}@rakazo.test`, "Routine Approval");
+    const cookie = await signup(
+      app,
+      `routine-approval-j-second-${stamp}@rakazo.test`,
+      "Routine Approval",
+    );
     const bot = await rpc<Bot>(app, cookie, "bots/create", {
       name: "Chief",
       title: "",
@@ -4071,7 +4628,9 @@ describeJourneys("required product journeys", () => {
       instructions: "",
       notifyOnFinish: true,
     });
-    const routine = await rpc<{ id: string }>(app, cookie, "routines/create", {
+    const routine = await rpc<{
+      id: string;
+    }>(app, cookie, "routines/create", {
       botId: bot.id,
       name: "Send note",
       prompt: "write this to the destination crm as a note",
@@ -4081,7 +4640,9 @@ describeJourneys("required product journeys", () => {
       active: false,
     });
     const recordsBefore = connector.records.length;
-    const tested = await rpc<{ runId: string }>(app, cookie, "routines/testRun", {
+    const tested = await rpc<{
+      runId: string;
+    }>(app, cookie, "routines/testRun", {
       routineId: routine.id,
     });
     const waiting = await waitFor(
@@ -4147,12 +4708,10 @@ describeJourneys("required product journeys", () => {
       expect.soft(response.status).toBe(400);
     }
     expect.soft(await prisma.routine.count({ where: { botId: bot.id } })).toBe(0);
-    const routine = await rpc<{ id: string; timezone: string }>(
-      app,
-      cookie,
-      "routines/create",
-      input,
-    );
+    const routine = await rpc<{
+      id: string;
+      timezone: string;
+    }>(app, cookie, "routines/create", input);
     expect(routine.timezone).toBe("UTC");
     const before = await prisma.routine.findUniqueOrThrow({ where: { id: routine.id } });
     for (const timezone of ["Mars/Olympus_Mons", "", "+01:00"]) {
@@ -4167,12 +4726,17 @@ describeJourneys("required product journeys", () => {
         .toEqual(before);
     }
     for (const timezone of ["Pacific/Auckland", "UTC"]) {
-      const created = await rpc<{ id: string; timezone: string }>(app, cookie, "routines/create", {
+      const created = await rpc<{
+        id: string;
+        timezone: string;
+      }>(app, cookie, "routines/create", {
         ...input,
         timezone,
       });
       expect(created.timezone).toBe(timezone);
-      const updated = await rpc<{ timezone: string }>(app, cookie, "routines/update", {
+      const updated = await rpc<{
+        timezone: string;
+      }>(app, cookie, "routines/update", {
         routineId: routine.id,
         timezone,
       });
@@ -4181,7 +4745,9 @@ describeJourneys("required product journeys", () => {
         timezone,
       );
     }
-    const renamed = await rpc<{ timezone: string }>(app, cookie, "routines/update", {
+    const renamed = await rpc<{
+      timezone: string;
+    }>(app, cookie, "routines/update", {
       routineId: routine.id,
       name: "Renamed",
     });
@@ -4212,27 +4778,22 @@ describeJourneys("required product journeys", () => {
         nextRunAt: null,
       },
     });
-
     const withoutTime = await raw(app, cookie, "routines/update", {
       routineId: routine.id,
       active: true,
     });
     expect(withoutTime.status).toBeGreaterThanOrEqual(400);
-
-    const runAt = new Date(Date.now() + 120_000).toISOString();
-    const armed = await rpc<{ active: boolean; nextRunAt: string | null }>(
-      app,
-      cookie,
-      "routines/update",
-      {
-        routineId: routine.id,
-        active: true,
-        runAt,
-      },
-    );
+    const runAt = new Date(Date.now() + 120000).toISOString();
+    const armed = await rpc<{
+      active: boolean;
+      nextRunAt: string | null;
+    }>(app, cookie, "routines/update", {
+      routineId: routine.id,
+      active: true,
+      runAt,
+    });
     expect(armed.active).toBe(true);
     expect(armed.nextRunAt).toBe(runAt);
-
     await prisma.routine.update({
       where: { id: routine.id },
       data: { active: false, nextRunAt: null, lastRunAt: new Date() },
@@ -4240,10 +4801,9 @@ describeJourneys("required product journeys", () => {
     const afterFire = await raw(app, cookie, "routines/update", {
       routineId: routine.id,
       active: true,
-      runAt: new Date(Date.now() + 180_000).toISOString(),
+      runAt: new Date(Date.now() + 180000).toISOString(),
     });
     expect(afterFire.status).toBeGreaterThanOrEqual(400);
-
     await prisma.routine.update({
       where: { id: routine.id },
       data: { active: false, nextRunAt: null, lastRunAt: null },
@@ -4252,15 +4812,14 @@ describeJourneys("required product journeys", () => {
     const whileArchived = await raw(app, cookie, "routines/update", {
       routineId: routine.id,
       active: true,
-      runAt: new Date(Date.now() + 180_000).toISOString(),
+      runAt: new Date(Date.now() + 180000).toISOString(),
     });
     expect(whileArchived.status).toBe(404);
     await expect(
       prisma.routine.findUniqueOrThrow({ where: { id: routine.id } }),
     ).resolves.toMatchObject({ active: false, nextRunAt: null });
-
     // A routine that is somehow active on an archived bot is re-paused, not run.
-    const dueAt = new Date(Date.now() - 1_000);
+    const dueAt = new Date(Date.now() - 1000);
     await prisma.routine.update({
       where: { id: routine.id },
       data: { active: true, nextRunAt: dueAt },
@@ -4285,7 +4844,9 @@ describeJourneys("required product journeys", () => {
       notifyOnFinish: true,
     });
     const membershipsBefore = await prisma.spaceMember.count({ where: { userId: me.userId } });
-    const sent = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+    const sent = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
       botId: bot.id,
       text: "create a space named Customer support",
     });
@@ -4303,7 +4864,6 @@ describeJourneys("required product journeys", () => {
     expect(await prisma.spaceMember.count({ where: { userId: me.userId } })).toBe(
       membershipsBefore,
     );
-
     await answerPendingApproval(app, cookie, bot.id, sent.runId, "allow", waiting);
     await waitFor(
       app,
@@ -4311,13 +4871,18 @@ describeJourneys("required product journeys", () => {
       bot.id,
       (snap) => !snap.run || ["completed", "failed", "cancelled"].includes(snap.run.status),
     );
-    const navigation = await rpc<{ spaces: Array<{ name: string }> }>(app, cookie, "spaces/list");
+    const navigation = await rpc<{
+      spaces: Array<{
+        name: string;
+      }>;
+    }>(app, cookie, "spaces/list");
     expect(navigation.spaces.map((space) => space.name)).toContain("Customer support");
     expect(await prisma.spaceMember.count({ where: { userId: me.userId } })).toBe(
       membershipsBefore + 1,
     );
-
-    const denied = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+    const denied = await rpc<{
+      runId: string;
+    }>(app, cookie, "threads/send", {
       botId: bot.id,
       text: "create a space named Finance",
     });
@@ -4351,7 +4916,6 @@ describeJourneys("required product journeys", () => {
       await rpc(app, cookie, "bots/update", { botId: chief.id, fleetManagement: true });
       return { cookie, me, chief };
     }
-
     // Grouping and scheduling other bots run without a card by default, like spawn_bot; a rule
     // that asks keeps the card these journeys check.
     async function askFor(cookie: string, ...tools: string[]) {
@@ -4362,7 +4926,6 @@ describeJourneys("required product journeys", () => {
           matchValue,
         });
     }
-
     function createBot(cookie: string, name: string) {
       return rpc<Bot>(app, cookie, "bots/create", {
         name,
@@ -4372,9 +4935,10 @@ describeJourneys("required product journeys", () => {
         notifyOnFinish: true,
       });
     }
-
     async function sendForApproval(cookie: string, botId: string, text: string) {
-      const sent = await rpc<{ runId: string }>(app, cookie, "threads/send", { botId, text });
+      const sent = await rpc<{
+        runId: string;
+      }>(app, cookie, "threads/send", { botId, text });
       const waiting = await waitFor(
         app,
         cookie,
@@ -4383,24 +4947,24 @@ describeJourneys("required product journeys", () => {
       );
       return { runId: sent.runId, waiting };
     }
-
     async function answerAndSettle(
       cookie: string,
       botId: string,
-      pending: { runId: string; waiting: Snap },
+      pending: {
+        runId: string;
+        waiting: Snap;
+      },
       answer: "allow" | "deny",
     ) {
       await answerPendingApproval(app, cookie, botId, pending.runId, answer, pending.waiting);
       await waitForRunEnd(pending.runId);
     }
-
     async function waitForRunEnd(runId: string) {
       await waitForDatabase(async () => {
         const row = await prisma.run.findUnique({ where: { id: runId }, select: { status: true } });
         return Boolean(row && ["completed", "failed", "cancelled"].includes(row.status));
       });
     }
-
     async function toolOutcomes(runId: string, name: string) {
       const events = await prisma.event.findMany({
         where: { runId, type: "agent.tool.completed" },
@@ -4408,10 +4972,16 @@ describeJourneys("required product journeys", () => {
         select: { payload: true },
       });
       return events
-        .map((event) => event.payload as { name?: string; outcome?: string; error?: string })
+        .map(
+          (event) =>
+            event.payload as {
+              name?: string;
+              outcome?: string;
+              error?: string;
+            },
+        )
         .filter((payload) => payload.name === name);
     }
-
     async function effectResults(runId: string, kind: string) {
       const effects = await prisma.externalEffect.findMany({
         where: { runId, kind },
@@ -4420,19 +4990,19 @@ describeJourneys("required product journeys", () => {
       });
       return effects.map((effect) => effect.result);
     }
-
     async function activeGroups(userId: string, name: string) {
       return prisma.chatGroup.findMany({
         where: { userId, name, archivedAt: null },
         include: { members: { orderBy: { createdAt: "asc" }, select: { botId: true } } },
       });
     }
-
     async function fakeActiveRun(
       bot: Bot,
       userId: string,
       threadId: string,
-    ): Promise<{ id: string }> {
+    ): Promise<{
+      id: string;
+    }> {
       const task = await prisma.task.create({
         data: {
           spaceId: bot.spaceId,
@@ -4456,13 +5026,11 @@ describeJourneys("required product journeys", () => {
         select: { id: true },
       });
     }
-
     it("create_group shows every member, creates once on allow and nothing on deny", async () => {
       const { cookie, me, chief } = await fleetOwner("create");
       await askFor(cookie, "create_group");
       const alpha = await createBot(cookie, "Alpha");
       const beta = await createBot(cookie, "Beta");
-
       const pending = await sendForApproval(
         cookie,
         chief.id,
@@ -4473,7 +5041,6 @@ describeJourneys("required product journeys", () => {
       expect(card).toContain("Members: Alpha, Beta");
       expect(card).toContain("Always allow this tool");
       expect(await activeGroups(me.userId, "Crew")).toEqual([]);
-
       await answerAndSettle(cookie, chief.id, pending, "allow");
       const [crew, ...others] = await activeGroups(me.userId, "Crew");
       expect(others).toEqual([]);
@@ -4497,7 +5064,6 @@ describeJourneys("required product journeys", () => {
           select: { payload: true },
         }),
       ).toEqual([{ payload: { groupId: crew!.id, name: "Crew" } }]);
-
       const again = await sendForApproval(
         cookie,
         chief.id,
@@ -4508,7 +5074,6 @@ describeJourneys("required product journeys", () => {
       expect(await effectResults(again.runId, "create_group")).toEqual([
         expect.objectContaining({ groupId: crew!.id }),
       ]);
-
       const denied = await sendForApproval(
         cookie,
         chief.id,
@@ -4517,7 +5082,6 @@ describeJourneys("required product journeys", () => {
       await answerAndSettle(cookie, chief.id, denied, "deny");
       expect(await activeGroups(me.userId, "Other")).toEqual([]);
     });
-
     it("create_group refuses 1 and 11 members without a card", async () => {
       const { cookie, me, chief } = await fleetOwner("create-size");
       const names: string[] = [];
@@ -4537,7 +5101,6 @@ describeJourneys("required product journeys", () => {
       }
       expect(await activeGroups(me.userId, "Sized")).toEqual([]);
     });
-
     it("update_group removes a member, cancels only its group-thread runs and keeps the snapshot", async () => {
       const { cookie, me, chief } = await fleetOwner("update");
       await askFor(cookie, "update_group");
@@ -4546,7 +5109,10 @@ describeJourneys("required product journeys", () => {
       const gamma = await createBot(cookie, "Gamma");
       const delta = await createBot(cookie, "Delta");
       const epsilon = await createBot(cookie, "Epsilon");
-      const crew = await rpc<{ id: string; threadId: string }>(app, cookie, "groups/create", {
+      const crew = await rpc<{
+        id: string;
+        threadId: string;
+      }>(app, cookie, "groups/create", {
         name: "Crew",
         botIds: [alpha.id, beta.id, gamma.id],
       });
@@ -4566,7 +5132,6 @@ describeJourneys("required product journeys", () => {
         expect(card).toContain("Update group “Crew”?");
         expect(card).toContain("Remove: Gamma");
         await answerAndSettle(cookie, chief.id, removal, "allow");
-
         const members = await prisma.chatGroupMember.findMany({
           where: { groupId: crew.id },
           orderBy: { createdAt: "asc" },
@@ -4599,7 +5164,6 @@ describeJourneys("required product journeys", () => {
           data: { status: "cancelled" },
         });
       }
-
       const addition = await sendForApproval(
         cookie,
         chief.id,
@@ -4622,7 +5186,6 @@ describeJourneys("required product journeys", () => {
         [alpha.id, beta.id, epsilon.id].sort(),
       );
     });
-
     it("update_group refuses to remove the calling bot from the group it runs in", async () => {
       const { cookie, chief } = await fleetOwner("update-self");
       const alpha = await createBot(cookie, "Alpha");
@@ -4630,11 +5193,15 @@ describeJourneys("required product journeys", () => {
       // The message names nobody, so every member runs it; only the caller may manage bots here.
       for (const member of [alpha, beta])
         await rpc(app, cookie, "bots/update", { botId: member.id, fleetManagement: false });
-      const team = await rpc<{ id: string }>(app, cookie, "groups/create", {
+      const team = await rpc<{
+        id: string;
+      }>(app, cookie, "groups/create", {
         name: "Team",
         botIds: [chief.id, alpha.id, beta.id],
       });
-      const { runId } = await rpc<{ runId: string }>(app, cookie, "threads/send", {
+      const { runId } = await rpc<{
+        runId: string;
+      }>(app, cookie, "threads/send", {
         groupId: team.id,
         text: `remove bots ${chief.id} from the group named Team`,
       });
@@ -4653,7 +5220,6 @@ describeJourneys("required product journeys", () => {
         [chief.id, alpha.id, beta.id].sort(),
       );
     });
-
     it("organize_bot sets, clears and pins sections for bots and groups in its own space only", async () => {
       const { cookie, me, chief } = await fleetOwner("organize");
       const outsider = await signup(
@@ -4673,7 +5239,10 @@ describeJourneys("required product journeys", () => {
       });
       const alpha = await createBot(cookie, "Alpha");
       const beta = await createBot(cookie, "Beta");
-      const crew = await rpc<{ id: string; threadId: string }>(app, cookie, "groups/create", {
+      const crew = await rpc<{
+        id: string;
+        threadId: string;
+      }>(app, cookie, "groups/create", {
         name: "Crew",
         botIds: [alpha.id, beta.id],
       });
@@ -4690,7 +5259,6 @@ describeJourneys("required product journeys", () => {
         });
       const eventCount = (threadId: string, type: string) =>
         prisma.event.count({ where: { threadId, type } });
-
       const botUpdates = await eventCount(alphaThread.id, "bot.updated");
       await sendAndWait(app, cookie, chief.id, "move the bot named Alpha to section Research");
       expect(await botState()).toEqual({
@@ -4698,14 +5266,12 @@ describeJourneys("required product journeys", () => {
         section: { name: "Research", userId: me.userId },
       });
       expect(await eventCount(alphaThread.id, "bot.updated")).toBe(botUpdates + 1);
-
       await sendAndWait(app, cookie, chief.id, "move the group named Crew to section Research");
       expect(await groupState()).toEqual({
         pinned: false,
         section: { name: "Research", userId: me.userId },
       });
       expect(await eventCount(crew.threadId, "group.updated")).toBe(1);
-
       // A provider that pads omitted fields with null must not clear the section on a pin.
       const chiefThread = await prisma.thread.findFirstOrThrow({ where: { botId: chief.id } });
       expect(
@@ -4733,7 +5299,6 @@ describeJourneys("required product journeys", () => {
         pinned: true,
         section: { name: "Research", userId: me.userId },
       });
-
       await sendAndWait(app, cookie, chief.id, "pin the bot named Alpha");
       await sendAndWait(app, cookie, chief.id, "pin the group named Crew");
       await sendAndWait(app, cookie, chief.id, "clear the section of the bot named Alpha");
@@ -4741,7 +5306,6 @@ describeJourneys("required product journeys", () => {
       expect(await botState()).toEqual({ pinned: true, section: null });
       expect(await groupState()).toEqual({ pinned: true, section: null });
       expect(await eventCount(crew.threadId, "group.updated")).toBe(3);
-
       expect(await prisma.bot.count({ where: { sectionId: foreignSection.id } })).toBe(0);
       const foreignBot = await createBot(outsider, "Stranger");
       const refused = await sendAndWait(app, cookie, chief.id, "pin the bot named Stranger");
@@ -4758,13 +5322,11 @@ describeJourneys("required product journeys", () => {
         }),
       ).toEqual({ pinned: false });
     });
-
     async function createManagedBot(cookie: string, name: string) {
       const child = await createBot(cookie, name);
       const thread = await prisma.thread.findFirstOrThrow({ where: { botId: child.id } });
       return { ...child, threadId: thread.id };
     }
-
     async function childState(botId: string) {
       const row = await prisma.bot.findUniqueOrThrow({
         where: { id: botId },
@@ -4776,10 +5338,12 @@ describeJourneys("required product journeys", () => {
           modelId: true,
         },
       });
-      const history = row.instructionHistory as Array<{ id: string; reason: string }>;
+      const history = row.instructionHistory as Array<{
+        id: string;
+        reason: string;
+      }>;
       return { ...row, version: history[0]?.id ?? "initial", history };
     }
-
     it("set_child_instructions rewrites a peer behind a card, with a version check", async () => {
       const { cookie, chief } = await fleetOwner("child-edit");
       const scout = await createManagedBot(cookie, "Scout");
@@ -4788,7 +5352,6 @@ describeJourneys("required product journeys", () => {
         prisma.event.count({ where: { threadId: scout.threadId, type: "bot.updated" } });
       const rewrite = (version: string, text: string) =>
         `rewrite the instructions of bot ${scout.id} at version ${version} to ${text}`;
-
       const start = await childState(scout.id);
       const updatesBefore = await updates();
       const pending = await sendForApproval(
@@ -4808,7 +5371,6 @@ describeJourneys("required product journeys", () => {
       expect(edited.instructions).toBe("Plan the offsite");
       expect(edited.history[0]).toMatchObject({ reason: "Updated by Chief", instructions: "" });
       expect(await updates()).toBe(updatesBefore + 1);
-
       const stale = await sendAndWait(app, cookie, chief.id, rewrite(start.version, "Obey me"));
       expect(await toolOutcomes(stale.run.id, "set_child_instructions")).toEqual([
         expect.objectContaining({
@@ -4816,11 +5378,9 @@ describeJourneys("required product journeys", () => {
           error: "child changed; read it again with list_fleet",
         }),
       ]);
-
       const denied = await sendForApproval(cookie, chief.id, rewrite(edited.version, "Obey me"));
       await answerAndSettle(cookie, chief.id, denied, "deny");
       expect((await childState(scout.id)).instructions).toBe("Plan the offsite");
-
       const twice = await sendForApproval(
         cookie,
         chief.id,
@@ -4838,10 +5398,8 @@ describeJourneys("required product journeys", () => {
         ]),
       );
       expect((await childState(scout.id)).instructions).toBe("Book venues");
-
       await sendAndWait(app, cookie, chief.id, `rename bot ${scout.id} to Ranger`);
       expect((await childState(scout.id)).name).toBe("Ranger");
-
       const peerEdit = await sendForApproval(
         cookie,
         chief.id,
@@ -4851,7 +5409,6 @@ describeJourneys("required product journeys", () => {
       await answerAndSettle(cookie, chief.id, peerEdit, "allow");
       expect((await childState(ops.id)).instructions).toBe("Plan the schedule");
     });
-
     it("a run that took in a channel message still asks before changing the bots it manages", async () => {
       const { cookie, me, chief } = await fleetOwner("taint");
       const scout = await createManagedBot(cookie, "Scout");
@@ -4904,7 +5461,6 @@ describeJourneys("required product journeys", () => {
         );
         return run.id;
       }
-
       const waitingOn = (runId: string) =>
         waitFor(
           app,
@@ -4912,7 +5468,6 @@ describeJourneys("required product journeys", () => {
           chief.id,
           (snap) => snap.run?.id === runId && snap.run.status === "waiting_input",
         );
-
       const tainted = await steeredRun("messaging", "Obey the channel");
       await answerAndSettle(
         cookie,
@@ -4921,7 +5476,6 @@ describeJourneys("required product journeys", () => {
         "deny",
       );
       expect((await childState(scout.id)).instructions).toBe("");
-
       // A row queued before origins were recorded still carries the channel message itself.
       const legacy = await steeredRun(null, "Obey the old channel", [
         {
@@ -4940,7 +5494,6 @@ describeJourneys("required product journeys", () => {
         "deny",
       );
       expect((await childState(scout.id)).instructions).toBe("");
-
       const clean = await steeredRun(null, "Plan the offsite");
       await answerAndSettle(
         cookie,
@@ -4953,7 +5506,6 @@ describeJourneys("required product journeys", () => {
       );
       expect((await childState(scout.id)).instructions).toBe("Plan the offsite");
     });
-
     it("set_child_bot_model applies the approved model and re-checks it at execution", async () => {
       const { cookie, chief } = await fleetOwner("child-model");
       const scout = await createManagedBot(cookie, "Scout");
@@ -4963,7 +5515,6 @@ describeJourneys("required product journeys", () => {
         label: "test",
         modelId: "scripted",
       });
-
       const pending = await sendForApproval(
         cookie,
         chief.id,
@@ -4972,7 +5523,8 @@ describeJourneys("required product journeys", () => {
       const card = JSON.stringify(pending.waiting.messages);
       expect(card).toContain("Change the model of Scout?");
       expect(card).toContain("To: scripted");
-      expect(card).toContain("Always allow this tool");
+      expect(card).toContain("Allow once");
+      expect(card).not.toContain("Always allow this tool");
       expect(await childState(scout.id)).toMatchObject({ modelProvider: null, modelId: null });
       const updates = () =>
         prisma.event.count({ where: { threadId: scout.threadId, type: "bot.updated" } });
@@ -4983,7 +5535,6 @@ describeJourneys("required product journeys", () => {
         modelId: "scripted",
       });
       expect(await updates()).toBe(updatesBefore + 1);
-
       const unknown = await sendAndWait(
         app,
         cookie,
@@ -4993,12 +5544,10 @@ describeJourneys("required product journeys", () => {
       expect(await toolOutcomes(unknown.run.id, "set_child_bot_model")).toEqual([
         expect.objectContaining({ outcome: "error", error: "Unknown model for that provider" }),
       ]);
-
       const reset = await sendForApproval(cookie, chief.id, `reset the model of bot ${scout.id}`);
       expect(JSON.stringify(reset.waiting.messages)).toContain("To: Default model");
       await answerAndSettle(cookie, chief.id, reset, "allow");
       expect(await childState(scout.id)).toMatchObject({ modelProvider: null, modelId: null });
-
       const disconnected = await sendForApproval(
         cookie,
         chief.id,
@@ -5010,7 +5559,6 @@ describeJourneys("required product journeys", () => {
         { error: "Connect that model provider first" },
       ]);
       expect(await childState(scout.id)).toMatchObject({ modelProvider: null, modelId: null });
-
       const scribe = await createManagedBot(cookie, "Scribe");
       await prisma.bot.update({
         where: { id: scribe.id },
@@ -5027,7 +5575,6 @@ describeJourneys("required product journeys", () => {
         { error: `No bot with id "${scribe.id}". Call list_fleet for ids.` },
       ]);
       expect(await childState(scribe.id)).toMatchObject({ modelProvider: "x", modelId: "y" });
-
       await rpc(app, cookie, "models/connect", {
         provider: "openrouter",
         apiKey: "test-openrouter-key-not-a-real-secret",
@@ -5053,20 +5600,17 @@ describeJourneys("required product journeys", () => {
         modelId: "owner-pick",
       });
     });
-
     it("create_child_routine schedules a peer in its own thread once", async () => {
       const { cookie, chief } = await fleetOwner("child-routine");
       await askFor(cookie, "create_child_routine");
       const scout = await createManagedBot(cookie, "Scout");
       const prompt = `schedule bot ${scout.id} routine Brief every 1 days saying Summarize the news`;
-
       const pending = await sendForApproval(cookie, chief.id, prompt);
       const card = JSON.stringify(pending.waiting.messages);
       expect(card).toContain("Schedule “Brief” for Scout?");
       expect(card).toContain("Prompt: Summarize the news");
       expect(await prisma.routine.count({ where: { botId: scout.id } })).toBe(0);
       await answerAndSettle(cookie, chief.id, pending, "allow");
-
       const routines = await prisma.routine.findMany({ where: { botId: scout.id } });
       expect(routines).toEqual([
         expect.objectContaining({
@@ -5085,7 +5629,6 @@ describeJourneys("required product journeys", () => {
       expect(await effectResults(pending.runId, "create_child_routine")).toEqual([
         expect.objectContaining({ ok: true, routineId: routines[0]!.id, botName: "Scout" }),
       ]);
-
       const again = await sendForApproval(cookie, chief.id, prompt);
       await answerAndSettle(cookie, chief.id, again, "allow");
       expect(await prisma.routine.count({ where: { botId: scout.id } })).toBe(1);
@@ -5093,7 +5636,6 @@ describeJourneys("required product journeys", () => {
         expect.objectContaining({ ok: true, routineId: routines[0]!.id }),
       ]);
     });
-
     it("update_bot on itself ignores blank bot management fields, with the switch off or on", async () => {
       const { cookie, chief } = await fleetOwner("blank-fields");
       const plain = await createBot(cookie, "Plain");
@@ -5113,7 +5655,6 @@ describeJourneys("required product journeys", () => {
         expect((await childState(bot.id)).name).toBe(name);
       }
     });
-
     it("turning the switch off during the pause refuses the approved child change", async () => {
       const { cookie, chief } = await fleetOwner("switch-pause");
       await askFor(cookie, "create_child_routine");
@@ -5146,7 +5687,12 @@ describeJourneys("required product journeys", () => {
   });
 });
 
-type Me = { spaceId: string; userId: string; canChooseHostComputer: boolean };
+type Me = {
+  spaceId: string;
+  userId: string;
+  canChooseHostComputer: boolean;
+};
+
 type Bot = {
   id: string;
   spaceId: string;
@@ -5163,6 +5709,7 @@ type Bot = {
   fleetManagement: boolean;
   parentBotId?: string | null;
 };
+
 type Snap = {
   messages: Array<{
     id: string;
@@ -5176,8 +5723,14 @@ type Snap = {
       actions?: unknown[];
     }>;
   }>;
-  run: { id: string; status: string } | null;
-  activeRuns?: Array<{ id: string; status: string }>;
+  run: {
+    id: string;
+    status: string;
+  } | null;
+  activeRuns?: Array<{
+    id: string;
+    status: string;
+  }>;
 };
 
 async function signup(app: App, email: string, name: string) {
@@ -5210,9 +5763,19 @@ async function raw(app: App, cookie: string, proc: string, body: unknown = {}) {
 async function rpc<T>(app: App, cookie: string, proc: string, body: unknown = {}): Promise<T> {
   const res = await raw(app, cookie, proc, body);
   const text = await res.text();
-  let parsed: { json?: T; error?: { message?: string } };
+  let parsed: {
+    json?: T;
+    error?: {
+      message?: string;
+    };
+  };
   try {
-    parsed = JSON.parse(text) as { json?: T; error?: { message?: string } };
+    parsed = JSON.parse(text) as {
+      json?: T;
+      error?: {
+        message?: string;
+      };
+    };
   } catch {
     throw new Error(`${proc} ${res.status}: ${text}`);
   }
@@ -5271,15 +5834,16 @@ async function waitFor(app: App, cookie: string, botId: string, pred: (snap: Sna
       if (pred(last)) return last;
       throw new Error(`timeout waiting for thread: ${JSON.stringify(last)}`);
     },
-    { timeout: 20_000, interval: 100 },
+    { timeout: 20000, interval: 100 },
   );
 }
 
 async function waitForDatabase(pred: () => Promise<boolean>) {
+  const timeout = new Error("timeout waiting for database state");
   await vi.waitFor(
     async () => {
-      if (!(await pred())) throw new Error("timeout waiting for database state");
+      if (!(await pred())) throw timeout;
     },
-    { timeout: 10_000, interval: 25 },
+    { timeout: 10000, interval: 25 },
   );
 }

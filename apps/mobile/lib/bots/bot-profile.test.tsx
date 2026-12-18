@@ -1,25 +1,42 @@
 // @vitest-environment jsdom
-
 import type { Routine } from "@rakazo/contracts";
 import type { Deferred } from "@rakazo/core/test-async";
 import { deferred, flush } from "@rakazo/core/test-async";
 import { notifyManager } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { act, createElement, useEffect, useLayoutEffect } from "react";
+
 import type { Root } from "react-dom/client";
+
 import { createRoot } from "react-dom/client";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
 import ArtifactsScreen from "../../app/artifacts";
+
 import BotProfile from "../../app/bot-profile";
+
 import RoutineDetail from "../../app/routine";
+
 import RoutineRuns from "../../app/routine-runs";
+
 import RoutinesScreen from "../../app/routines";
+
 import type * as NativeControls from "../native/native-controls";
+
 import { queryClient } from "../query/query";
+
 import type * as RoutineHelpers from "../routines/routine";
+
 import { ROUTINES_RETRY_MS } from "../routines/routine-store";
+
 import { onConversationCleared } from "../thread/conversation-cleared";
 
+vi.mock("../../components/models/provider-logo", () => ({
+  ModelIdentityLogo: () => null,
+  ProviderLogo: () => null,
+  providerLogoSource: () => undefined,
+}));
 vi.mock("../native/haptics", () => ({
   hapticImpact: vi.fn(),
   hapticSelection: vi.fn(),
@@ -53,13 +70,20 @@ const {
   requestContext: vi.fn(),
   screen: {
     options: {} as Record<string, unknown>,
-    search: null as null | { onChangeText: (event: { nativeEvent: { text: string } }) => void },
+    search: null as null | {
+      onChangeText: (event: {
+        nativeEvent: {
+          text: string;
+        };
+      }) => void;
+    },
     // A short list makes FlatList ask for more as soon as it lays out, before effects run.
     endOnLayout: false,
   },
 }));
 
 const spaceChangeListeners = vi.hoisted(() => new Map<string, Set<() => unknown>>());
+
 vi.mock("../api/roster-signals", () => ({
   useSpaceChanges: (kind: string, onChange: () => unknown, enabled: boolean) => {
     useEffect(() => {
@@ -71,6 +95,7 @@ vi.mock("../api/roster-signals", () => ({
     }, [kind, onChange, enabled]);
   },
 }));
+
 /** Signals a routine change, waiting for the reads it starts unless one is held open. */
 const routinesChanged = () =>
   act(async () => {
@@ -82,23 +107,44 @@ const routinesChanged = () =>
   });
 
 vi.mock("../layout/side-insets", () => ({ useSideInsets: () => ({}) }));
+
 vi.mock("../platform/app-foreground", () => ({ useAppForeground: () => true }));
+
 vi.mock("../api/api", () => ({
   rpc,
+  subscribeApiBase: () => () => undefined,
+  subscribeSpaceSelection: () => () => undefined,
+  currentApiEndpointGeneration: () => 1,
+  currentSpaceSelectionGeneration: () => 1,
   currentApiBase: () => "https://api.example",
   selectedSpaceId: () => "space-a",
   captureApiRequestContext: requestContext,
 }));
+
 vi.mock("../api/session", () => ({
   loadSessionToken: async () => "token",
+  subscribeSessionGeneration: () => () => undefined,
   currentSessionGeneration: () => session.generation,
 }));
+
 vi.mock("../notifications/live-notifications", () => ({ afterChatNotifyChange }));
+
 vi.mock("../artifacts/artifacts", () => ({
-  listSpaceArtifacts,
-  matchesArtifactQuery: (item: { name: string }, query: string) => item.name.includes(query),
-  removeArtifact,
+  listSpaceArtifacts: (input: unknown, context: unknown) => {
+    expect(context).toMatchObject({
+      headers: { "x-rakazo-space-id": "space-a" },
+      sessionGeneration: session.generation,
+    });
+    return listSpaceArtifacts(input);
+  },
+  matchesArtifactQuery: (
+    item: {
+      name: string;
+    },
+    query: string,
+  ) => item.name.includes(query),
 }));
+
 vi.mock("expo-router", () => ({
   Stack: {
     Screen: ({ options }: { options: Record<string, unknown> }) => {
@@ -126,96 +172,113 @@ vi.mock("expo-router", () => ({
     }, [effect]);
   },
 }));
+
 // iOS 26, where the profile's menu is a native header item.
 vi.mock("../native/native-controls", async (importOriginal) => ({
   ...(await importOriginal<typeof NativeControls>()),
   iosAtLeast: () => true,
 }));
-vi.mock("react-native", () => {
-  const view = ({ children }: { children?: ReactNode }) => createElement("div", null, children);
-  return {
-    Platform: { OS: "ios" },
-    StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
-    useWindowDimensions: () => ({ fontScale: 1, width: 390 }),
-    ActivityIndicator: () => createElement("progress"),
-    Alert: { alert },
-    BackHandler: { addEventListener: () => ({ remove: () => undefined }) },
-    RefreshControl: ({ onRefresh }: { onRefresh: () => void }) =>
-      createElement("button", { type: "button", onClick: onRefresh }, "Refresh files"),
-    ScrollView: view,
-    View: view,
-    Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
-    TextInput: ({ value }: { value?: string }) => createElement("input", { value, readOnly: true }),
-    Pressable: ({
+
+vi.mock("react-native", () => ({
+  Alert: { alert },
+  AppState: { currentState: "active", addEventListener: () => ({ remove: vi.fn() }) },
+  Platform: { OS: "ios" },
+  StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
+  useWindowDimensions: () => ({ fontScale: 1, width: 390 }),
+  ActivityIndicator: () => createElement("progress"),
+  BackHandler: { addEventListener: () => ({ remove: () => undefined }) },
+  RefreshControl: ({ onRefresh }: { onRefresh: () => void }) =>
+    createElement("button", { type: "button", onClick: onRefresh }, "Refresh files"),
+  ScrollView: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
+  View: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
+  Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
+  TextInput: ({ value }: { value?: string }) => createElement("input", { value, readOnly: true }),
+  Pressable: ({
+    children,
+    onPress,
+    onLongPress,
+    accessibilityLabel,
+  }: {
+    children?: ReactNode;
+    onPress?: () => void;
+    onLongPress?: () => void;
+    accessibilityLabel?: string;
+  }) =>
+    createElement(
+      "button",
+      {
+        type: "button",
+        onClick: onPress,
+        onContextMenu: onLongPress,
+        "aria-label": accessibilityLabel,
+      },
       children,
-      onPress,
-      onLongPress,
-      accessibilityLabel,
-    }: {
-      children?: ReactNode;
-      onPress?: () => void;
-      onLongPress?: () => void;
-      accessibilityLabel?: string;
-    }) =>
-      createElement(
-        "button",
-        {
-          type: "button",
-          onClick: onPress,
-          onContextMenu: onLongPress,
-          "aria-label": accessibilityLabel,
-        },
-        children,
-      ),
-    FlatList: ({
+    ),
+  FlatList: ({
+    ListHeaderComponent,
+    ListEmptyComponent,
+    data = [],
+    keyExtractor,
+    renderItem,
+    onEndReached,
+    refreshControl,
+  }: {
+    ListHeaderComponent?: ReactNode;
+    ListEmptyComponent?: ReactNode;
+    data?: unknown[];
+    keyExtractor?: (item: unknown) => string;
+    renderItem?: (info: { item: unknown }) => ReactNode;
+    onEndReached?: () => void;
+    refreshControl?: ReactNode;
+  }) => {
+    useLayoutEffect(() => {
+      if (screen.endOnLayout) onEndReached?.();
+    });
+    return createElement(
+      "div",
+      null,
       ListHeaderComponent,
-      ListEmptyComponent,
-      data = [],
-      keyExtractor,
-      renderItem,
-      onEndReached,
       refreshControl,
-    }: {
-      ListHeaderComponent?: ReactNode;
-      ListEmptyComponent?: ReactNode;
-      data?: unknown[];
-      keyExtractor?: (item: unknown) => string;
-      renderItem?: (info: { item: unknown }) => ReactNode;
-      onEndReached?: () => void;
-      refreshControl?: ReactNode;
-    }) => {
-      useLayoutEffect(() => {
-        if (screen.endOnLayout) onEndReached?.();
-      });
-      return createElement(
-        "div",
-        null,
-        ListHeaderComponent,
-        refreshControl,
-        data.length === 0
-          ? ListEmptyComponent
-          : data.map((item) =>
-              createElement("div", { key: keyExtractor?.(item) }, renderItem?.({ item })),
-            ),
-        onEndReached
-          ? createElement("button", { type: "button", onClick: onEndReached }, "End of list")
-          : null,
-      );
-    },
+      data.length === 0
+        ? ListEmptyComponent
+        : data.map((item) =>
+            createElement("div", { key: keyExtractor?.(item) }, renderItem?.({ item })),
+          ),
+      onEndReached
+        ? createElement("button", { type: "button", onClick: onEndReached }, "End of list")
+        : null,
+    );
+  },
+}));
+
+vi.mock("../i18n/i18n", () => {
+  const t = (value: string) => value;
+  return {
+    dateLocaleForUi: () => "en",
+    getActiveUiLocale: () => "en",
+    useDateLocale: () => "en",
+    t,
+    useI18n: () => ({ t }),
   };
 });
+
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+
 vi.mock("../native/native", () => ({
   native: color,
   useMobileTokens: () => color,
   useThemedStyles: (createStyles: () => unknown) => createStyles(),
 }));
+
 vi.mock("../appearance/appearance", () => ({ mobileTokens: () => color }));
+
 vi.mock("../routines/routine", async (importOriginal) => ({
   ...(await importOriginal<typeof RoutineHelpers>()),
   deviceTimeZone: () => "Europe/Berlin",
 }));
+
 vi.mock("../../components/bots/bot-avatar", () => ({ BotAvatar: () => null }));
+
 vi.mock("../../components/native/native-switch", () => ({
   NativeSwitch: ({
     accessibilityLabel,
@@ -238,18 +301,24 @@ vi.mock("../../components/native/native-switch", () => ({
       onClick: (event: Event) => event.stopPropagation(),
     }),
 }));
+
 vi.mock("../../components/cards/run-error-sheet", () => ({
   useRunError: (details: string | null) => (details ? { summary: `summary: ${details}` } : null),
   RunErrorSheet: ({ details }: { details: string | null }) =>
     details ? createElement("dialog", { open: true }, details) : null,
 }));
+
 vi.mock("../../components/native/native-symbol", () => ({ NativeSymbol: () => null }));
+
 vi.mock("../../components/native/native-segmented-control", () => ({
   NativeSegmentedControl: ({
     options,
     onChange,
   }: {
-    options: { value: string; label: string }[];
+    options: {
+      value: string;
+      label: string;
+    }[];
     onChange: (value: string) => void;
   }) =>
     createElement(
@@ -264,13 +333,16 @@ vi.mock("../../components/native/native-segmented-control", () => ({
       ),
     ),
 }));
+
 vi.mock("../../components/routines/routine-email-trigger", () => ({
   RoutineEmailTrigger: () => null,
 }));
+
 vi.mock("../../components/bots/bot-email", () => ({
   useBotEmail: () => ({ address: null, ownerDomain: "", setAddress: () => undefined }),
   useBotEmailRows: () => [],
 }));
+
 vi.mock("../../components/ui/row-accessories", () => ({ Chevron: () => null }));
 
 const routine = (id: string, name: string, partial: Partial<Routine> = {}) => ({
@@ -293,10 +365,15 @@ const routine = (id: string, name: string, partial: Partial<Routine> = {}) => ({
 notifyManager.setScheduler((callback) => callback());
 
 let container: HTMLDivElement;
+
 let root: Root;
 
 beforeEach(() => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  (
+    globalThis as {
+      IS_REACT_ACT_ENVIRONMENT?: boolean;
+    }
+  ).IS_REACT_ACT_ENVIRONMENT = true;
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -377,13 +454,13 @@ function profileRpc(
 }
 
 const listCalls = () => rpc.mock.calls.filter(([procedure]) => procedure === "routines/list");
+
 const routinesRow = () => button("Routines");
 
 describe("bot profile", () => {
   it("links the bot's settings and features in order of priority", async () => {
-    profileRpc(async () => [], { bot: async () => ({ ...fixtureBot, meetingsEnabled: true }) });
+    profileRpc(async () => []);
     await render(createElement(BotProfile));
-
     expect(container.textContent).toContain("Fixture");
     const rows = [...container.querySelectorAll("button")].map((node) => node.textContent);
     expect(rows.slice(0, 6)).toEqual([
@@ -409,13 +486,17 @@ describe("bot profile", () => {
       [{ pathname: "/meetings", params: { botId: "bot-fixture" } }],
     ]);
   });
-
   it("keeps the bot's less common actions in its … menu, and clears the open chat", async () => {
     profileRpc(async () => []);
     await render(createElement(BotProfile));
     const [menu] = (
       screen.options.unstable_headerRightItems as () => {
-        menu: { items: { label: string; onPress: () => void }[] };
+        menu: {
+          items: {
+            label: string;
+            onPress: () => void;
+          }[];
+        };
       }[]
     )();
     const items = menu!.menu.items;
@@ -432,7 +513,10 @@ describe("bot profile", () => {
     const [, , buttons] = alert.mock.lastCall as [
       string,
       string,
-      { text: string; onPress?: () => void }[],
+      {
+        text: string;
+        onPress?: () => void;
+      }[],
     ];
     rpc.mockResolvedValueOnce({});
     await act(async () => buttons.find((button) => button.text === "Clear")!.onPress!());
@@ -453,7 +537,6 @@ describe("bot profile", () => {
       "This chat is too long to export",
     );
   });
-
   it.each([
     ["running", "Running"],
     ["suspended", "Asleep"],
@@ -463,7 +546,6 @@ describe("bot profile", () => {
     await render(createElement(BotProfile));
     expect(button("Computer").textContent).toBe(`Computer${value}`);
   });
-
   it("shows no computer state from an earlier visit until this one's read answers", async () => {
     let status = deferred<unknown>();
     profileRpc(async () => [], { computer: () => status.promise });
@@ -477,7 +559,6 @@ describe("bot profile", () => {
     await act(async () => status.resolve({ state: "suspended" }));
     expect(button("Computer").textContent).toBe("ComputerAsleep");
   });
-
   it.each([
     ["no routines", [], "0 on"],
     [
@@ -496,7 +577,6 @@ describe("bot profile", () => {
     // The routines themselves are on the Routines screen, not the profile.
     expect(container.textContent).not.toContain("Morning digest");
   });
-
   it("shows the row without a count until the first read lands", async () => {
     let load!: Deferred<unknown>;
     profileRpc(() => {
@@ -506,11 +586,9 @@ describe("bot profile", () => {
     await render(createElement(BotProfile));
     expect(rpc).toHaveBeenCalledWith("routines/list", { botId: "bot-fixture" }, expect.anything());
     expect(routinesRow().textContent).toBe("Routines");
-
     await act(async () => load.resolve([routine("r1", "Morning digest")]));
     expect(routinesRow().textContent).toBe("Routines1 on");
   });
-
   it("tries a failed read once more, then keeps the row without a count", async () => {
     vi.useFakeTimers();
     profileRpc(async () => {
@@ -518,7 +596,6 @@ describe("bot profile", () => {
     });
     await render(createElement(BotProfile));
     await act(async () => vi.advanceTimersByTimeAsync(ROUTINES_RETRY_MS));
-
     expect(listCalls()).toHaveLength(2);
     expect(routinesRow().textContent).toBe("Routines");
     expect(container.textContent).not.toContain("offline");
@@ -528,7 +605,6 @@ describe("bot profile", () => {
       params: { botId: "bot-fixture", name: "Fixture" },
     });
   });
-
   it("shows the count from a failed first try once the retry succeeds", async () => {
     vi.useFakeTimers();
     let fail = true;
@@ -544,33 +620,28 @@ describe("bot profile", () => {
     await act(async () => vi.advanceTimersByTimeAsync(ROUTINES_RETRY_MS));
     expect(routinesRow().textContent).toBe("Routines1 on");
   });
-
   it("reads again when routines change while shown, never on a timer", async () => {
     vi.useFakeTimers();
     let rows = [routine("r1", "Morning digest")];
     profileRpc(async () => rows);
     await render(createElement(BotProfile));
     expect(listCalls()).toHaveLength(1);
-    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    await act(async () => vi.advanceTimersByTimeAsync(60000));
     expect(listCalls()).toHaveLength(1);
-
     rows = [...rows, routine("r2", "Weekly report", { createdAt: "2026-02-01T00:00:00.000Z" })];
     await routinesChanged();
     expect(listCalls()).toHaveLength(2);
     expect(routinesRow().textContent).toBe("Routines2 on");
-
     act(() => root.unmount());
     await routinesChanged();
     expect(listCalls()).toHaveLength(2);
     root = createRoot(container);
   });
-
   it("keeps routines in memory only for the session", async () => {
     profileRpc(async () => [routine("r1", "Morning digest")]);
     await render(createElement(BotProfile));
     expect(routinesRow().textContent).toBe("Routines1 on");
     act(() => root.unmount());
-
     session.generation += 1;
     root = createRoot(container);
     profileRpc(() => new Promise(() => undefined));
@@ -583,7 +654,6 @@ describe("bot profile notifications", () => {
   const footer = "Get notified when this Bot finishes or needs input";
   const notificationsSwitch = () =>
     container.querySelector<HTMLInputElement>('input[aria-label="Notifications"]');
-
   it("shows no switch until the bot has loaded", async () => {
     let load!: Deferred<unknown>;
     profileRpc(async () => [], {
@@ -595,11 +665,9 @@ describe("bot profile notifications", () => {
     await render(createElement(BotProfile));
     expect(notificationsSwitch()).toBeNull();
     expect(container.textContent).not.toContain(footer);
-
     await act(async () => load.resolve({ ...fixtureBot, notifyOnFinish: false }));
     expect(notificationsSwitch()?.checked).toBe(false);
   });
-
   it.each([true, false])(
     "shows the bot's setting (%s) after the routines, with what it covers",
     async (notifyOnFinish) => {
@@ -607,14 +675,12 @@ describe("bot profile notifications", () => {
         bot: async () => ({ ...fixtureBot, notifyOnFinish }),
       });
       await render(createElement(BotProfile));
-
       expect(notificationsSwitch()?.checked).toBe(notifyOnFinish);
       const text = container.textContent ?? "";
       expect(text.indexOf("Notifications")).toBeGreaterThan(text.indexOf("Routines"));
       expect(text.indexOf(footer)).toBeGreaterThan(text.indexOf("Notifications"));
     },
   );
-
   const updates = () =>
     rpc.mock.calls
       .filter(([procedure]) => procedure === "bots/update")
@@ -634,24 +700,20 @@ describe("bot profile notifications", () => {
     });
     return server;
   }
-
   it("saves at once and keeps the switch enabled while saving", async () => {
     const server = notifyServer(false);
     await render(createElement(BotProfile));
-
     await act(async () => notificationsSwitch()!.click());
     expect(notificationsSwitch()!.checked).toBe(true);
     expect(notificationsSwitch()!.disabled).toBe(false);
     expect(updates()).toEqual([["bots/update", { botId: "bot-fixture", notifyOnFinish: true }]]);
     expect(afterChatNotifyChange).not.toHaveBeenCalled();
-
     await act(async () => server.writes[0]!.resolve());
     expect(notificationsSwitch()!.checked).toBe(true);
     expect(notificationsSwitch()!.disabled).toBe(false);
     expect(updates()).toHaveLength(1);
     expect(alert).not.toHaveBeenCalled();
   });
-
   it("keeps rapid on/off/on taps responsive and skips the redundant queued save", async () => {
     const server = notifyServer(false);
     await render(createElement(BotProfile));
@@ -671,7 +733,6 @@ describe("bot profile notifications", () => {
       { botId: "bot-fixture", threadId: "thread-fixture", notify: true },
     );
   });
-
   it("serializes taps and reverts a failed queued save to the last confirmed value", async () => {
     const server = notifyServer(false);
     await render(createElement(BotProfile));
@@ -690,7 +751,6 @@ describe("bot profile notifications", () => {
     expect(alert).toHaveBeenCalledWith("Could not update notifications", "offline");
     expect(afterChatNotifyChange).toHaveBeenCalledTimes(1);
   });
-
   it.each(["before", "during"])(
     "keeps the change when a reload that started %s the save returns the old value",
     async (when) => {
@@ -710,7 +770,6 @@ describe("bot profile notifications", () => {
         act(async () => {
           for (const effect of focus) effect();
         });
-
       if (when === "before") await refocus();
       await act(async () => notificationsSwitch()!.click());
       if (when === "during") {
@@ -725,13 +784,11 @@ describe("bot profile notifications", () => {
       await act(async () => reads[2]!({ ...fixtureBot, name: "Reloaded", notifyOnFinish: false }));
       expect(container.textContent).toContain("Reloaded");
       expect(notificationsSwitch()!.checked).toBe(false);
-
       await refocus();
       await act(async () => reads[3]!(fixtureBot));
       expect(notificationsSwitch()!.checked).toBe(true);
     },
   );
-
   it("moves the switch back and says so when the save fails", async () => {
     profileRpc(async () => [], {
       update: async () => {
@@ -739,21 +796,18 @@ describe("bot profile notifications", () => {
       },
     });
     await render(createElement(BotProfile));
-
     await act(async () => notificationsSwitch()!.click());
     expect(notificationsSwitch()!.checked).toBe(true);
     expect(notificationsSwitch()!.disabled).toBe(false);
     expect(alert).toHaveBeenCalledWith("Could not update notifications", "offline");
     expect(afterChatNotifyChange).not.toHaveBeenCalled();
   });
-
   it("brings the device in line after turning notifications off", async () => {
     profileRpc(async () => [], {
       bot: async () => ({ ...fixtureBot, notifyOnFinish: true }),
       update: async () => ({ ...fixtureBot, notifyOnFinish: false }),
     });
     await render(createElement(BotProfile));
-
     await act(async () => notificationsSwitch()!.click());
     expect(afterChatNotifyChange).toHaveBeenCalledExactlyOnceWith(
       "https://api.example",
@@ -783,12 +837,10 @@ describe("routines screen", () => {
     container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
   const rowTexts = () =>
     [...container.querySelectorAll("button[aria-label]")].map((node) => node.textContent);
-
   it("lists routines oldest first with their schedule, state and switch", async () => {
     // The server's order and the next run don't decide the order.
     profileRpc(async () => [report(), digest()]);
     await render(createElement(RoutinesScreen));
-
     expect(rowTexts()).toEqual([
       "Morning digestEvery day at 7:30 AM",
       "Weekly reportEvery 2 hours at :43, Paused",
@@ -798,7 +850,6 @@ describe("routines screen", () => {
     expect(switchFor("Morning digest")?.checked).toBe(true);
     expect(switchFor("Weekly report")?.checked).toBe(false);
   });
-
   it("opens a routine from its text, not from its switch", async () => {
     profileRpc(async () => [digest()], {
       updateRoutine: () => new Promise(() => undefined),
@@ -806,14 +857,12 @@ describe("routines screen", () => {
     await render(createElement(RoutinesScreen));
     await act(async () => switchFor("Morning digest")!.click());
     expect(push).not.toHaveBeenCalled();
-
     rowFor("Morning digest, Off")!.click();
     expect(push).toHaveBeenCalledWith({
       pathname: "/routine",
       params: { botId: "bot-fixture", botName: "Fixture", routineId: "r1", origin: "profile" },
     });
   });
-
   it("shows a spinner, then the empty text and a way to create one", async () => {
     let load!: Deferred<unknown>;
     profileRpc(() => {
@@ -823,7 +872,6 @@ describe("routines screen", () => {
     await render(createElement(RoutinesScreen));
     expect(container.querySelector("progress")).toBeTruthy();
     expect(container.textContent).toBe("");
-
     await act(async () => load.resolve([]));
     expect(container.querySelector("progress")).toBeNull();
     expect(container.textContent).toBe("Ask this Bot in chat to set up a routine.New routine");
@@ -833,7 +881,6 @@ describe("routines screen", () => {
       params: { botId: "bot-fixture", botName: "Fixture", origin: "profile" },
     });
   });
-
   it("offers Try again after a failed read and its retry, and reloads", async () => {
     vi.useFakeTimers();
     let fail = true;
@@ -845,12 +892,10 @@ describe("routines screen", () => {
     expect(container.querySelector("progress")).toBeTruthy();
     await act(async () => vi.advanceTimersByTimeAsync(ROUTINES_RETRY_MS));
     expect(container.textContent).toBe("Could not load routinesTry again");
-
     fail = false;
     await act(async () => button("Try again").click());
     expect(rowFor("Morning digest, On")).toBeTruthy();
   });
-
   it("keeps the list when a later read fails", async () => {
     vi.useFakeTimers();
     let fail = false;
@@ -866,20 +911,17 @@ describe("routines screen", () => {
     expect(rowFor("Morning digest, On")).toBeTruthy();
     expect(container.textContent).not.toContain("Could not load routines");
   });
-
   it("shows what the profile read at once and still reads again", async () => {
     profileRpc(async () => [digest()]);
     await render(createElement(BotProfile));
     act(() => root.unmount());
     root = createRoot(container);
-
     profileRpc(() => new Promise(() => undefined));
     await render(createElement(RoutinesScreen));
     expect(container.querySelector("progress")).toBeNull();
     expect(rowFor("Morning digest, On")).toBeTruthy();
     expect(listCalls()).toHaveLength(2);
   });
-
   it("pauses at once, saves once, keeps the row in place and updates the profile count", async () => {
     let save!: Deferred<unknown>;
     const updateRoutine = vi.fn(() => {
@@ -888,7 +930,6 @@ describe("routines screen", () => {
     });
     profileRpc(async () => [digest(), report()], { updateRoutine });
     await render(createElement(RoutinesScreen));
-
     await act(async () => switchFor("Morning digest")!.click());
     expect(switchFor("Morning digest")!.checked).toBe(false);
     expect(rowTexts()).toEqual([
@@ -896,19 +937,16 @@ describe("routines screen", () => {
       "Weekly reportEvery 2 hours at :43, Paused",
     ]);
     expect(updateRoutine).toHaveBeenCalledExactlyOnceWith({ routineId: "r1", active: false });
-
     // Pausing clears the next run; the row still stays first.
     await act(async () => save.resolve({ ...digest(), active: false, nextRunAt: null }));
     expect(rowTexts()[0]).toBe("Morning digestEvery day at 7:30 AM, Paused");
     expect(alert).not.toHaveBeenCalled();
-
     act(() => root.unmount());
     root = createRoot(container);
     profileRpc(() => new Promise(() => undefined));
     await render(createElement(BotProfile));
     expect(routinesRow().textContent).toBe("Routines0 on");
   });
-
   it("sends a save with the account and space of the tap", async () => {
     profileRpc(async () => [digest()], {
       updateRoutine: async () => ({ ...digest(), active: false }),
@@ -927,7 +965,6 @@ describe("routines screen", () => {
       },
     );
   });
-
   it("drops a save when the session changes between the tap and the send", async () => {
     let captured!: Deferred<unknown>;
     const updateRoutine = vi.fn(async () => ({ ...digest(), active: false }));
@@ -937,7 +974,6 @@ describe("routines screen", () => {
       captured = deferred<unknown>();
       return captured.promise;
     });
-
     await act(async () => switchFor("Morning digest")!.click());
     expect(switchFor("Morning digest")!.checked).toBe(false);
     session.generation += 1;
@@ -947,7 +983,6 @@ describe("routines screen", () => {
     expect(updateRoutine).not.toHaveBeenCalled();
     expect(alert).not.toHaveBeenCalled();
   });
-
   it("writes only the latest of quick taps, one save at a time", async () => {
     const saves: Array<(row: unknown) => void> = [];
     const updateRoutine = vi.fn(
@@ -956,7 +991,6 @@ describe("routines screen", () => {
     );
     profileRpc(async () => [digest()], { updateRoutine });
     await render(createElement(RoutinesScreen));
-
     for (const checked of [false, true, false, true]) {
       await act(async () => switchFor("Morning digest")!.click());
       expect(switchFor("Morning digest")!.checked).toBe(checked);
@@ -972,7 +1006,6 @@ describe("routines screen", () => {
     expect(updateRoutine).toHaveBeenCalledTimes(2);
     expect(switchFor("Morning digest")!.checked).toBe(true);
   });
-
   it("moves a switch back and says so when its save fails", async () => {
     profileRpc(async () => [digest(), report()], {
       updateRoutine: async () => {
@@ -980,7 +1013,6 @@ describe("routines screen", () => {
       },
     });
     await render(createElement(RoutinesScreen));
-
     await act(async () => switchFor("Weekly report")!.click());
     expect(switchFor("Weekly report")!.checked).toBe(false);
     expect(rowTexts()).toEqual([
@@ -992,9 +1024,11 @@ describe("routines screen", () => {
       "This one-shot already ran.",
     );
   });
-
   it("stays quiet about a failed save a newer tap replaced", async () => {
-    const saves: Array<{ resolve: (row: unknown) => void; reject: (error: Error) => void }> = [];
+    const saves: Array<{
+      resolve: (row: unknown) => void;
+      reject: (error: Error) => void;
+    }> = [];
     profileRpc(async () => [digest()], {
       updateRoutine: () => new Promise((resolve, reject) => saves.push({ resolve, reject })),
     });
@@ -1011,7 +1045,6 @@ describe("routines screen", () => {
     expect(switchFor("Morning digest")!.checked).toBe(false);
     expect(alert).not.toHaveBeenCalled();
   });
-
   it("keeps a switch as tapped when a read that overlapped its save returns the old value", async () => {
     vi.useFakeTimers();
     const reads: Array<(rows: unknown) => void> = [];
@@ -1024,19 +1057,16 @@ describe("routines screen", () => {
     });
     await render(createElement(RoutinesScreen));
     await act(async () => reads[0]!([digest()]));
-
     await routinesChanged();
     await act(async () => switchFor("Morning digest")!.click());
     await act(async () => save.resolve({ ...digest(), active: false }));
     await act(async () => reads[1]!([digest()]));
     expect(switchFor("Morning digest")!.checked).toBe(false);
-
     // The next read that started after the save shows the server again.
     await routinesChanged();
     await act(async () => reads[2]!([{ ...digest(), active: true }]));
     expect(switchFor("Morning digest")!.checked).toBe(true);
   });
-
   it("keeps the switch and delete for a routine only another member can change", async () => {
     profileRpc(async () => [{ ...digest(), editable: false }]);
     await render(createElement(RoutinesScreen));
@@ -1044,7 +1074,6 @@ describe("routines screen", () => {
     rowFor("Morning digest, On")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
     expect(alert).toHaveBeenCalled();
   });
-
   it("asks before deleting and removes the row only once the server confirms", async () => {
     let remove!: Deferred<unknown>;
     const removeRoutine = vi.fn(() => {
@@ -1053,7 +1082,6 @@ describe("routines screen", () => {
     });
     profileRpc(async () => [digest(), report()], { removeRoutine });
     await render(createElement(RoutinesScreen));
-
     rowFor("Morning digest, On")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
     expect(alert).toHaveBeenCalledWith(
       'Delete "Morning digest"?',
@@ -1064,27 +1092,35 @@ describe("routines screen", () => {
       ],
     );
     expect(removeRoutine).not.toHaveBeenCalled();
-    const [, , buttons] = alert.mock.calls[0] as [string, string, Array<{ onPress?: () => void }>];
+    const [, , buttons] = alert.mock.calls[0] as [
+      string,
+      string,
+      Array<{
+        onPress?: () => void;
+      }>,
+    ];
     await act(async () => buttons[1]!.onPress!());
     expect(removeRoutine).toHaveBeenCalledExactlyOnceWith({ routineId: "r1" });
     expect(rowFor("Morning digest, On")).toBeTruthy();
-
     // No second delete while one is in flight.
     rowFor("Weekly report, Off")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
     expect(alert).toHaveBeenCalledTimes(1);
-
     await act(async () => remove.resolve({ ok: true }));
     expect(rowFor("Morning digest, On")).toBeNull();
     expect(rowFor("Weekly report, Off")).toBeTruthy();
   });
-
   const confirmDelete = async (label: string) => {
     alert.mockClear();
     rowFor(label)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
-    const [, , buttons] = alert.mock.calls[0] as [string, string, Array<{ onPress?: () => void }>];
+    const [, , buttons] = alert.mock.calls[0] as [
+      string,
+      string,
+      Array<{
+        onPress?: () => void;
+      }>,
+    ];
     await act(async () => buttons[1]!.onPress!());
   };
-
   it("sends a delete with the account and space of the confirmation", async () => {
     profileRpc(async () => [digest(), report()], { removeRoutine: async () => ({ ok: true }) });
     await render(createElement(RoutinesScreen));
@@ -1102,7 +1138,6 @@ describe("routines screen", () => {
     );
     expect(rowFor("Morning digest, On")).toBeNull();
   });
-
   it("drops a delete when the session changes between the confirmation and the send", async () => {
     const removeRoutine = vi.fn(async () => ({ ok: true }));
     profileRpc(async () => [digest(), report()], { removeRoutine });
@@ -1120,7 +1155,6 @@ describe("routines screen", () => {
     expect(removeRoutine).not.toHaveBeenCalled();
     expect(alert).toHaveBeenCalledTimes(1);
   });
-
   it("names a routine without a name generically and keeps it when the delete fails", async () => {
     profileRpc(async () => [routine("r1", " ")], {
       removeRoutine: async () => {
@@ -1130,7 +1164,13 @@ describe("routines screen", () => {
     await render(createElement(RoutinesScreen));
     rowFor(" , On")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
     expect(alert.mock.calls[0]?.[0]).toBe("Delete this routine?");
-    const [, , buttons] = alert.mock.calls[0] as [string, string, Array<{ onPress?: () => void }>];
+    const [, , buttons] = alert.mock.calls[0] as [
+      string,
+      string,
+      Array<{
+        onPress?: () => void;
+      }>,
+    ];
     await act(async () => buttons[1]!.onPress!());
     expect(alert).toHaveBeenLastCalledWith("Could not delete routine", "offline");
     expect(rowFor(" , On")).toBeTruthy();
@@ -1142,20 +1182,17 @@ describe("routine detail", () => {
     params.current = { botId: "bot-fixture", botName: "Fixture", routineId: "r1" };
     profileRpc(async () => [routine("r1", "Morning digest")]);
   });
-
   it("hides Open conversation when opened from Profile", async () => {
     params.current.origin = "profile";
     await render(createElement(RoutineDetail));
     expect(container.textContent).toContain("Check the inbox");
     expect(container.textContent).not.toContain("Open conversation");
   });
-
   it("shows a routine the list already read without waiting, and still reads again", async () => {
     params.current = { botId: "bot-fixture", name: "Fixture" };
     await render(createElement(RoutinesScreen));
     act(() => root.unmount());
     root = createRoot(container);
-
     params.current = { botId: "bot-fixture", botName: "Fixture", routineId: "r1" };
     profileRpc(() => new Promise(() => undefined));
     await render(createElement(RoutineDetail));
@@ -1163,7 +1200,6 @@ describe("routine detail", () => {
     expect(container.textContent).toContain("Check the inbox");
     expect(listCalls()).toHaveLength(2);
   });
-
   it("reads again once a save running when it opened finishes", async () => {
     let save!: Deferred<unknown>;
     params.current = { botId: "bot-fixture", name: "Fixture" };
@@ -1181,7 +1217,6 @@ describe("routine detail", () => {
     );
     act(() => root.unmount());
     root = createRoot(container);
-
     // The routine's prompt changed elsewhere; the read waits for the other routine's save.
     rpc.mockClear();
     profileRpc(
@@ -1199,12 +1234,10 @@ describe("routine detail", () => {
     params.current = { botId: "bot-fixture", botName: "Fixture", routineId: "r1" };
     await render(createElement(RoutineDetail));
     expect(listCalls()).toHaveLength(0);
-
     await act(async () => save.resolve(routine("r2", "Weekly report", { active: false })));
     expect(listCalls()).toHaveLength(1);
     expect(container.textContent).toContain("Check the inbox and the calendar");
   });
-
   it("waits for a fresh read before calling a routine that isn't cached yet gone", async () => {
     // The bot's list was read earlier, before the routine was created elsewhere.
     params.current = { botId: "bot-fixture", name: "Fixture" };
@@ -1215,7 +1248,6 @@ describe("routine detail", () => {
     // The detail opens after that read; on a fast machine both can fall in one millisecond.
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.now() + 1);
-
     let load!: Deferred<unknown>;
     profileRpc(() => {
       load = deferred<unknown>();
@@ -1225,11 +1257,9 @@ describe("routine detail", () => {
     await render(createElement(RoutineDetail));
     expect(container.textContent).not.toContain("This routine no longer exists");
     expect(container.querySelector("progress")).toBeTruthy();
-
     await act(async () => load.resolve([routine("r1", "Morning digest")]));
     expect(container.textContent).toContain("Check the inbox");
   });
-
   it("shows the load error, not a missing routine, when the fresh read fails", async () => {
     vi.useFakeTimers();
     params.current = { botId: "bot-fixture", name: "Fixture" };
@@ -1237,7 +1267,6 @@ describe("routine detail", () => {
     await render(createElement(BotProfile));
     act(() => root.unmount());
     root = createRoot(container);
-
     profileRpc(async () => {
       throw new Error("offline");
     });
@@ -1247,13 +1276,11 @@ describe("routine detail", () => {
     expect(container.textContent).toContain("offline");
     expect(container.textContent).not.toContain("This routine no longer exists");
   });
-
   it("says when the routine is gone", async () => {
     profileRpc(async () => [routine("r2", "Weekly report")]);
     await render(createElement(RoutineDetail));
     expect(container.textContent).toContain("This routine no longer exists");
   });
-
   it("opens the form only from Edit routine", async () => {
     await render(createElement(RoutineDetail));
     const field = 'input:not([aria-label="Active"])';
@@ -1264,7 +1291,6 @@ describe("routine detail", () => {
     expect(container.textContent).toContain("Delete routine");
     expect(container.textContent).not.toContain("Run history");
   });
-
   it("opens the run history from its row", async () => {
     await render(createElement(RoutineDetail));
     button("Run history").click();
@@ -1273,7 +1299,6 @@ describe("routine detail", () => {
       params: { routineId: "r1", botName: "Fixture" },
     });
   });
-
   it("lists the routine's runs and opens a reply at its message", async () => {
     const run = {
       id: "run-1",
@@ -1338,7 +1363,6 @@ describe("routine detail", () => {
     await act(async () => rows[2]!.click());
     expect(container.querySelector("dialog")?.textContent).toBe("504: timed out");
   });
-
   it("loads older runs a page at a time", async () => {
     const run = {
       id: "run-1",
@@ -1364,7 +1388,6 @@ describe("routine detail", () => {
     expect(container.textContent?.match(/Jan 2,/g)).toHaveLength(2);
     expect(container.textContent).not.toContain("Load older runs");
   });
-
   it("says when older runs could not load and keeps what is shown", async () => {
     const run = {
       id: "run-1",
@@ -1388,14 +1411,12 @@ describe("routine detail", () => {
     expect(container.textContent?.match(/Jan 2,/g)).toHaveLength(1);
     expect(container.textContent).toContain("Load older runs");
   });
-
   it("says when a routine has not run, and when its history could not load", async () => {
     await render(createElement(RoutineRuns));
     expect(container.textContent).toContain("No runs yet");
     act(() => root.unmount());
     root = createRoot(container);
     queryClient.clear();
-
     const history = vi.fn(async () => {
       throw new Error("offline");
     });
@@ -1406,7 +1427,6 @@ describe("routine detail", () => {
     await act(async () => button("Try again").click());
     expect(container.textContent).toContain("No runs yet");
   });
-
   it("offers Open conversation without the Profile origin", async () => {
     await render(createElement(RoutineDetail));
     button("Open conversation").click();
@@ -1419,14 +1439,18 @@ describe("routine detail", () => {
 
 describe("artifacts opened for one bot", () => {
   beforeEach(() => {
-    rpc.mockResolvedValue([
-      { id: "other-bot", name: "Other", color: "c" },
-      { id: "bot-fixture", name: "Fixture", color: "c" },
-    ]);
+    listSpaceArtifacts.mockReset();
+    removeArtifact.mockReset();
+    rpc.mockImplementation(async (procedure: string, input: { artifactId: string }) => {
+      if (procedure === "artifacts/remove") return removeArtifact(input.artifactId);
+      return [
+        { id: "other-bot", name: "Other", color: "c" },
+        { id: "bot-fixture", name: "Fixture", color: "c" },
+      ];
+    });
     listSpaceArtifacts.mockResolvedValue({ items: [], nextCursor: null });
     params.current = { botId: "bot-fixture" };
   });
-
   it.each(["refresh", "pagination"])(
     "does not restore deleted files from a stale %s response",
     async (mode) => {
@@ -1443,7 +1467,10 @@ describe("artifacts opened for one bot", () => {
         versionCount: 1,
         createdAt: "2026-11-01T00:00:00.000Z",
       };
-      const stale = deferred<{ items: (typeof file)[]; nextCursor: string | null }>();
+      const stale = deferred<{
+        items: (typeof file)[];
+        nextCursor: string | null;
+      }>();
       listSpaceArtifacts.mockResolvedValue({ items: [], nextCursor: "fresh-page" });
       listSpaceArtifacts.mockResolvedValueOnce({ items: [file], nextCursor: "page-2" });
       listSpaceArtifacts.mockReturnValueOnce(stale.promise);
@@ -1473,7 +1500,6 @@ describe("artifacts opened for one bot", () => {
       );
     },
   );
-
   it.each([false, true])(
     "blocks pagination during deletion refresh and resumes search (%s)",
     async (search) => {
@@ -1490,7 +1516,10 @@ describe("artifacts opened for one bot", () => {
         versionCount: 1,
         createdAt: "2026-11-01T00:00:00.000Z",
       };
-      const fresh = deferred<{ items: (typeof file)[]; nextCursor: string | null }>();
+      const fresh = deferred<{
+        items: (typeof file)[];
+        nextCursor: string | null;
+      }>();
       listSpaceArtifacts.mockResolvedValueOnce({ items: [file], nextCursor: "old-page" });
       listSpaceArtifacts.mockReturnValueOnce(fresh.promise);
       removeArtifact.mockResolvedValueOnce(undefined);
@@ -1516,7 +1545,6 @@ describe("artifacts opened for one bot", () => {
       );
     },
   );
-
   it("keeps a failed deletion's file and allows the pending refresh to finish", async () => {
     const file = {
       id: "file-a",
@@ -1531,7 +1559,10 @@ describe("artifacts opened for one bot", () => {
       versionCount: 1,
       createdAt: "2026-11-01T00:00:00.000Z",
     };
-    const stale = deferred<{ items: (typeof file)[]; nextCursor: null }>();
+    const stale = deferred<{
+      items: (typeof file)[];
+      nextCursor: null;
+    }>();
     listSpaceArtifacts.mockResolvedValueOnce({ items: [file], nextCursor: null });
     listSpaceArtifacts.mockReturnValueOnce(stale.promise);
     removeArtifact.mockRejectedValueOnce(new Error("Deletion failed"));
@@ -1550,7 +1581,6 @@ describe("artifacts opened for one bot", () => {
     expect(container.textContent).toContain("updated.md");
     expect(listSpaceArtifacts).toHaveBeenCalledTimes(2);
   });
-
   it("reloads the current filter when deletion finishes after a filter change", async () => {
     const file = {
       id: "file-a",
@@ -1566,7 +1596,10 @@ describe("artifacts opened for one bot", () => {
       createdAt: "2026-11-01T00:00:00.000Z",
     };
     const deletion = deferred<void>();
-    const stale = deferred<{ items: (typeof file)[]; nextCursor: null }>();
+    const stale = deferred<{
+      items: (typeof file)[];
+      nextCursor: null;
+    }>();
     listSpaceArtifacts.mockResolvedValue({ items: [], nextCursor: null });
     listSpaceArtifacts.mockResolvedValueOnce({ items: [file], nextCursor: null });
     listSpaceArtifacts.mockReturnValueOnce(stale.promise);
@@ -1589,7 +1622,6 @@ describe("artifacts opened for one bot", () => {
     expect(container.textContent).not.toContain("report.md");
     expect(container.textContent).toContain("No artifacts yet");
   });
-
   it("shows an error when the deletion refresh supersedes a filter load and fails", async () => {
     const file = {
       id: "file-a",
@@ -1605,7 +1637,10 @@ describe("artifacts opened for one bot", () => {
       createdAt: "2026-11-01T00:00:00.000Z",
     };
     const deletion = deferred<void>();
-    const stale = deferred<{ items: (typeof file)[]; nextCursor: null }>();
+    const stale = deferred<{
+      items: (typeof file)[];
+      nextCursor: null;
+    }>();
     listSpaceArtifacts.mockResolvedValue({ items: [], nextCursor: null });
     listSpaceArtifacts.mockResolvedValueOnce({ items: [file], nextCursor: null });
     listSpaceArtifacts.mockReturnValueOnce(stale.promise);
@@ -1633,7 +1668,6 @@ describe("artifacts opened for one bot", () => {
     expect(container.textContent).toContain("No artifacts yet");
     expect(container.textContent).not.toContain("Could not load artifacts.");
   });
-
   it.each(["focus", "live"])("keeps displayed files when a %s refresh fails", async (source) => {
     const file = {
       id: "file-a",
@@ -1660,7 +1694,6 @@ describe("artifacts opened for one bot", () => {
     expect(container.textContent).not.toContain("Could not load artifacts.");
     expect(container.querySelector("progress")).toBeNull();
   });
-
   it("shows a failed pull-to-refresh above the displayed files until a read succeeds", async () => {
     const file = {
       id: "file-a",
@@ -1692,7 +1725,6 @@ describe("artifacts opened for one bot", () => {
     expect(container.textContent).toContain("report.md");
     expect(container.textContent).not.toContain("Could not load artifacts.");
   });
-
   it("shows a pull failure when a live read supersedes the pull and also fails", async () => {
     const file = {
       id: "file-a",
@@ -1712,7 +1744,7 @@ describe("artifacts opened for one bot", () => {
     listSpaceArtifacts.mockReturnValueOnce(pull.promise);
     listSpaceArtifacts.mockRejectedValueOnce(new Error("Could not load artifacts."));
     await render(createElement(ArtifactsScreen));
-    act(() => button("Refresh files").click());
+    await act(async () => button("Refresh files").click());
     await act(async () => {
       for (const listener of spaceChangeListeners.get("artifacts") ?? []) await listener();
     });
@@ -1720,7 +1752,6 @@ describe("artifacts opened for one bot", () => {
     expect(container.textContent).toContain("report.md");
     expect(container.textContent).toContain("Could not load artifacts.");
   });
-
   it("loads only the profile bot's artifacts initially", async () => {
     await render(createElement(ArtifactsScreen));
     expect(listSpaceArtifacts).toHaveBeenCalledTimes(1);
@@ -1730,7 +1761,6 @@ describe("artifacts opened for one bot", () => {
       limit: 30,
     });
   });
-
   it("lists only what bots made while Made by bots is chosen", async () => {
     await render(createElement(ArtifactsScreen));
     expect(container.textContent).toContain("No artifacts yet");
@@ -1750,7 +1780,6 @@ describe("artifacts opened for one bot", () => {
     });
     expect(container.textContent).toContain("No artifacts yet");
   });
-
   it("keeps Made by bots during pagination, live refresh, and focus", async () => {
     const file = (id: string, name: string) => ({
       id,
@@ -1776,7 +1805,6 @@ describe("artifacts opened for one bot", () => {
     await render(createElement(ArtifactsScreen));
     await act(async () => button("Made by bots").click());
     expect(container.textContent).toContain("first-report.md");
-
     await act(async () => button("End of list").click());
     expect(listSpaceArtifacts).toHaveBeenLastCalledWith({
       botId: "bot-fixture",
@@ -1786,7 +1814,6 @@ describe("artifacts opened for one bot", () => {
     });
     expect(container.textContent).toContain("first-report.md");
     expect(container.textContent).toContain("second-report.md");
-
     const readsBeforeSignal = listSpaceArtifacts.mock.calls.length;
     await act(async () => {
       for (const listener of spaceChangeListeners.get("meetings") ?? []) await listener();
@@ -1801,7 +1828,6 @@ describe("artifacts opened for one bot", () => {
     ]);
     expect(container.textContent).toContain("first-report.md");
     expect(container.textContent).toContain("second-report.md");
-
     await act(async () => {
       for (const effect of focus) effect();
     });
@@ -1811,7 +1837,6 @@ describe("artifacts opened for one bot", () => {
       limit: 30,
     });
     expect(container.textContent).not.toContain("second-report.md");
-
     const readsAfterFocus = listSpaceArtifacts.mock.calls.length;
     await act(async () => {
       for (const listener of spaceChangeListeners.get("artifacts") ?? []) await listener();
@@ -1820,7 +1845,6 @@ describe("artifacts opened for one bot", () => {
       [{ botId: "bot-fixture", madeByBots: true, limit: 30 }],
     ]);
   });
-
   it("never pages the new filter with the old filter's cursor", async () => {
     const file = (id: string, name: string, runId: string | null) => ({
       id,
@@ -1861,7 +1885,6 @@ describe("artifacts opened for one bot", () => {
     );
     expect(crossed).toEqual([]);
   });
-
   it("never pages another bot with the previous bot's cursor", async () => {
     const file = (id: string, name: string, runId: string | null) => ({
       id,
@@ -1900,7 +1923,6 @@ describe("artifacts opened for one bot", () => {
     );
     expect(crossed).toEqual([]);
   });
-
   for (const label of ["Fixture", "All files"]) {
     it(`keeps paging after tapping the already chosen ${label}`, async () => {
       listSpaceArtifacts.mockImplementation(async (input: { cursor?: string }) => ({

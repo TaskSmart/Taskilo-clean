@@ -194,9 +194,7 @@ describePostgres("group sidebar previews (PostgreSQL)", () => {
         where: { id: created.threadId },
         data: {
           nextMessageSeq: count,
-          ...(unread
-            ? { reads: { create: { spaceId: who.spaceId, userId: who.userId, unread } } }
-            : {}),
+          ...(unread ? { reads: { create: { userId: who.userId, unread } } } : {}),
         },
       });
       await prisma.$executeRaw`

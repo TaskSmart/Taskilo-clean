@@ -1,7 +1,11 @@
 import { ph } from "@lingui/core/macro";
+
 import { useLingui } from "@lingui/react/macro";
+
 import type { CapabilityInstall, ConnectionCatalogItem } from "@rakazo/contracts";
-import { SUBMIT_PLUGIN_URL } from "@rakazo/contracts";
+
+import { submitPluginUrl } from "@rakazo/contracts";
+
 import {
   addedMcpEndpoints,
   browsablePlugins,
@@ -21,13 +25,17 @@ import {
   pluginBrands,
   pluginCategories,
 } from "@rakazo/core";
+
 import { pluginCategoryLabel } from "@rakazo/i18n/plugin-catalog";
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { BotTemplateIcon } from "../../components/bots/bot-template-icon";
-import { AddCustomForm, AddCustomMenu } from "../../components/integrations/add-custom-integration";
+import {
+  AddCustomForm,
+  AddCustomSheet,
+} from "../../components/integrations/add-custom-integration";
 import {
   ConnectedApps,
   ConnectionStatus,
@@ -46,36 +54,57 @@ import { useCustomSourceForm } from "../../components/integrations/use-custom-so
 import { NativeActionButton } from "../../components/native/native-action-button";
 import { NativeMenuPicker } from "../../components/native/native-menu-picker";
 import { Chevron } from "../../components/ui/row-accessories";
-import { selectedSpaceId } from "../../lib/api/api";
+import { currentApiBase, selectedSpaceId } from "../../lib/api/api";
 import { useLiveStream } from "../../lib/api/roster-signals";
 import { errorText } from "../../lib/api/user-error";
+import { mobileRequestOwner, subscribeMobileRequestOwner } from "../../lib/api-request-owner";
+
 import { loadLastBotId } from "../../lib/inbox/last-bot";
+
 import type { PluginParams } from "../../lib/integrations/plugin-marketplace";
+
 import {
   gitImportParams,
   hasPluginConnector,
   installedPluginParams,
   managedPluginParams,
 } from "../../lib/integrations/plugin-marketplace";
+
 import { useSideInsets } from "../../lib/layout/side-insets";
+
 import { useThemedStyles } from "../../lib/native/native";
+
 import { useHeaderSearch, useScreenHeader } from "../../lib/navigation/screen-header";
+
 import { openExternalUrl } from "../../lib/platform/open-url";
+
 import { queryClient, rpcQuery } from "../../lib/query/query";
+
 import { useScreenQuery } from "../../lib/query/screen-query";
 import { activeOrganization, useOrganizations } from "../../lib/spaces/organizations";
 
 export default function Integrations() {
+  const owner = useSyncExternalStore(
+    subscribeMobileRequestOwner,
+    mobileRequestOwner,
+    mobileRequestOwner,
+  );
+  return <IntegrationsScreen key={owner} />;
+}
+function IntegrationsScreen() {
   const sideInsets = useSideInsets();
   const router = useRouter();
   // A merged brand's plugin page sends people back here to manage the app's accounts.
-  const { app: appToOpen } = useLocalSearchParams<{ app?: string }>();
+  const { app: appToOpen } = useLocalSearchParams<{
+    app?: string;
+  }>();
   const styles = useThemedStyles(createIntegrationsStyles);
   const { t } = useLingui();
   useLiveStream(useIsFocused());
   const { width } = useWindowDimensions();
   const catalogColumns = width >= 480 ? 2 : 1;
   const [query, setQuery] = useState("");
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(CONNECTION_CATALOG_PAGE_SIZE);
   const [category, setCategory] = useState("");
   const [pluginCount, setPluginCount] = useState(PLUGIN_PAGE_SIZE);
@@ -94,7 +123,6 @@ export default function Integrations() {
     setLabelDrafts({});
   }
   const detailKey = openApp?.spaceId === spaceId ? openApp : null;
-
   const catalogRead = rpcQuery("connections/catalog");
   const listRead = rpcQuery("connections/list");
   const connectionsRead = {
@@ -166,11 +194,9 @@ export default function Integrations() {
         : "ready";
   const tools = toolsQuery.data ?? [];
   const toolsFailed = Boolean(detailKey) && toolsQuery.isError;
-
   function refresh() {
     for (const screenQuery of screenQueries) void screenQuery.refetch({ cancelRefetch: false });
   }
-
   const {
     connect,
     revokeAccount,
@@ -181,6 +207,7 @@ export default function Integrations() {
     resetFailures,
     pending: accountPending,
     failure,
+    signInNotice,
     mcpFailure,
     resetMcpFailure,
   } = useConnectionActions({
@@ -218,13 +245,11 @@ export default function Integrations() {
   const mcpError =
     mcpFailure ??
     (serversQuery.error ? errorText(serversQuery.error, t`Could not load MCP servers`) : null);
-
   function retry() {
     resetFailures();
     resetMcpFailure();
     refresh();
   }
-
   // Counted per focus, so work started before the screen was left never acts on a later visit.
   const focus = useRef({ shown: false, visit: 0 });
   function captureFocus() {
@@ -245,7 +270,6 @@ export default function Integrations() {
       };
     }, [stopConnecting]),
   );
-
   const catalogsReady = integrationCatalogsReady({
     catalogLoaded: catalogReady,
     catalogFailed: !!catalogError,
@@ -299,7 +323,6 @@ export default function Integrations() {
     catalogApps.length + pluginMatches.length + brandMatches.length + savedServerMatches.length ===
       0;
   const connectorPlugins = pluginInstalls.filter(hasPluginConnector);
-
   const detailItem = useMemo(() => {
     if (!detailKey) return null;
     return (
@@ -308,37 +331,30 @@ export default function Integrations() {
       ) ?? null
     );
   }, [catalog, detailKey]);
-
   useEffect(() => {
     if (!appToOpen || !catalogReady) return;
     const item = catalog.find((entry) => catalogItemKey(entry) === appToOpen);
     if (item) openDetail(item);
     router.setParams({ app: undefined });
   }, [appToOpen, catalogReady, catalog]);
-
   function openPlugin(params: PluginParams) {
     router.push({ pathname: "/plugin", params });
   }
-
   function installedParams(install: CapabilityInstall): PluginParams {
     return installedPluginParams(install, pluginEntries);
   }
-
   function openDetail(item: ConnectionCatalogItem) {
     resetFailures();
     setOpenApp({ connectorId: item.connectorId, slug: item.slug, spaceId: selectedSpaceId() });
   }
-
   function closeDetail(item?: ConnectionCatalogItem) {
     setOpenApp((open) =>
       !item || (open?.connectorId === item.connectorId && open.slug === item.slug) ? null : open,
     );
   }
-
   function itemConnected(item: ConnectionCatalogItem) {
     return isCatalogItemConnected(connections, item);
   }
-
   function renderCatalogActions(item: ConnectionCatalogItem, label: string) {
     const key = catalogItemKey(item);
     const connected = itemConnected(item);
@@ -360,7 +376,6 @@ export default function Integrations() {
       />
     );
   }
-
   /** A catalog app's row; `inGrid` sizes it as one cell of the catalog's columns. */
   function renderCatalogTile(item: ConnectionCatalogItem, label: string, inGrid = true) {
     const connected = itemConnected(item);
@@ -412,7 +427,6 @@ export default function Integrations() {
       </View>
     );
   }
-
   // The bar stays over an open app, keeping its search: a new search returns to the results.
   // The add form has nothing to search, so the bar leaves while it is open.
   useHeaderSearch({
@@ -426,20 +440,27 @@ export default function Integrations() {
       setPluginCount(PLUGIN_PAGE_SIZE);
     },
   });
-
   useScreenHeader({
     action: {
-      kind: "menu",
       label: t`Add custom`,
-      symbol: "plus",
-      items: addOptions.map(({ id, label }) => ({ id, label })),
-      onSelect: (id) => startAdding(addOptions.find((option) => option.id === id)),
-      Fallback: AddCustomMenu,
+      icon: { ios: "plus", android: "add" },
+      prominence: "secondary",
+      onPress: () => setAddMenuOpen(true),
     },
   });
-
   return (
     <SafeAreaView edges={["bottom"]} style={styles.screen}>
+      {addMenuOpen ? (
+        <AddCustomSheet
+          githubLogo={sourcePresets.find(({ id }) => id === "github")?.logo}
+          items={addOptions}
+          onClose={() => setAddMenuOpen(false)}
+          onSelect={(option) => {
+            setAddMenuOpen(false);
+            startAdding(option);
+          }}
+        />
+      ) : null}
       <ScrollView
         style={sideInsets}
         contentContainerStyle={styles.content}
@@ -520,6 +541,11 @@ export default function Integrations() {
               </View>
             ) : null}
 
+            {signInNotice ? (
+              <Text accessibilityLiveRegion="polite" style={styles.secondary}>
+                {signInNotice}
+              </Text>
+            ) : null}
             {catalogError ? (
               <View style={styles.catalogStack}>
                 <Text style={styles.error}>{catalogError}</Text>
@@ -591,7 +617,7 @@ export default function Integrations() {
                   )
                   .map((preset) => (
                     <View key={preset.id} style={styles.row}>
-                      <ConnectorIcon name={preset.name} size={LOGO_SIZE} />
+                      <ConnectorIcon name={preset.name} logo={preset.logo} size={LOGO_SIZE} />
                       <Text numberOfLines={1} style={[styles.title, styles.grow]}>
                         {preset.name}
                       </Text>
@@ -703,7 +729,7 @@ export default function Integrations() {
                   <NativeActionButton
                     fill={false}
                     label={t`Submit a plugin`}
-                    onPress={() => void openExternalUrl(SUBMIT_PLUGIN_URL)}
+                    onPress={() => void openExternalUrl(submitPluginUrl(currentApiBase()))}
                     prominence="quiet"
                     size="compact"
                     variant="text"

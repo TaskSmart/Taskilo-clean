@@ -1035,7 +1035,7 @@ it("checks in only while the page is visible, so a forgotten tab lets control la
   }
 });
 
-it("hands back whatever control the person holds when Hand back is pressed", async () => {
+it("hands back the lease this page acquired when Hand back is pressed", async () => {
   const { release, takeControl, handBack } = await renderTakingControl();
   await act(async () => {
     await takeControl();
@@ -1043,8 +1043,7 @@ it("hands back whatever control the person holds when Hand back is pressed", asy
   await act(async () => {
     await handBack();
   });
-  // Not scoped to this page's lease: the control may have come from another tab or teaching.
-  expect(release).toHaveBeenCalledWith({ botId: "bot-1", reason: undefined });
+  expect(release).toHaveBeenCalledWith({ botId: "bot-1", leaseId: "lease-1", reason: undefined });
 });
 
 it("skips only the live event of the lease this tab's takeover got", async () => {

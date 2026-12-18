@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- SuperBot heart avatar, copyright (c) 2026 David Ondrej. MIT, see LICENSE.txt.
+       Source https://github.com/davidondrej/superbot/blob/652e100fc3412239fd5a07ca7bb8566213c5b6fa/web/app.js -->
+  <g id="bot-body">
+    <path d="M24 42L7 25A9.5 9.5 0 0 1 24 13A9.5 9.5 0 0 1 41 25Z" fill="#e64a9c" stroke="#e64a9c" stroke-width="6" stroke-linejoin="round"/>
+    <rect x="13" y="19.5" width="22" height="11" rx="5.5" fill="#141414"/>
+  </g>
+  <g id="bot-eyes">
+    <rect x="17.785" y="22.3417" width="2.75" height="5.31667" rx="1.375" fill="#e64a9c"/>
+    <rect x="27.465" y="22.3417" width="2.75" height="5.31667" rx="1.375" fill="#e64a9c"/>
+  </g>
+</svg>

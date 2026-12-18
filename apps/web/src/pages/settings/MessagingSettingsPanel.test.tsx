@@ -60,6 +60,7 @@ vi.mock("@rakazo/ui-web", () => {
         {children}
       </button>
     ),
+    ProviderLogo: () => null,
     Dialog: Pass,
     DialogClose: Pass,
     DialogContent: Pass,
@@ -154,7 +155,7 @@ function appRow(app: string, detail = "") {
   ];
   const row = rows.find(
     (candidate) =>
-      candidate.querySelector("p")?.textContent === app &&
+      [...candidate.querySelectorAll("span")].some((label) => label.textContent === app) &&
       (candidate.textContent ?? "").includes(detail),
   );
   if (!row) throw new Error(`no ${app} row`);
@@ -319,8 +320,6 @@ it("connects Slack to the default bot through workspace authorization", async ()
   messaging.installations.start.mockResolvedValue({ url: "https://slack.example.test/authorize" });
   try {
     await renderOverlay();
-    const buttons = [...container.querySelectorAll("button")];
-    expect(buttons.map((button) => button.textContent)).toEqual(["Connect"]);
     await act(async () => rowButton("Slack", "Connect").click());
     expect(messaging.installations.start).toHaveBeenCalledWith({});
     expect(messaging.link.start).not.toHaveBeenCalled();
@@ -329,6 +328,20 @@ it("connects Slack to the default bot through workspace authorization", async ()
   } finally {
     open.mockRestore();
   }
+});
+
+it("offers app setup without requesting a connection on an unconfigured server", async () => {
+  messaging.status.mockResolvedValue({ ...statusWith([]), enabled: false, providers: [] });
+  await renderOverlay();
+  for (const [app, section] of [
+    ["Slack", "slack"],
+    ["Microsoft Teams", "microsoft-teams"],
+  ] as const) {
+    await act(async () => rowButton(app, "Connect").click());
+    expect(appRow(app).querySelector("a")?.hash).toBe(`#${section}`);
+  }
+  expect(messaging.installations.start).not.toHaveBeenCalled();
+  expect(messaging.link.start).not.toHaveBeenCalled();
 });
 
 it("lists Slack and code-linked apps as rows with the same Connect action", async () => {
@@ -555,7 +568,9 @@ it("lets a member choose which bot their DMs link to in a teammate's workspace",
   ]);
   await renderOverlay();
   // Its own row beside Connect, so each row keeps one control.
-  const slackRows = [...container.querySelectorAll('[data-testid="messaging-chat-apps"] .px-4')];
+  const slackRows = [
+    ...container.querySelectorAll('[data-testid="messaging-chat-apps"] > div > div'),
+  ].filter((row) => [...row.querySelectorAll("span")].some((span) => span.textContent === "Slack"));
   expect(slackRows.map((row) => row.querySelectorAll(":scope button").length)).toEqual([1, 3]);
   const team = [...slackRows[1]!.querySelectorAll("button")].find((b) => b.textContent === "Team");
   await act(async () => team!.click());

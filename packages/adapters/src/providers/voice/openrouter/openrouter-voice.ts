@@ -198,6 +198,7 @@ export class OpenRouterVoiceProvider implements VoiceProvider {
 export const openRouterVoice: VoiceProviderDefinition = {
   transcriptionUsageUnit: (model) => (SECONDS_BILLED_STT.has(model) ? "seconds" : undefined),
   catalog: {
+    logo: "openrouter",
     name: "OpenRouter",
     description: "Speech and transcription from many providers, with one key.",
     transcribe: true,

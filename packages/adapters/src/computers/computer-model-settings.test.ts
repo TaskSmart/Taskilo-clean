@@ -128,6 +128,12 @@ it("checkpoint resolution permits only saved identities, even after settings wer
     version: 1,
     provider: main.provider,
     model: main.id,
+    selection: {
+      provider: "openai",
+      id: "gpt-4o-mini",
+      connectionId: "account-b",
+      auth: "api-key",
+    },
     systemPrompt: "",
     pendingToolCallId: "call",
     messages: [],

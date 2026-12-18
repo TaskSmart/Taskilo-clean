@@ -1,6 +1,3 @@
--- The previous release no longer reads these.
-ALTER TABLE "bots" DROP COLUMN "title";
-ALTER TABLE "bots" DROP COLUMN "selfUpdateInstructions";
-
+-- Taskilo still reads bot titles and instruction preferences.
 ALTER TABLE "referrals" DROP COLUMN "rewardKind";
 ALTER TABLE "referrals" DROP COLUMN "declinedAt";

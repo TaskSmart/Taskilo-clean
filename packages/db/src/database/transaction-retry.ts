@@ -6,9 +6,10 @@ import { ClientError } from "@rakazo/core";
 // handoff, or a run whose work already finished. Only the timeout is shared; an explicit
 // maxWait would override the client's longer connection wait, so a saturated pool that frees
 // a connection late would fail the checkout instead of waiting.
-export const THREAD_LOCK_TRANSACTION_OPTIONS = { timeout: 20_000 };
+export const THREAD_LOCK_TRANSACTION_OPTIONS = { timeout: 20000 };
 
 const MAX_TRANSACTION_ATTEMPTS = 3;
+
 const RETRYABLE_DATABASE_CODES = new Set(["40001", "40P01"]);
 
 /**
@@ -33,12 +34,25 @@ function isRetryableTransactionConflict(error: unknown): boolean {
   if (error instanceof TransactionConflictError) return true;
   if (error instanceof Error && UNSTARTED_TRANSACTION.test(error.message)) return true;
   // A conflict at commit reaches the caller as the driver adapter's own error, unwrapped.
-  const driverCode = (error as { cause?: { originalCode?: unknown } }).cause?.originalCode;
-  if (typeof driverCode === "string" && RETRYABLE_DATABASE_CODES.has(driverCode)) return true;
+  const driver = (error as { cause?: { originalCode?: unknown; kind?: unknown } }).cause;
+  if (
+    error instanceof Error &&
+    error.name === "DriverAdapterError" &&
+    driver?.kind === "TransactionWriteConflict"
+  )
+    return true;
+  if (typeof driver?.originalCode === "string" && RETRYABLE_DATABASE_CODES.has(driver.originalCode))
+    return true;
   if (!("code" in error)) return false;
   const prismaError = error as {
     code?: unknown;
-    meta?: { driverAdapterError?: { cause?: { originalCode?: unknown } } };
+    meta?: {
+      driverAdapterError?: {
+        cause?: {
+          originalCode?: unknown;
+        };
+      };
+    };
   };
   if (prismaError.code === "P2034") return true;
   const databaseCode = prismaError.meta?.driverAdapterError?.cause?.originalCode;

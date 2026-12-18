@@ -1,10 +1,17 @@
 import { DEFAULT_MODEL_CONTEXT_WINDOW } from "@rakazo/contracts";
+
 import type { Deferred } from "@rakazo/core/test-async";
+
 import { deferred } from "@rakazo/core/test-async";
-import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
 import { resolveRuntimeModel } from "../pi-runtime-models.js";
+
 import { CodexCatalogCache } from "./pi-codex-catalog.js";
+
 import { liveModelCatalogEnabled } from "./pi-live-cache.js";
+
 import {
   applyProviderLiveCatalog,
   liveCatalogEntry,
@@ -12,27 +19,37 @@ import {
   providerLiveCatalogsForSpace,
   savedCatalogSelections,
 } from "./pi-live-catalog.js";
+
 import { isChatModelId } from "./pi-live-model.js";
+
 import { listPiCatalog } from "./pi-models.js";
 
 const provider = "openai";
+
 const base = listPiCatalog();
+
 const bundled = base.filter((entry) => entry.provider === provider);
+
 const ids = bundled.map((entry) => entry.id);
+
 const added = "gpt-future-chat";
+
 const credential = {
   provider,
   secretId: "secret-test",
   version: "version-1",
   apiKey: async () => "fake-key-never-in-cache-key",
 };
+
 const auth = {
   byProvider: { openai: "api_key" as const },
   byModel: {},
   secretIdByProvider: { openai: credential.secretId },
 };
+
 const merge = (live: string[], selected = new Set<string>()) =>
   applyProviderLiveCatalog(base, auth, new Map([[credential.secretId, live]]), selected);
+
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
@@ -59,7 +76,6 @@ describe("live catalog merge and execution", () => {
       spaceModelRoleChoice: { findMany: vi.fn().mockResolvedValue([]) },
       deploymentSettings: { findFirst: vi.fn().mockResolvedValue(null) },
     };
-
     await expect(
       savedCatalogSelections(
         prisma as unknown as Parameters<typeof savedCatalogSelections>[0],
@@ -95,6 +111,7 @@ describe("live catalog merge and execution", () => {
       /RAKAZO_LIVE_MODEL_CATALOG/,
     );
   });
+
   it("skips credential reads and both provider transports when probing is off", async () => {
     vi.stubEnv("RAKAZO_LIVE_MODEL_CATALOG", "off");
     const probe = vi.fn();
@@ -125,23 +142,25 @@ describe("live catalog merge and execution", () => {
     expect(accessToken).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
+
   it("keeps configured OpenRouter limits and defaults ahead of sibling inference", () => {
     vi.stubEnv("PI_DEFAULT_PROVIDER", "openrouter");
     vi.stubEnv("PI_DEFAULT_MODEL", " vendor/future-chat ");
     const configured = resolveRuntimeModel({
       provider: "openrouter",
       id: "vendor/future-chat",
-      contextWindow: 32_768,
+      contextWindow: 32768,
       maxTokens: 4096,
     }).model;
-    expect(configured).toMatchObject({ reasoning: true, contextWindow: 32_768, maxTokens: 4096 });
+    expect(configured).toMatchObject({ reasoning: true, contextWindow: 32768, maxTokens: 4096 });
     const scripted = resolveRuntimeModel({ provider: "scripted", id: "scripted" }).model;
     expect(scripted).toMatchObject({
       id: "vendor/future-chat",
       reasoning: true,
-      contextWindow: 16_384,
+      contextWindow: 16384,
     });
   });
+
   it("gives a live-only model the default window instead of an unrelated sibling's", () => {
     const unrelated = resolveRuntimeModel({ provider: "openrouter", id: "vendor/new-chat:free" });
     expect(unrelated.model?.contextWindow).toBe(DEFAULT_MODEL_CONTEXT_WINDOW);
@@ -149,6 +168,7 @@ describe("live catalog merge and execution", () => {
     const dated = resolveRuntimeModel({ provider: "openai", id: "gpt-4o-2099-01-01" }).model;
     expect(dated?.contextWindow).toBe(sibling.contextWindow);
   });
+
   it("keeps bundled metadata, hides retired models, preserves saved models and appends runnable additions", () => {
     const retired = ids[0]!;
     const saved = ids[1]!;
@@ -177,6 +197,7 @@ describe("live catalog merge and execution", () => {
     expect(result.model?.contextWindow).toBeGreaterThan(0);
     expect(result.model?.maxTokens).toBeGreaterThan(0);
   });
+
   it("keeps a saved live-only model after retirement and preserves unrelated ordering", () => {
     const selected = new Set([`${provider}:${added}`]);
     const merged = merge(ids, selected);
@@ -187,6 +208,7 @@ describe("live catalog merge and execution", () => {
       base.filter((entry) => entry.provider !== provider),
     );
   });
+
   it("does not retire or add through a disconnected per-model override", () => {
     const scoped = {
       ...auth,
@@ -202,11 +224,13 @@ describe("live catalog merge and execution", () => {
       bundled[0],
     );
   });
+
   it("falls back unchanged for missing, empty or implausible lists", () => {
     expect(applyProviderLiveCatalog(base, auth, new Map())).toEqual(base);
     expect(merge([])).toEqual(base);
     expect(merge([ids[0]!, added])).toEqual(base);
   });
+
   it("does not overlay OAuth, disconnected, or another credential's slots", () => {
     expect(
       applyProviderLiveCatalog(
@@ -219,6 +243,7 @@ describe("live catalog merge and execution", () => {
       applyProviderLiveCatalog(base, auth, new Map([["other-secret", [...ids, added]]])),
     ).toEqual(base);
   });
+
   it.each([
     "text-embedding-3",
     "tts-1",
@@ -244,6 +269,7 @@ describe("live catalog merge and execution", () => {
     "gpt-3.5-turbo-instruct",
     "computer-use-preview",
   ])("filters non-chat id %s", (id) => expect(isChatModelId(id)).toBe(false));
+
   it.each([
     "gpt-future-chat",
     "vendor/llama-new",
@@ -265,7 +291,6 @@ describe("provider catalog cache", () => {
     expect(apiKey).not.toHaveBeenCalled();
     expect(probe).not.toHaveBeenCalled();
   });
-
   it("dedupes cold reads, caches success, refreshes stale immediately, and never keys by raw key", async () => {
     let now = 0;
     const probe = vi.fn(async () => [...ids, added]);
@@ -277,7 +302,13 @@ describe("provider catalog cache", () => {
     expect(probe).toHaveBeenCalledTimes(1);
     expect(
       [
-        ...(cache as unknown as { cache: { entries: Map<string, unknown> } }).cache.entries.keys(),
+        ...(
+          cache as unknown as {
+            cache: {
+              entries: Map<string, unknown>;
+            };
+          }
+        ).cache.entries.keys(),
       ].join(),
     ).not.toContain(await credential.apiKey());
     now = 101;
@@ -321,20 +352,26 @@ describe("provider catalog cache", () => {
     const cache = new ProviderCatalogCache({
       enabled: true,
       probe,
-      waitMs: 1_500,
-      deadlineMs: 5_000,
+      waitMs: 1500,
+      deadlineMs: 5000,
     });
     const read = cache.read(credential);
-    await vi.advanceTimersByTimeAsync(1_500);
+    await vi.advanceTimersByTimeAsync(1500);
     expect(await read).toBeUndefined();
     cache.invalidate(provider);
     finish.resolve(ids);
     await vi.advanceTimersByTimeAsync(0);
     expect(
-      (cache as unknown as { cache: { entries: Map<string, unknown> } }).cache.entries.size,
+      (
+        cache as unknown as {
+          cache: {
+            entries: Map<string, unknown>;
+          };
+        }
+      ).cache.entries.size,
     ).toBe(0);
     const second = cache.read(credential);
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(5000);
     expect(await second).toBeUndefined();
     expect(probe).toHaveBeenCalledTimes(2);
   });
@@ -346,7 +383,15 @@ describe("provider catalog cache", () => {
     });
     for (const secretId of ["one", "two", "three"]) await cache.read({ ...credential, secretId });
     expect(
-      (cache as unknown as { cache: { entries: Map<string, unknown> } }).cache.entries.size,
+      (
+        cache as unknown as {
+          cache: {
+            entries: Map<string, unknown>;
+          };
+        }
+      ).cache.entries.size,
     ).toBe(2);
   });
 });
+
+beforeEach(() => vi.stubEnv("RAKAZO_LIVE_MODEL_CATALOG", "on"));

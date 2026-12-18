@@ -4,22 +4,17 @@ import type { AppBootstrap } from "@rakazo/contracts";
 import { isRetryableError, retryDelayMs } from "@rakazo/core";
 import type { DataTag, QueryKey } from "@tanstack/react-query";
 import { QueryClient, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { RpcClient } from "./rpc";
 import { createSpaceRpc, rpcForSpace, selectedSpaceId } from "./rpc";
+
 import { useBoundSpaceId } from "./space-rpc";
 
-/**
- * Screens paint what they last saw and refresh it in the background, so moving between
- * spaces, chats, and settings sections does not wait on the network again.
- */
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 30_000,
       gcTime: 30 * 60_000,
-      // Screens refresh every time they open, even over a recent read; live updates and
-      // polling keep open ones current.
       refetchOnMount: "always",
       refetchOnWindowFocus: false,
       retry: (failures, error) => failures < 1 && isRetryableError(error),
@@ -62,8 +57,14 @@ export function spaceSeedKey(userId: string | null, spaceId: string | null) {
 }
 
 export type ChatTarget =
-  | { botId: string; groupId?: undefined }
-  | { groupId: string; botId?: undefined };
+  | {
+      botId: string;
+      groupId?: undefined;
+    }
+  | {
+      groupId: string;
+      botId?: undefined;
+    };
 
 /** Where a space keeps the chat it last had selected, apart from any snapshot that chat loaded. */
 export function lastChatKey(userId: string | null, spaceId: string | null) {
@@ -114,12 +115,12 @@ export function useQueryUserId(): string | null {
   return useContext(QueryUserContext);
 }
 
-/** Query helpers for the space these components act on: a bound settings space or the selected one. */
-export function useSpaceQueries(): SpaceQueries {
+/** Account and Space are in every key; requests pin that same Space header. */
+export function useSpaceQueries() {
   const userId = useQueryUserId();
   const boundSpaceId = useBoundSpaceId();
   const spaceId = boundSpaceId === undefined ? selectedSpaceId() : boundSpaceId;
-  return spaceQueries(userId, spaceId);
+  return useMemo(() => spaceQueries(userId, spaceId), [userId, spaceId]);
 }
 
 /**
@@ -153,7 +154,14 @@ export function useSave<Input = void, Saved = unknown>(options: {
     return { spaceId, key: scopePath(userId, spaceId).join("\n") };
   };
   const [saves, setSaves] = useState<
-    Record<string, { input: Input; pending: boolean; error: Error | null }>
+    Record<
+      string,
+      {
+        input: Input;
+        pending: boolean;
+        error: Error | null;
+      }
+    >
   >({});
   // React state is a render behind; this is what a second call in the same tick is checked against.
   const inFlight = useRef(new Set<string>());

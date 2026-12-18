@@ -18,12 +18,6 @@ const symbols = {
   unread: "message.badge",
 } as const satisfies Record<MessageMenuSymbol, Extract<NonNullable<MenuAction["image"]>, string>>;
 
-const tapPoint = (event: GestureResponderEvent) => ({
-  x: event.nativeEvent.pageX,
-  y: event.nativeEvent.pageY,
-  time: event.nativeEvent.timestamp,
-});
-
 export function MessageContextMenu({
   actions,
   children,
@@ -100,3 +94,9 @@ function toMenuAction(entry: MessageMenuEntry): MenuAction {
     subactions: entry.subactions?.map(toMenuAction),
   };
 }
+
+const tapPoint = (event: GestureResponderEvent) => ({
+  x: event.nativeEvent.pageX,
+  y: event.nativeEvent.pageY,
+  time: event.nativeEvent.timestamp,
+});

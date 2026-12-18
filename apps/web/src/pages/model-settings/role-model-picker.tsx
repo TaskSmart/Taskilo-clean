@@ -1,6 +1,7 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useListSearch } from "@rakazo/chat-ui/hooks";
 import { canonicalPiProviderId } from "@rakazo/contracts";
+import type { ModelIdentity } from "@rakazo/core";
 import { modelCatalogSearchText, newestModelsFirst } from "@rakazo/core";
 import {
   Command,
@@ -11,12 +12,14 @@ import {
   CommandSeparator,
   CommandShortcut,
   ListSearchInput,
+  ModelProviderLogo,
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@rakazo/ui-web";
 import type { ReactElement } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ModelIdentityLogo } from "../../components/models/ModelMarkIcon";
 import type { ModelCatalogEntry } from "../../lib/models/model-auth";
 
 /** `baseUrl` presets an OpenAI-compatible server, such as a hosted preset. */
@@ -29,12 +32,13 @@ export type RoleModelOption = ModelCatalogEntry & {
 };
 
 /** The row that opens a role's picker: the model's name, and what runs it beside. */
-export function rolePickerTrigger(label: string, sub?: string) {
+export function rolePickerTrigger(label: string, sub?: string, model?: ModelIdentity | null) {
   return (
     <button
       type="button"
-      className="flex min-w-0 flex-1 items-baseline gap-2 rounded-md py-1 text-start outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1 text-start outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
     >
+      {model ? <ModelIdentityLogo model={model} /> : null}
       <span className="truncate text-body-lg text-foreground">{label}</span>
       {sub ? <span className="truncate text-body-sm text-muted-foreground">{sub}</span> : null}
     </button>
@@ -66,7 +70,7 @@ export function RoleModelPicker({
   options: RoleModelOption[];
   providers: ConnectableProvider[];
   /** The deployment's model, offered to clear the slot back to it; `included` when it pays. */
-  defaultOption?: { label: string; included?: boolean };
+  defaultOption?: { label: string; included?: boolean; model?: ModelIdentity };
   /** The model in use; its row is checked and active when the picker opens, and picking it only closes. */
   current?: { provider: string; modelId: string; credentialId?: string; creditOfferingId?: string };
   disabled?: boolean;
@@ -223,6 +227,7 @@ export function RoleModelPicker({
                     close();
                   }}
                 >
+                  {defaultOption.model ? <ModelIdentityLogo model={defaultOption.model} /> : null}
                   <span className="min-w-0 truncate">{defaultOption.label}</span>
                   <CommandShortcut className="text-body-sm tracking-normal">
                     {defaultOption.included ? <Trans>Included</Trans> : <Trans>Default</Trans>}
@@ -243,6 +248,13 @@ export function RoleModelPicker({
                       close();
                     }}
                   >
+                    <ModelIdentityLogo
+                      model={{
+                        provider: option.provider,
+                        modelId: option.id,
+                        modelLabel: option.label,
+                      }}
+                    />
                     <span className="min-w-0 truncate">{option.label}</span>
                   </CommandItem>
                 ))}
@@ -260,6 +272,7 @@ export function RoleModelPicker({
                       onConnect(provider);
                     }}
                   >
+                    <ModelProviderLogo provider={provider.id} />
                     <span className="min-w-0 truncate">{provider.name}</span>
                     <CommandShortcut className="text-body-sm tracking-normal">
                       <Trans>Connect</Trans>

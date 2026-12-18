@@ -7,5 +7,6 @@ if (__DEV__) installConsoleLogger("mobile");
 installMobileEarlyErrorReporting(require("expo-secure-store"), require("expo-application"));
 require("./lib/platform/startup").startMobileStartupWatchdog();
 require("./lib/platform/monitoring-bootstrap").startMobileMonitoring();
+if (require("./lib/coach/run-availability").supportsCoachRun()) require("./lib/coach/run-draft");
 // Expo's entry registers the root component after the early error handler exists.
 require("expo-router/entry");

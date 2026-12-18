@@ -13,9 +13,14 @@ import { bestEffort } from "@rakazo/logging/best-effort";
 import { isCancelledError, useQuery } from "@tanstack/react-query";
 import type { Href } from "expo-router";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
 import { ActivityIndicator, ScrollView, StyleSheet, Text } from "react-native";
+
 import { SafeAreaView } from "react-native-safe-area-context";
+
+import { LocalAgentPanel } from "../../components/local-agent-panel";
 import { MediaModelSettings } from "../../components/models/media-model-settings";
 import { ModelProviders } from "../../components/models/model-providers";
 import type {
@@ -27,23 +32,36 @@ import { OrganizationModelSettings } from "../../components/models/organization-
 import { SpaceBotsModel } from "../../components/settings/space-bots-model";
 import { LoadFailure } from "../../components/ui/load-failure";
 import type { MobileBot, MobileModel, MobileModelCredential } from "../../lib/api/mobile-types";
+
 import { errorText } from "../../lib/api/user-error";
+
 import { mobileTokens } from "../../lib/appearance/appearance";
+
 import { useSideInsets } from "../../lib/layout/side-insets";
+
 import type { ModelConnectionRequest } from "../../lib/models/model-connection-request";
+
 import {
   closeModelConnection,
   openModelConnection,
 } from "../../lib/models/model-connection-request";
+
 import type { ModelPickerRequest } from "../../lib/models/model-picker-selection";
+
 import { closeModelPicker, openModelPicker } from "../../lib/models/model-picker-selection";
+
 import { native, useThemedStyles } from "../../lib/native/native";
+
 import type { SaveSend } from "../../lib/query/query";
+
 import { queryClient, rpcQuery, useSave } from "../../lib/query/query";
+
 import { ACCOUNT_SETTINGS, settingsTarget } from "../../lib/query/settings-target";
 
 const noModels: MobileModel[] = [];
+
 const noCredentials: MobileModelCredential[] = [];
+
 const noBots: MobileBot[] = [];
 
 /**
@@ -51,7 +69,9 @@ const noBots: MobileBot[] = [];
  * Space, it edits that Space's override instead of the account's.
  */
 export default function Models() {
-  const params = useLocalSearchParams<{ spaceId?: string }>();
+  const params = useLocalSearchParams<{
+    spaceId?: string;
+  }>();
   const target = useMemo(() => settingsTarget(params.spaceId), [params.spaceId]);
   // A Space's override is read from that Space even when another one is selected.
   const spaceId = target.scope === "space" ? target.spaceId : undefined;
@@ -82,7 +102,6 @@ export default function Models() {
   const pickerRequestRef = useRef<string | null>(null);
   const connectionRequestRef = useRef<string | null>(null);
   const returningFromPickerRef = useRef(false);
-
   useEffect(
     () => () => {
       if (pickerRequestRef.current) closeModelPicker(pickerRequestRef.current);
@@ -90,7 +109,6 @@ export default function Models() {
     },
     [],
   );
-
   /** Opening shares a read already in flight; after a change, the answer must come from a new one. */
   const load = useCallback(
     async (reuse = false) => {
@@ -123,7 +141,6 @@ export default function Models() {
     },
     [spaceId, target.scope, t],
   );
-
   useFocusEffect(
     useCallback(() => {
       // A picker pick saves through the list itself; only connections change what loads here.
@@ -134,7 +151,6 @@ export default function Models() {
       }
     }, [load]),
   );
-
   /** A picker reopened after connecting returns to a list that must reload its connections. */
   function pickerRoute(request: ModelPickerRequest): Href {
     if (pickerRequestRef.current) closeModelPicker(pickerRequestRef.current);
@@ -143,12 +159,10 @@ export default function Models() {
     returningFromPickerRef.current = false;
     return { pathname: "/model-picker", params: { requestId } };
   }
-
   function pushModelPicker(request: ModelPickerRequest) {
     router.push(pickerRoute(request));
     returningFromPickerRef.current = true;
   }
-
   function connectionRoute(request: ModelConnectionRequest): Href {
     if (connectionRequestRef.current) closeModelConnection(connectionRequestRef.current);
     const requestId = openModelConnection(request);
@@ -156,7 +170,6 @@ export default function Models() {
     returningFromPickerRef.current = false;
     return { pathname: "/model-connection", params: { requestId } };
   }
-
   // Connecting from a picker always adds a connection.
   const connectRoute = (provider: ConnectableProvider, intent: ModelConnectIntent) =>
     connectionRoute({
@@ -175,13 +188,11 @@ export default function Models() {
         target,
       }),
     );
-
   const manageModel = (credential: MobileModelCredential, modelId: string) =>
     router.push({
       pathname: "/model-settings",
       params: { credentialId: credential.id, modelId, ...(spaceId ? { spaceId } : {}) },
     });
-
   /** Every provider, popular first, plus the hosted presets of the compatible one. */
   const allProviders = (() => {
     const grouped = new Map<string, ConnectableProvider>();
@@ -201,7 +212,6 @@ export default function Models() {
       (provider) => provider.name,
     );
   })();
-
   // Deployment-funded providers stay listed so people can still add their own key.
   const providers = (() => {
     const connected = new Set(credentials.map((entry) => canonicalPiProviderId(entry.provider)));
@@ -217,7 +227,6 @@ export default function Models() {
         : !connected.has(canonicalPiProviderId(provider.id)),
     );
   })();
-
   const providerKey = (provider: ConnectableProvider) =>
     `connect:${provider.id}:${provider.baseUrl ?? ""}`;
   /** Adds a connection, even for a provider that has one, without touching any list. */
@@ -245,12 +254,14 @@ export default function Models() {
       },
     });
   }
-
   // Connections belong to the account, so renaming and removing them go to the selected Space.
   const connectionChange = useSave({
     target: ACCOUNT_SETTINGS,
     save: async (
-      input: { action: (send: SaveSend) => Promise<unknown>; failure: string },
+      input: {
+        action: (send: SaveSend) => Promise<unknown>;
+        failure: string;
+      },
       send,
     ) => {
       await input.action(send);
@@ -264,7 +275,6 @@ export default function Models() {
   function changeConnection(action: (send: SaveSend) => Promise<unknown>, failure: string) {
     connectionChange.run({ action, failure });
   }
-
   // Only the first visit waits; a revisit paints what it saw last and refreshes behind it.
   if (
     (!me || (me.needsModel && target.scope === "account" && credentials === noCredentials)) &&
@@ -276,7 +286,6 @@ export default function Models() {
       </SafeAreaView>
     );
   }
-
   const failure = error ?? loadError;
   const shownError = error ?? (me ? loadError : null);
   const firstConnection = isFirstModelConnection(target.scope, me?.needsModel, credentials.length);
@@ -299,6 +308,7 @@ export default function Models() {
         contentContainerStyle={styles.content}
         contentInsetAdjustmentBehavior="automatic"
       >
+        <LocalAgentPanel />
         {failure && !me ? (
           <LoadFailure
             message={failure}
@@ -313,7 +323,11 @@ export default function Models() {
             {shownError}
           </Text>
         ) : null}
-        {me ? (
+        {me?.canManageModelCredentials === false ? (
+          <Text
+            style={styles.hint}
+          >{t`Your administrator manages model access. No API key is required.`}</Text>
+        ) : me ? (
           <>
             <OrganizationModelSettings
               key={spaceId ?? me.spaceId}
@@ -402,12 +416,252 @@ function createModelsStyles() {
     content: {
       width: "100%",
       padding: 20,
-      gap: 24,
+      gap: 12,
       paddingBottom: 40,
+    },
+    activeCard: {
+      borderRadius: 16,
+      backgroundColor: native.fill,
+      padding: 18,
+      marginBottom: 8,
+    },
+    eyebrow: {
+      color: native.tertiaryLabel,
+      fontSize: 12,
+      textTransform: "uppercase",
+      letterSpacing: 1,
+    },
+    activeModel: {
+      color: native.label,
+      fontSize: 19,
+      fontWeight: "600",
+      marginTop: 6,
+    },
+    modeGrid: {
+      flexDirection: "row",
+      gap: 10,
+    },
+    modeCard: {
+      flex: 1,
+      minHeight: 94,
+      borderRadius: 14,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: native.fillPressed,
+      backgroundColor: native.fill,
+      padding: 14,
+    },
+    modeCardSelected: {
+      borderWidth: 1.5,
+      borderColor: tokens.primary,
+      backgroundColor: native.fill,
+    },
+    modeTitle: {
+      color: native.label,
+      fontSize: 15,
+      fontWeight: "600",
+    },
+    modeHint: {
+      color: native.tertiaryLabel,
+      fontSize: 12,
+      lineHeight: 18,
+      marginBottom: 4,
+    },
+    secondary: {
+      color: native.secondaryLabel,
+      fontSize: 14,
+      lineHeight: 20,
+      marginTop: 4,
+    },
+    sectionTitle: {
+      color: native.secondaryLabel,
+      fontSize: 14,
+      marginTop: 8,
+      marginBottom: 2,
+    },
+    card: {
+      borderRadius: 14,
+      backgroundColor: native.fill,
+      overflow: "hidden",
+    },
+    backupSection: {
+      gap: 12,
+      marginTop: 16,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: native.fillPressed,
+      paddingTop: 14,
+    },
+    backupTitle: {
+      color: native.label,
+      fontSize: 16,
+      fontWeight: "600",
+    },
+    backupCard: {
+      marginTop: 10,
+      borderRadius: 14,
+      backgroundColor: native.fill,
+      overflow: "hidden",
+    },
+    backupRow: {
+      minHeight: 56,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: native.fillPressed,
+    },
+    backupCopy: {
+      flex: 1,
+      minWidth: 0,
+    },
+    backupModelLabel: {
+      color: native.label,
+      fontSize: 14,
+    },
+    backupUnavailable: {
+      color: native.tertiaryLabel,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    backupActions: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 2,
+    },
+    providerRow: {
+      minHeight: 62,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: native.fillPressed,
+    },
+    providerCopy: {
+      flex: 1,
+    },
+    providerName: {
+      color: native.label,
+      fontSize: 16,
+      fontWeight: "600",
+    },
+    groupLabel: {
+      color: native.tertiaryLabel,
+      fontSize: 12,
+      textTransform: "uppercase",
+      letterSpacing: 1,
+      paddingHorizontal: 16,
+      paddingTop: 14,
+      paddingBottom: 8,
+    },
+    statusRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      marginTop: 8,
+    },
+    maintenanceSection: {
+      marginTop: 16,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: native.fillPressed,
+      paddingTop: 8,
+    },
+    modelRow: {
+      minHeight: 54,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: native.fillPressed,
+    },
+    modelRowChoice: {
+      flex: 1,
+      alignSelf: "stretch",
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+    },
+    modelLabel: {
+      flex: 1,
+      color: native.label,
+      fontSize: 15,
+    },
+    mutedLabel: {
+      color: native.secondaryLabel,
+    },
+    singleRow: {
+      borderBottomWidth: 0,
+    },
+    rowValue: {
+      color: native.secondaryLabel,
+      fontSize: 15,
+    },
+    hint: {
+      color: native.secondaryLabel,
+      fontSize: 13,
+      lineHeight: 19,
+      marginTop: 4,
+    },
+    textAction: {
+      color: native.secondaryLabel,
+      fontSize: 15,
+      marginTop: 8,
+    },
+    chevron: {
+      width: 16,
+      alignItems: "center",
+    },
+    oauthCard: {
+      borderRadius: 14,
+      backgroundColor: native.fill,
+      padding: 16,
+      marginTop: 8,
+    },
+    link: {
+      color: native.label,
+      fontSize: 14,
+      textDecorationLine: "underline",
+      marginTop: 6,
+    },
+    code: {
+      color: native.label,
+      fontFamily: "monospace",
+      fontSize: 24,
+      letterSpacing: 3,
+      marginTop: 10,
+      marginBottom: 2,
+    },
+    nestedInput: {
+      // The OAuth card is already a fill; the page color keeps the field visible on it.
+      backgroundColor: native.page,
+    },
+    keySection: {
+      marginTop: 4,
+    },
+    keyInput: {
+      minHeight: 48,
+      borderRadius: 12,
+      backgroundColor: native.fill,
+      color: native.label,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      marginTop: 4,
+      fontSize: 16,
     },
     error: {
       color: tokens.destructive,
       fontSize: 14,
+      marginTop: 4,
+    },
+    disabled: {
+      opacity: 0.45,
+    },
+    pressed: {
+      opacity: 0.7,
     },
   });
 }

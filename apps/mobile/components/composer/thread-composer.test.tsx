@@ -1,16 +1,24 @@
 // @vitest-environment jsdom
-
 import { buildComposerMentionOptions } from "@rakazo/core";
 import { MAX_FONT_SCALE } from "@rakazo/ui-tokens";
+// @vitest-environment jsdom
 import type { ComponentProps, ReactNode, Ref } from "react";
 import { act, Children, createElement, createRef, isValidElement, useMemo } from "react";
+
 import type { Root } from "react-dom/client";
+
 import { createRoot } from "react-dom/client";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
 import { setComposerEnterToSendPreference } from "../../lib/composer/composer-enter-to-send-preference";
+
 import { settleComposer } from "../../lib/thread/send/thread-feedback";
+
 import { useThreadMentionCatalog } from "../../lib/thread/thread-mention-catalog";
+
 import type { ThreadComposerHandle } from "./thread-composer";
+
 import { ThreadComposer } from "./thread-composer";
 
 const dimensions = vi.hoisted(() => ({ fontScale: 1 }));
@@ -18,19 +26,36 @@ const dimensions = vi.hoisted(() => ({ fontScale: 1 }));
 const input = vi.hoisted(() => ({
   clear: vi.fn(),
   change: (_value: string) => {},
-  key: (_event: { nativeEvent: { key: string } }) => {},
-  select: (_event: { nativeEvent: { selection: { start: number; end: number } } }) => {},
+  key: (_event: {
+    nativeEvent: {
+      key: string;
+    };
+  }) => {},
+  select: (_event: {
+    nativeEvent: {
+      selection: {
+        start: number;
+        end: number;
+      };
+    };
+  }) => {},
 }));
+
 const mentionApi = vi.hoisted(() => ({ rpc: vi.fn(), capture: vi.fn(), generation: 1 }));
+
 vi.mock("../../lib/api/api", () => ({
   rpc: mentionApi.rpc,
   captureApiRequestContext: mentionApi.capture,
   currentApiBase: () => "https://api.test",
   selectedSpaceId: () => "space-a",
 }));
+
 const files = vi.hoisted(() => new Map<string, string>());
+
 const disk = vi.hoisted(() => ({ writes: 0, full: false, moveFails: false }));
+
 const appState = vi.hoisted(() => ({ listeners: new Set<(state: string) => void>() }));
+
 vi.mock("expo-file-system", () => {
   const path = (parts: unknown[]) => parts.map(String).join("/");
   class Directory {
@@ -78,17 +103,26 @@ vi.mock("expo-file-system", () => {
   }
   return { Directory, File, Paths: { cache: "cache" } };
 });
+
 vi.mock("../../lib/api/session", () => ({
   currentSessionGeneration: () => mentionApi.generation,
   subscribeSessionGeneration: () => () => {},
 }));
+
 function nativeText(node: ReactNode): string {
   if (typeof node === "string") return node;
   if (!isValidElement(node)) return "";
-  return Children.toArray((node.props as { children?: ReactNode }).children)
+  return Children.toArray(
+    (
+      node.props as {
+        children?: ReactNode;
+      }
+    ).children,
+  )
     .map(nativeText)
     .join("");
 }
+
 vi.mock("react-native", () => {
   const Surface = ({
     children,
@@ -101,15 +135,8 @@ vi.mock("react-native", () => {
   }) =>
     createElement("div", { "data-testid": testID, "data-style": JSON.stringify(style) }, children);
   return {
-    AppState: {
-      addEventListener: (_type: string, listener: (state: string) => void) => {
-        appState.listeners.add(listener);
-        return { remove: () => appState.listeners.delete(listener) };
-      },
-    },
-    useWindowDimensions: () => dimensions,
-    View: Surface,
     ActivityIndicator: () => null,
+    View: Surface,
     ScrollView: Surface,
     Text: Surface,
     Pressable: ({
@@ -154,7 +181,10 @@ vi.mock("react-native", () => {
       onChangeText: typeof input.change;
       onKeyPress: typeof input.key;
       onSelectionChange?: typeof input.select;
-      selection?: { start: number; end: number };
+      selection?: {
+        start: number;
+        end: number;
+      };
       style: object;
       scrollEnabled?: boolean;
     }) => {
@@ -171,20 +201,51 @@ vi.mock("react-native", () => {
         },
         value: segments.map(nativeText).join(""),
         "data-mentions": JSON.stringify(
-          segments.filter((segment) => (segment.props as { style?: object }).style).map(nativeText),
+          segments
+            .filter(
+              (segment) =>
+                (
+                  segment.props as {
+                    style?: object;
+                  }
+                ).style,
+            )
+            .map(nativeText),
         ),
         "data-mention-colors": JSON.stringify(
-          segments.map((segment) => (segment.props as { style?: { color?: string } }).style?.color),
+          segments.map(
+            (segment) =>
+              (
+                segment.props as {
+                  style?: {
+                    color?: string;
+                  };
+                }
+              ).style?.color,
+          ),
         ),
         "data-mention-backgrounds": JSON.stringify(
           segments.map(
             (segment) =>
-              (segment.props as { style?: { backgroundColor?: string } }).style?.backgroundColor,
+              (
+                segment.props as {
+                  style?: {
+                    backgroundColor?: string;
+                  };
+                }
+              ).style?.backgroundColor,
           ),
         ),
         "data-mention-weights": JSON.stringify(
           segments.map(
-            (segment) => (segment.props as { style?: { fontWeight?: string } }).style?.fontWeight,
+            (segment) =>
+              (
+                segment.props as {
+                  style?: {
+                    fontWeight?: string;
+                  };
+                }
+              ).style?.fontWeight,
           ),
         ),
         readOnly: true,
@@ -193,8 +254,17 @@ vi.mock("react-native", () => {
         "data-selection": JSON.stringify(selection),
       });
     },
+
+    AppState: {
+      addEventListener: (_type: string, listener: (state: string) => void) => {
+        appState.listeners.add(listener);
+        return { remove: () => appState.listeners.delete(listener) };
+      },
+    },
+    useWindowDimensions: () => dimensions,
   };
 });
+
 vi.mock("expo", () => ({
   requireOptionalNativeModule: () => ({}),
   requireNativeView:
@@ -210,7 +280,11 @@ vi.mock("expo", () => ({
       enterEnabled: boolean;
       commandEnterEnabled: boolean;
       pickerOpen: boolean;
-      onHardwareKey: (event: { nativeEvent: { key: string } }) => void;
+      onHardwareKey: (event: {
+        nativeEvent: {
+          key: string;
+        };
+      }) => void;
     }) =>
       createElement(
         "div",
@@ -231,11 +305,15 @@ vi.mock("expo", () => ({
         ),
       ),
 }));
+
 vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn() }));
 
 vi.mock("@expo/ui/community/menu", () => ({
   MenuView: ({ children }: { children?: ReactNode }) => children,
 }));
+
+vi.mock("../../lib/i18n/i18n", () => ({ useI18n: () => ({ t: (text: string) => text }) }));
+
 vi.mock("../native/glass-surface", () => ({
   GlassSurface: ({
     children,
@@ -248,16 +326,21 @@ vi.mock("../native/glass-surface", () => ({
   }) =>
     createElement("div", { "data-glass": shape, "data-style": JSON.stringify(style) }, children),
 }));
+
 vi.mock("../native/native-symbol", () => ({ NativeSymbol: () => null }));
+
 vi.mock("../models/model-mark", () => ({ ModelMarkIcon: () => null }));
+
 vi.mock("../bots/bot-avatar", () => ({
   BotAvatar: ({ identity, size }: { identity?: string; size?: number }) =>
     createElement("span", { "data-avatar": identity, "data-size": size }),
 }));
+
 vi.mock("../../lib/native/native", () => ({
   useMobileTokens: () => ({ link: "token-link" }),
   useResolvedAppearance: () => "light",
 }));
+
 const dictation = vi.hoisted(() => ({
   status: "idle",
   toggle: vi.fn(),
@@ -266,6 +349,7 @@ const dictation = vi.hoisted(() => ({
   onLevel: vi.fn(() => () => {}),
   onWords: (_text: string, _final?: boolean) => {},
 }));
+
 vi.mock("../../lib/composer/composer-dictation", () => ({
   useComposerDictation: (opts: { onWords: (text: string, final?: boolean) => void }) => {
     dictation.onWords = opts.onWords;
@@ -280,7 +364,9 @@ const skill = {
   source: "user",
   readOnly: false,
 } as const;
+
 const bot = { kind: "bot", id: "bot-2", name: "Helper" } as const;
+
 const props: Omit<ComponentProps<typeof ThreadComposer>, "ref"> = {
   agentSkills: [skill],
   composerMentionTargets: [bot],
@@ -300,14 +386,19 @@ const props: Omit<ComponentProps<typeof ThreadComposer>, "ref"> = {
 
 describe("thread composer isolation", () => {
   let root: Root;
+
   let container: HTMLDivElement;
+
   let threadRenders: number;
+
   const composer = createRef<ThreadComposerHandle>();
+
   type HarnessProps = Partial<typeof props> & {
     threadKey?: string;
     userId?: string;
     apiBase?: string;
   };
+
   function ThreadHarness({
     threadKey = "bot-1",
     userId = "user-a",
@@ -329,7 +420,9 @@ describe("thread composer isolation", () => {
       />
     );
   }
+
   const catalogBots = [{ id: "bot-1", name: "Bot" }];
+
   function MentionThreadHarness({ owner = "thread-a" }: { owner?: string }) {
     const catalog = useThreadMentionCatalog(owner, catalogBots);
     return (
@@ -348,12 +441,15 @@ describe("thread composer isolation", () => {
       />
     );
   }
+
   function render(changes: HarnessProps = {}) {
     act(() => root.render(<ThreadHarness {...changes} />));
   }
+
   function type(value: string) {
     act(() => input.change(value));
   }
+
   /** A button by its label; `{name}` in it stands for any filled-in name. */
   function labelled(label: string) {
     const [before, after] = label.split("{name}");
@@ -361,11 +457,13 @@ describe("thread composer isolation", () => {
     // An empty prefix or suffix matches nothing in CSS, so only a non-empty one is checked.
     return `button[aria-label]${before ? `[aria-label^="${before}"]` : ""}${after ? `[aria-label$="${after}"]` : ""}`;
   }
+
   function press(label: string) {
     const button = container.querySelector<HTMLButtonElement>(labelled(label))!;
     expect(button).not.toBeNull();
     act(() => button.click());
   }
+
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.clearAllMocks();
@@ -389,10 +487,49 @@ describe("thread composer isolation", () => {
     root = createRoot(container);
     render();
   });
+
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
     vi.unstubAllGlobals();
+  });
+
+  it("dictates after a draft and preserves edits made while recording", () => {
+    type("Draft");
+    press("Dictate");
+    act(() => dictation.onWords("heard so far"));
+    expect(composer.current!.snapshot().promptText).toBe("Draft heard so far");
+    type("Edited instead");
+    act(() => dictation.onWords("late interim words"));
+    expect(composer.current!.snapshot().promptText).toBe("Edited instead");
+    act(() => dictation.onWords("provider transcript", true));
+    expect(composer.current!.snapshot().promptText).toBe("Edited instead provider transcript");
+    act(() => composer.current!.reset());
+    expect(dictation.cancel).toHaveBeenCalledOnce();
+    act(() => dictation.onWords("late after reset", true));
+    expect(composer.current!.snapshot().promptText).toBe("");
+  });
+
+  it("waits for dictation to finish before sending and hides Call while recording", () => {
+    type("Unfinished words");
+    press("Dictate");
+    dictation.status = "listening";
+    render();
+    const send = container.querySelector<HTMLButtonElement>('button[aria-label="Send"]');
+    expect(send?.disabled).toBe(false);
+    press("Send");
+    expect(dictation.finish).toHaveBeenCalledOnce();
+    expect(props.send).not.toHaveBeenCalled();
+    expect(container.querySelector('button[aria-label="Call"]')).toBeNull();
+    dictation.status = "transcribing";
+    render();
+    expect(
+      container.querySelector<HTMLButtonElement>('button[aria-label="Stop dictating"]')?.disabled,
+    ).toBe(true);
+    dictation.status = "idle";
+    render({ onCall: true });
+    expect(container.querySelector(labelled("Dictate"))).toBeNull();
+    expect(container.querySelector('button[aria-label="Stop dictating"]')).toBeNull();
   });
 
   function select(start: number, end = start) {
@@ -492,14 +629,26 @@ describe("thread composer isolation", () => {
   function pickerRows() {
     return [...container.querySelectorAll<HTMLButtonElement>('button[aria-label^="@"]')];
   }
+
   /** The accessibilityRole the composer passed to a rendered button's Pressable. */
   function roleOf(button: HTMLElement) {
     // The mocked Pressable does not forward its role to the DOM, so read its React props.
     const fiberKey = Object.keys(button).find((key) => key.startsWith("__reactFiber$"));
-    const fiber = (button as unknown as Record<string, { return: { memoizedProps: object } }>)[
-      fiberKey!
-    ]!;
-    return (fiber.return.memoizedProps as { accessibilityRole?: string }).accessibilityRole;
+    const fiber = (
+      button as unknown as Record<
+        string,
+        {
+          return: {
+            memoizedProps: object;
+          };
+        }
+      >
+    )[fiberKey!]!;
+    return (
+      fiber.return.memoizedProps as {
+        accessibilityRole?: string;
+      }
+    ).accessibilityRole;
   }
 
   it("lists one row per bot with its avatar and name, at most five", () => {
@@ -678,6 +827,7 @@ describe("thread composer isolation", () => {
   });
 
   const bobBot = { kind: "bot", id: "bob-bot", name: "Bob" } as const;
+
   const bobGroup = { kind: "group", id: "bob-group", name: "Bob" } as const;
 
   function selectBothBobs(separator = "and ") {
@@ -909,18 +1059,14 @@ describe("thread composer isolation", () => {
 
   it("sends a draft on hardware Enter", () => {
     type("A message");
-
     press("Hardware Enter");
-
     expect(props.send).toHaveBeenCalledOnce();
   });
 
   it("consumes hardware Enter without changing an empty draft when Enter sends", () => {
     const enter = container.querySelector<HTMLButtonElement>('button[aria-label="Hardware Enter"]');
     expect(enter?.disabled).toBe(false);
-
     press("Hardware Enter");
-
     expect(composer.current!.snapshot().promptText).toBe("");
     expect(props.send).not.toHaveBeenCalled();
   });
@@ -929,9 +1075,7 @@ describe("thread composer isolation", () => {
     await act(() => setComposerEnterToSendPreference(false));
     try {
       type("A message");
-
       press("Hardware Enter");
-
       expect(props.send).not.toHaveBeenCalled();
     } finally {
       await act(() => setComposerEnterToSendPreference(true));
@@ -942,9 +1086,7 @@ describe("thread composer isolation", () => {
     await act(() => setComposerEnterToSendPreference(false));
     try {
       type("A message");
-
       press("Hardware CommandEnter");
-
       expect(props.send).toHaveBeenCalledOnce();
     } finally {
       await act(() => setComposerEnterToSendPreference(true));
@@ -955,16 +1097,13 @@ describe("thread composer isolation", () => {
     type("First line");
     act(() => input.key({ nativeEvent: { key: "Enter" } }));
     type("First line\nSecond line");
-
     expect(composer.current!.snapshot().promptText).toBe("First line\nSecond line");
     expect(props.send).not.toHaveBeenCalled();
   });
 
   it("sends on Command+Enter with a mention picker open", () => {
     type("Ask @He");
-
     press("Hardware CommandEnter");
-
     expect(props.send).toHaveBeenCalledOnce();
     expect(composer.current!.snapshot().mentions).toEqual([]);
   });
@@ -974,7 +1113,6 @@ describe("thread composer isolation", () => {
     press("Hardware Enter");
     expect(composer.current!.snapshot().mentions).toEqual([bot]);
     expect(props.send).not.toHaveBeenCalled();
-
     press("Hardware Enter");
     expect(props.send).toHaveBeenCalledOnce();
   });
@@ -987,9 +1125,7 @@ describe("thread composer isolation", () => {
       type("/");
       press("Hardware ArrowDown");
       press("Hardware ArrowDown");
-
       press("Hardware Enter");
-
       expect(composer.current!.snapshot().skill).toEqual(skill);
       expect(props.send).not.toHaveBeenCalled();
     } finally {
@@ -1003,18 +1139,14 @@ describe("thread composer isolation", () => {
     type("/");
     press("Hardware ArrowDown");
     press("Hardware ArrowDown");
-
     select(1, 1);
     press("Hardware Enter");
-
     expect(composer.current!.snapshot().skill).toEqual(skill);
   });
 
   it("dismisses the picker with Escape and keeps the draft", () => {
     type("Ask @He");
-
     press("Hardware Escape");
-
     expect(container.querySelector('[data-testid="mention-picker"]')).toBeNull();
     expect(composer.current!.snapshot().promptText).toBe("Ask @He");
   });
@@ -1028,6 +1160,29 @@ describe("thread composer isolation", () => {
     expect(composer.current!.snapshot().promptText).toBe(text);
     press("Send");
     expect(props.send).toHaveBeenCalledOnce();
+  });
+
+  it("preserves draft across reply, attachment, and sending updates and resets on thread switch", () => {
+    type("Draft");
+    render({
+      replyTargetId: "reply-1",
+      replyQuote: "Quote",
+      attachmentIds: ["attachment-1"],
+      sending: true,
+    });
+    expect(composer.current!.snapshot()).toMatchObject({
+      promptText: "Draft",
+      replyTargetId: "reply-1",
+      replyQuote: "Quote",
+      attachmentIds: ["attachment-1"],
+    });
+    render({ threadKey: "bot-2" });
+    expect(composer.current!.snapshot()).toMatchObject({
+      promptText: "",
+      mentions: [],
+      skill: null,
+    });
+    expect(container.querySelector("input")!.value).toBe("");
   });
 
   it("loads mention-only catalogs only after typing mention syntax and lets the user select loaded targets", async () => {
@@ -1091,12 +1246,10 @@ describe("thread composer isolation", () => {
     await act(async () => input.change("@Morning Keep @Mor"));
     mentionApi.generation = 2;
     await act(async () => root.render(<MentionThreadHarness />));
-
     expect(container.querySelector("input")!.value).toBe("@Morning Keep @Mor");
     expect(composer.current!.snapshot().mentions).toMatchObject([{ id: "routine-1" }]);
     expect(container.querySelector('[data-testid="mention-picker"]')).toBeNull();
     expect(mentionApi.rpc).toHaveBeenCalledTimes(3);
-
     await act(async () => input.change("@Morning Keep @Morn"));
     expect(mentionApi.rpc).toHaveBeenCalledTimes(6);
     press("@{name}");
@@ -1170,7 +1323,13 @@ describe("thread composer isolation", () => {
       select(caret);
       type(shown.slice(0, caret - 1) + shown.slice(caret));
       const placed = field().dataset.selection;
-      caret = placed ? (JSON.parse(placed) as { start: number }).start : caret - 1;
+      caret = placed
+        ? (
+            JSON.parse(placed) as {
+              start: number;
+            }
+          ).start
+        : caret - 1;
       select(caret);
     }
     expect(field().value).toBe("");
@@ -1360,6 +1519,24 @@ describe("thread composer isolation", () => {
     act(() => composer.current!.reset());
     expect(composer.current!.snapshot().promptText).toBe("");
     expect(container.querySelector('[data-testid="mention-picker"]')).toBeNull();
+  });
+
+  it("removes a mention by backspace before clearing the selected skill", () => {
+    type("/Wri");
+    press("Skill {name}");
+    type("@He");
+    press("@{name}");
+    expect(composer.current!.snapshot().mentions).toEqual([bot]);
+    expect(field().value).toBe("@Helper ");
+    select(8);
+    type("@Helper");
+    expect(composer.current!.snapshot().mentions).toEqual([bot]);
+    type("@Helpe");
+    expect(field().value).toBe("");
+    expect(composer.current!.snapshot().mentions).toEqual([]);
+    expect(composer.current!.snapshot().skill).toEqual(skill);
+    act(() => input.key({ nativeEvent: { key: "Backspace" } }));
+    expect(composer.current!.snapshot().skill).toBeNull();
   });
 
   it("selects mention and skill popovers, clears replaced mentions, and removes skills with backspace", () => {

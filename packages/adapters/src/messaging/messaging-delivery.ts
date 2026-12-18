@@ -25,6 +25,7 @@ import {
   teamChatResponseText,
 } from "@rakazo/core";
 import type { DatabaseOutage, Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
+
 import {
   accountDeactivated,
   appendEventInTransaction,
@@ -43,14 +44,23 @@ import {
   storedMessageBlocks,
   THREAD_LOCK_TRANSACTION_OPTIONS,
 } from "@rakazo/db";
+
 import { getLogger } from "@rakazo/logging";
+
 import { z } from "zod";
+
 import { loadRunOrigin } from "../runs/lifecycle/run-origin.js";
+
 import { isUserProgressClientNonce } from "../runs/lifecycle/user-progress.js";
+
 import { wakeRun } from "../runs/wakeups/wake-run.js";
+
 import { loadBotMessageContext } from "./bot-messages.js";
+
 import { MessagingSendError } from "./chat-sdk-surface.js";
+
 import { splitOutboundBody } from "./messaging-platforms.js";
+
 import { resolveMessagingThreadId } from "./team-chat/team-chat-messaging.js";
 
 const SteeringDeliveryProof = z.object({ externalSafe: z.boolean().optional() });
@@ -75,11 +85,17 @@ function steeringAllowsExternalDelivery(event: { id: string; payload: unknown })
  */
 export const MESSAGING_DM_OUTBOUND_CAP = 140;
 
+export function messagingDirectHeld(identity: { provider: string; outboundSinceInbound: number }) {
+  return (
+    identity.provider === "sendblue" && identity.outboundSinceInbound >= MESSAGING_DM_OUTBOUND_CAP
+  );
+}
+
 /**
  * How long one send may take, file upload included. Providers that take the abort signal stop
- * there; the vendor clients Rakazo configures (Slack, Sendblue) already give up well before it.
+ * there; the vendor clients Taskilo configures (Slack, Sendblue) already give up well before it.
  */
-export const MESSAGING_SEND_TIMEOUT_MS = 60_000;
+export const MESSAGING_SEND_TIMEOUT_MS = 60000;
 
 /**
  * When a claimed send counts as dead and its backup job may send the message again: strictly
@@ -89,10 +105,11 @@ export const MESSAGING_SEND_TIMEOUT_MS = 60_000;
  * backup job took over, can lead to a second post.
  */
 export const MESSAGING_SEND_STALE_MS = 2 * MESSAGING_SEND_TIMEOUT_MS;
-const STALE_MARGIN_MS = 10_000;
+
+const STALE_MARGIN_MS = 10000;
 
 /** When a recorded message's backup job is due: once its send's claim would be stale. */
-export const MESSAGING_SEND_BACKUP_MS = MESSAGING_SEND_STALE_MS + 30_000;
+export const MESSAGING_SEND_BACKUP_MS = MESSAGING_SEND_STALE_MS + 30000;
 
 /**
  * A claimed row: marked sent before its handle is known, as the previous release marks its own,
@@ -103,14 +120,16 @@ export const MESSAGING_SEND_BACKUP_MS = MESSAGING_SEND_STALE_MS + 30_000;
 const IN_FLIGHT = { status: "sent", providerHandle: null } as const;
 
 /** How soon a message held behind the sendblue cap checks again, should no reply arrive. */
-const DM_CAP_RECHECK_MS = 15 * 60_000;
+const DM_CAP_RECHECK_MS = 15 * 60000;
 
 /** A message still unsent this long after its last change has lost its backup job. */
-const STALLED_OUTBOUND_MS = 5 * 60_000;
+const STALLED_OUTBOUND_MS = 5 * 60000;
+
 const SWEEP_BATCH = 100;
 
 /** Statuses of a message waiting for a send. */
 const WAITING = ["pending", "retry"];
+
 const TERMINAL_RUN = ["completed", "failed", "cancelled"];
 
 /**
@@ -123,12 +142,22 @@ const SEND_ORDER: Prisma.MessagingOutboundOrderByWithRelationInput[] = [
 ];
 
 /** One conversation's queue: a person's direct messages, or one provider thread. */
-export type OutboundLane = { identityId: string } | { identityId: null; threadId: string };
+export type OutboundLane =
+  | {
+      identityId: string;
+    }
+  | {
+      identityId: null;
+      threadId: string;
+    };
 
 export type OutboundRow = Omit<Prisma.MessagingOutboundCreateManyInput, "createdAt">;
 
 /** One reply's rows: its text, split into message-sized parts, and its files. */
-type ReplyRows = { parts: OutboundRow[]; files: OutboundRow[] };
+type ReplyRows = {
+  parts: OutboundRow[];
+  files: OutboundRow[];
+};
 
 type LaneRow = {
   id: string;
@@ -160,12 +189,18 @@ const LANE_ROW = {
 
 export interface MessagingDeliveryDeps {
   prisma: PrismaClient;
+
   messaging: MessagingSurface;
+
   events: Pick<ThreadEvents, "sendUserMessage" | "notify">;
+
   jobs: Pick<JobPublisher, "enqueue" | "enqueueIn" | "cancel" | "cancelIn">;
+
   artifacts: Pick<ArtifactStore, "get">;
+
   /** The process's database outage streak; defaults to the shared one. */
   outage?: DatabaseOutage;
+
   /** The web app's origin, so an ask sent to a chat app links to its bot's chat. */
   webOrigin?: string | undefined;
 }
@@ -181,13 +216,26 @@ type IdentityRow = {
 
 /** What became of one claimed row's send. */
 type SendOutcome =
-  | { kind: "sent"; handle: string }
-  | { kind: "failed" }
+  | {
+      kind: "sent";
+      handle: string;
+    }
+  | {
+      kind: "failed";
+    }
   /** Not sent and not failed: the conversation waits (the sendblue cap). */
-  | { kind: "held" }
+  | {
+      kind: "held";
+    }
   /** The provider call is still running past its time; the backup job takes the row over. */
-  | { kind: "unsettled" }
-  | { kind: "error"; error: unknown; attachmentName: string | null };
+  | {
+      kind: "unsettled";
+    }
+  | {
+      kind: "error";
+      error: unknown;
+      attachmentName: string | null;
+    };
 
 /**
  * Every outgoing chat message, for 1:1 chats, groups and team chat alike: recorded with a
@@ -197,15 +245,12 @@ type SendOutcome =
  */
 export class MessagingDelivery {
   private readonly outage: DatabaseOutage;
-
   constructor(private readonly deps: MessagingDeliveryDeps) {
     this.outage = deps.outage ?? databaseOutage;
   }
-
   private platformFor(provider: string) {
     return this.deps.messaging.platforms().find((platform) => platform.provider === provider);
   }
-
   /**
    * Records rows for one conversation in the caller's transaction. Under the conversation's
    * lock every writer takes positions after the newest committed row, so two writers' rows
@@ -216,7 +261,9 @@ export class MessagingDelivery {
     tx: Prisma.TransactionClient,
     lane: OutboundLane,
     rows: OutboundRow[],
-    options: { replace?: boolean } = {},
+    options: {
+      replace?: boolean;
+    } = {},
   ): Promise<string[]> {
     if (rows.length === 0) return [];
     await lockLane(tx, lane);
@@ -241,18 +288,18 @@ export class MessagingDelivery {
     }
     return created.map(({ id }) => id);
   }
-
   /** Records rows in a transaction of their own and sends them. */
   async record(
     lane: OutboundLane,
     rows: OutboundRow[],
-    options: { replace?: boolean } = {},
+    options: {
+      replace?: boolean;
+    } = {},
   ): Promise<void> {
     if (rows.length === 0) return;
     await this.deps.prisma.$transaction((tx) => this.recordIn(tx, lane, rows, options));
     await this.send([lane]);
   }
-
   /**
    * Sends what the conversations have queued, in order, from this process. Never throws and never
    * retries here: what this process cannot send stays with its backup job, and a database outage
@@ -269,12 +316,10 @@ export class MessagingDelivery {
       ),
     );
   }
-
   /** Logs a failure of the direct path, or counts it in the outage when the database is down. */
   reportFailure(message: string, error: unknown): void {
     if (!this.outage.failed(error, "messaging delivery")) getLogger().error(message, error);
   }
-
   /**
    * The backup job for one outgoing message. It runs only when the send that recorded the
    * message did not finish in time, failed cleanly, or found the conversation busy.
@@ -299,13 +344,17 @@ export class MessagingDelivery {
       await this.drainLane(lane, { rowId: row.id, attempt });
     });
   }
-
   /**
    * Records and sends what a run said where its turn came from: a 1:1 chat or group, the
    * team-chat thread that started it, or the thread a delegation chain started in. `progress`
    * sends a running 1:1 run's interim messages; everything else waits for the run to pause or end.
    */
-  async deliverRun(runId: string, options: { progress?: boolean } = {}): Promise<void> {
+  async deliverRun(
+    runId: string,
+    options: {
+      progress?: boolean;
+    } = {},
+  ): Promise<void> {
     await runAsSystem("deliver what a run said", async () => {
       const run = await this.deps.prisma.run.findUnique({
         where: { id: runId },
@@ -349,8 +398,14 @@ export class MessagingDelivery {
               ? readMessageBlocks(origin.sourceMessage)
               : undefined;
             const channel = source?.blocks.find(
-              (block): block is Extract<MessageBlock, { kind: "channel_message" }> =>
-                block.kind === "channel_message",
+              (
+                block,
+              ): block is Extract<
+                MessageBlock,
+                {
+                  kind: "channel_message";
+                }
+              > => block.kind === "channel_message",
             );
             if (source?.intact !== false) {
               const privateMessages = channel
@@ -387,8 +442,14 @@ export class MessagingDelivery {
       } else if (run.trigger === "messaging") {
         const source = run.sourceMessage ? readMessageBlocks(run.sourceMessage) : undefined;
         const channelBlock = source?.blocks.find(
-          (block): block is Extract<MessageBlock, { kind: "channel_message" }> =>
-            block.kind === "channel_message",
+          (
+            block,
+          ): block is Extract<
+            MessageBlock,
+            {
+              kind: "channel_message";
+            }
+          > => block.kind === "channel_message",
         );
         if (channelBlock) {
           if (!options.progress) {
@@ -442,7 +503,6 @@ export class MessagingDelivery {
       await this.send(lanes);
     });
   }
-
   /**
    * The previous release's whole-outbox drain. Sends every conversation that has unsent rows,
    * so its queued jobs finish under this release. Those jobs can stay queued across releases,
@@ -458,7 +518,6 @@ export class MessagingDelivery {
     );
     await this.send(rows.flatMap((row) => laneOf(row) ?? []));
   }
-
   /**
    * Safety sweep, one page per call: a message waiting long after its last change whose backup
    * job is gone, or held by a worker that died, gets a fresh one. A job still waiting out a retry
@@ -502,13 +561,19 @@ export class MessagingDelivery {
     this.sweepCursor =
       stalled.length === SWEEP_BATCH && last ? { at: last.updatedAt, id: last.id } : undefined;
   }
-
-  private sweepCursor: { at: Date; id: string } | undefined;
-
+  private sweepCursor:
+    | {
+        at: Date;
+        id: string;
+      }
+    | undefined;
   /** Sends one conversation's rows in order until it is empty or has to wait. */
   private async drainLane(
     lane: OutboundLane,
-    job?: { rowId: string; attempt?: BackgroundJobAttempt },
+    job?: {
+      rowId: string;
+      attempt?: BackgroundJobAttempt;
+    },
   ): Promise<void> {
     for (;;) {
       const claim = await this.claimHead(lane, job?.rowId);
@@ -531,7 +596,7 @@ export class MessagingDelivery {
         getLogger().warn("messaging send still running past its time; its backup job takes over");
         if (own)
           await this.deps.jobs.enqueue(
-            messagingSendJob(row.id, new Date(deadline + STALE_MARGIN_MS + 5_000)),
+            messagingSendJob(row.id, new Date(deadline + STALE_MARGIN_MS + 5000)),
           );
         return;
       }
@@ -564,7 +629,6 @@ export class MessagingDelivery {
       await this.settle(row, claimedAt, outcome);
     }
   }
-
   /**
    * Records how a claimed send ended, retrying the write while the claim is still this sender's:
    * a message that went out must not be left claimed for its backup job to send again. Returns
@@ -573,10 +637,17 @@ export class MessagingDelivery {
   private async settle(
     row: LaneRow,
     claimedAt: Date,
-    outcome: { kind: "sent"; handle: string } | { kind: "failed" },
+    outcome:
+      | {
+          kind: "sent";
+          handle: string;
+        }
+      | {
+          kind: "failed";
+        },
     attachmentName: string | null = null,
   ): Promise<boolean> {
-    const giveUpAt = claimedAt.getTime() + MESSAGING_SEND_STALE_MS + 60_000;
+    const giveUpAt = claimedAt.getTime() + MESSAGING_SEND_STALE_MS + 60000;
     for (let attempt = 0; ; attempt += 1) {
       try {
         return await this.finish(row, claimedAt, outcome, attachmentName);
@@ -587,7 +658,6 @@ export class MessagingDelivery {
       }
     }
   }
-
   /** A send that outlived its deadline and then went out: record it, and carry on. */
   private async settleLate(row: LaneRow, claimedAt: Date, late: SendOutcome, lane: OutboundLane) {
     if (late.kind !== "sent") return;
@@ -597,7 +667,6 @@ export class MessagingDelivery {
       this.reportFailure("messaging late send bookkeeping error", error);
     }
   }
-
   /**
    * Claims the conversation's first waiting row for this process, under the conversation's lock.
    * Any send in flight holds the conversation, this release's or the previous one's. Anyone may
@@ -609,9 +678,18 @@ export class MessagingDelivery {
     lane: OutboundLane,
     ownRowId: string | undefined,
   ): Promise<
-    | { kind: "empty" }
-    | { kind: "blocked"; retryAt: Date }
-    | { kind: "claimed"; row: LaneRow; claimedAt: Date }
+    | {
+        kind: "empty";
+      }
+    | {
+        kind: "blocked";
+        retryAt: Date;
+      }
+    | {
+        kind: "claimed";
+        row: LaneRow;
+        claimedAt: Date;
+      }
   > {
     return this.deps.prisma.$transaction(async (tx) => {
       await lockLane(tx, lane);
@@ -632,7 +710,7 @@ export class MessagingDelivery {
       if (inFlight) {
         const staleAt = inFlight.updatedAt.getTime() + MESSAGING_SEND_STALE_MS;
         // A stale one's backup job sends the rows behind it once it settles it.
-        const retryAt = staleAt > now ? staleAt + 5_000 : now + MESSAGING_SEND_BACKUP_MS;
+        const retryAt = staleAt > now ? staleAt + 5000 : now + MESSAGING_SEND_BACKUP_MS;
         return { kind: "blocked" as const, retryAt: new Date(retryAt) };
       }
       const head = await tx.messagingOutbound.findFirst({
@@ -659,11 +737,10 @@ export class MessagingDelivery {
         },
         data: { status: "sent", updatedAt: claimedAt, claimedAt },
       });
-      if (claimed.count !== 1) return { kind: "blocked" as const, retryAt: new Date(now + 5_000) };
+      if (claimed.count !== 1) return { kind: "blocked" as const, retryAt: new Date(now + 5000) };
       return { kind: "claimed" as const, row: head, claimedAt };
     });
   }
-
   /**
    * Settles a row that went out, or that will never go out, and removes its backup job, if the
    * claim is still this sender's. Returns false when another sender took it over.
@@ -671,7 +748,14 @@ export class MessagingDelivery {
   private async finish(
     row: LaneRow,
     claimedAt: Date,
-    outcome: { kind: "sent"; handle: string } | { kind: "failed" },
+    outcome:
+      | {
+          kind: "sent";
+          handle: string;
+        }
+      | {
+          kind: "failed";
+        },
     attachmentName: string | null = null,
   ): Promise<boolean> {
     return this.deps.prisma.$transaction(async (tx) => {
@@ -713,7 +797,6 @@ export class MessagingDelivery {
       return true;
     });
   }
-
   /**
    * A clean, retryable failure. The row waits for its backup job, which runs now or at the
    * provider's retry-after. Inside that job the error goes back to the queue, so its attempt
@@ -747,7 +830,6 @@ export class MessagingDelivery {
       );
     });
   }
-
   /**
    * Sends one claimed row. The provider gets the send timeout as its abort signal; a call that
    * cannot be aborted is waited for until the claim's deadline, and handed to `late` if it
@@ -776,11 +858,7 @@ export class MessagingDelivery {
         return { kind: "failed" };
       // Sendblue's consecutive-outbound vendor cap; other providers have no equivalent
       // limit, so do not hold Slack/WhatsApp/Telegram DMs.
-      if (
-        identity.provider === "sendblue" &&
-        identity.outboundSinceInbound >= MESSAGING_DM_OUTBOUND_CAP
-      )
-        return { kind: "held" };
+      if (messagingDirectHeld(identity)) return { kind: "held" };
       const threadId = await this.resolveDirectThread(identity, context);
       const invitePair = connectInvitePair(row.idempotencyKey);
       if (invitePair) {
@@ -825,7 +903,6 @@ export class MessagingDelivery {
     });
     return settleBy(work, deadline, late);
   }
-
   /** Group posts, the group intro, and team-chat replies go straight to their provider thread. */
   private async sendToThread(row: LaneRow, context: AdapterContext): Promise<SendOutcome> {
     if (!row.threadId) return { kind: "failed" };
@@ -846,7 +923,6 @@ export class MessagingDelivery {
     );
     return { kind: "sent", handle: sent.handle };
   }
-
   /** Never fails the send: the message is already out, so a lost count must not resend it. */
   private async countOutbound(identity: { id: string }): Promise<void> {
     await this.deps.prisma.messagingIdentity
@@ -856,7 +932,6 @@ export class MessagingDelivery {
       })
       .catch((error) => this.reportFailure("messaging outbound counter error", error));
   }
-
   /**
    * Delivers a connect invite while holding the connection row lock. Revoke's status update
    * blocks behind this lock, so it cannot commit (and delete the row) between the pending check
@@ -870,7 +945,10 @@ export class MessagingDelivery {
   private async sendConnectInvite(
     row: LaneRow,
     threadId: string,
-    pair: { requesterBotId: string; targetBotId: string },
+    pair: {
+      requesterBotId: string;
+      targetBotId: string;
+    },
     context: AdapterContext,
   ): Promise<SendOutcome> {
     let attempted = false;
@@ -882,7 +960,11 @@ export class MessagingDelivery {
             pair.requesterBotId,
             pair.targetBotId,
           );
-          const locked = await tx.$queryRaw<Array<{ status: string }>>`
+          const locked = await tx.$queryRaw<
+            Array<{
+              status: string;
+            }>
+          >`
             SELECT status FROM agent_connections
             WHERE "requesterBotId" = ${pair.requesterBotId}
               AND "targetBotId" = ${pair.targetBotId}
@@ -910,14 +992,13 @@ export class MessagingDelivery {
           );
           return { kind: "sent" as const, handle: sent.handle };
         },
-        { maxWait: 5_000, timeout: 20_000 },
+        { maxWait: 5000, timeout: 20000 },
       );
     } catch (error) {
       if (!attempted && isDatabaseUnavailable(error)) throw error;
       return { kind: "failed" };
     }
   }
-
   /**
    * DM rows address the identity, not a thread: the conversation id is learned from inbound
    * webhooks and cached, with a provider lookup as fallback for identities that predate it.
@@ -938,7 +1019,6 @@ export class MessagingDelivery {
     });
     return threadId;
   }
-
   /**
    * A 1:1 messaging run's messages, and a delegated run's, go to the bot's linked chat. One row
    * per platform-sized part, then one per image or file, so a retry re-sends only the parts that
@@ -947,7 +1027,12 @@ export class MessagingDelivery {
    * after it goes ahead of it.
    */
   private async recordDirectRun(
-    run: { id: string; botId: string; userId: string; status: string },
+    run: {
+      id: string;
+      botId: string;
+      userId: string;
+      status: string;
+    },
     progress: boolean,
     onlyAsks = false,
   ): Promise<OutboundLane | undefined> {
@@ -1007,7 +1092,6 @@ export class MessagingDelivery {
     await this.recordReplies(lane, replies);
     return lane;
   }
-
   /**
    * Records each reply's parts, then its files. A reply's parts are recorded together, so a reply
    * whose first part is recorded has them all and gets no more: a release that splits replies at
@@ -1033,15 +1117,22 @@ export class MessagingDelivery {
       );
     });
   }
-
   /**
    * Channel runs post to the group with an attribution prefix, then fan the post out internally
    * to peer approved bots: context only by default, a waking run on @-mention, bounded by the
    * shared bot-message hop budget.
    */
   private async recordChannelRun(
-    run: { id: string; botId: string },
-    channelBlock: Extract<MessageBlock, { kind: "channel_message" }>,
+    run: {
+      id: string;
+      botId: string;
+    },
+    channelBlock: Extract<
+      MessageBlock,
+      {
+        kind: "channel_message";
+      }
+    >,
   ): Promise<OutboundLane | undefined> {
     const { prisma } = this.deps;
     const identity = await prisma.messagingIdentity.findUnique({ where: { botId: run.botId } });
@@ -1108,7 +1199,6 @@ export class MessagingDelivery {
     await this.fanOutToPeers({ identity, channel, channelBlock, fromLabel, hop, peers, messages });
     return lane;
   }
-
   private async fanOutToPeers({
     identity,
     channel,
@@ -1118,13 +1208,32 @@ export class MessagingDelivery {
     peers,
     messages,
   }: {
-    identity: { provider: string; address: string; botId: string };
-    channel: { id: string; name: string | null };
-    channelBlock: Extract<MessageBlock, { kind: "channel_message" }>;
+    identity: {
+      provider: string;
+      address: string;
+      botId: string;
+    };
+    channel: {
+      id: string;
+      name: string | null;
+    };
+    channelBlock: Extract<
+      MessageBlock,
+      {
+        kind: "channel_message";
+      }
+    >;
     fromLabel: string;
     hop: number;
-    peers: Array<{ identityId: string | null }>;
-    messages: Array<{ message: { id: string }; text: string }>;
+    peers: Array<{
+      identityId: string | null;
+    }>;
+    messages: Array<{
+      message: {
+        id: string;
+      };
+      text: string;
+    }>;
   }): Promise<void> {
     const { prisma, events, jobs } = this.deps;
     for (const { message, text } of messages) {
@@ -1212,7 +1321,6 @@ export class MessagingDelivery {
       }
     }
   }
-
   /**
    * A team-chat run's answer, in the thread its message came from: the reply, silence when an
    * ambient run chose none, or a short failure notice. Taking the message from running to
@@ -1222,12 +1330,16 @@ export class MessagingDelivery {
     id: string;
     status: string;
     sourceMessageId: string | null;
-    bot: { name: string };
+    bot: {
+      name: string;
+    };
     externalMessage: {
       id: string;
       kind: string;
       replyThreadId: string | null;
-      externalConversation: { conversationId: string };
+      externalConversation: {
+        conversationId: string;
+      };
     };
   }): Promise<OutboundLane | undefined> {
     const message = run.externalMessage;
@@ -1252,7 +1364,7 @@ export class MessagingDelivery {
         ? teamChatResponseText(reply ? storedMessageBlocks(reply) : [], run.bot.name, ambient)
         : ambient
           ? ""
-          : `${run.bot.name} could not complete that request. Open Rakazo for details.`;
+          : `${run.bot.name} could not complete that request. Open Taskilo for details.`;
     const recorded = await this.deps.prisma.$transaction(async (tx) => {
       const claimed = await tx.externalMessage.updateMany({
         where: { id: message.id, status: "running" },
@@ -1275,7 +1387,6 @@ export class MessagingDelivery {
     });
     return recorded ? lane : undefined;
   }
-
   /**
    * A bot another bot delegated to answers in the team-chat thread the chain started in, found by
    * walking the delegation back to a run a team-chat message started.
@@ -1285,11 +1396,15 @@ export class MessagingDelivery {
       id: string;
       status: string;
       sourceMessageId: string | null;
-      bot: { name: string };
+      bot: {
+        name: string;
+      };
     },
     externalOrigin?: {
       replyThreadId: string | null;
-      externalConversation: { conversationId: string };
+      externalConversation: {
+        conversationId: string;
+      };
     },
   ): Promise<OutboundLane | undefined> {
     const origin = externalOrigin ?? (await this.findExternalOrigin(run.sourceMessageId));
@@ -1304,7 +1419,7 @@ export class MessagingDelivery {
         : null;
     const body =
       run.status === "failed"
-        ? `${run.bot.name} could not complete the delegated request. Open Rakazo for details.`
+        ? `${run.bot.name} could not complete the delegated request. Open Taskilo for details.`
         : teamChatResponseText(reply ? storedMessageBlocks(reply) : [], run.bot.name, true);
     if (!body) return undefined;
     const lane = {
@@ -1329,7 +1444,6 @@ export class MessagingDelivery {
     });
     return recorded ? lane : undefined;
   }
-
   private async findExternalOrigin(sourceMessageId: string | null) {
     const { prisma } = this.deps;
     let current: string | null = sourceMessageId;
@@ -1380,7 +1494,12 @@ async function claimPreviousReleaseRelay(
   tx: Prisma.TransactionClient,
   runId: string,
 ): Promise<boolean> {
-  const [run] = await tx.$queryRaw<Array<{ tracked: boolean; relayed: boolean }>>`
+  const [run] = await tx.$queryRaw<
+    Array<{
+      tracked: boolean;
+      relayed: boolean;
+    }>
+  >`
     SELECT to_jsonb(r) ? 'teamChatMirroredAt' AS tracked,
       (to_jsonb(r) ->> 'teamChatMirroredAt') IS NOT NULL AS relayed
     FROM runs AS r WHERE r.id = ${runId} FOR UPDATE`;
@@ -1439,15 +1558,30 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** `connect:{requesterBotId}:{targetBotId}` — agent-connection approval DMs. */
 /** `connect:{requesterBotId}:{targetBotId}`: agent-connection approval DMs. */
-function connectInvitePair(
-  idempotencyKey: string,
-): { requesterBotId: string; targetBotId: string } | null {
+function connectInvitePair(idempotencyKey: string): {
+  requesterBotId: string;
+  targetBotId: string;
+} | null {
   const match = /^connect:([^:]+):([^:]+)$/.exec(idempotencyKey);
   if (!match) return null;
   return { requesterBotId: match[1]!, targetBotId: match[2]! };
 }
 
+/**
+ * Deliver a connect invite while holding the connection row lock.
+ * Revoke's status update blocks behind this lock, so it cannot commit
+ * (and delete the claim) between the pending check and the send.
+ * Only used for rare approval DMs, not for ordinary mirrored traffic.
+ *
+ * At-most-once: any failure after the provider call (or an ambiguous
+ * transport error) keeps the outer claim uncertain so drain does not
+ * restore pending and duplicate the YES/NO DM. A lost invite is fine;
+ * reconnect starts a fresh cycle.
+ */
+
+/** Outbound status webhooks update outbox rows by provider handle. */
 /** Outbound status webhooks update rows by provider handle. */
 export async function applyMessagingOutboundStatus(
   prisma: PrismaClient,
@@ -1473,17 +1607,28 @@ function fileArtifactId(idempotencyKey: string): string | null {
 /** Artifacts of the message's image and file blocks, in block order. */
 function extractArtifactIds(blocks: unknown): string[] {
   if (!Array.isArray(blocks)) return [];
-  return blocks.flatMap((block: { kind?: unknown; artifactId?: unknown } | null) =>
-    (block?.kind === "image" || block?.kind === "file") && typeof block.artifactId === "string"
-      ? [block.artifactId]
-      : [],
+  return blocks.flatMap(
+    (
+      block: {
+        kind?: unknown;
+        artifactId?: unknown;
+      } | null,
+    ) =>
+      (block?.kind === "image" || block?.kind === "file") && typeof block.artifactId === "string"
+        ? [block.artifactId]
+        : [],
   );
 }
 
 function textBlocks(blocks: unknown): string[] {
   if (!Array.isArray(blocks)) return [];
-  return blocks.flatMap((block: { kind?: unknown; text?: unknown } | null) =>
-    block?.kind === "text" && typeof block.text === "string" ? [block.text] : [],
+  return blocks.flatMap(
+    (
+      block: {
+        kind?: unknown;
+        text?: unknown;
+      } | null,
+    ) => (block?.kind === "text" && typeof block.text === "string" ? [block.text] : []),
   );
 }
 
@@ -1495,7 +1640,11 @@ function askBlocks(message: { id: string; blocks: unknown }): MessageBlock[] {
   );
 }
 
-function linkedPageIds(messages: readonly { blocks: unknown }[]): Set<string> {
+function linkedPageIds(
+  messages: readonly {
+    blocks: unknown;
+  }[],
+): Set<string> {
   const ids = new Set<string>();
   for (const message of messages)
     for (const text of textBlocks(message.blocks)) {
@@ -1517,12 +1666,22 @@ function linkedPageIds(messages: readonly { blocks: unknown }[]): Set<string> {
 function extractText(
   blocks: unknown,
   linkedPages: ReadonlySet<string>,
-  options: { asks?: boolean; appUrl?: string | undefined } = {},
+  options: {
+    asks?: boolean;
+    appUrl?: string | undefined;
+  } = {},
 ): string {
   if (!Array.isArray(blocks)) return "";
   return blocks
     .flatMap(
-      (block: { kind?: unknown; text?: unknown; pageId?: unknown; title?: unknown } | null) => {
+      (
+        block: {
+          kind?: unknown;
+          text?: unknown;
+          pageId?: unknown;
+          title?: unknown;
+        } | null,
+      ) => {
         if (block?.kind === "text" && typeof block.text === "string")
           return [pageLinksAsTitles(block.text)];
         if (options.asks && block?.kind === "ask") {

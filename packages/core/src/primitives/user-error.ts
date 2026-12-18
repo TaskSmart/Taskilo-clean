@@ -1,10 +1,9 @@
-import { MCP_OAUTH_REDIRECT_MISMATCH } from "@rakazo/contracts";
+import { MCP_OAUTH_REDIRECT_MISMATCH, taskiloWebsiteOrigin } from "@rakazo/contracts";
 
 /** Only reviewed, public documentation links belong here; never use URLs from an error body. */
-const ERROR_GUIDES: Readonly<Record<string, string>> = {
-  [MCP_OAUTH_REDIRECT_MISMATCH]:
-    "https://rakazo.com/docs/troubleshooting/#mcp-oauth-redirect-mismatch",
-};
+const ERROR_GUIDES = new Map<string, string>([
+  [MCP_OAUTH_REDIRECT_MISMATCH, "/docs/troubleshooting/#mcp-oauth-redirect-mismatch"],
+]);
 
 /** The `code` an error or response body carries, if any. */
 export function errorCode(error: unknown): unknown {
@@ -12,11 +11,10 @@ export function errorCode(error: unknown): unknown {
 }
 
 /** A stable error code opts into troubleshooting without depending on message wording. */
-export function errorHelpUrl(error: unknown): string | undefined {
+export function errorHelpUrl(error: unknown, appUrl?: string): string | undefined {
   const code = errorCode(error);
-  return typeof code === "string" && Object.hasOwn(ERROR_GUIDES, code)
-    ? ERROR_GUIDES[code]
-    : undefined;
+  const guide = typeof code === "string" ? ERROR_GUIDES.get(code) : undefined;
+  return guide === undefined ? undefined : new URL(guide, taskiloWebsiteOrigin(appUrl)).href;
 }
 
 /** Copy each client supplies in its own language. */

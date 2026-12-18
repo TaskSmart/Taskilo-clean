@@ -1,9 +1,15 @@
 import type { MenuComponentRef } from "@expo/ui/community/menu";
+
 import { MenuView } from "@expo/ui/community/menu";
+
 import { useLingui } from "@lingui/react/macro";
+
 import type { Ticket, TicketStatus } from "@rakazo/contracts";
+
 import { TICKET_STATUSES } from "@rakazo/contracts";
+
 import { useEffect, useRef, useState } from "react";
+
 import {
   AccessibilityInfo,
   Platform,
@@ -12,15 +18,21 @@ import {
   StyleSheet,
   Text,
 } from "react-native";
+
 import {
   SettingsGroup,
   SettingsRow,
   useStackedSettings,
 } from "../../components/settings/settings-group";
+
 import type { ResolvedAppearance } from "../appearance/appearance";
+
 import { useSideInsets } from "../layout/side-insets";
+
 import { native, useResolvedAppearance, useThemedStyles } from "../native/native";
+
 import type { BoardSection } from "./board";
+
 import { boardRefreshFailure, ticketStatusLabel } from "./board";
 
 export type BoardListProps = {

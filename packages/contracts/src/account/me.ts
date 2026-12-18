@@ -1,6 +1,7 @@
 import * as z from "zod";
 import { BotSectionSchema, ListedBotSchema } from "../bots/bot.js";
 import { BotAvatarSetSchema } from "../bots/bot-avatar.js";
+import { DashboardRoleSchema } from "../clients/management.js";
 import { NavLinkSchema } from "../clients/nav-links.js";
 import { Id } from "../ids.js";
 import { LabFeatureSchema } from "../labs.js";
@@ -11,6 +12,9 @@ import { ThreadSnapshotSchema } from "../threads/thread.js";
 import { AccountChatPreferencesSchema, AvatarStyleSchema } from "./preferences.js";
 
 export const MeSchema = z.object({
+  memoryEditingAvailable: z.boolean().optional(),
+  memoryPromptBudgetAvailable: z.boolean().optional(),
+  canManageModelCredentials: z.boolean().default(true),
   meetingsEnabled: z.boolean().optional(),
   /** The public origin outside services post webhooks to, when the deployment publishes one. */
   inboundOrigin: z.string().optional(),
@@ -31,6 +35,9 @@ export const MeSchema = z.object({
   spaceId: Id,
   /** Deprecated: app accounts never have server administrator privileges. Always false. */
   isDeploymentOwner: z.boolean(),
+  dashboardRole: DashboardRoleSchema.optional(),
+  canOpenAdminDashboard: z.boolean().optional(),
+  canManageDashboardAdmins: z.boolean().optional(),
   /** Listed in RAKAZO_ADMIN_EMAILS with a verified email: reviews plugins, adds stdio MCP servers, grants access. */
   isAdmin: z.boolean().default(false),
   needsModel: z.boolean(),

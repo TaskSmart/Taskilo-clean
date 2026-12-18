@@ -1,11 +1,11 @@
-appId: com.rakazo.app
+appId: ai.taskilo.app
 name: Settings
 ---
 - runFlow:
     file: ../subflows/sign-in.yaml
     env:
       RAKAZO_ACTIVE_EMAIL: ${RAKAZO_SCREENSHOT_EMAIL}
-- openLink: "rakazo:///account"
+- openLink: "taskilo:///account"
 - extendedWaitUntil:
     visible: "General"
     timeout: 15000
@@ -15,14 +15,14 @@ name: Settings
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 01-account
-- openLink: "rakazo:///computers"
+- openLink: "taskilo:///computers"
 - extendedWaitUntil:
     visible: "No paired computers"
     timeout: 15000
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 01-computers-empty
-- openLink: "rakazo:///account"
+- openLink: "taskilo:///account"
 - extendedWaitUntil:
     visible: "General"
     timeout: 15000
@@ -38,14 +38,14 @@ name: Settings
     timeout: 3000
 - takeScreenshot: 03-general-dark
 - tapOn: "System"
-- openLink: "rakazo:///profile"
+- openLink: "taskilo:///profile"
 - extendedWaitUntil:
     visible: ".*Change password.*"
     timeout: 15000
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 03-profile
-- openLink: "rakazo:///change-password"
+- openLink: "taskilo:///change-password"
 - extendedWaitUntil:
     visible: "Current password"
     timeout: 15000
@@ -69,14 +69,14 @@ name: Settings
     timeout: 3000
 - takeScreenshot: 05-password-mismatch
 - tapOn: "Back"
-- openLink: "rakazo:///models"
+- openLink: "taskilo:///models"
 - extendedWaitUntil:
     visible: "Main model"
     timeout: 15000
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 06-models
-- openLink: "rakazo:///integrations"
+- openLink: "taskilo:///integrations"
 - extendedWaitUntil:
     visible: "Search apps"
     timeout: 15000
@@ -104,7 +104,7 @@ name: Settings
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 08-mcp-server
-- openLink: "rakazo:///integrations"
+- openLink: "taskilo:///integrations"
 - extendedWaitUntil:
     visible:
       id: "tool-source"
@@ -117,42 +117,42 @@ name: Settings
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 08-tool-source
-- openLink: "rakazo:///voice"
+- openLink: "taskilo:///voice"
 - extendedWaitUntil:
     visible: ".*This device.*"
     timeout: 15000
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 09-voice
-- openLink: "rakazo:///ai-data-sharing"
+- openLink: "taskilo:///ai-data-sharing"
 - extendedWaitUntil:
     visible: "AI data sharing"
     timeout: 15000
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 10-ai-data-sharing
-- openLink: "rakazo:///labs"
+- openLink: "taskilo:///labs"
 - extendedWaitUntil:
     visible: "Board"
     timeout: 15000
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 10b-labs
-- openLink: "rakazo:///routine?botId=${RAKAZO_SCREENSHOT_BOT_ID}&botName=Researcher&routineId=${RAKAZO_SCREENSHOT_ROUTINE_ID}"
+- openLink: "taskilo:///routine?botId=${RAKAZO_SCREENSHOT_BOT_ID}&botName=Researcher&routineId=${RAKAZO_SCREENSHOT_ROUTINE_ID}"
 - extendedWaitUntil:
     visible: ".*Weekly fixture review.*"
     timeout: 15000
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 11-routine
-- openLink: "rakazo:///routine-runs?routineId=${RAKAZO_SCREENSHOT_ROUTINE_ID}&botName=Researcher"
+- openLink: "taskilo:///routine-runs?routineId=${RAKAZO_SCREENSHOT_ROUTINE_ID}&botName=Researcher"
 - extendedWaitUntil:
     visible: ".*Run history.*"
     timeout: 15000
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 11b-routine-runs
-- openLink: "rakazo:///bot-settings?botId=${RAKAZO_SCREENSHOT_BOT_ID}"
+- openLink: "taskilo:///bot-settings?botId=${RAKAZO_SCREENSHOT_BOT_ID}"
 - scrollUntilVisible:
     element: "Advanced"
     direction: DOWN
@@ -161,7 +161,7 @@ name: Settings
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 12-bot-settings
-- openLink: "rakazo:///bot-profile?botId=${RAKAZO_SCREENSHOT_BOT_ID}&name=Researcher"
+- openLink: "taskilo:///bot-profile?botId=${RAKAZO_SCREENSHOT_BOT_ID}&name=Researcher"
 - extendedWaitUntil:
     visible: ".*Routines.*"
     timeout: 15000
@@ -183,14 +183,14 @@ name: Settings
     timeout: 3000
 - takeScreenshot: 14-bot-delete-warning
 - tapOn: "Cancel"
-- openLink: "rakazo:///group-settings?groupId=${RAKAZO_SCREENSHOT_GROUP_ID}"
+- openLink: "taskilo:///group-settings?groupId=${RAKAZO_SCREENSHOT_GROUP_ID}"
 - extendedWaitUntil:
     visible: ".*Delete group.*"
     timeout: 15000
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 15-group-settings
-- openLink: "rakazo:///computer?botId=${RAKAZO_SCREENSHOT_BOT_ID}&name=Researcher"
+- openLink: "taskilo:///computer?botId=${RAKAZO_SCREENSHOT_BOT_ID}&name=Researcher"
 - extendedWaitUntil:
     visible: ".*Take control.*|.*Open computer.*"
     timeout: 20000
@@ -203,7 +203,7 @@ name: Settings
 - waitForAnimationToEnd:
     timeout: 5000
 - takeScreenshot: 16-computer
-- openLink: "rakazo:///profile"
+- openLink: "taskilo:///profile"
 - scrollUntilVisible:
     element: ".*Delete account.*"
     direction: DOWN
@@ -217,7 +217,7 @@ name: Settings
     timeout: 3000
 - takeScreenshot: 17-delete-prompt
 - tapOn: "Cancel"
-- openLink: "rakazo:///general"
+- openLink: "taskilo:///general"
 - extendedWaitUntil:
     visible: "Language"
     timeout: 15000
@@ -228,14 +228,14 @@ name: Settings
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 18-language
-- openLink: "rakazo:///app-icon"
+- openLink: "taskilo:///app-icon"
 - extendedWaitUntil:
     visible: "Sunglasses"
     timeout: 10000
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 18b-app-icon
-- openLink: "rakazo:///account"
+- openLink: "taskilo:///account"
 - scrollUntilVisible:
     element: "Artifacts"
     direction: DOWN
@@ -253,7 +253,7 @@ name: Settings
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 20-artifacts
-- openLink: "rakazo:///general"
+- openLink: "taskilo:///general"
 - scrollUntilVisible:
     element: "Haptics"
     direction: UP

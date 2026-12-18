@@ -1,21 +1,31 @@
 import { mkdtemp, rm } from "node:fs/promises";
+
 import type { Server } from "node:http";
+
 import { createServer } from "node:http";
+
 import { tmpdir } from "node:os";
+
 import path from "node:path";
+
 import type { ElectronApplication } from "@playwright/test";
+
 import { _electron as electron, expect, test } from "@playwright/test";
+
 import type { RakazoDesktop } from "@rakazo/contracts";
+
 import { shownWindow } from "./shown-window.js";
 
 const fixture = `<!doctype html>
 <html lang="en">
-  <head><meta charset="utf-8"><title>Rakazo desktop smoke</title></head>
+  <head><meta charset="utf-8"><title>Taskilo desktop smoke</title></head>
   <body><main>Desktop fixture ready</main></body>
 </html>`;
 
 let server: Server;
+
 let userData: string;
+
 let app: ElectronApplication | undefined;
 
 // Hooks run when a launch or a close fails too, so the server and the profile are always released.
@@ -66,17 +76,19 @@ test("launches with a narrow preload bridge and an isolated renderer", async () 
       RAKAZO_WEB_URL: `http://127.0.0.1:${address.port}`,
     },
   });
-
   const page = await shownWindow(app);
   await expect(page.getByText("Desktop fixture ready")).toBeVisible();
-  await expect(page).toHaveTitle("Rakazo desktop smoke");
-
+  await expect(page).toHaveTitle("Taskilo desktop smoke");
   const renderer = await page.evaluate(async () => {
-    const desktop = (window as typeof window & { rakazoDesktop?: RakazoDesktop }).rakazoDesktop;
-
+    const desktop = (
+      window as typeof window & {
+        rakazoDesktop?: RakazoDesktop;
+      }
+    ).rakazoDesktop;
     return {
       computerKeys: desktop?.computer ? Object.keys(desktop.computer).sort() : [],
       deviceKeys: desktop?.device ? Object.keys(desktop.device).sort() : [],
+      localAgentKeys: desktop?.localAgent ? Object.keys(desktop.localAgent).sort() : [],
       bridgeKeys: desktop ? Object.keys(desktop).sort() : [],
       windowKeys: desktop ? Object.keys(desktop.window).sort() : [],
       updateKeys: desktop ? Object.keys(desktop.update).sort() : [],
@@ -88,19 +100,31 @@ test("launches with a narrow preload bridge and an isolated renderer", async () 
       state: await desktop?.window.state(),
       update: await desktop?.update.state(),
       nodeGlobals: {
-        require: typeof (window as unknown as { require?: unknown }).require,
-        process: typeof (window as unknown as { process?: unknown }).process,
-        module: typeof (window as unknown as { module?: unknown }).module,
+        require: typeof (
+          window as unknown as {
+            require?: unknown;
+          }
+        ).require,
+        process: typeof (
+          window as unknown as {
+            process?: unknown;
+          }
+        ).process,
+        module: typeof (
+          window as unknown as {
+            module?: unknown;
+          }
+        ).module,
       },
     };
   });
-
   expect(renderer.bridgeKeys).toEqual([
     "appIcon",
     "badge",
     "clipboard",
     "computer",
     "device",
+    "localAgent",
     "locale",
     "mcpBrowser",
     "menu",
@@ -122,6 +146,7 @@ test("launches with a narrow preload bridge and an isolated renderer", async () 
     "requestAccess",
     "revokeAccess",
   ]);
+  expect(renderer.localAgentKeys).toEqual(["pair", "refresh", "selectFolder", "state"]);
   expect(renderer.deviceKeys).toEqual(["setAllowed", "state"]);
   expect(renderer.windowKeys).toEqual(["close", "minimize", "state", "toggleMaximize"]);
   expect(renderer.updateKeys).toEqual(["check", "download", "install", "state"]);
@@ -137,7 +162,6 @@ test("launches with a narrow preload bridge and an isolated renderer", async () 
     process: "undefined",
     module: "undefined",
   });
-
   const preferences = await app.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0];
     // The installed Electron types do not declare getLastWebPreferences; the runtime has it.
@@ -164,7 +188,6 @@ test("launches with a narrow preload bridge and an isolated renderer", async () 
       },
     };
   });
-
   expect(preferences).toEqual({
     count: 1,
     nodeIntegration: false,

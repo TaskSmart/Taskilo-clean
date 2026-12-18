@@ -201,6 +201,7 @@ function fixture(
         ...empty,
         findFirst: async () => ({ id: "fixture-key", ciphertext: "fixture-ciphertext" }),
       },
+      $rowSecurityBypassKey: () => "fixture",
       $queryRaw: async () => [],
       $executeRaw: async () => 0,
       $transaction: async (action: (tx: unknown) => Promise<unknown>) => action(prisma),

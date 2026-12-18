@@ -563,6 +563,8 @@ it.each([false, true])(
 );
 it("keeps the computer model's thinking when resuming an approval in computer mode", async () => {
   const input = request();
+  input.model.connectionId = "main-account";
+  input.computerModel!.connectionId = "computer-account";
   let checkpoint = "";
   let capture: (() => string) | undefined;
   input.onCheckpoint = async (fn) => {
@@ -600,7 +602,12 @@ it("keeps the computer model's thinking when resuming an approval in computer mo
     ...input,
     computerModel: undefined,
     turnCheckpoint: checkpoint,
-    resolveModel: async (provider: string, id: string) => ({ provider, id, apiKey: "fresh-key" }),
+    resolveFallbackModel: async (provider: string, id: string, connectionId?: string) => ({
+      provider,
+      id,
+      connectionId,
+      apiKey: "fresh-key",
+    }),
     executeTool: vi.fn(async () => ({ ok: true })),
   });
   const [target, context] = fake.stream.mock.calls[0] as [
@@ -648,4 +655,27 @@ it("defines the mode switches the model sees", () => {
       "Finish computer work and return a summary to the main model in this same run. Call this alone.",
     parameters: text("summary"),
   });
+});
+
+it("fails before effects or inference when the role transition loses its lease", async () => {
+  const input = request();
+  input.onModelChange = async () => {
+    throw new Error("Lease lost");
+  };
+  script([["enter_computer_mode", { goal: "Look" }], [undefined]]);
+  await run(input);
+  expect(fake.stream.mock.calls.map((c) => c[0].id)).toEqual(["main", "main"]);
+  expect(input.executeTool).not.toHaveBeenCalled();
+});
+
+it("checks cancellation before dispatching a computer action", async () => {
+  const input = request();
+  const controller = new AbortController();
+  input.onModelChange = async () => {
+    controller.abort();
+  };
+  script([["enter_computer_mode", { goal: "Look" }]]);
+  await expect(run(input, controller.signal)).rejects.toThrow(/aborted/);
+  expect(input.executeTool).not.toHaveBeenCalled();
+  expect(fake.stream).toHaveBeenCalledOnce();
 });
