@@ -14,8 +14,9 @@ export type CoachHealthConsent = {
 
 const none: CoachHealthConsent = { metrics: [], denied: [] };
 
-function key(botId: string) {
-  return `coach-health.${botId.replace(/[^A-Za-z0-9._-]/g, "_")}`;
+// A bot id alone does not identify the account or server that was granted access.
+function key(owner: string) {
+  return `coach-health.v2.${owner}`;
 }
 
 function metrics(value: unknown) {
@@ -36,12 +37,14 @@ export function parseCoachHealthConsent(stored: string | null): CoachHealthConse
   }
 }
 
-export async function loadCoachHealthConsent(botId: string) {
-  return parseCoachHealthConsent(await SecureStore.getItemAsync(key(botId)));
+export async function loadCoachHealthConsent(owner: string) {
+  return parseCoachHealthConsent(await SecureStore.getItemAsync(key(owner)));
 }
 
-export async function saveCoachHealthConsent(botId: string, consent: CoachHealthConsent) {
-  await SecureStore.setItemAsync(key(botId), JSON.stringify(consent));
+export async function saveCoachHealthConsent(owner: string, consent: CoachHealthConsent) {
+  await SecureStore.setItemAsync(key(owner), JSON.stringify(consent), {
+    keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+  });
 }
 
 /**

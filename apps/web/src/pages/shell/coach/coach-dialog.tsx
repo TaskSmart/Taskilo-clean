@@ -860,7 +860,7 @@ function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogPro
                   {records.isFetching && !records.data ? (
                     <Spinner aria-label={t`Loading…`} />
                   ) : null}
-                  {page !== "exercise" && records.data?.entries.length === 0 ? (
+                  {page !== "exercise" && page !== "steps" && records.data?.entries.length === 0 ? (
                     <p className="text-body-sm text-muted-foreground">{t`No entries yet.`}</p>
                   ) : null}
                   <ul className="grid gap-2">

@@ -17,18 +17,23 @@ import { verifiedScope } from "../api/verified-scope";
 const keyOptions = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
 
 /** Who a sealed Coach record on this phone belongs to: the server, account and Space. */
-export async function coachOwnerKey({
-  apiBase,
-  userId,
-  spaceId,
-}: {
-  apiBase: string;
-  userId: string;
-  spaceId: string;
-}) {
+export async function coachOwnerKey(
+  {
+    apiBase,
+    userId,
+    spaceId,
+  }: {
+    apiBase: string;
+    userId: string;
+    spaceId: string;
+  },
+  botId?: string,
+) {
   return digestStringAsync(
     CryptoDigestAlgorithm.SHA256,
-    JSON.stringify([apiBase, userId, spaceId]),
+    JSON.stringify(
+      botId === undefined ? [apiBase, userId, spaceId] : [apiBase, userId, spaceId, botId],
+    ),
   );
 }
 

@@ -114,7 +114,18 @@ export async function coachHealthDayValues(prisma: PrismaClient, actor: Actor, d
     where: {
       ...owner(actor),
       date,
-      kind: { in: ["steps", "distance", "active_energy", "sleep", "check_in", "cardio"] },
+      kind: {
+        in: [
+          "steps",
+          "distance",
+          "active_energy",
+          "sleep",
+          "check_in",
+          "cardio",
+          "water",
+          "recovery",
+        ],
+      },
     },
     orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
   });

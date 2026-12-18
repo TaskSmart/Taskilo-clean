@@ -52,7 +52,17 @@ vi.mock("./coach-native-wellness", () => ({
   NativeMeasurementFields: none,
   NativeRecoveryFields: none,
   NativeSleepFields: none,
-  NativeWaterFields: none,
+  NativeWaterFields: ({
+    water,
+    change,
+  }: {
+    water: { ml: number };
+    change: (next: { ml: number }) => void;
+  }) => (
+    <button type="button" onClick={() => change({ ...water, ml: water.ml + 1 })}>
+      {water.ml}
+    </button>
+  ),
 }));
 vi.mock("./coach-route-preview", () => ({ CoachRoutePreview: none }));
 vi.mock("./meals/coach-native-recipe-scale", () => ({ NativeRecipeScale: none }));
@@ -111,4 +121,24 @@ it("keeps the review open after the draft is saved underneath, without offering 
   render(undefined);
   expect(mocks.options.title).toBe("Review workout");
   expect(container.textContent).not.toContain("Discard draft");
+});
+
+it("updates a saved record until the user starts editing it", () => {
+  const render = (revision: number, ml: number) =>
+    act(() =>
+      root.render(
+        <NativeCoachEditor
+          botId="bot-1"
+          draft={{ id: "drink", date: "2026-12-12", revision, entry: { kind: "water", ml } }}
+          onClose={() => undefined}
+        />,
+      ),
+    );
+  const drink = () => container.querySelector("button")!;
+  render(1, 120);
+  render(2, 180);
+  expect(drink().textContent).toBe("180");
+  act(() => drink().click());
+  render(3, 240);
+  expect(drink().textContent).toBe("181");
 });

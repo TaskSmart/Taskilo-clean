@@ -1,3 +1,4 @@
+import { CoachPayload } from "@rakazo/contracts";
 import { describe, expect, it } from "vitest";
 import {
   coachDistinctWorkouts,
@@ -20,7 +21,7 @@ describe("Coach health import records", () => {
         sleepMinutes: 420,
         weightKg: 72.456,
         bodyFatPercent: 18.44,
-        workouts: [run],
+        workouts: [run, run],
       },
       "ios",
       date,
@@ -66,6 +67,17 @@ describe("Coach health import records", () => {
         source: "ios",
       },
     ]);
+  });
+
+  it("keeps positive readings valid when display precision would round them to zero", () => {
+    const records = coachHealthRecords(
+      { workouts: [{ ...run, minutes: 0.03 }], waistCm: 0.04, weightKg: 0.004 },
+      "ios",
+      date,
+      new Set(["workouts", "waist", "weight"]),
+    );
+    expect(records).toHaveLength(3);
+    for (const record of records) expect(CoachPayload.safeParse(record.entry).success).toBe(true);
   });
 
   it("imports only the metrics turned on, and skips days the store had nothing for", () => {

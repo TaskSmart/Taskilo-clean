@@ -95,6 +95,13 @@ export function NativeWaterFields({
 }) {
   const { t } = useLingui();
   const drinks = useNativeDrinks();
+  if (water.source)
+    return (
+      <NativeHealthImported
+        source={water.source}
+        values={[{ metric: "hydration", value: water.ml }]}
+      />
+    );
   return (
     <>
       <SettingsGroup>
@@ -156,6 +163,13 @@ export function NativeRecoveryFields({
   change: (recovery: Of<"recovery">) => void;
 }) {
   const { t } = useLingui();
+  if (recovery.source)
+    return (
+      <NativeHealthImported
+        source={recovery.source}
+        values={[{ metric: "resting_heart_rate", value: recovery.restingHeartRate }]}
+      />
+    );
   return (
     <>
       <SettingsGroup>

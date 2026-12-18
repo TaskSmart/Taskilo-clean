@@ -31,6 +31,13 @@ export function CoachWaterFields({
   const { t } = useLingui();
   const drinkId = useId();
   const drinks = useCoachDrinks();
+  if (water.source)
+    return (
+      <CoachHealthImported
+        source={water.source}
+        values={[{ metric: "hydration", value: water.ml }]}
+      />
+    );
   return (
     <>
       <Field>
@@ -98,6 +105,13 @@ export function CoachRecoveryFields({
   change: (recovery: Of<"recovery">) => void;
 }) {
   const { t } = useLingui();
+  if (recovery.source)
+    return (
+      <CoachHealthImported
+        source={recovery.source}
+        values={[{ metric: "resting_heart_rate", value: recovery.restingHeartRate }]}
+      />
+    );
   return (
     <>
       <div className="grid gap-3 sm:grid-cols-3">

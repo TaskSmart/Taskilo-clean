@@ -38,6 +38,7 @@ const READS: Record<ReadChangeKind, readonly Procedure[]> = {
   coach: [
     ["coach", "reminders"],
     ["coach", "entries"],
+    ["coach", "entry"],
     ["coach", "today"],
     ["coach", "progress"],
     ["coach", "activePlan"],

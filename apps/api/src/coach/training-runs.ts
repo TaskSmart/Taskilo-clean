@@ -5,13 +5,13 @@ import type {
   CoachKind,
   CoachPayload,
   CoachRouteRecord,
+  CoachRunManualCardio,
   CoachRunRecord,
   RpcInput,
 } from "@rakazo/contracts";
 import {
   ClientError,
   coachRouteSummary,
-  coachRunCardio,
   completeCoachRun,
   planCoachRun,
   requirePlannedCoachRun,
@@ -70,8 +70,9 @@ async function store<K extends "run_session" | "route">(
   jobs: JobPublisher,
   kind: K,
   input: Omit<RpcInput<"coach/save">, "entry"> & { entry: Extract<CoachPayload, { kind: K }> },
+  manualCardio?: CoachRunManualCardio,
 ) {
-  const { entry } = await saveCoachEntry(prisma, actor, input, jobs);
+  const { entry } = await saveCoachEntry(prisma, actor, input, jobs, manualCardio);
   if (!isKind(entry, kind)) throw new Error("A Coach save returned another kind.");
   return entry;
 }
@@ -120,7 +121,7 @@ export async function skipCoachRunRecord(
   });
 }
 
-/** Links the cardio that completed a run, saving one entered by hand first, and dates the run by it. */
+/** Links the cardio that completed a run, saving one entered by hand in the same transaction, and dates the run by it. */
 export async function completeCoachRunRecord(
   prisma: PrismaClient,
   actor: Actor,
@@ -130,31 +131,18 @@ export async function completeCoachRunRecord(
   const run = await readRun(prisma, actor, id);
   const cardioId = "cardioId" in done ? done.cardioId : done.cardio.id;
   const entry = completeCoachRun(run.entry, cardioId);
-  let date: string;
-  if ("cardioId" in done) {
-    ({ date } = await readOwn(
-      prisma,
-      actor,
-      cardioId,
-      "cardio",
-      "This cardio record is unavailable.",
-    ));
-  } else {
-    ({ date } = done.cardio);
-    await saveCoachEntry(
-      prisma,
-      actor,
-      {
-        botId,
-        id: cardioId,
-        date,
-        expectedRevision: 0,
-        entry: coachRunCardio(run.entry, done.cardio),
-      },
-      jobs,
-    );
-  }
-  return store(prisma, actor, jobs, "run_session", { botId, id, date, expectedRevision, entry });
+  const manual = "cardio" in done ? done.cardio : undefined;
+  const { date } =
+    manual ??
+    (await readOwn(prisma, actor, cardioId, "cardio", "This cardio record is unavailable."));
+  return store(
+    prisma,
+    actor,
+    jobs,
+    "run_session",
+    { botId, id, date, expectedRevision, entry },
+    manual,
+  );
 }
 
 export async function listCoachRoutes(prisma: PrismaClient, actor: Actor, botId: string) {

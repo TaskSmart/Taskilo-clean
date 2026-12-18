@@ -74,7 +74,11 @@ function EntryForm({
 }: CoachEntryFormProps) {
   const { t } = useLingui();
   const queries = useSpaceQueries();
-  const [draft, setDraft] = useState(initial);
+  // Follow a refreshed record until the first edit. Keep unsaved changes on their original revision.
+  const [edited, setDraft] = useState<CoachEditor | undefined>(
+    review || initial.chatDraft ? initial : undefined,
+  );
+  const draft = edited ?? initial;
   const [issue, setIssue] = useState<string>();
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);

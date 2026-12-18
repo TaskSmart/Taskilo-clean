@@ -1,5 +1,5 @@
 import { t } from "@lingui/core/macro";
-import type { CoachUnits } from "@rakazo/contracts";
+import type { CoachDeviceSource, CoachHealthMetric, CoachUnits } from "@rakazo/contracts";
 import {
   shownDistance,
   shownLength,
@@ -47,3 +47,64 @@ export function coachUnitText(units: CoachUnits) {
 }
 
 export type CoachUnitText = ReturnType<typeof coachUnitText>;
+
+export function coachHealthMetricLabel(metric: CoachHealthMetric): string {
+  switch (metric) {
+    case "steps":
+      return t`Steps`;
+    case "distance":
+      return t`Distance`;
+    case "active_energy":
+      return t`Active energy`;
+    case "workouts":
+      return t`Workouts`;
+    case "sleep":
+      return t`Sleep`;
+    case "weight":
+      return t`Weight`;
+    case "body_fat":
+      return t`Body fat`;
+    case "waist":
+      return t`Waist`;
+    case "hydration":
+      return t`Drinks`;
+    case "resting_heart_rate":
+      return t`Resting heart rate`;
+  }
+}
+
+/** The phone a value came from, as Coach labels imported values. */
+export function coachHealthSourceLabel(source: CoachDeviceSource) {
+  return source === "ios" ? t`iPhone` : t`Android phone`;
+}
+
+export function coachHealthValueText(
+  metric: CoachHealthMetric,
+  value: number,
+  shown: CoachUnitText,
+): string {
+  const number = (digits: number) =>
+    new Intl.NumberFormat(undefined, { maximumFractionDigits: digits }).format(value);
+  switch (metric) {
+    case "steps":
+      return number(0);
+    case "distance":
+      return shown.distance(value / 1000);
+    case "active_energy":
+      return t`${number(0)} kcal`;
+    case "workouts":
+      return t`${number(0)} min`;
+    case "sleep":
+      return t`${Math.floor(value / 60)} h ${Math.round(value % 60)} min`;
+    case "weight":
+      return shown.weight(value);
+    case "body_fat":
+      return t`${number(1)}%`;
+    case "waist":
+      return shown.length(value);
+    case "hydration":
+      return t`${number(0)} ml`;
+    case "resting_heart_rate":
+      return t`${number(0)} bpm`;
+  }
+}

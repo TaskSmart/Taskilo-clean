@@ -1,42 +1,13 @@
 import { t } from "@lingui/core/macro";
-import type {
-  CoachDeviceSource,
-  CoachHealthMetric,
-  CoachMeasurement,
-  CoachPayload,
-} from "@rakazo/contracts";
+import type { CoachMeasurement, CoachPayload } from "@rakazo/contracts";
 import { shownLength, shownWeight } from "@rakazo/core";
 import type { CoachUnitText } from "@rakazo/i18n/coach-units";
 
-export function coachHealthMetricLabel(metric: CoachHealthMetric) {
-  switch (metric) {
-    case "steps":
-      return t`Steps`;
-    case "distance":
-      return t`Distance`;
-    case "active_energy":
-      return t`Active energy`;
-    case "workouts":
-      return t`Workouts`;
-    case "sleep":
-      return t`Sleep`;
-    case "weight":
-      return t`Weight`;
-    case "body_fat":
-      return t`Body fat`;
-    case "waist":
-      return t`Waist`;
-    case "hydration":
-      return t`Drinks`;
-    case "resting_heart_rate":
-      return t`Resting heart rate`;
-  }
-}
-
-/** The phone a value came from, as Coach labels imported values. */
-export function coachHealthSourceLabel(source: CoachDeviceSource) {
-  return source === "ios" ? t`iPhone` : t`Android phone`;
-}
+export {
+  coachHealthMetricLabel,
+  coachHealthSourceLabel,
+  coachHealthValueText,
+} from "@rakazo/i18n/coach-units";
 
 /** A recorded activity's name, saved with the imported workout in the user's language. */
 export function coachHealthActivityName(activity: string) {
@@ -63,37 +34,6 @@ export function coachHealthActivityName(activity: string) {
       return t`Elliptical`;
     default:
       return t`Workout`;
-  }
-}
-
-export function coachHealthValueText(
-  metric: CoachHealthMetric,
-  value: number,
-  shown: CoachUnitText,
-) {
-  const number = (digits: number) =>
-    new Intl.NumberFormat(undefined, { maximumFractionDigits: digits }).format(value);
-  switch (metric) {
-    case "steps":
-      return number(0);
-    case "distance":
-      return shown.distance(value / 1000);
-    case "active_energy":
-      return t`${number(0)} kcal`;
-    case "workouts":
-      return t`${number(0)} min`;
-    case "sleep":
-      return t`${Math.floor(value / 60)} h ${Math.round(value % 60)} min`;
-    case "weight":
-      return shown.weight(value);
-    case "body_fat":
-      return t`${number(1)}%`;
-    case "waist":
-      return shown.length(value);
-    case "hydration":
-      return t`${number(0)} ml`;
-    case "resting_heart_rate":
-      return t`${number(0)} bpm`;
   }
 }
 

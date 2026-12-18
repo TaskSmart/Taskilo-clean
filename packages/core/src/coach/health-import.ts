@@ -29,8 +29,9 @@ export type CoachHealthRecord = {
   entry: CoachPayload;
 };
 
-const tenth = (value: number) => Math.round(value * 10) / 10;
-const hundredth = (value: number) => Math.round(value * 100) / 100;
+// Keep a positive sample below the normal precision valid for storage.
+const tenth = (value: number) => Math.round(value * 10) / 10 || value;
+const hundredth = (value: number) => Math.round(value * 100) / 100 || value;
 
 /** The records a day's readings become, for the metrics the user turned on and nothing else. */
 export function coachHealthRecords(
@@ -70,8 +71,9 @@ export function coachHealthRecords(
       notes: "",
       source,
     });
-  if (enabled.has("workouts"))
-    for (const workout of readings.workouts ?? [])
+  if (enabled.has("workouts")) {
+    const samples = new Map(readings.workouts?.map((workout) => [workout.id, workout]));
+    for (const workout of samples.values())
       records.push({
         recordId: coachHealthRecordId("workouts", source, workout.id),
         metric: "workouts",
@@ -85,6 +87,7 @@ export function coachHealthRecords(
           source,
         },
       });
+  }
   return records;
 }
 

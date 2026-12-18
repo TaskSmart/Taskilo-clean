@@ -11,6 +11,7 @@ import { NativeCoachHealth } from "./coach-native-health-settings";
 const { mocks } = vi.hoisted(() => ({
   mocks: {
     foreground: true,
+    owner: "owner-1",
     stored: new Map<string, string>(),
     slowNative: undefined as Promise<void> | undefined,
     imported: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock("expo-router", async () => {
   return { useFocusEffect: (effect: () => void) => useEffect(effect, [effect]) };
 });
 vi.mock("expo-secure-store", () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
   // A keystore read answers with what was stored when it started.
   getItemAsync: async (key: string) => {
     const value = mocks.stored.get(key) ?? null;
@@ -33,6 +35,10 @@ vi.mock("expo-secure-store", () => ({
   setItemAsync: async (key: string, value: string) => {
     mocks.stored.set(key, value);
   },
+}));
+vi.mock("../../lib/coach/device-seal", () => ({
+  coachDeviceScope: async () => ({ userId: mocks.owner }),
+  coachOwnerKey: async (scope: { userId: string }, botId: string) => `${scope.userId}.${botId}`,
 }));
 vi.mock("./coach-health", () => ({
   coachHealthSource: () => "android",
@@ -107,6 +113,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   queryClient.clear();
   mocks.stored.clear();
+  mocks.owner = "owner-1";
   mocks.slowRead = undefined;
   mocks.slowNative = undefined;
   mocks.refusedOnPhone = [];
@@ -140,9 +147,22 @@ it("keeps a refused metric on when the choices are re-read while the phone answe
   expect(steps().textContent).toBe("Not allowed in Health Connect");
 });
 
+it("requires fresh permission for the same bot id under another owner", async () => {
+  const granted = JSON.stringify({ metrics: ["steps"], denied: [] });
+  mocks.stored.set("coach-health.bot-1", granted);
+  mocks.stored.set("coach-health.v2.owner-1.bot-1", granted);
+  mocks.owner = "owner-2";
+  await act(async () => root.render(<NativeCoachHealth botId="bot-1" date="2026-12-13" />));
+  await vi.waitFor(() =>
+    expect(container.querySelector('[aria-label="Steps"]')?.getAttribute("aria-checked")).toBe(
+      "false",
+    ),
+  );
+});
+
 it("keeps a refused metric marked after importing the others", async () => {
   mocks.stored.set(
-    "coach-health.bot-1",
+    "coach-health.v2.owner-1.bot-1",
     JSON.stringify({ metrics: ["steps", "distance"], denied: ["steps"] }),
   );
   mocks.refusedOnPhone = ["steps"];
@@ -160,7 +180,7 @@ it("keeps a refused metric marked after importing the others", async () => {
 });
 
 it("stops an import when a measurement is turned off during the device read", async () => {
-  const key = "coach-health.bot-1";
+  const key = "coach-health.v2.owner-1.bot-1";
   mocks.stored.set(key, JSON.stringify({ metrics: ["steps"], denied: [] }));
   const answer = deferred();
   mocks.slowNative = answer.promise;

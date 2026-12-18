@@ -1,11 +1,10 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import type { BotTemplateListing, RpcOutput } from "@rakazo/contracts";
 import { COACH_TEMPLATE_ID } from "@rakazo/contracts";
 import { captureScreenshot, completeOnboarding, rpc, signup } from "../helpers/helpers";
 
-test("Coach lets users review a recipe portion before logging the planned meal", async ({
-  page,
-}, testInfo) => {
+async function openCoach(page: Page) {
   await signup(page, `coach-${crypto.randomUUID()}@example.test`, "password12", "Coach fixture");
   await completeOnboarding(page);
   const templates = await rpc<BotTemplateListing[]>(page, "bots/templates", {});
@@ -18,6 +17,46 @@ test("Coach lets users review a recipe portion before logging the planned meal",
   await page.goto(`/app/${bot.id}`);
   await page.getByRole("button", { name: "Today", exact: true }).click();
   const today = page.getByRole("dialog", { name: "Today", exact: true });
+  return { today, botId: bot.id };
+}
+
+test("Coach shows readings imported while the health page is open", async ({ page }, testInfo) => {
+  const { today, botId } = await openCoach(page);
+  await today.getByRole("button", { name: "Health & steps", exact: true }).click();
+  await expect(page.getByText("Import health data from Coach on your phone.")).toBeVisible();
+  const date = await page.evaluate(() => new Date().toLocaleDateString("sv-SE"));
+  await rpc(page, "coach/health/import", {
+    botId,
+    source: "ios",
+    date,
+    readings: { waterMl: 750, restingHeartRate: 60 },
+  });
+  await expect(page.getByText("From iPhone", { exact: true })).toBeVisible();
+  await expect(page.getByText("No entries yet.", { exact: true })).toHaveCount(0);
+  await captureScreenshot(page, testInfo, "coach-health");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await captureScreenshot(page, testInfo, "coach-health-dark");
+  await expect(page.getByText("Drinks", { exact: true })).toBeVisible();
+  await expect(page.getByText("750 ml", { exact: true })).toBeVisible();
+  await expect(page.getByText("Resting heart rate", { exact: true })).toBeVisible();
+  await expect(page.getByText("60 bpm", { exact: true })).toBeVisible();
+  await rpc(page, "coach/health/import", {
+    botId,
+    source: "android",
+    date,
+    readings: { waterMl: 500 },
+  });
+  const android = page.locator("section").filter({ hasText: "From Android phone" });
+  await expect(android.getByText("500 ml", { exact: true })).toBeVisible();
+  await rpc(page, "coach/health/forget", { botId, source: "ios", metric: "hydration" });
+  await expect(page.getByText("750 ml", { exact: true })).toHaveCount(0);
+  await expect(android.getByText("500 ml", { exact: true })).toBeVisible();
+});
+
+test("Coach lets users review a recipe portion before logging the planned meal", async ({
+  page,
+}, testInfo) => {
+  const { today } = await openCoach(page);
   await today.getByRole("button", { name: "Nutrition", exact: true }).click();
   const nutrition = page.getByRole("dialog", { name: "Nutrition", exact: true });
   await expect(nutrition.getByRole("button", { name: "Shopping list" })).toBeVisible();

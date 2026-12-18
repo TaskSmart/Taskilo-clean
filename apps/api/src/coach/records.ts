@@ -2,7 +2,14 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { JobPublisher } from "@rakazo/adapter-kit";
 import { queueCoachFollowUp } from "@rakazo/adapters";
-import type { Actor, CoachEntry, CoachKind, RpcInput, RpcOutput } from "@rakazo/contracts";
+import type {
+  Actor,
+  CoachEntry,
+  CoachKind,
+  CoachRunManualCardio,
+  RpcInput,
+  RpcOutput,
+} from "@rakazo/contracts";
 import {
   COACH_ACTIVE_PLAN_ID,
   COACH_PREFERENCES_RECORD_ID,
@@ -18,6 +25,7 @@ import {
   coachHealthDay,
   coachPlanRecipe,
   coachRouteKilometers,
+  coachRunCardio,
   coachSameBarcode,
 } from "@rakazo/core";
 import type { CoachRecord, PrismaClient } from "@rakazo/db";
@@ -390,6 +398,7 @@ export async function saveCoachEntry(
   actor: Actor,
   input: RpcInput<"coach/save">,
   jobs: JobPublisher,
+  manualCardio?: CoachRunManualCardio,
 ) {
   const { entry: offered, date, expectedRevision, fromPlan, fromTrainingPlan } = input;
   const submitted = await withNamedExercisesResolved(offered);
@@ -480,6 +489,30 @@ export async function saveCoachEntry(
               asEntry(saved).entry,
             )
           : null;
+      // A stale or racing completion must roll back its cardio too. A retry may reuse
+      // only the exact record previously saved for this completion.
+      if (manualCardio) {
+        if (entry.kind !== "run_session" || entry.cardioId !== manualCardio.id) throw conflict();
+        const cardio = coachRunCardio(entry, manualCardio);
+        const identity = { ...owner(actor), recordId: manualCardio.id };
+        const row = await tx.coachRecord.findUnique({
+          where: { spaceId_userId_recordId: identity },
+        });
+        if (row) {
+          if (
+            row.revision !== 1 ||
+            row.date !== date ||
+            !isDeepStrictEqual(readableEntry(row)?.entry, cardio)
+          )
+            throw conflict();
+        } else {
+          if (previous?.entry.kind !== "run_session" || previous.entry.status !== "planned")
+            throw conflict();
+          await tx.coachRecord.create({
+            data: { ...identity, date, kind: "cardio", content: cardio },
+          });
+        }
+      }
       const content = entry as Prisma.InputJsonObject;
       // Device totals are replacements for a source and day. The OS already deduplicates devices.
       const expected = entry.kind === "steps" && existing ? existing.revision : expectedRevision;

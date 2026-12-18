@@ -255,6 +255,23 @@ describeIntegration("Coach training", () => {
     expect(runs.find(({ id }) => id === planned.id)).toEqual(moved);
   });
 
+  it("leaves no extra cardio record when a second device completes a stale run", async () => {
+    const planned = await planRun("2026-12-09");
+    const change = { botId, id: planned.id, expectedRevision: planned.revision };
+    await rpc("coach/training/moveRun", { ...change, date: "2026-12-11" });
+    const cardio = {
+      id: randomUUID(),
+      date: planned.date,
+      minutes: 25,
+      kilometers: null,
+      effort: null,
+      notes: "",
+    };
+    const response = await raw("coach/training/completeRun", { ...change, done: { cardio } });
+    expect(response.status).toBe(409);
+    expect(await rpc("coach/entry", { botId, id: cardio.id })).toBeNull();
+  });
+
   it("completes a run entered by hand, saving its cardio once and dating the run by it", async () => {
     const planned = await planRun("2026-12-09");
     const cardio = {

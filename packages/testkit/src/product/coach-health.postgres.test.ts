@@ -171,7 +171,7 @@ describeIntegration("Coach device health", () => {
       botId: bot.id,
       source: "ios",
       date,
-      readings: { weightKg: 70.5, waistCm: 81 },
+      readings: { weightKg: 70.5, waistCm: 81, waterMl: 750, restingHeartRate: 60 },
     });
     const { values } = await rpc("coach/health/day", { botId: bot.id, date });
     expect(values).toEqual(
@@ -180,9 +180,11 @@ describeIntegration("Coach device health", () => {
         { metric: "active_energy", source: "android", value: 350 },
         { metric: "weight", source: "ios", value: 70.5 },
         { metric: "waist", source: "ios", value: 81 },
+        { metric: "hydration", source: "ios", value: 750 },
+        { metric: "resting_heart_rate", source: "ios", value: 60 },
       ]),
     );
-    expect(values).toHaveLength(4);
+    expect(values).toHaveLength(6);
     expect(
       await rpc("coach/health/forget", { botId: bot.id, source: "android", metric: "weight" }),
     ).toEqual({ removed: 1 });

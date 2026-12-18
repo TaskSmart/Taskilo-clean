@@ -3,7 +3,9 @@ import { useLingui } from "@lingui/react/macro";
 import type { CoachHealthMetric } from "@rakazo/contracts";
 import { useRef, useState } from "react";
 import { Alert, Text } from "react-native";
+import { selectedSpaceId } from "../../lib/api/api";
 import { refreshCoachReads } from "../../lib/api/roster-signals";
+import { coachDeviceScope, coachOwnerKey } from "../../lib/coach/device-seal";
 import type { CoachHealthConsent } from "../../lib/coach/health-consent";
 import {
   loadCoachHealthConsent,
@@ -51,7 +53,11 @@ export function NativeCoachHealth({ botId, date }: { botId: string; date: string
 }
 
 function consentQuery(botId: string) {
-  return accountQuery(`coach-health-consent:${botId}`, () => loadCoachHealthConsent(botId));
+  const scope = JSON.stringify([selectedSpaceId(), botId]);
+  return accountQuery(`coach-health-consent:${scope}`, async () => {
+    const owner = await coachOwnerKey(await coachDeviceScope(), botId);
+    return { owner, consent: await loadCoachHealthConsent(owner) };
+  });
 }
 
 function HealthImport({ botId, date }: { botId: string; date: string }) {
@@ -60,13 +66,14 @@ function HealthImport({ botId, date }: { botId: string; date: string }) {
   const source = coachHealthSource()!;
   const store = coachHealthStoreName();
   const read = consentQuery(botId);
-  const consent = useScreenQuery(read).data;
+  const saved = useScreenQuery(read).data;
+  const consent = saved?.consent;
   const dayKey = rpcQuery("coach/health/day", { botId, date }).queryKey;
   const remember = async (next: CoachHealthConsent) => {
-    await saveCoachHealthConsent(botId, next);
+    await saveCoachHealthConsent(saved!.owner, next);
     // The read that ran when the system sheet closed never shows what this replaces.
     await queryClient.cancelQueries({ queryKey: read.queryKey });
-    queryClient.setQueryData(read.queryKey, next);
+    queryClient.setQueryData(read.queryKey, { owner: saved!.owner, consent: next });
   };
   const choicesVersion = useRef(0);
   const toggle = useSave({
@@ -93,7 +100,7 @@ function HealthImport({ botId, date }: { botId: string; date: string }) {
       const version = choicesVersion.current;
       const { readings, denied } = await readCoachHealth(metrics, date);
       // The owner may have switched a measurement off while the phone was reading it.
-      const allowed = await loadCoachHealthConsent(botId);
+      const allowed = await loadCoachHealthConsent(saved!.owner);
       if (
         version !== choicesVersion.current ||
         metrics.some((metric) => !allowed.metrics.includes(metric))
@@ -101,7 +108,7 @@ function HealthImport({ botId, date }: { botId: string; date: string }) {
         throw new Error(t`Health access changed. Import again.`);
       }
       const result = await send("coach/health/import", { botId, source, date, readings });
-      const latest = await loadCoachHealthConsent(botId);
+      const latest = await loadCoachHealthConsent(saved!.owner);
       if (
         version === choicesVersion.current &&
         metrics.every((metric) => latest.metrics.includes(metric))

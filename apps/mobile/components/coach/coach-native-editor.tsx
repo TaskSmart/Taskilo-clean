@@ -77,7 +77,10 @@ function Editor({
 }: NativeCoachEditorProps) {
   const { t } = useLingui();
   const tokens = useMobileTokens();
-  const [draft, setDraft] = useState(initial);
+  const [edited, setDraft] = useState<NativeCoachDraft | undefined>(
+    reviewNow || initial.chatDraft ? initial : undefined,
+  );
+  const draft = edited ?? initial;
   // Like the draft, the review stays as opened: a save whose answer was lost marks the draft
   // saved underneath, and a retry still confirms that same draft. Discarding follows the server.
   const [review] = useState(reviewNow);

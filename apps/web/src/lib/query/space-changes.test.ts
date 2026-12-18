@@ -45,15 +45,17 @@ it("marks the nested MCP server list stale after a capabilities signal", async (
   expect(client.getQueryState(tools)?.isInvalidated).toBe(false);
 });
 
-it("marks Coach workstream reads stale after a Coach signal", async () => {
+it("marks Coach record and workstream reads stale after a Coach signal", async () => {
   const client = new QueryClient();
+  const entry = key("coach", "entry");
   const runs = key("coach", "training", "runs");
   const day = key("coach", "health", "day");
   const roster = key("bots", "list");
-  for (const queryKey of [runs, day, roster]) client.setQueryData(queryKey, []);
+  for (const queryKey of [entry, runs, day, roster]) client.setQueryData(queryKey, []);
 
   await spaceChanged("coach", client);
 
+  expect(client.getQueryState(entry)?.isInvalidated).toBe(true);
   expect(client.getQueryState(runs)?.isInvalidated).toBe(true);
   expect(client.getQueryState(day)?.isInvalidated).toBe(true);
   expect(client.getQueryState(roster)?.isInvalidated).toBe(false);
