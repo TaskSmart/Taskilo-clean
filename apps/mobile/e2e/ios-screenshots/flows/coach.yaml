@@ -25,30 +25,30 @@ name: Coach
     timeout: 20000
 - tapOn: "Today"
 - extendedWaitUntil:
-    visible: "Cardio.*"
+    visible: "(Running, )?Cardio"
     timeout: 15000
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 02-coach-today
-- tapOn: "Nutrition"
+- tapOn: "(Food, )?Nutrition"
 - extendedWaitUntil:
-    visible: "Pantry"
+    visible: "([^,]+, )?Pantry"
     timeout: 15000
 - takeScreenshot: 05-coach-nutrition
-- tapOn: "Recipes"
+- tapOn: "([^,]+, )?Recipes"
 - extendedWaitUntil:
-    visible: "New recipe"
+    visible: "([^,]+, )?New recipe"
     timeout: 15000
 - takeScreenshot: 06-coach-recipes
 - tapOn: "Overview"
-- tapOn: "Cardio.*"
+- tapOn: "(Running, )?Cardio"
 - extendedWaitUntil:
-    visible: "Create activity"
+    visible: "([^,]+, )?Create activity"
     timeout: 15000
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 03-coach-cardio
-- tapOn: "Build run intervals"
+- tapOn: "([^,]+, )?Build run intervals"
 - extendedWaitUntil:
     visible: "Save"
     timeout: 15000
@@ -56,7 +56,7 @@ name: Coach
     element: "Cancel"
     direction: DOWN
 - tapOn: "Cancel"
-- tapOn: "Record a run or walk"
+- tapOn: "([^,]+, )?Record a run or walk"
 - extendedWaitUntil:
     visible: "Start recording"
     timeout: 15000
