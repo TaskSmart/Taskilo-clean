@@ -13,6 +13,7 @@ import {
   Monitor,
   Settings,
   ShieldCheck,
+  Smartphone,
   Volume2,
   Wallet,
 } from "lucide-react";
@@ -29,6 +30,7 @@ export type SettingsNavItem = {
 
 /** Account settings in nav order; a Space's own page opens from Spaces. */
 export function useSettingsNavItems(available: {
+  phone: boolean;
   wallet: boolean;
   updates: boolean;
   labs: boolean;
@@ -83,6 +85,9 @@ export function useSettingsNavItems(available: {
     ...(available.labs ? [{ id: "labs" as const, label: t`Labs`, icon: FlaskConical }] : []),
     { id: "usage", label: t`Usage`, icon: Gauge },
     { id: "billing", label: t`Billing`, icon: CreditCard },
+    ...(available.phone
+      ? [{ id: "phone" as const, label: t`Mobile Connect`, icon: Smartphone }]
+      : []),
     {
       id: "spaces",
       label: t`Spaces`,

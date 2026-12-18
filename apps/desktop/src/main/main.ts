@@ -36,6 +36,7 @@ import { probeServer } from "./server-probe.js";
 import { installServerHeaders } from "./setup/server-request-headers.js";
 import {
   DEFAULT_LOCAL_WEB_URL,
+  DEFAULT_TASKILO_SERVER_URL,
   desktopStackImageTag,
   managedLocalOpenUrl,
   maySendDesktopStackToken,
@@ -113,6 +114,8 @@ import {
 import type { ServerBundle } from "./this-computer/mac-runtime.js";
 import { nativeStackEligible, readServerBundle } from "./this-computer/mac-runtime.js";
 import { NativeStackController, prefetchForUpdate } from "./this-computer/native-stack.js";
+import { registerPhoneAccessIpc } from "./this-computer/phone-access.js";
+import { standalonePhoneAccess } from "./this-computer/standalone-phone-access.js";
 import {
   StackStopMenuAvailability,
   stopStackLeftBehind,
@@ -328,6 +331,8 @@ function restoreLocalSignup(window: BrowserWindow) {
     allowLocalSignupIn(window.webContents.session, true),
   );
 }
+const distribution = readDistributionProfile(path.join(import.meta.dirname, "distribution.json"));
+
 async function openAppOnce(targetUrl: string, switching: boolean) {
   const managedLocal =
     desktop.currentSetup?.mode === "new" && targetUrl === desktop.localStack.webUrl();
@@ -340,13 +345,14 @@ async function openAppOnce(targetUrl: string, switching: boolean) {
   let win: BrowserWindow | null = null;
   try {
     await allowLocalSignupIn(target.value, managedLocal);
-    const documentUrl = await resolveAppDocumentUrl(targetUrl);
-    await installBundledRenderer(
-      documentUrl,
+    const bundled = await installBundledRenderer(
+      targetUrl,
       target.value,
       target.partition,
-      desktop.currentSetup?.mode === "new",
+      managedLocal,
+      distribution.kind === "managed" ? distribution.serverUrl : DEFAULT_TASKILO_SERVER_URL,
     );
+    const documentUrl = bundled ? targetUrl : await resolveAppDocumentUrl(targetUrl);
     const created = createWindow(documentUrl, target.partition);
     win = created.win;
     // Kept until the caller commits (after setup.json is written) or the switch is abandoned.
@@ -635,7 +641,6 @@ app.whenReady().then(async () => {
         ...events,
       }),
   });
-  const distribution = readDistributionProfile(path.join(import.meta.dirname, "distribution.json"));
   desktop.currentSetup = distribution.kind === "self-hosted" ? await readSetup(userDataDir) : null;
   const userStackDir = stackDir(userDataDir);
   const resourceDir = stackResourceDir({
@@ -841,6 +846,13 @@ app.whenReady().then(async () => {
     createClipboardHandler(permissionTarget, (text) => clipboard.writeText(text)),
   );
   handleIpc("desktop.passkeys.rpIds", () => passkeyRpIds);
+  const externalServer = target.kind === "app" && target.source === "env";
+  const standalone =
+    externalServer && !app.isPackaged
+      ? standalonePhoneAccess(process.env, path.resolve(app.getAppPath(), "../web"), localWebUrl)
+      : null;
+  if (standalone) app.once("will-quit", () => standalone.close());
+  registerPhoneAccessIpc(userStackDir, externalServer ? standalone : undefined);
   handleIpc("desktop.monitoring.enabled", () => reportsErrors);
   handleIpc("desktop.server.change", () => {
     showSetupWindow();

@@ -96,6 +96,7 @@ function method(path: string | null): HistoryEntry["method"] {
       return "password";
     case "/sign-in/email-otp":
       return "code";
+    case "/mobile-passkey/exchange":
     case "/passkey/verify-authentication":
       return "passkey";
     case "/callback/:id":

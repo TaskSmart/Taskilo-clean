@@ -3,6 +3,7 @@ import { IncomingBotCallSchema, SpaceChangeKind } from "@rakazo/contracts";
 import {
   cancelResponseBody,
   displayIdentityEvent,
+  errorStatus,
   IDLE_TIMEOUT_MS,
   isServerUnreachable,
   isUnreachableStatus,
@@ -172,15 +173,29 @@ async function subscribeRpcEvents(
       used = required;
     };
     const emitFrame = (bytes: Uint8Array) => {
-      const data = decoder
-        .decode(bytes)
-        .split("\n")
+      const lines = decoder.decode(bytes).split("\n");
+      const data = lines
         .filter((line) => line.startsWith("data:"))
         .map((line) => line.slice(5).trim())
         .join("");
       if (!data || data === "[DONE]") return;
+      let parsed: { json?: ThreadEvent };
       try {
-        const parsed = JSON.parse(data) as { json?: ThreadEvent; error?: { message?: string } };
+        parsed = JSON.parse(data);
+      } catch {
+        return;
+      }
+      // A subscription can fail after HTTP 200. Preserve the RPC status so the
+      // caller stops retrying a disabled feature or a refused session.
+      if (lines.some((line) => line.startsWith("event:") && line.slice(6).trim() === "error")) {
+        if (!current() || signal.aborted) return;
+        const status = errorStatus(parsed?.json);
+        if (status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599) {
+          throw httpError(`rpc ${procedure} failed (${status})`, { status, headers: res.headers });
+        }
+        throw new Error(`rpc ${procedure} stream failed`);
+      }
+      try {
         const signalType: string | undefined = parsed.json?.type;
         if (
           procedure === "notifications/subscribe" &&
@@ -204,7 +219,7 @@ async function subscribeRpcEvents(
           onEvent(event);
         }
       } catch {
-        // Malformed frames and callback errors do not interrupt the subscription.
+        // A callback error does not interrupt the subscription.
       }
     };
     while (!signal.aborted) {

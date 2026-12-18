@@ -48,7 +48,7 @@ test("messaging settings show linked chat apps, channels, connections, and team 
               provider: "whatsapp",
               address: "+15551230001",
               botId: "bot-1",
-              botName: "Chief",
+              botName: "Steve",
             },
             {
               id: "mi-2",
@@ -191,13 +191,13 @@ test("messaging settings show linked chat apps, channels, connections, and team 
   await expect(messagingSettings).toBeVisible();
   // One row per chat app: connected ones say which account and bot, the rest offer Connect.
   await expect(messagingSettings.getByText("Example workspace", { exact: false })).toBeVisible();
-  await expect(messagingSettings.getByText("+15551230001, Chief")).toBeVisible();
+  await expect(messagingSettings.getByText("+15551230001, Steve")).toBeVisible();
   await expect(messagingSettings.getByText("424242, Lead")).toBeVisible();
   // Each request says what it asks: a group the bot was added to, or another person's bot.
-  await expect(messagingSettings.getByText("Chief was invited to Family")).toBeVisible();
+  await expect(messagingSettings.getByText("Steve was invited to Family")).toBeVisible();
   await expect(messagingSettings.getByText("iMessage group")).toBeVisible();
   await expect(
-    messagingSettings.getByText("Dana's Assistant wants to connect to Chief"),
+    messagingSettings.getByText("Dana's Assistant wants to connect to Steve"),
   ).toBeVisible();
   await expect(messagingSettings.getByRole("button", { name: "Allow" })).toHaveCount(2);
   await expect(messagingSettings.getByRole("button", { name: "Connect Feishu" })).toBeEnabled();
@@ -240,12 +240,12 @@ test("messaging settings show linked chat apps, channels, connections, and team 
   await settings.getByTestId("settings-nav-messaging").click();
 
   await expect(messagingSettings).toBeVisible();
-  await expect(messagingSettings.getByText("+15551230001, Chief")).toBeVisible();
+  await expect(messagingSettings.getByText("+15551230001, Steve")).toBeVisible();
   await expect(messagingSettings.getByText("424242, Lead")).toBeVisible();
   // The request sentences follow the new language too.
-  await expect(messagingSettings.getByText("Chief이(가) Family에 초대되었습니다")).toBeVisible();
+  await expect(messagingSettings.getByText("Steve이(가) Family에 초대되었습니다")).toBeVisible();
   await expect(
-    messagingSettings.getByText("Dana님의 Assistant이(가) Chief에 연결하려고 합니다"),
+    messagingSettings.getByText("Dana님의 Assistant이(가) Steve에 연결하려고 합니다"),
   ).toBeVisible();
   await expect(messagingSettings.getByRole("button", { name: "허용" })).toHaveCount(2);
 

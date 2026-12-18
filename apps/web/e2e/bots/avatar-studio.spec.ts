@@ -44,11 +44,17 @@ test("bot settings open Avatar Studio on the Bot tab", async ({ page }, testInfo
   await expect(heart).toHaveAttribute("aria-pressed", "false");
 
   await studio.getByRole("tab", { name: "Taskilo", exact: true }).click();
+  const previousSize = page.viewportSize();
+  await page.setViewportSize({ width: 1134, height: 650 });
   await studio.getByRole("button", { name: "3D", exact: true }).click();
   await studio.getByRole("button", { name: "Headphones", exact: true }).click();
   await studio.getByRole("button", { name: "Playful", exact: true }).click();
   await expect(studio.locator('[data-taskilo-type="echo-3d-headphones-playful"]')).toBeVisible();
+  await expect(studio.getByRole("button", { name: "Done", exact: true })).toBeInViewport({
+    ratio: 1,
+  });
   await captureScreenshot(page, testInfo, "avatar-studio-echo");
+  if (previousSize) await page.setViewportSize(previousSize);
   await expect(studio.getByRole("button", { name: "Classic", exact: true })).toHaveCount(0);
   await studio.getByRole("button", { name: "Flat", exact: true }).click();
   const blue = studio.getByRole("button", { name: "Cobalt Blue", exact: true });

@@ -110,6 +110,7 @@ export function MenuPicker({
   onPress,
   divider = false,
   plain = false,
+  leading,
   showLabel = true,
   disabled = false,
 }: {
@@ -121,12 +122,18 @@ export function MenuPicker({
   onPress?: () => void;
   divider?: boolean;
   plain?: boolean;
+  leading?: ReactElement;
   showLabel?: boolean;
   disabled?: boolean;
 }) {
   const styles = useThemedStyles(createStyles);
   const tokens = useMobileTokens();
   const rowStyle = [styles.row, plain && { paddingHorizontal: 0, minHeight: 44 }];
+  const plainText = plain && {
+    color: tokens.foreground,
+    fontSize: leading ? 16 : 14,
+    fontWeight: leading ? ("600" as const) : ("400" as const),
+  };
   const selected = choices.find((choice) => choice.key === value);
   const current = selected?.label ?? placeholder ?? choices[0]?.label ?? "";
   const row = {
@@ -137,17 +144,11 @@ export function MenuPicker({
   } as const;
   const content = (
     <>
-      {showLabel ? (
-        <Text style={[styles.label, plain && { color: tokens.foreground, fontSize: 14 }]}>
-          {label}
-        </Text>
-      ) : null}
+      {leading ? <View style={{ marginEnd: 4 }}>{leading}</View> : null}
+      {showLabel ? <Text style={[styles.label, plainText]}>{label}</Text> : null}
       <View style={[styles.selection, !showLabel && styles.selectionStart]}>
         {selected?.logo !== undefined ? <ProviderLogo asset={selected.logo} /> : null}
-        <Text
-          numberOfLines={1}
-          style={[styles.value, plain && { color: tokens.foreground, fontSize: 14 }]}
-        >
+        <Text numberOfLines={1} style={[styles.value, plainText]}>
           {current}
         </Text>
       </View>

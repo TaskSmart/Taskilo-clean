@@ -14,6 +14,7 @@ import {
   Users,
 } from "lucide-react";
 import { desktopBridge } from "../../lib/platform/desktop";
+import { useDesktopPhoneAccess } from "../../lib/platform/use-desktop-phone-access";
 import type { AppearancePreference } from "../../lib/preferences/ui-appearance";
 import { getUiAppearancePreference, setUiAppearance } from "../../lib/preferences/ui-appearance";
 import { useSettingsNavItems } from "../settings/settings-nav";
@@ -39,7 +40,9 @@ export function usePaletteActions({
   openSettings: (section: SettingsSection) => void;
 }): CommandPaletteAction[] {
   const { t } = useLingui();
+  const { phoneAccess } = useDesktopPhoneAccess();
   const settingsNavItems = useSettingsNavItems({
+    phone: Boolean(phoneAccess),
     wallet: Boolean(me?.paymentWalletProvider),
     updates: Boolean(desktopBridge()?.update),
     labs: Boolean(me?.labsAvailable.length),

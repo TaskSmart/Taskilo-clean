@@ -51,6 +51,112 @@ export async function passkeysAvailable(
   return Boolean(platform && capabilities?.nativePasskeys?.[platform] && (await loadNative()));
 }
 
+function httpsHostMatchesRp(url: string, rpId: string | undefined | null): boolean {
+  if (!rpId) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  return (
+    !parsed.username &&
+    !parsed.password &&
+    parsed.protocol === "https:" &&
+    hostMatchesPasskeyRpId(parsed.hostname, rpId)
+  );
+}
+
+function browserPasskeyUrl(
+  apiBase: string,
+  capabilities: Pick<AuthCapabilities, "passkeyRpId" | "passkeySignInUrl"> | null | undefined,
+): string | null {
+  const rpId = capabilities?.passkeyRpId;
+  const signInUrl = capabilities?.passkeySignInUrl;
+  if (!signInUrl || !httpsHostMatchesRp(apiBase, rpId) || !httpsHostMatchesRp(signInUrl, rpId)) {
+    return null;
+  }
+  const url = new URL(signInUrl);
+  return url.pathname === "/api/auth/mobile-passkey" && !url.search && !url.hash ? url.href : null;
+}
+
+type SignInCapabilities = Pick<
+  AuthCapabilities,
+  "passkeyRpId" | "nativePasskeys" | "passkeySignInUrl"
+>;
+export async function passkeySignInAvailable(capabilities: SignInCapabilities | null) {
+  return (
+    Boolean(browserPasskeyUrl(currentApiBase(), capabilities)) || passkeysAvailable(capabilities)
+  );
+}
+
+async function signInWithBrowserPasskey(
+  flow: ReturnType<typeof beginMobileAuthentication>,
+  expectedUrl: string,
+): Promise<boolean> {
+  const start = await fetchMobileJson<{ url?: string; verifier?: string }>(
+    `${flow.apiBase}/api/auth/mobile-passkey/start`,
+    { credentials: "omit", redirect: "error", method: "POST", headers: { origin: "rakazo://" } },
+    {},
+  );
+  if (
+    !start.response.ok ||
+    start.invalidJson ||
+    typeof start.body.url !== "string" ||
+    typeof start.body.verifier !== "string" ||
+    !start.body.verifier
+  ) {
+    throw new Error(passkeyErrorText(start.response.status, start.body, start.invalidJson));
+  }
+  flow.requireCurrent();
+  const destination = new URL(start.body.url);
+  if (!/^[A-Za-z0-9_-]{43}$/.test(destination.searchParams.get("challenge") ?? ""))
+    throw new Error(t`Could not continue`);
+  destination.searchParams.delete("challenge");
+  if (destination.href !== expectedUrl) throw new Error(t`Could not continue`);
+  const scheme = Constants.expoConfig?.scheme === "taskilo-staging" ? "taskilo-staging" : "taskilo";
+  const { openAuthSessionAsync } = await import("expo-web-browser").catch(() => {
+    throw new Error(t`Could not continue`);
+  });
+  flow.requireCurrent();
+  const page = new URL(start.body.url);
+  if (scheme === "taskilo-staging") page.searchParams.set("app", "staging");
+  const result = await openAuthSessionAsync(page.href, `${scheme}://sign-in`, {
+    preferEphemeralSession: true,
+  });
+  if (result.type !== "success") return false;
+  const callback = new URL(result.url);
+  if (
+    callback.protocol !== `${scheme}:` ||
+    callback.username ||
+    callback.password ||
+    callback.hash ||
+    callback.searchParams.getAll("code").length !== 1 ||
+    callback.host !== "sign-in" ||
+    (callback.pathname && callback.pathname !== "/")
+  ) {
+    throw new Error(t`Could not continue`);
+  }
+  const code = callback.searchParams.get("code");
+  if (!code) throw new Error(t`Could not continue`);
+  flow.requireCurrent();
+  const { response, body, invalidJson } = await fetchMobileJson<{ token?: string }>(
+    `${flow.apiBase}/api/auth/mobile-passkey/exchange`,
+    {
+      credentials: "omit",
+      redirect: "error",
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "rakazo://" },
+      body: JSON.stringify({ code, verifier: start.body.verifier }),
+    },
+    {},
+  );
+  if (!response.ok || invalidJson)
+    throw new Error(passkeyErrorText(response.status, body, invalidJson));
+  await flow.accept(response, body);
+  return true;
+}
+
 function cancelled(error: unknown) {
   if (!error || typeof error !== "object") return false;
   const code = "code" in error ? error.code : "";
@@ -60,11 +166,20 @@ function cancelled(error: unknown) {
 
 let inFlight = false;
 
-async function ceremony(register: boolean): Promise<boolean> {
+async function ceremony(
+  register: boolean,
+  capabilities?: SignInCapabilities | null,
+): Promise<boolean> {
   if (inFlight) return false;
   inFlight = true;
   try {
     const flow = beginMobileAuthentication();
+    if (!register && capabilities && !(await passkeysAvailable(capabilities))) {
+      flow.requireCurrent();
+      const url = browserPasskeyUrl(flow.apiBase, capabilities);
+      if (!url) throw new Error(t`Could not continue`);
+      return await signInWithBrowserPasskey(flow, url);
+    }
     const module = await loadNative();
     if (!module) throw new Error(translate("Could not continue"));
     const headers = register ? await authHeaders() : {};
@@ -115,7 +230,8 @@ async function ceremony(register: boolean): Promise<boolean> {
   }
 }
 
-export const signInWithPasskey = () => ceremony(false);
+export const signInWithPasskey = (capabilities?: SignInCapabilities | null) =>
+  ceremony(false, capabilities);
 
 export const addPasskey = () => ceremony(true);
 

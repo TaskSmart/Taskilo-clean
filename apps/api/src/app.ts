@@ -437,6 +437,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       : env.adminDashboardOrigin
         ? (headers) => headers?.get("origin") !== env.adminDashboardOrigin
         : undefined,
+    phonePairingEnabled: env.desktopPhonePairing === true,
     email,
     logger: authLibraryLogger("auth.request.failed"),
     onEmailError,

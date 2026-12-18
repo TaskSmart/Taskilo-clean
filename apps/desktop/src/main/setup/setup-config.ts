@@ -157,7 +157,14 @@ export function resolveStartupTarget(input: {
   if (input.forceSetup === true) return { kind: "setup" };
 
   const envUrl = input.envUrl?.trim();
-  if (envUrl !== undefined && envUrl !== "") return { kind: "app", url: envUrl, source: "env" };
+  if (envUrl !== undefined && envUrl !== "") {
+    const target = URL.parse(envUrl);
+    if (target?.pathname === "/" && normalizeServerUrl(envUrl) === DEFAULT_TASKILO_SERVER_URL) {
+      target.pathname = "/welcome";
+      return { kind: "app", url: target.href, source: "env" };
+    }
+    return { kind: "app", url: envUrl, source: "env" };
+  }
 
   if (input.saved != null) {
     const saved = parseSetupInput(input.saved);

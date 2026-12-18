@@ -56,11 +56,11 @@ export async function configureApprovalChecker(page: Page) {
 export async function completeOnboarding(page: Page, testInfo?: TestInfo) {
   await page.waitForURL(/\/(onboarding|app)/, { timeout: 20000 });
   // Optional Server integrations step (needsSetup). Skip when shown, then the
-  // first bot is created automatically — land in Chief's chat with no form.
+  // first bot is created automatically — land in Steve's chat with no form.
   const integrations = page.getByRole("heading", { name: "Server integrations", exact: true });
-  const chief = page.getByText("Chief").first();
-  await integrations.or(chief).waitFor({ timeout: 20000 });
-  if ((await chief.isVisible().catch(() => false)) && page.url().includes("/app")) {
+  const steve = page.getByText("Steve").first();
+  await integrations.or(steve).waitFor({ timeout: 20000 });
+  if ((await steve.isVisible().catch(() => false)) && page.url().includes("/app")) {
     if (testInfo) {
       await captureScreenshot(page, testInfo, "03-create-first-bot");
       await captureScreenshot(page, testInfo, "06-onboarding-complete");
@@ -72,7 +72,7 @@ export async function completeOnboarding(page: Page, testInfo?: TestInfo) {
     await page.getByRole("button", { name: "Skip", exact: true }).click();
   }
   await page.waitForURL(/\/app\//, { timeout: 20000 });
-  await expect(page.getByText("Chief").first()).toBeVisible();
+  await expect(page.getByText("Steve").first()).toBeVisible();
   if (testInfo) {
     await captureScreenshot(page, testInfo, "03-create-first-bot");
     await captureScreenshot(page, testInfo, "06-onboarding-complete");

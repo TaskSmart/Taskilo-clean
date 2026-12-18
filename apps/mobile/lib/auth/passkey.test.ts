@@ -10,6 +10,7 @@ import {
   addPasskey,
   listPasskeys,
   offerPasskeyOnce,
+  passkeySignInAvailable,
   passkeysAvailable,
   resetPasskeysForTests,
   signInWithPasskey,
@@ -468,4 +469,61 @@ it("hides passkeys when the native module is missing from the binary", async () 
   });
   const fresh = await import("./passkey");
   await expect(fresh.passkeysAvailable(server("rakazo.example.test"))).resolves.toBe(false);
+});
+
+const openBrowser = vi.hoisted(() => vi.fn());
+vi.mock("expo-web-browser", () => ({ openAuthSessionAsync: openBrowser }));
+
+describe("browser passkey sign-in", () => {
+  const options = {
+    ...server("rakazo.example.test", { ios: false, android: false }),
+    passkeySignInUrl: "https://rakazo.example.test/api/auth/mobile-passkey",
+  };
+  const url = `${options.passkeySignInUrl}?challenge=${"A".repeat(43)}`;
+  const start = { response: new Response(), body: { url, verifier: "proof" } };
+  it("uses a one-time browser exchange without making browser sign-in a native registration method", async () => {
+    expect(await passkeysAvailable(options)).toBe(false);
+    expect(await passkeySignInAvailable(options)).toBe(true);
+    vi.mocked(fetchMobileJson)
+      .mockResolvedValueOnce(start)
+      .mockResolvedValueOnce({ response: new Response(), body: { token: "signed" } });
+    openBrowser.mockResolvedValueOnce({ type: "success", url: "taskilo://sign-in?code=once" });
+    expect(await signInWithPasskey(options)).toBe(true);
+    expect(openBrowser).toHaveBeenCalledWith(url, "taskilo://sign-in", {
+      preferEphemeralSession: true,
+    });
+    expect(requests()[1]).toMatchObject({
+      path: "/api/auth/mobile-passkey/exchange",
+      credentials: "omit",
+      body: { code: "once", verifier: "proof" },
+    });
+    expect(acceptSession).toHaveBeenCalledWith(expect.any(Response), { token: "signed" });
+    expect(get).not.toHaveBeenCalled();
+  });
+  it("rejects a redirected sign-in page even on another subdomain of the same relying party", async () => {
+    vi.mocked(fetchMobileJson).mockResolvedValueOnce({
+      ...start,
+      body: { ...start.body, url: url.replace("https://", "https://other.") },
+    });
+    await expect(signInWithPasskey(options)).rejects.toThrow();
+    expect(openBrowser).not.toHaveBeenCalled();
+  });
+  it("never redeems a callback meant for another app", async () => {
+    vi.mocked(fetchMobileJson).mockResolvedValueOnce(start);
+    openBrowser.mockResolvedValueOnce({
+      type: "success",
+      url: "taskilo-staging://sign-in?code=wrong",
+    });
+    await expect(signInWithPasskey(options)).rejects.toThrow();
+    expect(requests()).toHaveLength(1);
+  });
+  it("does not exchange a code after switching servers", async () => {
+    vi.mocked(fetchMobileJson).mockResolvedValueOnce(start);
+    openBrowser.mockImplementationOnce(async () => {
+      vi.mocked(currentApiBase).mockReturnValue("https://changed.example.test");
+      return { type: "success", url: "taskilo://sign-in?code=once" };
+    });
+    await expect(signInWithPasskey(options)).rejects.toThrow();
+    expect(requests()).toHaveLength(1);
+  });
 });

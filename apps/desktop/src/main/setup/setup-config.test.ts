@@ -270,6 +270,20 @@ describe("startup target", () => {
     });
   });
 
+  it("opens the app instead of the public homepage for a Taskilo server override", () => {
+    const envUrl = `${DEFAULT_TASKILO_SERVER_URL}/?source=desktop`;
+    expect(resolveStartupTarget({ envUrl, saved })).toEqual({
+      kind: "app",
+      url: `${DEFAULT_TASKILO_SERVER_URL}/welcome?source=desktop`,
+      source: "env",
+    });
+  });
+
+  it("preserves a direct workspace link on the Taskilo service", () => {
+    const envUrl = `${DEFAULT_TASKILO_SERVER_URL}/app/example?settings=phone`;
+    expect(resolveStartupTarget({ envUrl, saved })).toMatchObject({ url: envUrl });
+  });
+
   it("ignores an empty RAKAZO_WEB_URL", () => {
     expect(resolveStartupTarget({ envUrl: "   ", saved }).kind).toBe("app");
     expect(resolveStartupTarget({ envUrl: "   ", saved })).toMatchObject({ source: "saved" });

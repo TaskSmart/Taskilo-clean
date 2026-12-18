@@ -280,6 +280,7 @@ async function renderOrganizations(
   organizations: (typeof personal)[],
   onSwitchOrganization = vi.fn(),
   onCreateOrganization = vi.fn(),
+  onMobileConnect?: () => void,
 ) {
   await act(async () =>
     root.render(
@@ -298,6 +299,7 @@ async function renderOrganizations(
           signingOut={false}
           logOutError={null}
           organizations={organizations}
+          onMobileConnect={onMobileConnect}
           activeOrganizationId="org-personal"
           onSwitchOrganization={onSwitchOrganization}
           onCreateOrganization={onCreateOrganization}
@@ -307,6 +309,17 @@ async function renderOrganizations(
   );
   return [...document.querySelector('[data-slot="popover-content"]')!.querySelectorAll("button")];
 }
+
+it("groups downloads and pairing under one Mobile Connect shortcut on desktop", async () => {
+  const onMobileConnect = vi.fn();
+  const buttons = await renderOrganizations([personal], undefined, undefined, onMobileConnect);
+  const mobile = buttons.find((button) => button.textContent === "Mobile Connect");
+  expect(document.querySelector('[data-slot="popover-content"]')?.textContent).not.toContain(
+    "Get the mobile app",
+  );
+  await act(async () => mobile!.click());
+  expect(onMobileConnect).toHaveBeenCalledOnce();
+});
 
 async function openOrganizations() {
   await act(async () =>

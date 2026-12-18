@@ -5,6 +5,7 @@ const STAGING_PROFILES = new Set([
   "managed-preview",
   "managed-apk",
   "staging-device",
+  "staging-pairing",
   "staging-simulator",
   "staging-testflight",
   "staging-play",
@@ -41,7 +42,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       throw new Error("EXPO_PUBLIC_API_URL must point to Taskilo staging for this build profile.");
     }
   }
-  const isolated = profile === "staging-device";
+  const isolated = profile === "staging-device" || profile === "staging-pairing";
   let result = config as ExpoConfig;
   if (isolated) {
     if (!result.ios?.bundleIdentifier || !result.android?.package) {

@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
+import type { Route } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import type { MemoryDocument } from "@rakazo/contracts";
+import { deferred } from "@rakazo/core/test-async";
 import {
   activeBotId,
   captureScreenshot,
@@ -32,7 +34,7 @@ test("memory and skills are readable and editable in the app", async ({ page }, 
     content: `# Memory\n\n${retiredContent}\n`,
   });
   const savedFact = `Printing jobs go to Clyde ${stamp}`;
-  const setupComposer = page.getByRole("combobox", { name: "Message Chief" });
+  const setupComposer = page.getByRole("combobox", { name: "Message Steve" });
   await setupComposer.fill(`save shared memory with: ${savedFact}`);
   await setupComposer.press("Enter");
   await expect
@@ -269,25 +271,22 @@ test("memory and skills are readable and editable in the app", async ({ page }, 
       "Open with a warm greeting.",
     ].join("\n"),
   );
-  let releaseSkillRefresh!: () => void;
-  const skillRefreshGate = new Promise<void>((resolve) => {
-    releaseSkillRefresh = resolve;
-  });
-  await page.route(
-    "**/rpc/agentSkills/list",
-    async (route) => {
-      await skillRefreshGate;
-      await route.continue();
-    },
-    { times: 1 },
-  );
-  await knowledge.getByRole("button", { name: "Save", exact: true }).click();
+  // Other subscribers can re-read the list before the editor starts its own refresh.
+  const skillRefresh = deferred<void>();
+  const listRoute = "**/rpc/agentSkills/list";
+  const holdRefresh = async (route: Route) => {
+    await skillRefresh.promise;
+    await route.continue();
+  };
+  await page.route(listRoute, holdRefresh);
   try {
+    await knowledge.getByRole("button", { name: "Save", exact: true }).click();
     await expect(editor).toBeHidden();
     await expect(skillRow).toBeDisabled();
     await captureScreenshot(page, testInfo, "85-skill-refresh-pending");
   } finally {
-    releaseSkillRefresh();
+    skillRefresh.resolve();
+    await page.unroute(listRoute, holdRefresh);
   }
   await skillRow.click();
   await expect(editor).toHaveValue(/warm greeting/);

@@ -132,6 +132,7 @@ test("launches with a narrow preload bridge and an isolated renderer", async () 
     "nativeWindowFrame",
     "oauth",
     "passkeys",
+    "phoneAccess",
     "platform",
     "server",
     "settings",

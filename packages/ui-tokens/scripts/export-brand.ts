@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
+import { exportSplash } from "./export-splash.ts";
 
 const root = new URL("../../../", import.meta.url);
 const path = (name: string) => fileURLToPath(new URL(name, root));
@@ -136,12 +137,7 @@ await png(adaptiveForeground, "apps/mobile/assets/adaptive-icon.png", 1024);
 await png(launcherBackground, "apps/mobile/assets/icon-backdrop.png", 1024);
 await png(launcherBackground, "apps/mobile/assets/icon-background.png", 1024);
 
-// Keep the splash's existing transparent padding so its visual size stays stable.
-await sharp(marketingMark, { density: 384 })
-  .resize(560, 560)
-  .extend({ top: 232, bottom: 232, left: 232, right: 232, background: "transparent" })
-  .png()
-  .toFile(path("apps/mobile/assets/splash-icon.png"));
+await exportSplash();
 
 // Android themed and notification icons must be white alpha silhouettes.
 const adaptiveAlpha = await sharp(adaptiveForeground).extractChannel("alpha").toBuffer();
@@ -190,18 +186,4 @@ for (const [density, legacySize, adaptiveSize, notificationSize] of androidDensi
   await png(adaptiveMonochrome, `${mipmapDir}/ic_launcher_monochrome.webp`, adaptiveSize);
   await png(launcherBackground, `${mipmapDir}/ic_launcher_background.webp`, adaptiveSize);
   await png(notificationIcon, `${drawableDir}/notification_icon.png`, notificationSize);
-}
-
-const splashSizes = [
-  ["apps/mobile/ios/Taskilo/Images.xcassets/SplashScreenLogo.imageset/image.png", 100],
-  ["apps/mobile/ios/Taskilo/Images.xcassets/SplashScreenLogo.imageset/image@2x.png", 200],
-  ["apps/mobile/ios/Taskilo/Images.xcassets/SplashScreenLogo.imageset/image@3x.png", 300],
-  ["apps/mobile/android/app/src/main/res/drawable-mdpi/splashscreen_logo.png", 72],
-  ["apps/mobile/android/app/src/main/res/drawable-hdpi/splashscreen_logo.png", 108],
-  ["apps/mobile/android/app/src/main/res/drawable-xhdpi/splashscreen_logo.png", 144],
-  ["apps/mobile/android/app/src/main/res/drawable-xxhdpi/splashscreen_logo.png", 216],
-  ["apps/mobile/android/app/src/main/res/drawable-xxxhdpi/splashscreen_logo.png", 288],
-] as const;
-for (const [name, size] of splashSizes) {
-  await sharp(marketingMark, { density: 384 }).resize(size, size).png().toFile(path(name));
 }

@@ -1,13 +1,19 @@
 import { EventEmitter } from "node:events";
 import type { PathLike } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Deferred } from "@rakazo/core/test-async";
 import { deferred } from "@rakazo/core/test-async";
-import { net } from "electron";
+import { app, net, session } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { desktop } from "../desktop-state.js";
 import { DEFAULT_TASKILO_SERVER_URL, sessionPartitionForServerUrl } from "../setup/setup-config.js";
-import { PROBE_TIMEOUT_MS, resolveAppDocumentUrl, resolveSessionForTarget } from "./app-window.js";
+import {
+  installBundledRenderer,
+  PROBE_TIMEOUT_MS,
+  resolveAppDocumentUrl,
+  resolveSessionForTarget,
+} from "./app-window.js";
 
 /** A hidden probe window whose navigation never finishes. */
 type ProbeWindow = EventEmitter & {
@@ -33,7 +39,11 @@ const state = vi.hoisted(() => {
     probes: [] as ProbeWindow[],
     /** Never resolves and never emits did-finish-load or did-fail-load. */
     load: undefined as Deferred<void> | undefined,
-    defaultSession: { cookies: { get: vi.fn(async () => [] as { name: string }[]) } },
+    defaultSession: {
+      cookies: { get: vi.fn(async () => [] as { name: string }[]) },
+      protocol: { handle: vi.fn<typeof session.defaultSession.protocol.handle>() },
+      fetch: vi.fn<typeof session.defaultSession.fetch>(),
+    },
     partitioned,
     fromPartition: vi.fn(() => partitioned),
     existsSync: (target: PathLike) => String(target).endsWith("Local Storage"),
@@ -47,13 +57,15 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...actual, writeFile: state.writeFile };
+  return { ...actual, writeFile: state.writeFile, readFile: vi.fn(actual.readFile) };
 });
 
 vi.mock("electron", () => ({
   app: {
     getPath: () => "/tmp/rakazo-user-data",
-    isPackaged: false,
+    get isPackaged() {
+      return false;
+    },
     getAppPath: () => "/tmp/rakazo-app",
   },
   BrowserWindow: vi.fn(function BrowserWindow() {
@@ -95,6 +107,31 @@ it("opens Taskilo Cloud sign-in when the deployment does not yet serve the welco
 
   await expect(resolveAppDocumentUrl(welcome)).resolves.toBe(signIn);
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([welcome, signIn]);
+});
+
+it("serves the packaged account welcome screen without loading a remote document", async () => {
+  const packaged = vi.spyOn(app, "isPackaged", "get").mockReturnValue(true);
+  vi.stubGlobal(
+    "process",
+    Object.assign(Object.create(process), { resourcesPath: "/tmp/desktop-resources" }),
+  );
+  vi.mocked(readFile)
+    .mockRejectedValueOnce(Object.assign(new Error("missing"), { code: "ENOENT" }))
+    .mockResolvedValueOnce(Buffer.from("<main>Taskilo</main>"));
+  try {
+    const url = `${ORIGIN}/welcome`;
+    await installBundledRenderer(url, session.defaultSession, null, false, ORIGIN);
+    const handler = state.defaultSession.protocol.handle.mock.calls[0]![1];
+    const response = await handler(new Request(url, { headers: { accept: "text/html" } }));
+    expect(await response.text()).toBe("<main>Taskilo</main>");
+    expect(readFile).toHaveBeenLastCalledWith(
+      path.join(process.resourcesPath, "web", "index.html"),
+    );
+    expect(state.defaultSession.fetch).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    packaged.mockRestore();
+  }
 });
 
 function track(pending: Promise<unknown>) {

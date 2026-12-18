@@ -1,6 +1,7 @@
 import { i18n } from "@lingui/core";
 import { I18nProvider } from "@lingui/react";
 import { useLingui } from "@lingui/react/macro";
+import { useTimeout } from "@rakazo/chat-ui/hooks";
 import type { LinkFavicons } from "@rakazo/chat-ui/native";
 import {
   CodeCopyButtonContext,
@@ -19,7 +20,11 @@ import {
   useRouter,
   useSegments,
 } from "expo-router";
-import * as SplashScreen from "expo-splash-screen";
+import {
+  setOptions as configureSplash,
+  hideAsync as hideSplash,
+  preventAutoHideAsync as holdSplash,
+} from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -28,6 +33,7 @@ import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-g
 import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-controller";
 import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { LaunchReady } from "../components/auth/welcome-launch";
 import { CallCard } from "../components/calls/CallCard";
 import { IncomingCall } from "../components/calls/IncomingCall";
 import { LiveVoiceMediaHost } from "../components/calls/LiveVoiceMediaHost";
@@ -131,11 +137,20 @@ registerSessionDiskCache((sameAccount) => {
 installClientUpdates();
 registerSessionDiskCache(() => void clearAppBadge());
 // Keep the splash up until the saved appearance applies, so the first frame isn't in the OS scheme.
-void SplashScreen.preventAutoHideAsync().catch(() => undefined);
+// Crossfade on iOS so the root background cannot flash between the two faces.
+configureSplash({ duration: 100, fade: Platform.OS === "ios" });
+void holdSplash().catch(() => undefined);
 
 const DIVIDER_GRAB_WIDTH = 24;
 // Screens that take the whole window even when it is wide enough for the chat list beside them.
-const FULL_WINDOW_ROUTES = new Set(["/sign-in", "/server", "/image", "/computer", "/share"]);
+const FULL_WINDOW_ROUTES = new Set([
+  "/sign-in",
+  "/server",
+  "/pair",
+  "/image",
+  "/computer",
+  "/share",
+]);
 
 /** On a wide window the chat list stays on the left and the stack shows the open chat beside it. */
 function SplitFrame({ children }: { children: ReactNode }) {
@@ -369,12 +384,20 @@ function LayoutContent() {
     };
   }, [resolved]);
 
+  // Keep the native logo over the initial redirect instead of exposing the empty inbox.
+  const [surfaceReady, setSurfaceReady] = useState(false);
+  const showSurface = useCallback(() => setSurfaceReady(true), []);
+  const waitingForRoute = ready && (pathname === "/" || pathname === "/sign-in") && !surfaceReady;
+  useTimeout(showSurface, waitingForRoute ? 1200 : null);
+  const [launched, setLaunched] = useState(false);
   useEffect(() => {
-    if (appearanceReady && ready)
-      void SplashScreen.hideAsync()
+    if (appearanceReady && ready && !waitingForRoute && !launched) {
+      setLaunched(true);
+      void hideSplash()
         .then(completeMobileStartup)
         .catch(() => undefined);
-  }, [appearanceReady, ready]);
+    }
+  }, [appearanceReady, ready, waitingForRoute, launched]);
 
   useEffect(() => {
     if (!ready) return;
@@ -425,9 +448,10 @@ function LayoutContent() {
         // restart waits for the language to load rather than saving the default.
         // Notification restoration must not keep the native splash visible.
         void loadSessionToken()
-          .then((token) =>
-            resumeLiveNotifications(currentApiBase(), token, selectedSpaceId() ?? ""),
-          )
+          .then((token) => {
+            if (token) setSurfaceReady(true);
+            return resumeLiveNotifications(currentApiBase(), token, selectedSpaceId() ?? "");
+          })
           .catch(() => undefined);
       })
       .finally(() => setReady(true));
@@ -445,20 +469,22 @@ function LayoutContent() {
                   <SplitFrame>
                     <Stack
                       screenLayout={({ navigation, options, children }) => (
-                        <AvatarScreenFocus navigation={navigation}>
-                          {/* Sheets and modals cover the window, so the chat list is not beside them. */}
-                          {options.presentation && options.presentation !== "card" ? (
-                            <InboxBesideContext.Provider value={false}>
-                              <CallKeyboardContext.Provider
-                                value={Platform.OS === "ios" ? false : call}
-                              >
-                                {children}
-                              </CallKeyboardContext.Provider>
-                            </InboxBesideContext.Provider>
-                          ) : (
-                            children
-                          )}
-                        </AvatarScreenFocus>
+                        <LaunchReady.Provider value={showSurface}>
+                          <AvatarScreenFocus navigation={navigation}>
+                            {/* Sheets and modals cover the window, so the chat list is not beside them. */}
+                            {options.presentation && options.presentation !== "card" ? (
+                              <InboxBesideContext.Provider value={false}>
+                                <CallKeyboardContext.Provider
+                                  value={Platform.OS === "ios" ? false : call}
+                                >
+                                  {children}
+                                </CallKeyboardContext.Provider>
+                              </InboxBesideContext.Provider>
+                            ) : (
+                              children
+                            )}
+                          </AvatarScreenFocus>
+                        </LaunchReady.Provider>
                       )}
                       screenOptions={{
                         headerStyle: { backgroundColor: navigationTheme.colors.background },
@@ -484,7 +510,10 @@ function LayoutContent() {
                         }}
                       />
                       <Stack.Screen name="share" options={{ headerShown: false }} />
-                      <Stack.Screen name="sign-in" options={{ headerShown: false }} />
+                      <Stack.Screen
+                        name="sign-in"
+                        options={{ headerShown: false, animation: "none" }}
+                      />
                       <Stack.Screen
                         name="paywall"
                         options={{
@@ -514,6 +543,14 @@ function LayoutContent() {
                           presentation: Platform.OS === "ios" ? "formSheet" : "card",
                           sheetAllowedDetents: [0.6, 1],
                           sheetGrabberVisible: true,
+                        }}
+                      />
+                      <Stack.Screen
+                        name="pair/index"
+                        options={{
+                          title: t`Pair with computer`,
+                          // Pairing replaces the sign-in stack, including the screen presenting it.
+                          presentation: "card",
                         }}
                       />
                       <Stack.Screen

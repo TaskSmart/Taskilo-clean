@@ -11,15 +11,20 @@ export async function initializeSignupPolicy(
     signupsEnabled: env.signupsEnabled,
     signupAllowlist: env.signupAllowlist,
   });
-  const deploymentSettings = await prisma.signupPolicy.upsert({
-    where: { id: "default" },
-    create: {
+  // Multiple API processes can start on an empty database together. An upsert with
+  // an empty update can race between Prisma's initial read and its insert.
+  const created = await prisma.signupPolicy.createMany({
+    skipDuplicates: true,
+    data: {
       id: "default",
       signupsEnabled: environmentSignupPolicy.enabled,
       signupAllowlist: environmentSignupPolicy.allowlist.join(","),
       signupPolicyInitialized: true,
     },
-    update: {},
+  });
+  if (created.count > 0) return;
+  const deploymentSettings = await prisma.signupPolicy.findUniqueOrThrow({
+    where: { id: "default" },
   });
   if (!deploymentSettings.signupPolicyInitialized) {
     // Older versions created this row with schema defaults even though auth

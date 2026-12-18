@@ -76,7 +76,8 @@ const COACH_WORKSTREAMS = new Set<unknown>(["training", "nutrition", "health"]);
 export function spaceChanged(kind: ReadChangeKind, client = queryClient): Promise<void> {
   const procedures = READS[kind].map((procedure) => procedure.join("."));
   const filters: QueryFilters = {
-    predicate: ({ queryKey: [path] }) => {
+    predicate: ({ queryKey: [path, key] }) => {
+      if (kind === "preferences" && key === "pairedPhones") return true;
       if (!Array.isArray(path)) return false;
       if (kind === "deploymentModel" && (path[2] === "me" || path[2] === "models")) return true;
       if (

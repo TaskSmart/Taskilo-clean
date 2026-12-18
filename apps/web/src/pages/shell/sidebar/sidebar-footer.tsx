@@ -52,6 +52,7 @@ type Props = {
   onArtifacts: () => void;
   onSharedPages?: () => void;
   onSettings: () => void;
+  onMobileConnect?: () => void;
   onAdminDashboard?: () => void;
   /** How much of the member's allowance is used; the Usage row shows only with one. */
   usage?: string | null;
@@ -88,6 +89,7 @@ export function SidebarFooter({
   onArtifacts,
   onSharedPages,
   onSettings,
+  onMobileConnect,
   onAdminDashboard,
   usage,
   onUsage,
@@ -273,18 +275,30 @@ export function SidebarFooter({
               </Button>
             ))}
             <div className="my-1 border-t border-border" />
-            <a
-              className={`${buttonVariants({ variant: "ghost", size: "lg" })} w-full justify-start gap-2.5 font-normal`}
-              href={mobileDownloadUrl(
-                /Android/i.test(navigator.userAgent) ? "android" : "ios",
-                window.location.origin,
-              )}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <Smartphone className="text-muted-foreground" strokeWidth={1.75} />
-              <Trans>Get the mobile app</Trans>
-            </a>
+            {onMobileConnect ? (
+              <Button
+                variant="ghost"
+                size="lg"
+                className="w-full justify-start gap-2.5 font-normal"
+                onClick={onMobileConnect}
+              >
+                <Smartphone className="text-muted-foreground" strokeWidth={1.75} />
+                <Trans>Mobile Connect</Trans>
+              </Button>
+            ) : (
+              <a
+                className={`${buttonVariants({ variant: "ghost", size: "lg" })} w-full justify-start gap-2.5 font-normal`}
+                href={mobileDownloadUrl(
+                  /Android/i.test(navigator.userAgent) ? "android" : "ios",
+                  window.location.origin,
+                )}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <Smartphone className="text-muted-foreground" strokeWidth={1.75} />
+                <Trans>Get the mobile app</Trans>
+              </a>
+            )}
             {onInvite ? (
               <Button
                 variant="ghost"

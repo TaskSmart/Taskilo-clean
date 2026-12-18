@@ -743,7 +743,11 @@ export async function flushPendingSignOut(force = false): Promise<void> {
  * A failed response as an error the shared retry policy can read: its status, oRPC code, and any
  * Retry-After. A 426 also asks the user to update, from whichever request noticed it.
  */
-export function httpError(message: string, res: Response, code?: string): Error {
+export function httpError(
+  message: string,
+  res: Pick<Response, "status" | "headers">,
+  code?: string,
+): Error {
   if (res.status === CLIENT_UPDATE_REQUIRED_STATUS) clientBuild.onUpdateRequired();
   return Object.defineProperties(new Error(message), {
     status: { value: res.status },

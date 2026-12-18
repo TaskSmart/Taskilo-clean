@@ -26,6 +26,13 @@
       "extends": "managed-preview",
       "android": { "buildType": "apk" }
     },
+    "staging-pairing": {
+      "extends": "staging-device",
+      "env": {
+        "EXPO_PUBLIC_TASKILO_DISTRIBUTION": "custom",
+        "EXPO_PUBLIC_API_URL": "https://staging.taskilo.ai"
+      }
+    },
     "staging-simulator": {
       "extends": "managed-preview",
       "ios": {

@@ -29,7 +29,12 @@ import { oidcAuthorizationParams, socialAuthFromFields } from "@rakazo/auth";
 
 import type { LabFeature, MinimumClientBuilds, NavLink } from "@rakazo/contracts";
 
-import { isPrivateNetworkHost, parseMinimumClientBuilds, parseNavLinks } from "@rakazo/contracts";
+import {
+  isPrivateNetworkHost,
+  normalizePhoneProxyOrigin,
+  parseMinimumClientBuilds,
+  parseNavLinks,
+} from "@rakazo/contracts";
 
 import { parseCrispWebsiteId } from "@rakazo/contracts/content-security-policy";
 
@@ -88,6 +93,8 @@ export interface AppEnv extends MessagingEnvironmentValues {
   nodeEnv: string;
 
   desktopStackToken?: string;
+  desktopPhonePairing?: boolean;
+  phonePairingOrigin?: string;
 
   databaseUrl: string;
 
@@ -445,6 +452,9 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     databaseUrl: required(source, "DATABASE_URL"),
     realtimeDatabaseUrl: source.REALTIME_DATABASE_URL ?? required(source, "DATABASE_URL"),
     desktopStackToken: optional(source.RAKAZO_DESKTOP_STACK_TOKEN),
+    desktopPhonePairing: source.RAKAZO_DESKTOP_PHONE_PAIRING === "true",
+    phonePairingOrigin:
+      normalizePhoneProxyOrigin(source.RAKAZO_PHONE_PAIRING_ORIGIN ?? "") ?? undefined,
     authSecret,
     authUrl: absoluteHttpOrigin(source.BETTER_AUTH_URL, webOrigin, "BETTER_AUTH_URL"),
     webOrigin,

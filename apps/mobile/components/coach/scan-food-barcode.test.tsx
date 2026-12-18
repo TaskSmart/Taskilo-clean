@@ -7,23 +7,25 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ScanFoodBarcode } from "./scan-food-barcode";
 
 const camera = vi.hoisted(() => ({
+  installed: true,
   allowed: false,
   request: vi.fn(),
   alert: vi.fn(),
   scan: undefined as undefined | ((event: { data: string }) => void),
+}));
+vi.mock("expo-modules-core", () => ({
+  requireOptionalNativeModule: (name: string) =>
+    name === "ExpoCamera" && camera.installed ? {} : null,
 }));
 vi.mock("expo-camera", () => ({
   Camera: {
     getCameraPermissionsAsync: async () => ({ granted: camera.allowed, canAskAgain: false }),
     requestCameraPermissionsAsync: camera.request,
   },
-  CameraView: Object.assign(
-    ({ onBarcodeScanned }: { onBarcodeScanned: typeof camera.scan }) => {
-      camera.scan = onBarcodeScanned;
-      return <div>Preview</div>;
-    },
-    { isAvailableAsync: async () => true },
-  ),
+  CameraView: ({ onBarcodeScanned }: { onBarcodeScanned: typeof camera.scan }) => {
+    camera.scan = onBarcodeScanned;
+    return <div>Preview</div>;
+  },
 }));
 vi.mock("expo-router", () => ({ useIsFocused: () => true }));
 vi.mock("../../lib/native/native", () => ({ useMobileTokens: () => ({}) }));
@@ -47,6 +49,7 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
   camera.scan = undefined;
+  camera.installed = true;
 });
 
 async function open(allowed: boolean) {
@@ -60,6 +63,17 @@ async function open(allowed: boolean) {
   await act(flush);
   return { container, onCode, close: () => act(async () => root.unmount()) };
 }
+
+it("avoids opening the scanner on builds missing the native camera module", async () => {
+  camera.installed = false;
+  const { close } = await open(true);
+  try {
+    expect(camera.alert).toHaveBeenCalledWith("Camera unavailable", expect.any(String));
+    expect(camera.scan).toBeUndefined();
+  } finally {
+    await close();
+  }
+});
 
 it("leaves manual entry available without asking again after camera refusal", async () => {
   const { onCode, close } = await open(false);

@@ -2,7 +2,13 @@ import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { useBotAvatarPreview } from "@rakazo/chat-ui/hooks";
 import type { BotAvatarSet } from "@rakazo/contracts";
-import { BOT_COLOR_LIST, resolveBotAvatarSet } from "@rakazo/contracts";
+import {
+  BOT_COLOR_LIST,
+  echoType,
+  isBotAvatarValue,
+  parseEchoType,
+  resolveBotAvatarSet,
+} from "@rakazo/contracts";
 import {
   botLookState,
   botLookWithColor,
@@ -61,7 +67,7 @@ export function BotLookPicker({
   const colors = taskilo ? TASKILO_BOT_COLOR_LIST : BOT_COLOR_LIST;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3 [@media(max-height:700px)]:space-y-2">
       {onAvatarSetChange ? (
         <Tabs
           value={avatarSet}
@@ -98,7 +104,11 @@ export function BotLookPicker({
           ))}
         </ToggleGroup>
       )}
-      {taskilo ? (
+      {taskilo && !echo ? (
+        <p className="text-center text-body-sm text-muted-foreground">
+          <Trans>Choose Flat or 3D to customize this avatar.</Trans>
+        </p>
+      ) : taskilo ? (
         <>
           <fieldset>
             <legend className="mb-2 text-caption font-medium tracking-wider text-muted-foreground uppercase">
@@ -231,34 +241,65 @@ export function AvatarStudioPopover({
   const [open, setOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"bot" | "upload">("bot");
   const [dragOver, setDragOver] = useState(false);
+  const [uploadFailed, setUploadFailed] = useState(false);
+  const uploadRevision = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const preview = useBotAvatarPreview();
 
+  function selectTab(tab: "bot" | "upload") {
+    uploadRevision.current++;
+    setDragOver(false);
+    setUploadFailed(false);
+    setActiveTab(tab);
+  }
+
+  function changeOpen(next: boolean) {
+    if (next) selectTab("bot");
+    else uploadRevision.current++;
+    setOpen(next);
+  }
+
   function chooseLook(next: string, set?: BotAvatarSet) {
+    if (next === value && (!set || set === avatarSet)) return;
     onChange(next, set);
     preview.play(next);
   }
 
   function restoreDefaultAvatar() {
+    selectTab("bot");
     const color = defaultBotAvatarValue(value);
-    const next = avatarSet === "rakazo" ? botLookWithTaskiloType(color) : color;
+    const look = parseEchoType(botLookState(value, avatarSet).taskiloType);
+    const next =
+      avatarSet === "rakazo"
+        ? botLookWithTaskiloType(color, echoType({ style: look?.style ?? "flat" }))
+        : color;
     if (next !== value) chooseLook(next);
   }
 
   function processImageFile(file: File) {
-    if (!file.type.startsWith("image/")) return;
+    const revision = ++uploadRevision.current;
+    const current = () => revision === uploadRevision.current && !!fileInputRef.current;
+    const fail = () => {
+      if (current()) setUploadFailed(true);
+    };
+    setUploadFailed(false);
+    if (!file.type.startsWith("image/")) return fail();
     const reader = new FileReader();
+    reader.onerror = fail;
     reader.onload = (event) => {
-      const src = event.target?.result as string;
-      if (!src) return;
+      if (!current()) return;
+      const src = event.target?.result;
+      if (!src || typeof src !== "string") return fail();
       const img = new Image();
+      img.onerror = fail;
       img.onload = () => {
+        if (!current()) return;
         const canvas = document.createElement("canvas");
         const ctx = canvas.getContext("2d");
         const targetSize = 256;
         canvas.width = targetSize;
         canvas.height = targetSize;
-        if (!ctx) return;
+        if (!ctx || !img.width || !img.height) return fail();
 
         ctx.beginPath();
         ctx.arc(targetSize / 2, targetSize / 2, targetSize / 2, 0, Math.PI * 2);
@@ -269,8 +310,10 @@ export function AvatarStudioPopover({
         const sy = (img.height - minDim) / 2;
         ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, targetSize, targetSize);
 
-        onChange(canvas.toDataURL("image/webp", 0.9));
-        setOpen(false);
+        const image = canvas.toDataURL("image/webp", 0.9);
+        if (!isBotAvatarValue(image)) return fail();
+        onChange(image);
+        changeOpen(false);
       };
       img.src = src;
     };
@@ -303,7 +346,7 @@ export function AvatarStudioPopover({
       <button
         type="button"
         disabled={disabled}
-        onClick={() => setOpen(true)}
+        onClick={() => changeOpen(true)}
         className="group relative cursor-pointer rounded-2xl outline-none transition-transform hover:scale-[1.03] focus-visible:ring-2 focus-visible:ring-ring"
         aria-label={t`Customize bot avatar`}
         data-testid="avatar-studio-trigger"
@@ -320,13 +363,13 @@ export function AvatarStudioPopover({
         </div>
       </button>
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={changeOpen}>
         <DialogContent
           showCloseButton={false}
-          className="max-h-[94dvh] w-[calc(100%_-_1.5rem)] max-w-sm gap-3 overflow-y-auto rounded-2xl p-5 sm:max-w-sm [@media(max-height:750px)]:gap-2"
+          className="flex max-h-[calc(100dvh_-_1.5rem)] w-[calc(100%_-_1.5rem)] max-w-sm flex-col gap-2 overflow-hidden rounded-2xl p-0 sm:max-w-sm"
           data-testid="avatar-studio"
         >
-          <DialogHeader className="flex-row items-center justify-between space-y-0">
+          <DialogHeader className="shrink-0 flex-row items-center justify-between px-5 pt-3">
             <DialogTitle className="text-body font-semibold tracking-tight">
               <Trans>Avatar Studio</Trans>
             </DialogTitle>
@@ -337,7 +380,7 @@ export function AvatarStudioPopover({
               variant="ghost"
               size="icon-sm"
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={() => changeOpen(false)}
               className="rounded-full text-muted-foreground"
               aria-label={t`Close`}
             >
@@ -345,7 +388,7 @@ export function AvatarStudioPopover({
             </Button>
           </DialogHeader>
 
-          <div className="flex flex-col items-center justify-center py-2 [@media(max-height:750px)]:py-0">
+          <div className="flex shrink-0 items-center justify-center [@media(max-height:700px)]:h-16 [@media(max-height:700px)]:[&>*]:scale-75">
             <BotAvatar
               color={value}
               identity={identity}
@@ -358,10 +401,10 @@ export function AvatarStudioPopover({
 
           <Tabs
             value={activeTab}
-            onValueChange={(next) => setActiveTab(next as "bot" | "upload")}
-            className="gap-4"
+            onValueChange={(next) => selectTab(next === "upload" ? "upload" : "bot")}
+            className="min-h-0 gap-2"
           >
-            <div className="flex items-center justify-between border-b border-border pb-1">
+            <div className="mx-5 flex shrink-0 items-center justify-between border-b border-border pb-1">
               <TabsList className="rounded-full">
                 <TabsTrigger value="bot" className="rounded-full px-3 text-label">
                   <Trans>Bot</Trans>
@@ -382,7 +425,11 @@ export function AvatarStudioPopover({
               </Button>
             </div>
 
-            <TabsContent value="bot" className="pt-1" data-testid="avatar-studio-bot-tab">
+            <TabsContent
+              value="bot"
+              className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-5 pt-1 pb-2"
+              data-testid="avatar-studio-bot-tab"
+            >
               <BotLookPicker
                 value={value}
                 avatarSet={avatarSet}
@@ -390,7 +437,18 @@ export function AvatarStudioPopover({
                 onAvatarSetChange={(set, next) => chooseLook(next, set)}
               />
             </TabsContent>
-            <TabsContent value="upload">
+            <TabsContent value="upload" className="min-h-0 flex-auto overflow-y-auto px-5 py-1">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) processImageFile(file);
+                }}
+              />
               <button
                 type="button"
                 aria-label={t`Image upload area`}
@@ -408,16 +466,6 @@ export function AvatarStudioPopover({
                     : "border-border bg-muted hover:border-foreground/30"
                 }`}
               >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    if (file) processImageFile(file);
-                  }}
-                />
                 <div className="mb-2 grid size-10 place-items-center rounded-full bg-secondary text-muted-foreground">
                   <Upload size={18} strokeWidth={1.8} />
                 </div>
@@ -428,11 +476,16 @@ export function AvatarStudioPopover({
                   <Trans>Choose file</Trans>
                 </span>
               </button>
+              {uploadFailed && (
+                <p role="alert" className="mt-2 text-body-sm text-destructive">
+                  <Trans>Couldn’t use this image. Try another file.</Trans>
+                </p>
+              )}
             </TabsContent>
           </Tabs>
 
-          <DialogFooter className="-mx-5 -mb-5 border-border sm:justify-end">
-            <Button variant="secondary" size="sm" type="button" onClick={() => setOpen(false)}>
+          <DialogFooter className="mx-0 mb-0 shrink-0 flex-row justify-end border-border px-5 py-2">
+            <Button variant="secondary" size="sm" type="button" onClick={() => changeOpen(false)}>
               <Check size={14} />
               <Trans>Done</Trans>
             </Button>

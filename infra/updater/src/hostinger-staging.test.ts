@@ -40,6 +40,13 @@ describe("Hostinger staging edge", () => {
     expect(caddy.depends_on).toHaveProperty("www");
   });
 
+  it("offers phone pairing on staging with an explicit operator opt-out", () => {
+    const compose = parse(read("infra/compose/docker-compose.hostinger.yml"));
+    expect(compose.services.api.environment.RAKAZO_DESKTOP_PHONE_PAIRING).toBe(
+      `\${RAKAZO_DESKTOP_PHONE_PAIRING:-true}`,
+    );
+  });
+
   it("enables both halves of the local-agent transport on staging", () => {
     const compose = parse(read("infra/compose/docker-compose.hostinger.yml")) as {
       services: Record<string, { environment?: Record<string, string> }>;

@@ -14,6 +14,7 @@ const SETTINGS_SECTIONS = [
   "wallet",
   "usage",
   "computer",
+  "phone",
   "labs",
   "billing",
   "updates",

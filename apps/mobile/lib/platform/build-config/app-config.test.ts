@@ -48,26 +48,29 @@ describe("mobile app config", () => {
     ]);
   });
 
-  it("isolates device verification from installed apps and their update channel", () => {
-    vi.stubEnv("EAS_BUILD_PROFILE", "staging-device");
-    vi.stubEnv("EXPO_PUBLIC_API_URL", "https://staging.taskilo.ai");
-    vi.stubEnv("RAKAZO_IOS_BUNDLE_ID", "com.example.app");
-    vi.stubEnv("RAKAZO_EXPO_PROJECT_ID", "configured-project");
-    const build = appConfig(
-      context({ ...config, updates: { url: "https://example.org/release" } }),
-    );
-    expect(build).toMatchObject({
-      scheme: "taskilo-staging",
-      ios: { bundleIdentifier: "com.example.app.stagingcheck" },
-      android: { package: "com.example.app.stagingcheck" },
-      extra: {
-        iosAppGroup: "group.com.example.app.stagingcheck",
-        eas: { projectId: "configured-project" },
-      },
-      updates: { enabled: false },
-    });
-    expect(build.updates?.url).toBeUndefined();
-  });
+  it.each(["staging-device", "staging-pairing"])(
+    "isolates %s from installed apps and their update channel",
+    (profile) => {
+      vi.stubEnv("EAS_BUILD_PROFILE", profile);
+      vi.stubEnv("EXPO_PUBLIC_API_URL", "https://staging.taskilo.ai");
+      vi.stubEnv("RAKAZO_IOS_BUNDLE_ID", "com.example.app");
+      vi.stubEnv("RAKAZO_EXPO_PROJECT_ID", "configured-project");
+      const build = appConfig(
+        context({ ...config, updates: { url: "https://example.org/release" } }),
+      );
+      expect(build).toMatchObject({
+        scheme: "taskilo-staging",
+        ios: { bundleIdentifier: "com.example.app.stagingcheck" },
+        android: { package: "com.example.app.stagingcheck" },
+        extra: {
+          iosAppGroup: "group.com.example.app.stagingcheck",
+          eas: { projectId: "configured-project" },
+        },
+        updates: { enabled: false },
+      });
+      expect(build.updates?.url).toBeUndefined();
+    },
+  );
 
   it("keeps a local staging build detached from the upstream project", () => {
     vi.stubEnv("EAS_BUILD_PROFILE", "staging-device");

@@ -19,6 +19,7 @@ import { useBilling } from "../../../components/billing/SubscriptionGate";
 import { CreateOrganizationDialog } from "../../../components/spaces/CreateOrganizationDialog";
 import { InviteDialog } from "../../../components/spaces/InviteDialog";
 import { useSignOut } from "../../../lib/auth/sign-out";
+import { useDesktopPhoneAccess } from "../../../lib/platform/use-desktop-phone-access";
 import type { BotsSidebarDensity } from "../../../lib/preferences/bots-sidebar-density-pref";
 import { useQueryUserId } from "../../../lib/query/query";
 import { switchOrganization, useOrganizations } from "../../../lib/spaces/organizations";
@@ -376,6 +377,7 @@ function ShellSidebarFooter({
       ? billing.byokFreeUntil
       : null;
   const usage = useUsageHint();
+  const { phoneAccess } = useDesktopPhoneAccess();
   const [menuOpen, setMenuOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [creatingOrganization, setCreatingOrganization] = useState(false);
@@ -451,6 +453,14 @@ function ShellSidebarFooter({
           setMenuOpen(false);
           openSettings("general");
         }}
+        onMobileConnect={
+          phoneAccess
+            ? () => {
+                setMenuOpen(false);
+                openSettings("phone");
+              }
+            : undefined
+        }
         onAdminDashboard={
           canAdminister
             ? () => {

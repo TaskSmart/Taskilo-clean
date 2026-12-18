@@ -147,7 +147,7 @@ describe("service worker", () => {
       throw new TypeError("offline");
     };
     const sw = setup();
-    const previous = await sw.scope.caches.open("rakazo-shell-20261022100000");
+    const previous = await sw.scope.caches.open("taskilo-shell-20261022100000");
     await previous.put("/", new Response("shell from last build"));
     expect(await (await sw.fetch("/t/123", "navigate"))!.text()).toBe("shell from last build");
   });

@@ -20,6 +20,7 @@ import { ArrowLeft, ArrowUpRight, FileText, Plug } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { authClient } from "../../lib/auth/auth";
 import { connectMcpOauth } from "../../lib/integrations/mcp-connect";
+import { pluginSourceLink } from "../../lib/integrations/plugin-source-link";
 import { useSave } from "../../lib/query/query";
 import {
   currentSpaceSelectionGeneration,
@@ -451,7 +452,7 @@ function MarketplaceActions({
                   <code>{detail.resolvedSha.slice(0, 12)}</code>
                   <a
                     className="inline-flex items-center gap-1 underline"
-                    href={sourceLink(
+                    href={pluginSourceLink(
                       preview?.installedSource ?? install?.source ?? selection.installedSource,
                       detail.resolvedSha,
                     )}
@@ -772,15 +773,4 @@ function MarketplaceActions({
       )}
     </section>
   );
-}
-function sourceLink(source: string, sha: string): string {
-  try {
-    const [base, subdir] = source.split("#");
-    const url = new URL(base!.replace(/@[a-f0-9]{40}$/, ""));
-    if (url.protocol !== "https:" || url.hostname !== "github.com" || url.username || url.password)
-      return "https://github.com";
-    return `${url.origin}${url.pathname}/tree/${sha}${subdir ? `/${subdir.split("/").map(encodeURIComponent).join("/")}` : ""}`;
-  } catch {
-    return "https://github.com";
-  }
 }

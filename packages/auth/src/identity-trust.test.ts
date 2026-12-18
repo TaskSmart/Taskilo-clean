@@ -1556,10 +1556,12 @@ describe("passkeys", () => {
         body,
         token,
         cookie,
+        extraHeaders,
       }: {
         body?: unknown;
         token?: string;
         cookie?: string;
+        extraHeaders?: Record<string, string>;
       } = {},
     ) =>
       f.auth.handler(
@@ -1568,6 +1570,7 @@ describe("passkeys", () => {
           headers: {
             "content-type": "application/json",
             origin: webOrigin,
+            ...extraHeaders,
             ...(token ? { authorization: `Bearer ${token}` } : {}),
             ...(cookie ? { cookie } : {}),
           },
@@ -1587,7 +1590,7 @@ describe("passkeys", () => {
         body: { response: authenticator.create(challenge) },
       });
     };
-    const signInWithPasskey = async () => {
+    const signInWithPasskey = async (extraHeaders?: Record<string, string>) => {
       const options = await call("/passkey/generate-authenticate-options");
       const { challenge } = (await options.json()) as {
         challenge: string;
@@ -1595,6 +1598,7 @@ describe("passkeys", () => {
       return call("/passkey/verify-authentication", {
         cookie: challengeCookie(options),
         body: { response: authenticator.get(challenge) },
+        extraHeaders,
       });
     };
     return { ...f, call, register, signInWithPasskey };
@@ -1710,6 +1714,68 @@ describe("passkeys", () => {
     const f = fixture({ webOrigin: "http://web.example.test" });
     expect(f.auth.passkeyRpId).toBeNull();
     expect((await f.request("/passkey/generate-authenticate-options")).status).toBe(404);
+    expect((await f.request("/mobile-passkey/start", { method: "POST" })).status).toBe(404);
+  });
+
+  it("hands a PKCE-bound one-time code to mobile after browser passkey sign-in", async () => {
+    const f = passkeyFixture({ delivery: false });
+    const { token } = (await (await f.signup()).json()) as { token: string };
+    expect((await f.register(token)).status).toBe(200);
+
+    const started = await f.auth.handler(
+      new Request("https://auth.example.test/api/auth/mobile-passkey/start", {
+        method: "POST",
+        headers: { origin: "rakazo://" },
+      }),
+    );
+    expect(started.status).toBe(200);
+    const { url, verifier } = (await started.json()) as { url: string; verifier: string };
+    expect(new URL(url).origin).toBe(webOrigin);
+    const challenge = new URL(url).searchParams.get("challenge")!;
+    expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+
+    const page = await f.auth.handler(
+      new Request(`https://auth.example.test/api/auth/mobile-passkey?challenge=${challenge}`),
+    );
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-security-policy")).toContain("script-src 'self'");
+    expect(
+      (await f.auth.handler(new Request("https://auth.example.test/api/auth/mobile-passkey")))
+        .status,
+    ).toBe(400);
+
+    const verified = await f.signInWithPasskey({ "x-mobile-passkey-challenge": challenge });
+    expect(verified.status).toBe(200);
+    const code = verified.headers.get("x-mobile-passkey-code")!;
+    expect(code).toBeTruthy();
+    expect(JSON.stringify(f.data.verification)).not.toContain(code);
+
+    const exchange = (body: Record<string, string>) =>
+      f.auth.handler(
+        new Request("https://auth.example.test/api/auth/mobile-passkey/exchange", {
+          method: "POST",
+          headers: { origin: "rakazo://", "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+
+    const exchanged = await exchange({ code, verifier });
+    expect(exchanged.status).toBe(200);
+    const { token: mobileToken } = (await exchanged.json()) as { token: string };
+    expect(
+      await f.auth.api.getSession({
+        headers: new Headers({ authorization: `Bearer ${mobileToken}` }),
+      }),
+    ).toMatchObject({ user: { id: f.data.user![0]!.id } });
+
+    // Code is one-time only.
+    expect((await exchange({ code, verifier })).status).toBe(400);
+
+    // Wrong verifier fails and spends the code so it cannot be retried.
+    const verified2 = await f.signInWithPasskey({ "x-mobile-passkey-challenge": challenge });
+    const code2 = verified2.headers.get("x-mobile-passkey-code")!;
+    expect((await exchange({ code: code2, verifier: "wrong-verifier" })).status).toBe(400);
+    expect((await exchange({ code: code2, verifier })).status).toBe(400);
   });
 });
 

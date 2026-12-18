@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { deferred } from "@rakazo/core/test-async";
 import { tokensForAppearance } from "@rakazo/ui-tokens";
+import { launchEyesViewBox, taskiloBubblePath, taskiloEyesPath } from "@taskilo/brand";
 import type { ReactNode } from "react";
-import { act } from "react";
+import { act, useRef } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -21,7 +22,7 @@ import {
   signUp,
 } from "./api-auth";
 
-import { passkeysAvailable, signInWithPasskey } from "./passkey";
+import { passkeySignInAvailable, signInWithPasskey } from "./passkey";
 
 import { continueWithSso } from "./sso";
 
@@ -37,16 +38,54 @@ vi.mock("expo-router", () => ({
     return null;
   },
   useRouter: () => router,
+  useIsFocused: () => true,
   useLocalSearchParams: () => route,
   useFocusEffect: (effect: () => void) => {
     server.refocus = effect;
   },
 }));
 
+const motion = vi.hoisted(() => ({ reduced: false, repeat: vi.fn(), cancel: vi.fn() }));
+vi.mock("../platform/app-foreground", () => ({ useAppActive: () => true }));
+
+vi.mock("react-native-reanimated", () => {
+  const animation = {
+    withInitialValues: () => animation,
+    delay: () => animation,
+    duration: () => animation,
+    easing: () => animation,
+    reduceMotion: () => animation,
+  };
+  return {
+    default: {
+      createAnimatedComponent: (component: unknown) => component,
+      ScrollView: ({ children, layout }: { children: ReactNode; layout?: unknown }) => (
+        <div data-moving={Boolean(layout)}>{children}</div>
+      ),
+      View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+      Text: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+    },
+    Easing: { out: vi.fn(), cubic: vi.fn(), bezier: vi.fn() },
+    FadeIn: animation,
+    FadeOut: animation,
+    LinearTransition: animation,
+    FadeInDown: animation,
+    useSharedValue: (value: number) => useRef({ value }).current,
+    useAnimatedStyle: vi.fn(),
+    useAnimatedProps: vi.fn(),
+    withRepeat: motion.repeat,
+    cancelAnimation: motion.cancel,
+    withTiming: (value: number) => value,
+    ReduceMotion: { System: "system" },
+    useReducedMotion: () => motion.reduced,
+  };
+});
+
 vi.mock("react-native", () => {
   const Container = ({ children }: { children: ReactNode }) => <div>{children}</div>;
   return {
     Platform: { OS: "ios" },
+    I18nManager: { isRTL: false },
     Keyboard: { dismiss: vi.fn() },
     AccessibilityInfo: { announceForAccessibility: vi.fn() },
     KeyboardAvoidingView: Container,
@@ -114,6 +153,7 @@ vi.mock("react-native", () => {
 });
 
 vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }),
   SafeAreaView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
@@ -171,6 +211,7 @@ vi.mock("../../components/native/native-action-button", () => ({
 }));
 
 vi.mock("../native/native", () => ({
+  native: { tertiaryLabel: "gray" },
   useMobileTokens: () => tokensForAppearance("light"),
   useResolvedAppearance: () => "light",
 }));
@@ -193,8 +234,10 @@ vi.mock("expo-apple-authentication", () => ({
 }));
 
 vi.mock("react-native-svg", () => ({
-  default: () => null,
-  Path: () => null,
+  default: ({ viewBox, children }: { viewBox: string; children: ReactNode }) => (
+    <svg viewBox={viewBox}>{children}</svg>
+  ),
+  Path: ({ d }: { d: string }) => <path d={d} />,
 }));
 
 vi.mock("../api/api", () => ({
@@ -233,7 +276,7 @@ vi.mock("../composer/incoming-share", () => ({ hasIncomingShare: () => route.wai
 vi.mock("./sso", () => ({ continueWithSso: vi.fn() }));
 
 vi.mock("./passkey", () => ({
-  passkeysAvailable: vi.fn(async () => false),
+  passkeySignInAvailable: vi.fn(async () => false),
   signInWithPasskey: vi.fn(),
 }));
 
@@ -256,6 +299,7 @@ let root: Root;
 
 beforeEach(() => {
   route.mode = "in";
+  motion.reduced = false;
 
   route.waiting = false;
 
@@ -267,7 +311,7 @@ beforeEach(() => {
 
   vi.mocked(passwordResetCapabilities).mockResolvedValue(capabilities);
 
-  vi.mocked(passkeysAvailable).mockReset().mockResolvedValue(false);
+  vi.mocked(passkeySignInAvailable).mockReset().mockResolvedValue(false);
 
   vi.mocked(signInWithPasskey).mockReset();
 
@@ -283,6 +327,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   host.remove();
   vi.unstubAllGlobals();
 });
@@ -362,10 +407,17 @@ it.each(["in", "up"])("offers a provider before the email form in %s mode", asyn
   expect(input("Email")).toBeNull();
   expect(button("Continue with Example")).toBeDefined();
   expect(button("Continue with email")).toBeDefined();
-  expect(host.textContent).toContain("Welcome to Taskilo");
+  expect(host.textContent).not.toContain("Welcome to Taskilo");
   expect(host.textContent).not.toContain("account?");
+  const fullMark = '[data-moving] svg[viewBox="0 0 100 100"]';
+  const mark = host.querySelector(fullMark);
+  expect([...mark!.querySelectorAll("path")].map((path) => path.getAttribute("d"))).toEqual([
+    taskiloBubblePath,
+    taskiloEyesPath(),
+  ]);
   await press("Continue with email");
   expect(input("Email")).not.toBeNull();
+  expect(host.querySelector('[data-moving] svg[viewBox="0 0 100 100"]')).toBe(mark);
   expect(input("Name") === null).toBe(mode === "in");
   // Switching between signing in and creating an account stays on the email form.
   await press(mode === "in" ? "Sign up" : "Sign in");
@@ -373,7 +425,64 @@ it.each(["in", "up"])("offers a provider before the email form in %s mode", asyn
   expect(input("Name") === null).toBe(mode === "up");
   expect(button("Back")).toBeDefined();
   await press("Back");
+  expect(host.querySelector(fullMark)).toBe(mark);
+  expect(host.querySelector('[data-moving="true"]')).not.toBeNull();
   expect(input("Email")).toBeNull();
+});
+
+it("keeps registration separate from email sign-in on the default welcome screen", async () => {
+  route.mode = "";
+  await render();
+  await press("Create an account");
+  expect(input("Name")).not.toBeNull();
+  await press("Back");
+  await press("Continue with email");
+  expect(input("Email")).not.toBeNull();
+  expect(input("Name")).toBeNull();
+});
+
+it("keeps the launch mark while loading the welcome choices and retires it on email entry", async () => {
+  const options = deferred<typeof capabilities>();
+  vi.mocked(passwordResetCapabilities).mockReturnValueOnce(options.promise);
+  route.mode = "";
+  await render();
+  const launch = host.querySelector(`svg[viewBox="${launchEyesViewBox}"]`);
+  expect(launch).not.toBeNull();
+  expect(host.querySelector("button")).toBeNull();
+  await act(async () => options.resolve(capabilities));
+  expect(host.contains(launch)).toBe(true);
+  await press("Continue with email");
+  expect(host.contains(launch)).toBe(false);
+  await press("Back");
+  expect(host.querySelector(`svg[viewBox="${launchEyesViewBox}"]`)).toBeNull();
+});
+
+it("stops the living logo when entering the email form and restarts it on return", async () => {
+  vi.useFakeTimers();
+  route.mode = "";
+  await render();
+  expect(motion.repeat).not.toHaveBeenCalled();
+  await act(async () => {
+    await vi.runOnlyPendingTimersAsync();
+  });
+  expect(motion.repeat).toHaveBeenCalledTimes(1);
+  await press("Continue with email");
+  expect(motion.cancel).toHaveBeenCalledTimes(1);
+  expect(motion.repeat).toHaveBeenCalledTimes(1);
+  await press("Back");
+  expect(motion.repeat).toHaveBeenCalledTimes(2);
+});
+
+it("skips the welcome layout animation with reduced motion", async () => {
+  motion.reduced = true;
+  vi.mocked(passwordResetCapabilities).mockResolvedValue({ ...capabilities, sso: exampleSso });
+  await render();
+  await press("Continue with email");
+  expect(input("Email")).not.toBeNull();
+  await press("Back");
+  expect(button("Continue with email")).toBeDefined();
+  expect(host.querySelector('[data-moving="false"]')).not.toBeNull();
+  expect(motion.repeat).not.toHaveBeenCalled();
 });
 
 it.each(["in", "up"])(
@@ -427,7 +536,9 @@ it("offers native provider controls and uses browser OAuth for sign-in", async (
 it("hides social buttons when the server configures none", async () => {
   vi.mocked(passwordResetCapabilities).mockResolvedValue({ ...capabilities, sso: null });
   await render();
-  expect(host.textContent).not.toContain("Continue with");
+  expect(button("Continue with Example")).toBeUndefined();
+  expect(button("Continue with Google")).toBeUndefined();
+  expect(button("Continue with Apple")).toBeUndefined();
   expect(input("Email")).not.toBeNull();
 });
 
@@ -633,28 +744,23 @@ it("asks the signup survey before opening the app", async () => {
   expect(router.replace).toHaveBeenCalledWith("/signup-survey");
 });
 
-function buttonNamed(label: string) {
-  return [...host.querySelectorAll("button")].find((button) => button.textContent === label);
-}
-
-it("offers a secondary passkey sign-in only in sign-in mode on a supported server", async () => {
+it("offers passkeys beside email even without a social provider", async () => {
   vi.mocked(passwordResetCapabilities).mockResolvedValue({
     ...capabilities,
     passkeyRpId: "example.invalid",
   });
-  vi.mocked(passkeysAvailable).mockResolvedValue(true);
+  vi.mocked(passkeySignInAvailable).mockResolvedValue(true);
   vi.mocked(signInWithPasskey).mockResolvedValue(false);
   await render();
-  const passkey = buttonNamed("Sign in with passkey")!;
-  expect(passkeysAvailable).toHaveBeenLastCalledWith(
+  expectBefore(button("Continue with email")!, button("Continue with passkey")!);
+  await press("Continue with passkey");
+  expect(passkeySignInAvailable).toHaveBeenLastCalledWith(
     expect.objectContaining({ passkeyRpId: "example.invalid" }),
   );
-  expect(passkey.dataset.prominence).toBe("secondary");
-  expectBefore(host.querySelector('button[data-prominence="primary"]')!, passkey);
-  await act(async () => passkey.click());
   expect(signInWithPasskey).toHaveBeenCalledOnce();
-  act(() => buttonNamed("Sign up")!.click());
-  expect(buttonNamed("Sign in with passkey")).toBeUndefined();
+  await press("Continue with email");
+  await press("Sign up");
+  expect(button("Continue with passkey")).toBeUndefined();
 });
 
 it.each(["in", "up"])("offers passkey sign-in in the provider chooser in %s mode", async (mode) => {
@@ -664,7 +770,7 @@ it.each(["in", "up"])("offers passkey sign-in in the provider chooser in %s mode
     sso: exampleSso,
     passkeyRpId: "example.invalid",
   });
-  vi.mocked(passkeysAvailable).mockResolvedValue(true);
+  vi.mocked(passkeySignInAvailable).mockResolvedValue(true);
   vi.mocked(signInWithPasskey).mockResolvedValue(false);
   await render();
   expectBefore(button("Continue with email")!, button("Continue with passkey")!);
@@ -681,17 +787,38 @@ it("asks the signup survey after an external sign-in creates the account", async
     ...capabilities,
     passkeyRpId: "example.invalid",
   });
-  vi.mocked(passkeysAvailable).mockResolvedValue(true);
+  vi.mocked(passkeySignInAvailable).mockResolvedValue(true);
   vi.mocked(signInWithPasskey).mockResolvedValue(true);
   vi.mocked(rpc).mockResolvedValue({ needsSignupSurvey: true } as never);
   await render();
-  await act(async () => buttonNamed("Sign in with passkey")!.click());
+  await press("Continue with passkey");
   expect(router.replace).toHaveBeenCalledWith("/signup-survey");
 });
 
-it("hides passkey sign-in where the device or server cannot use it", async () => {
+it("keeps passkey visible on sign-in and explains when it is unavailable", async () => {
   await render();
-  expect(buttonNamed("Sign in with passkey")).toBeUndefined();
+  await press("Continue with passkey");
+  expect(host.textContent).toContain("Passkey sign-in is unavailable");
+  expect(confirmUnsentSendLoss).not.toHaveBeenCalled();
+  expect(signInWithPasskey).not.toHaveBeenCalled();
+  expect(input("Email")).not.toBeNull();
+});
+
+it("can use newly enabled passkeys without reopening the welcome screen", async () => {
+  route.mode = "";
+  await render();
+  const updated = {
+    ...capabilities,
+    passkeyRpId: "example.invalid",
+    passkeySignInUrl: "https://example.invalid/api/auth/mobile-passkey",
+  };
+  vi.mocked(passwordResetCapabilities).mockResolvedValueOnce(updated);
+  vi.mocked(passkeySignInAvailable).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  vi.mocked(signInWithPasskey).mockResolvedValueOnce(true);
+  vi.mocked(rpc).mockResolvedValueOnce({ needsSignupSurvey: false } as never);
+  await press("Continue with passkey");
+  expect(signInWithPasskey).toHaveBeenCalledWith(updated);
+  expect(router.replace).toHaveBeenCalledWith("/");
 });
 
 it.each(["in", "up"])(
@@ -785,7 +912,28 @@ it("returns to the pending share after SSO", async () => {
 
 it("returns an existing session to the pending share", async () => {
   route.waiting = true;
-  vi.mocked(loadSessionToken).mockResolvedValue("fake-session");
+  vi.mocked(loadSessionToken).mockResolvedValueOnce("fake-session");
   await render();
   expect(route.redirect).toHaveBeenCalledWith("/share");
+});
+
+it("keeps the Taskilo language picker, pairing and custom server on the welcome screen", async () => {
+  route.mode = "";
+  vi.mocked(passwordResetCapabilities).mockResolvedValue({
+    ...capabilities,
+    registrationOpen: false,
+  });
+  await render();
+  expect(host.textContent).toContain("or use a custom server");
+  expect(host.textContent).toContain("Give a bot a task and follow its progress.");
+  expect(button("Continue with passkey")).toBeDefined();
+  expect(button("Create an account")).toBeUndefined();
+  expect(host.querySelector('select[aria-label="Language"]')).toBeTruthy();
+  const pair = host.querySelector<HTMLButtonElement>('button[aria-label="Pair with computer"]');
+  await act(async () => pair!.click());
+  expect(router.push).toHaveBeenCalledWith("/pair");
+  expect(button("Use a custom server")).toBeUndefined();
+  await press("Continue with email");
+  expect(input("Name")).toBeNull();
+  expect(button("Sign up")).toBeUndefined();
 });

@@ -18,6 +18,13 @@ const base = {
 };
 
 describe("loadEnv", () => {
+  it("only advertises a phone proxy with a usable HTTPS origin", () => {
+    const read = (origin: string) =>
+      loadEnv({ ...base, RAKAZO_PHONE_PAIRING_ORIGIN: origin }).phonePairingOrigin;
+    expect(read("https://computer.example.test/")).toBe("https://computer.example.test");
+    expect(read("http://192.168.1.2")).toBeUndefined();
+  });
+
   it("keeps spoken summaries opt-in and accepts a positive character threshold", () => {
     expect(loadEnv(base).voiceSummaryMinChars).toBeUndefined();
     expect(

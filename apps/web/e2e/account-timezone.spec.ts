@@ -1,11 +1,5 @@
 import { expect, test } from "@playwright/test";
-import {
-  captureScreenshot,
-  chooseOption,
-  completeOnboarding,
-  openUserSettings,
-  signup,
-} from "./helpers/helpers";
+import { captureScreenshot, completeOnboarding, openUserSettings, signup } from "./helpers/helpers";
 
 test("adopts the device timezone and retains a manual choice after reload", async ({
   page,
@@ -22,7 +16,8 @@ test("adopts the device timezone and retains a manual choice after reload", asyn
   const timezone = settings.getByTestId("timezone-settings");
   await expect(timezone).toBeVisible();
   const selector = timezone.getByTestId("timezone-select");
-  await chooseOption(selector, "Pacific/Auckland");
+  await selector.click();
+  await page.getByRole("option", { name: "Pacific/Auckland", exact: true }).click();
   await expect(selector).toHaveText("Pacific/Auckland");
   await expect(selector).toBeEnabled();
   await captureScreenshot(page, testInfo, "account-timezone");

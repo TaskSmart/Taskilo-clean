@@ -27,7 +27,6 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { WelcomeScreen } from "../components/auth/welcome-screen";
 import { BotOrganizeModal } from "../components/inbox/bot-organize-modal";
 import { ActivitySection } from "../components/inbox/inbox-activity";
 import { InboxErrorState } from "../components/inbox/inbox-error-state";
@@ -64,7 +63,7 @@ import { hasSignedInBefore, rememberSignedIn } from "../lib/auth/returning-user"
 import { offerSelfHostedSupportOnce } from "../lib/billing/self-hosted-support";
 import { AvatarViewportScope, createAvatarViewport } from "../lib/bots/avatar-life";
 import { mobileLogoAvatarActivity } from "../lib/bots/logo-avatar-activity";
-import { t as translate, useI18n, useUiLocale } from "../lib/i18n/i18n";
+import { useUiLocale } from "../lib/i18n/i18n";
 import { useArchivedCount } from "../lib/inbox/archived/use-archived-count";
 import { chatRpc } from "../lib/inbox/chat-rpc";
 import type { CreateAction } from "../lib/inbox/create-chooser";
@@ -163,15 +162,6 @@ export function HomeSession({
       onSelectSpace={onSelectSpace}
       onShareSelect={onShareSelect}
     />
-  );
-}
-
-function InboxEmpty() {
-  const { t } = useI18n();
-  return (
-    <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-      <Text style={{ color: mobileTokens().mutedForeground }}>{translate("Select a bot")}</Text>
-    </View>
   );
 }
 
@@ -783,8 +773,7 @@ function Home({
   }
   if (!hasSession) {
     if (returningUser) return <Redirect href={explicitSignInRoute} />;
-    if (onShareSelect) return <Redirect href="/sign-in" />;
-    return <WelcomeScreen apiBase={currentApiBase()} />;
+    return <Redirect href="/sign-in" />;
   }
   // With nothing to show, the failure takes the screen; over saved chats it stays one line.
   // Headings of empty saved Spaces are not chats, so they do not hide the failure.

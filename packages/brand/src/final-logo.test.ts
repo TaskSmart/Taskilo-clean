@@ -1,12 +1,25 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { TASKILO_BOT_GREEN } from "@rakazo/core";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
+import {
+  launchEyeColor,
+  launchEyesViewBox,
+  taskiloEyesPath,
+  taskiloMarkPath,
+} from "./taskilo-mark.js";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 const read = (file: string) => readFileSync(path.join(root, file), "utf8");
 
 describe("final Taskilo logo", () => {
+  it("keeps the welcome eyes aligned with the official mark", () => {
+    expect(read("packages/brand/assets/logos/taskilo-echo.svg")).toContain(
+      ` d="${taskiloMarkPath()}"`,
+    );
+  });
+
   it("preserves the legacy blue robot artwork", () => {
     const mark = read("packages/brand/assets/logos/taskilo-mark.svg");
     const lockup = read("packages/brand/assets/logos/taskilo-lockup.svg");
@@ -25,7 +38,7 @@ describe("final Taskilo logo", () => {
       "apps/desktop/assets/icon.ico",
       "apps/mobile/assets/icon.png",
       "apps/mobile/assets/adaptive-icon.png",
-      "apps/mobile/assets/splash-icon.png",
+      "await exportSplash()",
       "apps/mobile/assets/taskilo-mark.png",
       "apps/mobile/ios/Taskilo/Taskilo.icon/Assets/taskilo-mark.png",
       "`${mipmapDir}/ic_launcher.webp`",
@@ -117,6 +130,25 @@ describe("final Taskilo logo", () => {
     expect(exporter).toContain(
       'path("apps/mobile/ios/Taskilo/Taskilo.icon/Assets/taskilo-mark.png"),\n  appleIconLayer,',
     );
+  });
+
+  it("opens with the full green face and the same eyes as the animated welcome screen", async () => {
+    const [, splash] = JSON.parse(read("apps/mobile/app.json")).expo.plugins.find(
+      (entry: unknown) => Array.isArray(entry) && entry[0] === "expo-splash-screen",
+    );
+    for (const theme of ["light", "dark"] as const) {
+      const config = theme === "dark" ? splash.dark : splash;
+      expect(config.backgroundColor).toBe(TASKILO_BOT_GREEN);
+      const expected = Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${launchEyesViewBox}"><path fill="${launchEyeColor[theme]}" d="${taskiloEyesPath()}"/></svg>`,
+      );
+      const image = sharp(path.join(root, "apps/mobile", config.image));
+      expect(
+        (await image.raw().toBuffer()).equals(
+          await sharp(expected, { density: 2048 }).resize(1024, 1024).raw().toBuffer(),
+        ),
+      ).toBe(true);
+    }
   });
 
   it("keeps the enlarged Android foreground inside the adaptive mask safe area", async () => {

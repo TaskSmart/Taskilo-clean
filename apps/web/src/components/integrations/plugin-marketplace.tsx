@@ -21,6 +21,7 @@ import { Button, Checkbox, Field, FieldLabel, Spinner } from "@rakazo/ui-web";
 import { ArrowUpRight, Check, ChevronLeft, FileText, Plug } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { connectMcpOauth } from "../../lib/integrations/mcp-connect";
+import { pluginSourceLink } from "../../lib/integrations/plugin-source-link";
 import { rpc } from "../../lib/query/rpc";
 import type { ErrorDetails } from "../../lib/query/user-error";
 
@@ -147,11 +148,6 @@ export function PluginRow({
       </Button>
     </div>
   );
-}
-
-function sourceHref(source: string, sha: string | undefined) {
-  const [repo, subdir] = source.split("#");
-  return subdir ? `${repo}/tree/${sha ?? "HEAD"}/${subdir}` : repo;
 }
 
 const SKILLS_SHOWN = 5;
@@ -447,7 +443,7 @@ export function PluginDetail({
             {managed?.name ?? selection.name}
           </h2>
           <a
-            href={sourceHref(selection.installedSource, detail?.resolvedSha)}
+            href={pluginSourceLink(selection.installedSource, detail?.resolvedSha)}
             target="_blank"
             rel="noreferrer"
             title={detail ? `${selection.installedSource}@${detail.resolvedSha}` : undefined}

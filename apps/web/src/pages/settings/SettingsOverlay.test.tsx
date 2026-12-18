@@ -15,6 +15,8 @@ vi.mock("@lingui/react/macro", () => ({
 }));
 
 vi.mock("@rakazo/ui-web", () => ({
+  SectionHeading: ({ children }: { children?: ReactNode }) => <h3>{children}</h3>,
+  buttonVariants: () => "",
   Button: ({ children, ...props }: React.ComponentProps<"button">) => (
     <button type="button" {...props}>
       {children}
@@ -43,6 +45,9 @@ vi.mock("./AccountSettingsOverlay", () => ({
 
 vi.mock("./UsageSettingsPanel", () => ({ UsageSettingsPanel: () => null }));
 vi.mock("../../components/LocalAgentPanel", () => ({ LocalAgentPanel: () => null }));
+vi.mock("../../components/computers/PhonePairingSettings", () => ({
+  PhonePairingSettings: () => <p>Phone access</p>,
+}));
 vi.mock("./MessagingSettingsPanel", () => ({
   MessagingSettingsPanel: () => <p>Messaging controls</p>,
 }));
@@ -369,6 +374,26 @@ it("hides server updates and never requests server authority", async () => {
   try {
     expect(updatesNav(container)).toBeNull();
     expect(updaterStatus).not.toHaveBeenCalled();
+  } finally {
+    await cleanup();
+  }
+});
+
+it("opens Mobile Connect with both downloads even when the desktop has phone access turned off", async () => {
+  vi.stubGlobal("rakazoDesktop", { phoneAccess: { state: async () => ({ mode: "off" }) } });
+  const onSectionChange = vi.fn();
+  const { container, rerender, cleanup } = await render({ onSectionChange });
+  try {
+    const pair = () =>
+      container.querySelector<HTMLButtonElement>('[data-testid="settings-nav-phone"]');
+    await vi.waitFor(() => expect(pair()?.textContent).toBe("Mobile Connect"));
+    await act(async () => pair()!.click());
+    expect(onSectionChange).toHaveBeenCalledWith("phone");
+    await rerender({ section: "phone" });
+    expect(pair()?.getAttribute("aria-current")).toBe("page");
+    expect(container.textContent).toContain("Phone access");
+    expect(container.querySelector('a[href$="/download/#ios"]')?.textContent).toBe("iPhone");
+    expect(container.querySelector('a[href$="/download/#android"]')?.textContent).toBe("Android");
   } finally {
     await cleanup();
   }

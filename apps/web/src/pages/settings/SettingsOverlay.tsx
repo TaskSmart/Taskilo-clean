@@ -1,18 +1,21 @@
 import { useLingui } from "@lingui/react/macro";
 import { useTimeout } from "@rakazo/chat-ui/hooks";
 import type { LabFeature, Space, SpaceMemoryConfig } from "@rakazo/contracts";
+import { mobileDownloadUrl } from "@rakazo/contracts";
 import {
   Button,
+  buttonVariants,
   Dialog,
   DialogClose,
   DialogContent,
   DialogDescription,
   DialogTitle,
+  SectionHeading,
 } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, XIcon } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, XIcon } from "lucide-react";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 
 import { PlanUsage } from "../../components/billing/PlanUsage";
 
@@ -26,20 +29,19 @@ import {
   userDevicesQuery,
   useThisComputer,
 } from "../../components/computers/ComputerDeviceSettings";
-
 import { computersAreUnavailable } from "../../components/computers/ComputersUnavailableHint";
-
+import { PhonePairingSettings } from "../../components/computers/PhonePairingSettings";
 import { LocalAgentPanel } from "../../components/LocalAgentPanel";
-
 import { ApprovalRulesSettings } from "../../components/settings/ApprovalRulesSettings";
-
-import { SETTINGS_CONTENT_WIDTH, SettingsGroup } from "../../components/settings/SettingsRows";
-
+import {
+  SETTINGS_CONTENT_WIDTH,
+  SettingsGroup,
+  SettingsRow,
+} from "../../components/settings/SettingsRows";
 import { VaultSettings } from "../../components/vault/VaultSettings";
-
 import { canChooseOwnComputer } from "../../lib/computers/computer-sandbox";
-
 import { desktopBridge } from "../../lib/platform/desktop";
+import { useDesktopPhoneAccess } from "../../lib/platform/use-desktop-phone-access";
 
 import { useQueryUserId } from "../../lib/query/query";
 
@@ -182,17 +184,20 @@ export function SettingsOverlay({
   const cloud = useCloudComputers();
   const devices = useQuery(userDevicesQuery(useQueryUserId()));
   const { thisComputer, plainHttp } = useThisComputer();
+  const { phoneAccess } = useDesktopPhoneAccess();
   const hasComputerContent =
     showComputerSetup ||
     (cloud.data?.computers.length ?? 0) > 0 ||
     cloud.isError ||
     (devices.data?.length ?? 0) > 0 ||
     devices.isError ||
+    phoneAccess !== null ||
     thisComputer !== null ||
     plainHttp;
   const showUpdates = Boolean(desktopBridge()?.update);
   const section =
     (requestedSection === "wallet" && !paymentWalletProvider) ||
+    (requestedSection === "phone" && !phoneAccess) ||
     (requestedSection === "updates" && !showUpdates) ||
     (requestedSection === "labs" && labsAvailable.length === 0)
       ? "general"
@@ -214,6 +219,7 @@ export function SettingsOverlay({
     if (section === "usage") usageRef.current?.focus();
   }, [section]);
   const navItems = useSettingsNavItems({
+    phone: Boolean(phoneAccess),
     wallet: Boolean(paymentWalletProvider),
     updates: showUpdates,
     labs: labsAvailable.length > 0,
@@ -322,22 +328,29 @@ export function SettingsOverlay({
                 // A space's page is reached from Spaces, so Spaces stays marked.
                 const active = item.id === (section === "space" ? "spaces" : section);
                 return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    data-testid={`settings-nav-${item.id}`}
-                    aria-current={active ? "page" : undefined}
-                    disabled={panelBusy}
-                    onClick={() => onSectionChange(item.id)}
-                    className={`flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-start text-body transition-colors disabled:pointer-events-none disabled:opacity-50 ${
-                      active
-                        ? "bg-accent text-accent-foreground"
-                        : "text-muted-foreground hover:bg-accent hover:text-foreground"
-                    }`}
-                  >
-                    <Icon className="size-4 shrink-0" strokeWidth={1.75} />
-                    <span className="whitespace-nowrap">{item.label}</span>
-                  </button>
+                  <Fragment key={item.id}>
+                    {item.id === "usage" ? (
+                      <SectionHeading
+                        variant="label"
+                        className="mt-3 hidden px-2.5 md:block"
+                      >{t`Account`}</SectionHeading>
+                    ) : null}
+                    <button
+                      type="button"
+                      data-testid={`settings-nav-${item.id}`}
+                      aria-current={active ? "page" : undefined}
+                      disabled={panelBusy}
+                      onClick={() => onSectionChange(item.id)}
+                      className={`flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-start text-body transition-colors disabled:pointer-events-none disabled:opacity-50 ${
+                        active
+                          ? "bg-accent text-accent-foreground"
+                          : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                      }`}
+                    >
+                      <Icon className="size-4 shrink-0" strokeWidth={1.75} />
+                      <span className="whitespace-nowrap">{item.label}</span>
+                    </button>
+                  </Fragment>
                 );
               })}
             </nav>
@@ -414,6 +427,28 @@ export function SettingsOverlay({
                       : SETTINGS_CONTENT_WIDTH
                   }
                 >
+                  {section === "phone" ? (
+                    <div className="space-y-8">
+                      <PhonePairingSettings accountName={name} />
+                      <SettingsGroup>
+                        <SettingsRow
+                          label={t`Get the mobile app`}
+                          control={(["ios", "android"] as const).map((platform) => (
+                            <a
+                              key={platform}
+                              className={buttonVariants({ variant: "secondary", size: "sm" })}
+                              href={mobileDownloadUrl(platform, window.location.origin)}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {platform === "ios" ? t`iPhone` : t`Android`}
+                              <ExternalLink data-icon="inline-end" />
+                            </a>
+                          ))}
+                        />
+                      </SettingsGroup>
+                    </div>
+                  ) : null}
                   {section === "general" ? (
                     <GeneralSettingsPanels
                       email={email}
@@ -483,6 +518,7 @@ export function SettingsOverlay({
                         onUpgrade={billingEnabled ? () => onSectionChange("billing") : undefined}
                       />
                       <ComputerDeviceSettings />
+                      {phoneAccess ? <PhonePairingSettings accountName={name} /> : null}
                       {!hasComputerContent && (cloud.isPending || devices.isPending) ? (
                         <SettingsStatus>{t`Loading computers…`}</SettingsStatus>
                       ) : null}

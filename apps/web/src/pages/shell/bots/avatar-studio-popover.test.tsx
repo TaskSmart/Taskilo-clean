@@ -73,6 +73,36 @@ async function render(value: string, avatarSet?: BotAvatarSet, key = "initial") 
 }
 
 describe("selectable bot icon sets", () => {
+  it("keeps Steve's depth on reset and opens on Bot after leaving Upload", async () => {
+    await render("#328F52::taskilo_echo-3d-none-friendly", "rakazo");
+    await click("Customize bot avatar");
+    expect(button("3D").getAttribute("aria-pressed")).toBe("true");
+    await click("Headphones");
+    await click("Curious");
+    await click("Reset");
+    expect(changed).toHaveBeenLastCalledWith("#328F52::taskilo_echo-3d-none-friendly", undefined);
+    await click("Upload");
+    await click("Done");
+    await click("Customize bot avatar");
+    expect(button("Bot").getAttribute("aria-selected")).toBe("true");
+    expect(button("No accessory").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("rejects an invalid drop without replacing the current bot", async () => {
+    await render("#328F52::taskilo_echo-3d-none-friendly", "rakazo");
+    await click("Customize bot avatar");
+    await click("Upload");
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", {
+      value: { files: [new File(["bad"], "test.txt", { type: "text/plain" })] },
+    });
+    await act(async () => {
+      button("Image upload area").dispatchEvent(drop);
+    });
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect(changed).not.toHaveBeenCalled();
+  });
+
   it("keeps the accessory and personality when switching depth and color", async () => {
     await render("#328F52::taskilo_echo-flat-none-friendly", "rakazo");
     await click("Customize bot avatar");
@@ -91,11 +121,13 @@ describe("selectable bot icon sets", () => {
     await render("#FF781C::taskilo_comet", "rakazo");
     await click("Customize bot avatar");
     expect(document.querySelector('[data-taskilo-type="comet"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="Headphones"]')).toBeNull();
     expect(document.querySelector('[data-testid="avatar-studio"]')?.textContent).not.toContain(
       "Classic",
     );
     expect(changed).not.toHaveBeenCalled();
     await click("Flat");
+    expect(button("Friendly").getAttribute("aria-pressed")).toBe("true");
     expect(changed).toHaveBeenLastCalledWith("#FF781C::taskilo_echo-flat-none-friendly", undefined);
   });
 

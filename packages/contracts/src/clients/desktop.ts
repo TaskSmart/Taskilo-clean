@@ -6,6 +6,8 @@ export interface DesktopDeviceAccessState {
   message: "signed_out" | "secure_storage" | "unsupported" | "pairing_failed" | null;
 }
 
+import type { RakazoDesktopPhoneAccess } from "./phone-pairing.js";
+
 /**
  * `unsupported` covers an unpackaged build and a repository with no published releases, which is
  * the normal state for a fork. It is not an error the user needs to act on. Automatic checks stay
@@ -182,6 +184,8 @@ export interface RakazoDesktop {
     rpIds: () => Promise<string[]>;
   };
 
+  /** Absent on older desktop releases or remote servers; manages explicit phone access for This computer. */
+  phoneAccess?: RakazoDesktopPhoneAccess;
   /** Absent on older desktop releases. */
   server?: {
     /** Opens the desktop setup window to pick another Rakazo server. */

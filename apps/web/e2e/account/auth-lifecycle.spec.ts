@@ -293,7 +293,7 @@ test("logout protects bot deep links and sign-in restores the session", async ({
 
   const protectedBotPath = new URL(page.url()).pathname;
 
-  await expect(page.getByPlaceholder("Message Chief")).toBeVisible();
+  await expect(page.getByPlaceholder("Message Steve")).toBeVisible();
 
   await page.getByRole("button", { name: new RegExp(userName, "i") }).click();
 
@@ -333,9 +333,7 @@ test("logout protects bot deep links and sign-in restores the session", async ({
     page.getByRole("alert").filter({ hasText: "Could not log out. Try again." }),
   ).toBeVisible();
 
-  await expect(page.getByPlaceholder("Message Chief")).toBeVisible();
-
-  await captureScreenshot(page, testInfo, "37-logged-out-welcome");
+  await expect(page.getByPlaceholder("Message Steve")).toBeVisible();
 
   await page.goto(protectedBotPath);
 
@@ -353,12 +351,14 @@ test("logout protects bot deep links and sign-in restores the session", async ({
     if (request.url().includes("/rpc/spaces/list")) refreshes.push(request.response());
   };
 
+  await page.getByRole("button", { name: new RegExp(userName, "i") }).click();
   page.on("request", trackRefresh);
 
   await page.getByRole("button", { name: "Log out" }).click();
 
   await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
 
+  await captureScreenshot(page, testInfo, "37-logged-out-welcome");
   page.off("request", trackRefresh);
 
   await Promise.all(refreshes);
@@ -370,8 +370,6 @@ test("logout protects bot deep links and sign-in restores the session", async ({
   await page.goto("/");
   await expect(page).toHaveURL(/\/sign-in$/);
 
-  await captureScreenshot(page, testInfo, "38-protected-deep-link-sign-in");
-
   const isProtectedSignIn = (url: URL) =>
     url.pathname === "/sign-in" && url.searchParams.get("next") === protectedBotPath;
 
@@ -381,20 +379,19 @@ test("logout protects bot deep links and sign-in restores the session", async ({
 
   await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
 
-  await expect(page.getByText("Chief", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Steve", { exact: true })).toHaveCount(0);
 
   await expect(page.getByText(userName, { exact: true })).toHaveCount(0);
+  await captureScreenshot(page, testInfo, "38-protected-deep-link-sign-in");
 
   await openEmailSignIn(page);
 
-  await expect(page.getByLabel("Email")).toHaveAttribute("autocomplete", "username");
+  await expect(page.getByLabel("Email")).toHaveAttribute("autocomplete", "username webauthn");
 
   await expect(page.getByLabel("Password", { exact: true })).toHaveAttribute(
     "autocomplete",
     "current-password",
   );
-
-  await captureScreenshot(page, testInfo, "39-invalid-credentials");
 
   await page.getByPlaceholder("Your email address").fill(email);
 
@@ -409,8 +406,7 @@ test("logout protects bot deep links and sign-in restores the session", async ({
   ).toBeVisible();
 
   await expect(page).toHaveURL(isProtectedSignIn);
-
-  await captureScreenshot(page, testInfo, "40-restored-auth-session");
+  await captureScreenshot(page, testInfo, "39-invalid-credentials");
 
   await page.getByPlaceholder("Password").fill(password);
 
@@ -420,15 +416,15 @@ test("logout protects bot deep links and sign-in restores the session", async ({
     timeout: 20000,
   });
 
-  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toHaveCount(0);
 
-  const composer = page.getByRole("combobox", { name: "Message Chief" });
+  const composer = page.getByRole("combobox", { name: "Message Steve" });
 
   await expect(composer).toHaveAttribute("name", "chat-message");
 
   await expect(composer).toHaveAttribute("autocomplete", "off");
 
-  await expect(composer).toHaveAttribute("aria-label", "Message Chief");
+  await expect(composer).toHaveAttribute("aria-label", "Message Steve");
 
   await expect(page.getByRole("button", { name: new RegExp(userName, "i") })).toBeVisible();
 

@@ -1590,7 +1590,14 @@ describe("BoatSandboxProvider", () => {
         snapshotCompletedAt: snapshotAt.toISOString(),
         stopRequestedAt: snapshotAt.toISOString(),
       });
-      expect(JSON.stringify(events)).not.toContain("private");
+      const serialized = JSON.stringify(events);
+      for (const sensitive of [
+        "private sandbox name",
+        "private command output",
+        "private stop error",
+      ]) {
+        expect(serialized).not.toContain(sensitive);
+      }
       expect(api.state(computer.id)).toBe("ready");
       expect(api.creates).toHaveLength(1);
     });

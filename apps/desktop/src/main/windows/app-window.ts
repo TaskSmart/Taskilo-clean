@@ -635,20 +635,22 @@ export async function installBundledRenderer(
   targetSession: Session,
   partition: string | null,
   managedLocalStack: boolean,
+  accountServerUrl: string,
 ) {
-  if (!app.isPackaged || process.env.RAKAZO_DISABLE_BUNDLED_RENDERER === "1") return;
-  if (!servesBundledRenderer(targetUrl, managedLocalStack)) return;
+  if (!app.isPackaged || process.env.RAKAZO_DISABLE_BUNDLED_RENDERER === "1") return false;
+  if (!servesBundledRenderer(targetUrl, managedLocalStack, accountServerUrl)) return false;
   const webUrl = new URL(targetUrl);
   const installationKey = `${partition ?? "default"}:${webUrl.protocol}`;
-  if (bundledRendererInstallations.has(installationKey)) return;
+  if (bundledRendererInstallations.has(installationKey)) return true;
   const root = path.join(process.resourcesPath, "web");
 
   await targetSession.protocol.handle(webUrl.protocol.slice(0, -1), async (request) => {
     const forward = () => {
       return targetSession.fetch(request, forwardedRendererRequestInit(request, webUrl.origin));
     };
-    // Mode can change on the same origin/session; only managed "new" keeps the overlay.
-    if (desktop.currentSetup?.mode !== "new") {
+    // The local stack can switch to self-hosted mode in the same session.
+    // The pinned account service always uses the interface shipped with the desktop.
+    if (managedLocalStack && desktop.currentSetup?.mode !== "new") {
       return forward();
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
@@ -671,10 +673,12 @@ export async function installBundledRenderer(
       }
       return new Response(body, { headers: bundledRendererHeaders(file, request.url) });
     }
+    if (acceptsHtml) throw new Error("Missing desktop app document");
     return forward();
   });
   bundledRendererInstallations.add(installationKey);
   markOnce("rk:main:bundled-renderer-ready");
+  return true;
 }
 function oauthPopupWindowOptions(partition: string | null) {
   return {

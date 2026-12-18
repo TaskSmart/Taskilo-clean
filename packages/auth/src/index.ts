@@ -64,11 +64,13 @@ import { emailLocale, passwordResetEmail, signInCodeEmail, verificationEmail } f
 
 import { hasRecentIdentityConfirmation, identityConfirmation } from "./identity-confirmation.js";
 
+import { MOBILE_PASSKEY_CODE_PREFIX, mobilePasskeySignIn } from "./mobile-passkey.js";
 import type { OidcConfig } from "./oidc.js";
 
 import { isCurrentOidcAccount, oidcDiscovery } from "./oidc.js";
 
 import { passkeyRelyingParty } from "./passkey.js";
+import { PHONE_PAIRING_CODE_PREFIX, phonePairing } from "./phone-pairing.js";
 import type { AppleProviderConfig, GoogleProviderConfig, SocialAuthConfig } from "./social.js";
 import {
   appleUserInfo,
@@ -96,6 +98,7 @@ export { emailCopyAvailable } from "./email-copy/deployment-copy.js";
 export type { HomeDeletionReason } from "./home-deletion-email.js";
 
 export { homeDeletionEmail } from "./home-deletion-email.js";
+export { MOBILE_PASSKEY_SIGN_IN_PATH } from "./mobile-passkey.js";
 
 export { modelConnectionEmail } from "./model-connection-email.js";
 
@@ -147,6 +150,9 @@ export interface AuthEnv {
 
   /** When set, only a request it accepts may create an account, whatever the signup policy. */
   admitsSignup?: (headers: Headers | undefined) => boolean;
+  /** False on desktop `This computer` stacks while phone access is turned off. */
+  phonePairingEnabled?: boolean;
+  onPairedPhonesChanged?: (userId: string) => void;
 
   extraOrigins?: string[];
 
@@ -217,7 +223,12 @@ function isUnusedEmailCodePath(
 export const CLIENT_IP_HEADER = "x-rakazo-client-ip";
 
 /** Routes that end sessions other than the caller's own sign-out. Recorded per deleted session. */
-const REVOCATION_PATHS = new Set(["/revoke-session", "/revoke-sessions", "/revoke-other-sessions"]);
+const REVOCATION_PATHS = new Set([
+  "/revoke-session",
+  "/revoke-sessions",
+  "/revoke-other-sessions",
+  "/phone-pairing/revoke",
+]);
 
 /** Successful account changes worth an audit row. Sign-in, sign-up, sign-out and deletion use hooks. */
 const ACCOUNT_EVENT_PATHS: Record<string, SecurityEventType> = {
@@ -248,6 +259,10 @@ export function authRateLimitOptions(
       "/passkey/verify-authentication": rule,
       "/passkey/verify-registration": rule,
       "/passkey/generate-authenticate-options": { window: 60, max: 30 },
+      "/mobile-passkey/start": { window: 60, max: 30 },
+      "/mobile-passkey/exchange": rule,
+      "/phone-pairing/create": { window: 600, max: 10 },
+      "/phone-pairing/exchange": rule,
     },
   };
 }
@@ -349,6 +364,8 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
           "reset-password:": "hashed",
           "delete-account-": "hashed",
           [ACCOUNT_EXPORT_TOKEN_PREFIX]: "hashed",
+          [PHONE_PAIRING_CODE_PREFIX]: "hashed",
+          [MOBILE_PASSKEY_CODE_PREFIX]: "hashed",
         },
       },
     },
@@ -542,6 +559,14 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
       socialCallbackProtection(),
       signedBearer,
       expo(),
+      ...(env.passwordAuth !== false
+        ? [
+            phonePairing(prisma, {
+              enabled: env.phonePairingEnabled === true,
+              onChange: env.onPairedPhonesChanged,
+            }),
+          ]
+        : []),
       ...(env.social ? [desktopSignIn(env.webOrigin)] : []),
       accountSecurity(
         env.email,
@@ -581,6 +606,7 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
               rpName: "Taskilo",
               origin: relyingParty.origins,
             }) as BetterAuthPlugin,
+            mobilePasskeySignIn(env.webOrigin),
           ]
         : []),
       apiKeys(),

@@ -12,10 +12,15 @@
         "expo-splash-screen",
         {
           "image": "./assets/splash-icon.png",
+          "imageWidth": 208,
+          "android": {
+            "imageWidth": 172
+          },
           "resizeMode": "contain",
-          "backgroundColor": "#FCFCFC",
+          "backgroundColor": "#328F52",
           "dark": {
-            "backgroundColor": "#141414"
+            "image": "./assets/splash-icon-dark.png",
+            "backgroundColor": "#328F52"
           }
         }
       ],
@@ -72,14 +77,14 @@
         "expo-image-picker",
         {
           "photosPermission": "Taskilo uses your photo library so you can attach images to a bot message.",
-          "cameraPermission": "Taskilo uses the camera to attach photos, photograph meals and scan food barcodes.",
+          "cameraPermission": "Taskilo uses the camera to attach photos, photograph meals, scan food barcodes and pair with a computer using a QR code.",
           "microphonePermission": "Taskilo uses the microphone for voice calls with your bots."
         }
       ],
       [
         "expo-camera",
         {
-          "cameraPermission": "Taskilo uses the camera to attach photos, photograph meals and scan food barcodes.",
+          "cameraPermission": "Taskilo uses the camera to attach photos, photograph meals, scan food barcodes and pair with a computer using a QR code.",
           "microphonePermission": "Taskilo uses the microphone for voice calls with your bots.",
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true
@@ -158,7 +163,7 @@
         "usesNonExemptEncryption": false
       },
       "infoPlist": {
-        "NSCameraUsageDescription": "Taskilo uses the camera to attach photos, photograph meals and scan food barcodes.",
+        "NSCameraUsageDescription": "Taskilo uses the camera to attach photos, photograph meals, scan food barcodes and pair with a computer using a QR code.",
         "NSPhotoLibraryUsageDescription": "Taskilo uses your photo library so you can attach images to a bot message.",
         "NSLocalNetworkUsageDescription": "Taskilo connects to a self-hosted Taskilo server on your local network.",
         "UIBackgroundModes": ["voip", "audio", "remote-notification"],

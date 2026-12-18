@@ -105,6 +105,60 @@ describe("auth policy", () => {
   });
 });
 
+it("allows the staging app's social sign-in callback only on the staging API", async () => {
+  async function start(baseURL: string) {
+    const auth = createAuth(
+      {
+        verification: { create: async ({ data }: { data: object }) => data },
+      } as never,
+      {
+        secret: "offline-auth-secret-at-least-32-characters",
+        baseURL,
+        webOrigin: baseURL,
+        signupsEnabled: "true",
+        signupAllowlist: "",
+        social: {
+          providers: [
+            {
+              id: "google",
+              name: "Google",
+              clientId: "offline-client",
+              clientSecret: "offline-secret",
+            },
+          ],
+        },
+      },
+    );
+    // Better Auth skips origin validation by default in tests.
+    const context = await auth.$context;
+    context.skipOriginCheck = false;
+    const callbackURL = "taskilo-staging://sign-in";
+    return auth.handler(
+      new Request(new URL("/api/auth/sign-in/social", baseURL), {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "rakazo://",
+          "x-skip-oauth-proxy": "true",
+        },
+        body: JSON.stringify({
+          provider: "google",
+          callbackURL,
+          errorCallbackURL: callbackURL,
+          disableRedirect: true,
+        }),
+      }),
+    );
+  }
+
+  const allowed = await start("https://staging.taskilo.ai");
+  expect(allowed.status).toBe(200);
+  expect(await allowed.json()).toMatchObject({ url: expect.stringMatching(/^https:/) });
+  const denied = await start("https://app.example.test");
+  expect(denied.status).toBe(403);
+  expect(await denied.json()).toMatchObject({ code: "INVALID_CALLBACK_URL" });
+});
+
 describe("authRateLimitOptions", () => {
   it("caps credential routes at 10 attempts per 15 minutes in a shared table", () => {
     expect(authRateLimitOptions("production")).toEqual({
@@ -122,6 +176,10 @@ describe("authRateLimitOptions", () => {
         "/passkey/verify-authentication": { window: 15 * 60, max: 10 },
         "/passkey/verify-registration": { window: 15 * 60, max: 10 },
         "/passkey/generate-authenticate-options": { window: 60, max: 30 },
+        "/mobile-passkey/start": { window: 60, max: 30 },
+        "/mobile-passkey/exchange": { window: 15 * 60, max: 10 },
+        "/phone-pairing/create": { window: 600, max: 10 },
+        "/phone-pairing/exchange": { window: 15 * 60, max: 10 },
       },
     });
   });
