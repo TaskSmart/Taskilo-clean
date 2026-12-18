@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { MCP_SIGNIN_WINDOW_PREFIX } from "@rakazo/contracts";
+import { MCP_SIGNIN_WINDOW_PREFIX, PAGE_WEB_APP_WINDOW } from "@rakazo/contracts";
 
 const OAUTH_POPUP_NAMES = new Set([
   "rakazo-app-connect",
@@ -44,7 +44,11 @@ export function shouldOpenInAppPopup(
   if (childUrl === "about:blank" && frameName === "rakazo-sso-oauth") return true;
 
   const isHttp = target.protocol === "http:" || target.protocol === "https:";
-  if (appOrigin !== null && target.origin === appOrigin) return isHttp;
+  if (appOrigin !== null && target.origin === appOrigin) {
+    // The system browser exposes installation and maintains its own signed-in session.
+    if (frameName === PAGE_WEB_APP_WINDOW && /^\/page\/[^/]+$/.test(target.pathname)) return false;
+    return isHttp;
+  }
   return (
     target.protocol === "https:" &&
     (OAUTH_POPUP_NAMES.has(frameName) ||
