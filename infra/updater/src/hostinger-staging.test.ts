@@ -66,10 +66,10 @@ describe("Hostinger staging edge", () => {
 
   it("deploys every compose file configured for the staging stack", () => {
     const deploy = read("infra/compose/deploy-main.sh");
-    expect(deploy).toContain('compose_file_list="${RAKAZO_COMPOSE_FILE:-}"');
-    expect(deploy).toContain('compose_args+=( -f "${compose_file}" )');
+    expect(deploy).toContain(`compose_file_list="\${RAKAZO_COMPOSE_FILE:-}"`);
+    expect(deploy).toContain(`compose_args+=( -f "\${compose_file}" )`);
     expect(deploy).toContain("docker_command=(docker)");
-    expect(deploy).toContain('"${compose_args[@]}" "$@"');
+    expect(deploy).toContain(`"\${compose_args[@]}" "$@"`);
   });
 
   it("can deploy a private repository without storing GitHub credentials on the host", () => {
@@ -78,7 +78,7 @@ describe("Hostinger staging edge", () => {
     expect(workflow).toContain('git bundle create "$RUNNER_TEMP/taskilo-staging.bundle" HEAD');
     expect(workflow).toContain('dd if="$RUNNER_TEMP/taskilo-staging.bundle"');
     expect(deploy).toContain("RAKAZO_DEPLOY_FROM_STDIN:-false");
-    expect(deploy).toContain('git bundle verify "${bundle_file}"');
-    expect(deploy).toContain('git fetch --quiet "${bundle_file}" HEAD');
+    expect(deploy).toContain(`git bundle verify "\${bundle_file}"`);
+    expect(deploy).toContain(`git fetch --quiet "\${bundle_file}" HEAD`);
   });
 });

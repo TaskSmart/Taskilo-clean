@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./taskilo-mark": "./src/taskilo-mark.ts",
     "./css": "./src/tokens.css",
     "./export-app-icons": "./scripts/export-app-icons.ts"
   },

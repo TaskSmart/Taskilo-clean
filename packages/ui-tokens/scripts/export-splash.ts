@@ -1,11 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
-import {
-  launchEyeColor,
-  launchEyesViewBox,
-  taskiloEyesPath,
-} from "../../brand/src/taskilo-mark.ts";
+import { launchEyeColor, launchEyesViewBox, taskiloEyesPath } from "../src/taskilo-mark.ts";
 
 const mobile = fileURLToPath(new URL("../../../apps/mobile/", import.meta.url));
 

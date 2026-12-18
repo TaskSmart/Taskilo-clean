@@ -1,14 +1,14 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { TASKILO_BOT_GREEN } from "@rakazo/core";
-import sharp from "sharp";
-import { describe, expect, it } from "vitest";
 import {
   launchEyeColor,
   launchEyesViewBox,
   taskiloEyesPath,
   taskiloMarkPath,
-} from "./taskilo-mark.js";
+} from "@rakazo/ui-tokens/taskilo-mark";
+import sharp from "sharp";
+import { describe, expect, it } from "vitest";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 const read = (file: string) => readFileSync(path.join(root, file), "utf8");
@@ -32,7 +32,7 @@ describe("final Taskilo logo", () => {
   it("exports the launcher assets and uses the green mark on the marketing site", async () => {
     const exporter = read("packages/ui-tokens/scripts/export-brand.ts");
     expect(exporter).toContain('for (const app of ["web", "www"])');
-    expect(exporter).toContain("const publicDir = `apps/${app}/public`");
+    expect(exporter).toContain(`const publicDir = \`apps/\${app}/public\``);
     for (const target of [
       "apps/desktop/assets/icon.png",
       "apps/desktop/assets/icon.ico",
@@ -41,7 +41,7 @@ describe("final Taskilo logo", () => {
       "await exportSplash()",
       "apps/mobile/assets/taskilo-mark.png",
       "apps/mobile/ios/Taskilo/Taskilo.icon/Assets/taskilo-mark.png",
-      "`${mipmapDir}/ic_launcher.webp`",
+      `\`\${mipmapDir}/ic_launcher.webp\``,
       "packages/ui-tokens/assets/Taskilo.icon/Assets/taskilo-mark.png",
     ]) {
       expect(exporter).toContain(target);
