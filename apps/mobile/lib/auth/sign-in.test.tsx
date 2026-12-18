@@ -955,6 +955,7 @@ it("keeps the Taskilo language picker, pairing and custom server on the welcome 
   });
   await render();
   expect(host.textContent).toContain("or use a custom server");
+  expect(host.textContent).toContain("Welcome to Taskilo");
   expect(host.textContent).toContain("Give a bot a task and follow its progress.");
   expect(button("Continue with passkey")).toBeUndefined();
   expect(button("Create an account")).toBeUndefined();

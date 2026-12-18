@@ -186,22 +186,36 @@ export function WelcomeScreen({ disabled, onSignIn }: { disabled: boolean; onSig
   const tokens = webTokensForAppearance(useResolvedAppearance());
   return (
     <>
-      <Animated.Text
-        entering={titleEntrance}
-        accessibilityRole="header"
-        style={{
-          ...typeScale.body,
-          alignSelf: "center",
-          textAlign: "center",
-          color: tokens.foreground,
-          maxWidth: 230,
-          fontSize: 20,
-          lineHeight: 24,
-          fontWeight: "400",
-        }}
-      >
-        {t`Give a bot a task and follow its progress.`}
-      </Animated.Text>
+      <Animated.View entering={titleEntrance} style={{ alignItems: "center", gap: 10 }}>
+        <Text
+          accessibilityRole="header"
+          style={{
+            ...typeScale.body,
+            fontSize: 30,
+            lineHeight: 36,
+            fontWeight: "700",
+            letterSpacing: -0.7,
+            color: tokens.foreground,
+            textAlign: "center",
+          }}
+        >
+          {t`Welcome to Taskilo`}
+        </Text>
+        <Text
+          style={{
+            ...typeScale.body,
+            alignSelf: "center",
+            textAlign: "center",
+            color: tokens.mutedForeground,
+            maxWidth: 230,
+            fontSize: 18,
+            lineHeight: 24,
+            fontWeight: "400",
+          }}
+        >
+          {t`Give a bot a task and follow its progress.`}
+        </Text>
+      </Animated.View>
       <Animated.View entering={actionsEntrance} style={{ marginTop: 26, marginBottom: 8 }}>
         <NativeActionButton
           label={t`Sign in to Taskilo`}
