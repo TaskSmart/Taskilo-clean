@@ -143,13 +143,11 @@ describe("model connect", () => {
     });
     expect(secretValuesToRedact(parsed)).toEqual([]);
   });
-
   it("still requires hosted providers to supply a real API key", () => {
     expect(() => connectAsOwner({ provider: "openrouter", apiKey: "short" })).toThrow(
       /at least 8 characters/,
     );
   });
-
   it("round-trips optional openai-compatible API keys", () => {
     const secret = {
       kind: "openai_compatible" as const,
@@ -160,7 +158,6 @@ describe("model connect", () => {
     expect(parsed).toEqual(secret);
     expect(secretValuesToRedact(parsed)).toEqual(["local-secret"]);
   });
-
   it("keeps private http openai-compatible connects when an API key is set", () => {
     const plaintext = connectAsOwner({
       provider: OPENAI_COMPATIBLE_PROVIDER_ID,
@@ -175,7 +172,6 @@ describe("model connect", () => {
       enabledModelIds: ["local-model"],
     });
   });
-
   it("rejects public http openai-compatible connects when an API key is set", () => {
     const previous = process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC;
     process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC = "1";
@@ -201,7 +197,6 @@ describe("model connect", () => {
       else process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC = previous;
     }
   });
-
   it("allows public https openai-compatible connects when an API key is set", () => {
     const previous = process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC;
     process.env.RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC = "1";
@@ -232,7 +227,6 @@ describe("private model endpoints", () => {
     modelId: "local-model",
   };
   const okModels = () => Response.json({ data: [{ id: "local-model" }] });
-
   it("refuses to save a private endpoint unless the owner gate allows it", () => {
     expect(() => buildModelConnectPlaintext(connect)).toThrow(PRIVATE_MODEL_ENDPOINT_MESSAGE);
     expect(() =>
@@ -240,7 +234,6 @@ describe("private model endpoints", () => {
     ).toThrow(PRIVATE_MODEL_ENDPOINT_MESSAGE);
     expect(parseModelSecret(connectAsOwner(connect))).toMatchObject({ baseUrl: privateBaseUrl });
   });
-
   it("refuses to probe a private endpoint unless the owner gate allows it", async () => {
     const fetchImpl = vi.fn(async () => okModels());
     await expect(
@@ -251,7 +244,6 @@ describe("private model endpoints", () => {
       probeOpenAiCompatibleModels({ baseUrl: privateBaseUrl }, fetchImpl, undefined, OWNER),
     ).resolves.toEqual(["local-model"]);
   });
-
   it("refuses a stored private endpoint at run time unless the owner gate allows it", async () => {
     const run = async (allowPrivate?: boolean) => {
       const fetchImpl = vi.fn(
@@ -280,7 +272,6 @@ describe("private model endpoints", () => {
     const allowed = await run(true);
     expect(allowed.fetchImpl).toHaveBeenCalledOnce();
   });
-
   it("refuses private request URLs in the fetch guard by default", async () => {
     const fetchImpl = vi.fn(async () => okModels());
     for (const url of [
@@ -296,7 +287,6 @@ describe("private model endpoints", () => {
     }
     expect(fetchImpl).not.toHaveBeenCalled();
   });
-
   it("sends loopback requests to the deployment's host address", async () => {
     const urls: string[] = [];
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
@@ -322,7 +312,6 @@ describe("private model endpoints", () => {
       "http://10.0.0.5:8000/v1/models",
     ]);
   });
-
   it.each([undefined, true])(
     "refuses a public hostname that resolves to a private address (allowPrivate=%s)",
     async (allowPrivate) => {
@@ -337,7 +326,6 @@ describe("private model endpoints", () => {
       expect(resolve).toHaveBeenCalledOnce();
     },
   );
-
   it("refuses a private hostname in the pinned lookup unless the owner gate allows it", () => {
     const resolve = async () => [{ address: "127.0.0.1", family: 4 }];
     expect(() =>
@@ -355,14 +343,12 @@ describe("openai-compatible provider", () => {
     const other = fauxProvider();
     models.setProvider(other.provider);
     const setProvider = vi.spyOn(models, "setProvider");
-
     registerOpenAiCompatibleCatalog(models);
     registerOpenAiCompatibleRuntime(models, {
       modelId: "fixture-model",
       baseUrl: "http://127.0.0.1:8000/v1",
       allowPrivate: true,
     });
-
     expect(models.getProvider(other.provider.id)).toBe(other.provider);
     expect(setProvider).toHaveBeenCalledTimes(4);
     for (const [provider] of setProvider.mock.calls) {
@@ -378,6 +364,7 @@ describe("openai-compatible provider", () => {
         modelId: "fixture-model",
         baseUrl: "http://127.0.0.1:8000/v1",
         allowPrivate: true,
+        headers: { "x-subscription": "fake-subscription-secret" },
       });
       const provider = models.getProvider(OPENAI_COMPATIBLE_PROVIDER_ID)!;
       const model = models.getModel(OPENAI_COMPATIBLE_PROVIDER_ID, "fixture-model")!;
@@ -401,13 +388,13 @@ describe("openai-compatible provider", () => {
       await provider[method](model, context, {
         apiKey: "fake-api-key",
         fetch: async (_input, init) => {
+          expect(new Headers(init?.headers).get("x-subscription")).toBe("fake-subscription-secret");
           messages = JSON.parse(String(init?.body)).messages;
           return new Response("data: [DONE]\n\n", {
             headers: { "content-type": "text/event-stream" },
           });
         },
       }).result();
-
       expect(messages).toEqual([
         expect.objectContaining({
           role: "assistant",
@@ -533,7 +520,12 @@ describe("openai-compatible provider", () => {
   });
 
   it("carries a Request's method, headers and body through as init", async () => {
-    let seen: { url: string; init?: RequestInit } | undefined;
+    let seen:
+      | {
+          url: string;
+          init?: RequestInit;
+        }
+      | undefined;
     const safeFetch = createOpenAiCompatibleFetch(
       async (input, init) => {
         seen = { url: String(input), init };
@@ -750,7 +742,7 @@ describe("openai-compatible provider", () => {
       allowPrivate: true,
     });
     expect(models.getModel(OPENAI_COMPATIBLE_PROVIDER_ID, "synthetic-model")?.contextWindow).toBe(
-      262_144,
+      262144,
     );
   });
 
@@ -800,7 +792,7 @@ describe("openai-compatible provider", () => {
   });
 
   it("accepts a gateway catalogue up to the custom model-count limit", async () => {
-    const ids = Array.from({ length: 4_000 }, (_, index) => `m${index}`);
+    const ids = Array.from({ length: 4000 }, (_, index) => `m${index}`);
     const fetchImpl = async () => Response.json({ data: ids.map((id) => ({ id })) });
     await expect(
       probeOpenAiCompatibleModels(
@@ -816,7 +808,7 @@ describe("openai-compatible provider", () => {
     const data = Array.from({ length: 100 }, (_, index) => ({
       id: `model-${index}`,
       description: "x".repeat(1024),
-      context_length: 128_000,
+      context_length: 128000,
     }));
     const fetchImpl = async () => Response.json({ data });
     await expect(
@@ -832,7 +824,7 @@ describe("openai-compatible provider", () => {
   it("rejects catalogues above the custom model-count limit", async () => {
     const fetchImpl = async () =>
       Response.json({
-        data: Array.from({ length: 4_001 }, (_, index) => ({ id: `m${index}` })),
+        data: Array.from({ length: 4001 }, (_, index) => ({ id: `m${index}` })),
       });
     await expect(
       probeOpenAiCompatibleModels(
@@ -1018,6 +1010,53 @@ describe("openai-compatible provider", () => {
     expect(cancelled).toBe(true);
   });
 
+  it("sends loopback requests to the deployment's host address", async () => {
+    const urls: string[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return new Response("{}", { status: 200 });
+    });
+    const safeFetch = createOpenAiCompatibleFetch(fetchImpl, undefined, OWNER);
+    try {
+      await safeFetch("http://localhost:11234/v1/models");
+      vi.stubEnv("RAKAZO_LOOPBACK_HOST", "host.docker.internal");
+      await safeFetch("http://127.0.0.1:11234/v1/models");
+      await safeFetch("http://10.0.0.5:8000/v1/models");
+      vi.stubEnv("RAKAZO_LOOPBACK_HOST", "169.254.169.254");
+      await expect(safeFetch("http://localhost:11234/v1/models")).rejects.toThrow(
+        "blocked metadata",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(urls).toEqual([
+      "http://localhost:11234/v1/models",
+      "http://host.docker.internal:11234/v1/models",
+      "http://10.0.0.5:8000/v1/models",
+    ]);
+  });
+
+  it("does not send credentials to a translated insecure public endpoint", async () => {
+    const fetchImpl = vi.fn(async () => new Response("{}"));
+    const safeFetch = createOpenAiCompatibleFetch(fetchImpl, undefined, {
+      ...OWNER,
+      allowPublic: true,
+    });
+    try {
+      vi.stubEnv("RAKAZO_LOOPBACK_HOST", "models.example.test");
+      await expect(
+        safeFetch(
+          new Request("http://localhost:11434/v1/models", {
+            headers: { authorization: "Bearer fake-token" },
+          }),
+        ),
+      ).rejects.toThrow(/HTTPS/);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("cancels streamed responses that cross the custom byte limit", async () => {
     let cancelled = false;
     const fetchImpl = async () =>
@@ -1125,6 +1164,154 @@ describe("openai-compatible provider", () => {
       (entry) => entry.provider === OPENAI_COMPATIBLE_PROVIDER_ID,
     );
     expect(entries.length).toBeGreaterThan(0);
+  });
+});
+
+describe("Anthropic model pagination", () => {
+  const input = { baseUrl: "https://models.example.test/v1" };
+  const OWNER = { allowPublic: true };
+  it("follows Anthropic model pages with the same headers and signal", async () => {
+    const first = Array.from({ length: 20 }, (_, index) => ({ id: `model-${index}` }));
+    const requests: RequestInit[] = [];
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      requests.push(init ?? {});
+      return Response.json(
+        new URL(String(url)).searchParams.has("after_id")
+          ? { data: [{ id: "model-20" }], has_more: false }
+          : { data: first, has_more: true, last_id: "model-19" },
+      );
+    });
+    const result = await probeOpenAiCompatibleModels(
+      { baseUrl: input.baseUrl, apiKey: "fake-key", apiProtocol: "anthropic-messages" },
+      fetchImpl,
+      undefined,
+      OWNER,
+    );
+    expect(result).toEqual([...first.map(({ id }) => id), "model-20"]);
+    expect(requests[1]?.signal).toBe(requests[0]?.signal);
+    for (const request of requests) {
+      expect(new Headers(request.headers).get("x-api-key")).toBe("fake-key");
+      expect(new Headers(request.headers).get("anthropic-version")).toBe("2023-06-01");
+      expect(request.redirect).toBe("error");
+    }
+    expect(String(fetchImpl.mock.calls[1]?.[0])).toBe(`${input.baseUrl}/models?after_id=model-19`);
+  });
+  it.each([undefined, "", "   ", 42])(
+    "rejects missing or invalid pagination cursor %s",
+    async (last_id) => {
+      const fetchImpl = vi.fn(async () =>
+        Response.json({
+          data: [{ id: "model" }],
+          has_more: true,
+          last_id,
+        }),
+      );
+      await expect(
+        probeOpenAiCompatibleModels(
+          { baseUrl: input.baseUrl, apiProtocol: "anthropic-messages" },
+          fetchImpl,
+          undefined,
+          OWNER,
+        ),
+      ).rejects.toThrow("pagination");
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    },
+  );
+  it("rejects repeated cursors rather than returning an incomplete list", async () => {
+    const fetchImpl = vi.fn(async () =>
+      Response.json({
+        data: [{ id: "model" }],
+        has_more: true,
+        last_id: "model",
+      }),
+    );
+    await expect(
+      probeOpenAiCompatibleModels(
+        { baseUrl: input.baseUrl, apiProtocol: "anthropic-messages" },
+        fetchImpl,
+        undefined,
+        OWNER,
+      ),
+    ).rejects.toThrow("pagination");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+  it("enforces the model count limit across pages", async () => {
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL) => {
+      const offset = new URL(String(url)).searchParams.has("after_id") ? 2001 : 0;
+      return Response.json({
+        data: Array.from({ length: 2001 }, (_, index) => ({ id: `model-${offset + index}` })),
+        has_more: offset === 0,
+        last_id: offset === 0 ? "model-2000" : "model-4001",
+      });
+    });
+    await expect(
+      probeOpenAiCompatibleModels(
+        { baseUrl: input.baseUrl, apiProtocol: "anthropic-messages" },
+        fetchImpl,
+        undefined,
+        OWNER,
+      ),
+    ).rejects.toThrow("too many");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+  it("rejects a later page failure and releases its response body", async () => {
+    const cancel = vi.fn();
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          data: [{ id: "first" }],
+          has_more: true,
+          last_id: "first",
+        }),
+      )
+      .mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status: 429 }));
+    await expect(
+      probeOpenAiCompatibleModels(
+        { baseUrl: input.baseUrl, apiProtocol: "anthropic-messages" },
+        fetchImpl,
+        undefined,
+        OWNER,
+      ),
+    ).rejects.toThrow("returned 429");
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+  it("preserves caller cancellation on a later page", async () => {
+    const caller = new AbortController();
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          data: [{ id: "first" }],
+          has_more: true,
+          last_id: "first",
+        }),
+      )
+      .mockImplementationOnce(async (_url: RequestInfo | URL, init?: RequestInit) => {
+        caller.abort();
+        init?.signal?.throwIfAborted();
+      });
+    await expect(
+      probeOpenAiCompatibleModels(
+        { baseUrl: input.baseUrl, apiProtocol: "anthropic-messages" },
+        fetchImpl,
+        caller.signal,
+        OWNER,
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+  it("does not interpret Anthropic pagination for other protocols", async () => {
+    const fetchImpl = vi.fn(async () =>
+      Response.json({
+        data: [{ id: "model" }],
+        has_more: true,
+        last_id: "model",
+      }),
+    );
+    await expect(
+      probeOpenAiCompatibleModels({ baseUrl: input.baseUrl }, fetchImpl, undefined, OWNER),
+    ).resolves.toEqual(["model"]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1384,7 +1571,6 @@ describe("per-connection wire protocol", () => {
     expect(result.stopReason).toBe("error");
     expect(transport).not.toHaveBeenCalled();
   });
-
   it("stores and round-trips Anthropic Messages as a connection protocol", () => {
     const saved = connectAsOwner({ ...input, apiProtocol: "anthropic-messages" });
     expect(parseModelSecret(saved)).toMatchObject({ apiProtocol: "anthropic-messages" });
@@ -1393,7 +1579,6 @@ describe("per-connection wire protocol", () => {
     });
     expect(ModelConnectInputSchema.safeParse(input).success).toBe(true);
   });
-
   it("still blocks private Anthropic Messages endpoints without operator opt-in", async () => {
     const transport = vi.fn();
     const models = registerOpenAiCompatibleRuntime(createModels(), {
@@ -1452,7 +1637,6 @@ describe("anthropic-messages wire protocol", () => {
     baseUrl: "http://127.0.0.1:8000/v1",
     modelId: "fixture-model",
   };
-
   function registerAnthropic() {
     const models = registerOpenAiCompatibleRuntime(createModels(), {
       ...input,
@@ -1463,7 +1647,6 @@ describe("anthropic-messages wire protocol", () => {
     const model = models.getModel(OPENAI_COMPATIBLE_PROVIDER_ID, input.modelId)!;
     return { provider, model };
   }
-
   it("registers the model on the Anthropic API at the endpoint root", () => {
     const { model } = registerAnthropic();
     expect(model.api).toBe("anthropic-messages");
@@ -1471,7 +1654,6 @@ describe("anthropic-messages wire protocol", () => {
     expect(model.baseUrl).toBe("http://127.0.0.1:8000");
     expect(model.thinkingLevelMap).toBeUndefined();
   });
-
   it.each(["stream", "streamSimple"] as const)(
     "streams text from /v1/messages with Anthropic auth headers through %s",
     async (method) => {
@@ -1509,7 +1691,6 @@ describe("anthropic-messages wire protocol", () => {
       expect(JSON.stringify(result.content)).toContain("Bonjour");
     },
   );
-
   it("carries custom headers on the guarded request", async () => {
     const models = registerOpenAiCompatibleRuntime(createModels(), {
       ...input,
@@ -1531,7 +1712,6 @@ describe("anthropic-messages wire protocol", () => {
       .result();
     expect(received).toBe("fake-session");
   });
-
   it("sends a thinking budget when reasoning is on", async () => {
     const models = registerOpenAiCompatibleRuntime(createModels(), {
       ...input,
@@ -1541,7 +1721,12 @@ describe("anthropic-messages wire protocol", () => {
     });
     const provider = models.getProvider(OPENAI_COMPATIBLE_PROVIDER_ID)!;
     const model = models.getModel(OPENAI_COMPATIBLE_PROVIDER_ID, input.modelId)!;
-    let body: { thinking?: { budget_tokens?: unknown }; output_config?: unknown } = {};
+    let body: {
+      thinking?: {
+        budget_tokens?: unknown;
+      };
+      output_config?: unknown;
+    } = {};
     await provider
       .streamSimple(model, normalizeContext({ messages: [] }), {
         apiKey: "fake-api-key",
@@ -1555,7 +1740,6 @@ describe("anthropic-messages wire protocol", () => {
     expect(body.thinking).toMatchObject({ type: "enabled" });
     expect(typeof body.thinking?.budget_tokens).toBe("number");
   });
-
   it("uses adaptive thinking with an effort for models the built-in catalog marks adaptive", async () => {
     const modelId = "claude-opus-5-5";
     const models = registerOpenAiCompatibleRuntime(createModels(), {
@@ -1568,7 +1752,12 @@ describe("anthropic-messages wire protocol", () => {
     const provider = models.getProvider(OPENAI_COMPATIBLE_PROVIDER_ID)!;
     const model = models.getModel(OPENAI_COMPATIBLE_PROVIDER_ID, modelId)!;
     expect(model.compat).toEqual({ forceAdaptiveThinking: true });
-    let body: { thinking?: { budget_tokens?: unknown }; output_config?: unknown } = {};
+    let body: {
+      thinking?: {
+        budget_tokens?: unknown;
+      };
+      output_config?: unknown;
+    } = {};
     await provider
       .streamSimple(model, normalizeContext({ messages: [] }), {
         apiKey: "fake-api-key",
@@ -1582,7 +1771,6 @@ describe("anthropic-messages wire protocol", () => {
     expect(body.thinking).toMatchObject({ type: "adaptive" });
     expect(body.output_config).toMatchObject({ effort: "high" });
   });
-
   it("probes /v1/models with Anthropic auth headers", async () => {
     let seenHeaders: Headers | undefined;
     let seenUrl = "";
@@ -1604,7 +1792,6 @@ describe("anthropic-messages wire protocol", () => {
     expect(seenHeaders?.get("anthropic-version")).toBe("2023-06-01");
     expect(seenHeaders?.get("authorization")).toBeNull();
   });
-
   it("follows Anthropic model pages with the same headers and signal", async () => {
     const first = Array.from({ length: 20 }, (_, index) => ({ id: `model-${index}` }));
     const requests: RequestInit[] = [];
@@ -1631,7 +1818,6 @@ describe("anthropic-messages wire protocol", () => {
     }
     expect(String(fetchImpl.mock.calls[1]?.[0])).toBe(`${input.baseUrl}/models?after_id=model-19`);
   });
-
   it.each([undefined, "", "   ", 42])(
     "rejects missing or invalid pagination cursor %s",
     async (last_id) => {
@@ -1653,7 +1839,6 @@ describe("anthropic-messages wire protocol", () => {
       expect(fetchImpl).toHaveBeenCalledTimes(1);
     },
   );
-
   it("rejects repeated cursors rather than returning an incomplete list", async () => {
     const fetchImpl = vi.fn(async () =>
       Response.json({
@@ -1672,7 +1857,6 @@ describe("anthropic-messages wire protocol", () => {
     ).rejects.toThrow("pagination");
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
-
   it("enforces the model count limit across pages", async () => {
     const fetchImpl = vi.fn(async () =>
       Response.json({
@@ -1691,7 +1875,6 @@ describe("anthropic-messages wire protocol", () => {
     ).rejects.toThrow("too many");
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
-
   it("rejects a later page failure and releases its response body", async () => {
     const cancel = vi.fn();
     const fetchImpl = vi
@@ -1714,7 +1897,6 @@ describe("anthropic-messages wire protocol", () => {
     ).rejects.toThrow("returned 429");
     expect(cancel).toHaveBeenCalledOnce();
   });
-
   it("preserves caller cancellation on a later page", async () => {
     const caller = new AbortController();
     const fetchImpl = vi
@@ -1739,7 +1921,6 @@ describe("anthropic-messages wire protocol", () => {
       ),
     ).rejects.toMatchObject({ name: "AbortError" });
   });
-
   it("does not interpret Anthropic pagination for other protocols", async () => {
     const fetchImpl = vi.fn(async () =>
       Response.json({
@@ -1753,7 +1934,6 @@ describe("anthropic-messages wire protocol", () => {
     ).resolves.toEqual(["model"]);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
-
   it("probes keyless Anthropic-compatible servers with the version header", async () => {
     // A keyless endpoint can still require the version header the SDK always sends.
     const fetchImpl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -1815,7 +1995,6 @@ describe("outbound proxy", () => {
       await Promise.all([target, proxy].map((server) => new Promise((done) => server.close(done))));
     }
   }
-
   it("tunnels a public endpoint to the checked address and keeps the original host", async () => {
     await withConnectProxy(async ({ connects, hosts }) => {
       const safeFetch = createOpenAiCompatibleFetch(
@@ -1824,13 +2003,11 @@ describe("outbound proxy", () => {
         { allowPublic: true },
       );
       const response = await safeFetch("http://models.example.com/v1/models");
-
       await expect(response.json()).resolves.toEqual({ data: [{ id: "proxied-model" }] });
       expect(connects).toEqual(["203.0.113.10:80"]);
       expect(hosts).toEqual(["models.example.com"]);
     });
   });
-
   it("refuses a public endpoint that resolves to a private address before the proxy is asked", async () => {
     await withConnectProxy(async ({ connects }) => {
       const safeFetch = createOpenAiCompatibleFetch(
@@ -1838,17 +2015,14 @@ describe("outbound proxy", () => {
         async () => [{ address: "10.0.0.5", family: 4 }],
         { allowPublic: true },
       );
-
       await expect(safeFetch("http://models.example.com/v1/models")).rejects.toThrow();
       expect(connects).toEqual([]);
     });
   });
-
   it("keeps a local model server on the direct route", async () => {
     await withConnectProxy(async ({ targetPort, connects, hosts }) => {
       const safeFetch = createOpenAiCompatibleFetch(undefined, undefined, OWNER);
       const response = await safeFetch(`http://127.0.0.1:${targetPort}/v1/models`);
-
       await expect(response.json()).resolves.toEqual({ data: [{ id: "proxied-model" }] });
       expect(connects).toEqual([]);
       expect(hosts).toEqual([`127.0.0.1:${targetPort}`]);

@@ -1,8 +1,11 @@
 import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
 import * as adapters from "@rakazo/adapters";
 import { listPiCatalog, serializeModelSecret } from "@rakazo/adapters";
+
 import type { Actor } from "@rakazo/contracts";
+
 import { getLogger } from "@rakazo/logging";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -18,12 +21,13 @@ describe("model catalog offered to pickers", () => {
     vi.mocked(prisma.bot.findMany).mockResolvedValue([
       { modelProvider: "openrouter", modelId: saved },
     ] as never);
-
     const { response } = await call("models/list", null);
-
     expect(response?.status).toBe(200);
     const { json } = (await response!.json()) as {
-      json: Array<{ provider: string; id: string }>;
+      json: Array<{
+        provider: string;
+        id: string;
+      }>;
     };
     const openrouter = json.filter((entry) => entry.provider === "openrouter");
     expect(
@@ -34,6 +38,53 @@ describe("model catalog offered to pickers", () => {
 });
 
 describe("model backup settings API", () => {
+  it("reads only that user's active Space", async () => {
+    const { call, spaceModelRoleChoice } = setup({
+      overrides: [{ userId: owner.userId, spaceId: owner.spaceId }],
+      existing: [
+        {
+          userId: "user-one",
+          spaceId: "space-one",
+          provider: "openrouter",
+          modelId: "first",
+          position: 1,
+        },
+        {
+          userId: "user-one",
+          spaceId: "space-two",
+          provider: "openrouter",
+          modelId: "other-space",
+          position: 1,
+        },
+        {
+          userId: "user-two",
+          spaceId: "space-one",
+          provider: "openrouter",
+          modelId: "other-user",
+          position: 1,
+        },
+      ],
+    });
+    const { response } = await call("models/backups", null);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      json: [{ provider: "openrouter", modelId: "first" }],
+    });
+    expect(spaceModelRoleChoice.findMany).toHaveBeenCalledWith({
+      where: { userId: owner.userId, spaceId: owner.spaceId, role: "main" },
+      orderBy: [{ position: "asc" }],
+      select: {
+        role: true,
+        position: true,
+        provider: true,
+        modelId: true,
+        thinkingLevel: true,
+        credentialId: true,
+        creditOfferingId: true,
+      },
+    });
+  });
+
   it("reads and saves a personal model when default-model billing is unavailable", async () => {
     const { call, deps, roles } = setup();
     const primary = { provider: availableModel.provider, modelId: availableModel.id };
@@ -41,7 +92,6 @@ describe("model backup settings API", () => {
     deps.billing = {
       status: vi.fn().mockRejectedValue(new Error("Fixture billing read failed")),
     } as unknown as NonNullable<typeof deps.billing>;
-
     const save = await call("models/setRole", { role: "main", primary });
     expect(save.response.status).toBe(200);
     expect((await save.response.json()).json).toMatchObject({ primary, deploymentPrimary: null });
@@ -76,9 +126,7 @@ describe("model backup settings API", () => {
         { userId: "user-two", provider: "openrouter", modelId: "other-user", position: 0 },
       ],
     });
-
     const { response } = await call("models/backups", null);
-
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
       json: [{ provider: "openrouter", modelId: "first" }],
@@ -102,7 +150,6 @@ describe("model backup settings API", () => {
         },
       ],
     });
-
     const legacy = await call("models/backups", null);
     expect((await legacy.response.json()).json).toEqual([
       { provider: "openrouter", modelId: "space-own" },
@@ -111,14 +158,12 @@ describe("model backup settings API", () => {
     expect((await account.response.json()).json.backups).toEqual([
       expect.objectContaining({ modelId: "account" }),
     ]);
-
     const input = [{ provider: availableModel.provider, modelId: availableModel.id }];
     expect((await call("models/setBackups", input)).response.status).toBe(200);
     expect(rows()).toEqual([
       expect.objectContaining({ modelId: "account" }),
       expect.objectContaining({ spaceId: owner.spaceId, modelId: availableModel.id }),
     ]);
-
     // An explicit account write leaves the Space's copy alone.
     const accountWrite = await call("models/setRole", {
       role: "main",
@@ -132,24 +177,22 @@ describe("model backup settings API", () => {
   });
 
   it("persists an ordered list for a connected usable model without changing the primary", async () => {
-    const { call, prisma, rows, roles } = setup();
+    const { call, prisma, spaceModelRoleChoice, roles } = setup({
+      overrides: [{ userId: owner.userId, spaceId: owner.spaceId }],
+    });
     const input = [{ provider: availableModel.provider, modelId: availableModel.id }];
-
     const { response } = await call("models/setBackups", input);
-
     expect(response.status).toBe(200);
-    // An installed app's backup list writes the main role.
-    expect(roles()).toEqual([
-      expect.objectContaining({ role: "main", position: 1, modelId: availableModel.id }),
-    ]);
-    expect(rows()).toEqual([
+    expect(roles()).toMatchObject([
       {
         userId: owner.userId,
+        spaceId: owner.spaceId,
         provider: availableModel.provider,
         modelId: availableModel.id,
-        position: 0,
+        position: 1,
       },
     ]);
+    expect(spaceModelRoleChoice.createMany).toHaveBeenCalled();
     const preferences = (
       prisma as unknown as {
         userModelPreference: {
@@ -168,14 +211,12 @@ describe("model backup settings API", () => {
       { provider: "not-connected", modelId: "unknown-model" },
     ]);
     expect(invalid.response.status).toBeGreaterThanOrEqual(400);
-    expect(disconnected.userModelRoleChoice.deleteMany).not.toHaveBeenCalled();
-
+    expect(disconnected.spaceModelRoleChoice.deleteMany).not.toHaveBeenCalled();
     const duplicate = setup();
     const repeated = { provider: availableModel.provider, modelId: availableModel.id };
     const duplicateResponse = await duplicate.call("models/setBackups", [repeated, repeated]);
     expect(duplicateResponse.response.status).toBeGreaterThanOrEqual(400);
-    expect(duplicate.userModelRoleChoice.deleteMany).not.toHaveBeenCalled();
-
+    expect(duplicate.spaceModelRoleChoice.deleteMany).not.toHaveBeenCalled();
     const oversized = setup();
     const tooMany = Array.from({ length: 11 }, (_, index) => ({
       provider: availableModel.provider,
@@ -183,7 +224,7 @@ describe("model backup settings API", () => {
     }));
     const oversizedResponse = await oversized.call("models/setBackups", tooMany);
     expect(oversizedResponse.response.status).toBeGreaterThanOrEqual(400);
-    expect(oversized.userModelRoleChoice.deleteMany).not.toHaveBeenCalled();
+    expect(oversized.spaceModelRoleChoice.deleteMany).not.toHaveBeenCalled();
   });
 
   it("rejects a known catalog model when its provider is disconnected without replacing saved backups", async () => {
@@ -192,34 +233,66 @@ describe("model backup settings API", () => {
     )!;
     const existing = {
       userId: owner.userId,
+      spaceId: owner.spaceId,
       provider: availableModel.provider,
       modelId: availableModel.id,
-      position: 0,
+      position: 1,
     };
-    const { call, userModelRoleChoice, rows } = setup({ existing: [existing] });
-
+    const { call, spaceModelRoleChoice, rows } = setup({ existing: [existing] });
     const { response } = await call("models/setBackups", [
       { provider: disconnectedModel.provider, modelId: disconnectedModel.id },
     ]);
-
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toMatchObject({
       json: { message: "Connect that model provider first" },
     });
-    expect(userModelRoleChoice.deleteMany).not.toHaveBeenCalled();
-    expect(userModelRoleChoice.createMany).not.toHaveBeenCalled();
-    expect(rows()).toEqual([existing]);
+    expect(spaceModelRoleChoice.deleteMany).not.toHaveBeenCalled();
+    expect(spaceModelRoleChoice.createMany).not.toHaveBeenCalled();
+    expect(rows()).toMatchObject([existing]);
+  });
+
+  it("isolates writes between users and Spaces", async () => {
+    const actor: Actor = {
+      ...owner,
+      userId: "user-two",
+      spaceId: "space-two",
+      email: "two@rakazo.test",
+    };
+    const { rows, call, spaceModelRoleChoice } = setup({
+      actor,
+      overrides: [{ userId: actor.userId, spaceId: actor.spaceId }],
+      existing: [
+        {
+          userId: owner.userId,
+          spaceId: owner.spaceId,
+          provider: "openrouter",
+          modelId: "keep",
+          position: 1,
+        },
+      ],
+    });
+    await call("models/setBackups", []);
+    expect(rows()).toMatchObject([
+      {
+        userId: owner.userId,
+        spaceId: owner.spaceId,
+        provider: "openrouter",
+        modelId: "keep",
+        position: 1,
+      },
+    ]);
+    expect(spaceModelRoleChoice.deleteMany).toHaveBeenCalledWith({
+      where: { userId: actor.userId, spaceId: actor.spaceId, role: "main" },
+    });
   });
 
   it("accepts a backup on a second enabled openai-compatible model", async () => {
     const { call, rows } = setup({
       compatible: { enabledModelIds: ["local-a", "local-b"], defaultModel: "local-a" },
     });
-
     const { response } = await call("models/setBackups", [
       { provider: "openai-compatible", modelId: "local-b" },
     ]);
-
     expect(response.status).toBe(200);
     expect(rows()).toEqual([
       expect.objectContaining({ provider: "openai-compatible", modelId: "local-b", position: 0 }),
@@ -230,11 +303,9 @@ describe("model backup settings API", () => {
     const { call, userModelRoleChoice } = setup({
       compatible: { enabledModelIds: ["local-a"], defaultModel: "local-a" },
     });
-
     const { response } = await call("models/setBackups", [
       { provider: "openai-compatible", modelId: "local-z" },
     ]);
-
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toMatchObject({
       json: { message: "Unknown model for that provider" },
@@ -251,14 +322,223 @@ describe("model backup settings API", () => {
     };
     const kept = { userId: owner.userId, provider: "openrouter", modelId: "keep", position: 0 };
     const { rows, call, userModelRoleChoice } = setup({ actor, existing: [kept] });
-
     await call("models/setBackups", []);
-
     expect(rows()).toEqual([kept]);
     expect(userModelRoleChoice.deleteMany).toHaveBeenCalledWith({
       where: { userId: actor.userId, role: "main" },
     });
   });
+});
+
+const thinkingModel = listPiCatalog().find(
+  (entry) =>
+    entry.provider === "openrouter" &&
+    entry.thinkingLevels?.includes("high") &&
+    entry.thinkingLevels?.includes("low"),
+)!;
+
+describe("named role model settings", () => {
+  it("pins a checker connection and thinking without replacing the main model", async () => {
+    const { call, roles } = setup({
+      overrides: [{ userId: owner.userId, spaceId: owner.spaceId }],
+      existing: [
+        {
+          userId: owner.userId,
+          spaceId: owner.spaceId,
+          role: "main",
+          position: 0,
+          provider: "openrouter",
+          modelId: "main-model",
+        },
+      ],
+    });
+    const primary = {
+      provider: thinkingModel.provider,
+      modelId: thinkingModel.id,
+      credentialId: "credential-one",
+      thinkingLevel: "high",
+    };
+    const result = await call("models/setRole", {
+      role: "approval",
+      primary,
+      backups: [],
+      expectedUserId: owner.userId,
+      scope: "space",
+    });
+    expect(result.response.status).toBe(200);
+    expect((await result.response.json()).json.primary).toEqual(primary);
+    expect(roles()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role: "main", modelId: "main-model" }),
+        expect.objectContaining({
+          role: "approval",
+          credentialId: "credential-one",
+          thinkingLevel: "high",
+        }),
+      ]),
+    );
+    const reset = await call("models/setRole", { role: "approval", primary: null });
+    expect(reset.response.status).toBe(200);
+    expect((await reset.response.json()).json.primary).toBeNull();
+    expect(roles()).toHaveLength(1);
+  });
+  it("rejects a changed account or a foreign connection before writes", async () => {
+    const { call, spaceModelRoleChoice, userModelRoleChoice } = setup();
+    expect(
+      (
+        await call("models/setRole", {
+          role: "approval",
+          primary: null,
+          expectedUserId: "other-user",
+        })
+      ).response.status,
+    ).toBe(403);
+    expect(
+      (await call("models/role", { role: "approval", expectedUserId: "other-user" })).response
+        .status,
+    ).toBe(403);
+    const result = await call("models/setRole", {
+      role: "approval",
+      primary: {
+        provider: availableModel.provider,
+        modelId: availableModel.id,
+        credentialId: "foreign-connection",
+      },
+    });
+    expect(result.response.status).toBeGreaterThanOrEqual(400);
+    expect(spaceModelRoleChoice.deleteMany).not.toHaveBeenCalled();
+    expect(userModelRoleChoice.deleteMany).not.toHaveBeenCalled();
+  });
+  it("preserves the primary pin and thinking when only fallbacks change", async () => {
+    const primary = {
+      userId: owner.userId,
+      spaceId: owner.spaceId,
+      role: "approval",
+      position: 0,
+      provider: availableModel.provider,
+      modelId: availableModel.id,
+      credentialId: "credential-one",
+      thinkingLevel: "low",
+    };
+    const { call, roles } = setup({
+      overrides: [{ userId: owner.userId, spaceId: owner.spaceId }],
+      existing: [primary],
+    });
+    const result = await call("models/setRole", { role: "approval", backups: [] });
+    expect(result.response.status).toBe(200);
+    expect(roles()).toEqual([{ ...primary, creditOfferingId: null }]);
+  });
+});
+
+it("reports unavailable pinned checkers and recognizes an exact backup connection", async () => {
+  vi.stubEnv("AGENT_RUNTIME", "scripted");
+  vi.stubEnv("RAKAZO_AUTO_REVIEW_PROVIDER", "scripted");
+  try {
+    const { call, roles } = setup({
+      overrides: [{ userId: owner.userId, spaceId: owner.spaceId }],
+      existing: [
+        {
+          userId: owner.userId,
+          spaceId: owner.spaceId,
+          role: "approval",
+          position: 0,
+          provider: "openrouter",
+          modelId: thinkingModel.id,
+          credentialId: "missing",
+        },
+      ],
+    });
+    const unavailable = await call("autoReview/get", {});
+    expect(unavailable.response.status).toBe(200);
+    expect((await unavailable.response.json()).json.checkerAvailable).toBe(false);
+    roles().push({
+      userId: owner.userId,
+      spaceId: owner.spaceId,
+      role: "approval",
+      position: 1,
+      provider: "openrouter",
+      modelId: thinkingModel.id,
+      credentialId: "credential-one",
+    });
+    const available = await call("autoReview/get", {});
+    expect((await available.response.json()).json.checkerAvailable).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("rejects unsupported reasoning before replacing a role", async () => {
+  const { call, spaceModelRoleChoice } = setup();
+  const thinkingLevel = ["minimal", "max", "xhigh", "off"].find(
+    (level) => !thinkingModel.thinkingLevels?.includes(level as "minimal"),
+  );
+  expect(thinkingLevel).toBeDefined();
+  const result = await call("models/setRole", {
+    role: "approval",
+    primary: {
+      provider: thinkingModel.provider,
+      modelId: thinkingModel.id,
+      credentialId: "credential-one",
+      thinkingLevel,
+    },
+  });
+  expect(result.response.status).toBe(400);
+  expect(spaceModelRoleChoice.deleteMany).not.toHaveBeenCalled();
+});
+
+describe("confirmation mode API", () => {
+  it.each([false, true])(
+    "stores each mode in its applied account or Space copy (override=%s)",
+    async (confirmationsOverride) => {
+      const f = setup({ confirmationsOverride });
+      const table = confirmationsOverride
+        ? f.actionAutoReviewPreference
+        : f.userActionAutoReviewPreference;
+      const other = confirmationsOverride
+        ? f.userActionAutoReviewPreference
+        : f.actionAutoReviewPreference;
+      for (const mode of ["never", "auto", "ask"] as const) {
+        const result = await f.call("autoReview/set", { mode });
+        expect(result.response.status).toBe(200);
+        const output = (await result.response.json()).json;
+        expect(output).toMatchObject({
+          mode,
+          enabled: mode === "auto",
+          skipApprovals: mode === "never",
+        });
+        const read = await f.call("autoReview/get", {});
+        expect((await read.response.json()).json.mode).toBe(mode);
+      }
+      expect(table.upsert).toHaveBeenCalledTimes(3);
+      expect(other.upsert).not.toHaveBeenCalled();
+      expect(table.upsert.mock.calls[0]?.[0]).toMatchObject({
+        where: confirmationsOverride
+          ? { spaceId_userId: { spaceId: owner.spaceId, userId: owner.userId } }
+          : { userId: owner.userId },
+      });
+    },
+  );
+  it("accepts legacy partial updates without clearing a saved skip preference", async () => {
+    const f = setup();
+    expect((await f.call("autoReview/set", { mode: "never" })).response.status).toBe(200);
+    const legacy = await f.call("autoReview/set", { enabled: true });
+    expect(legacy.response.status).toBe(200);
+    expect((await legacy.response.json()).json).toMatchObject({
+      mode: "never",
+      skipApprovals: true,
+    });
+    const ask = await f.call("autoReview/set", { enabled: false, skipApprovals: false });
+    expect((await ask.response.json()).json.mode).toBe("ask");
+  });
+  it.each([{}, { mode: "silent" }, { mode: "never", enabled: true }, { enabled: "true" }])(
+    "rejects invalid or contradictory input %j without writing",
+    async (input) => {
+      const f = setup();
+      expect((await f.call("autoReview/set", input)).response.status).toBe(400);
+      expect(f.actionAutoReviewPreference.upsert).not.toHaveBeenCalled();
+      expect(f.userActionAutoReviewPreference.upsert).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("Space model overrides", () => {
@@ -269,18 +549,15 @@ describe("Space model overrides", () => {
     const overrides = async () =>
       (await (await call("spaceSettings/overrides", null)).response.json()).json;
     expect(await overrides()).toEqual([]);
-
     const customize = await call("spaceSettings/setOverride", { setting: "models", enabled: true });
     expect((await customize.response.json()).json).toEqual(["models"]);
     expect(rows()).toEqual([
       expect.objectContaining({ modelId: "account" }),
       expect.objectContaining({ spaceId: owner.spaceId, modelId: "account" }),
     ]);
-
     // Changes now land in the Space's copy only.
     expect((await call("models/setBackups", [])).response.status).toBe(200);
     expect(rows()).toEqual([expect.objectContaining({ modelId: "account" })]);
-
     const reset = await call("spaceSettings/setOverride", { setting: "models", enabled: false });
     expect((await reset.response.json()).json).toEqual([]);
     expect(await overrides()).toEqual([]);
@@ -294,6 +571,7 @@ describe("Space model overrides", () => {
 const visionModel = listPiCatalog().find(
   (entry) => entry.provider === "openrouter" && !entry.placeholder && entry.images,
 )!;
+
 const textOnlyModel = listPiCatalog().find(
   (entry) => entry.provider === "openrouter" && !entry.placeholder && entry.images === false,
 )!;
@@ -304,7 +582,6 @@ describe("role-based model settings API", () => {
       vi.unstubAllEnvs();
       vi.restoreAllMocks();
     });
-
     function clearApprovalEnvironment() {
       for (const key of [
         "RAKAZO_AUTO_REVIEW_PROVIDER",
@@ -317,7 +594,6 @@ describe("role-based model settings API", () => {
       ])
         vi.stubEnv(key, undefined);
     }
-
     it.each(["account", "space"])(
       "omits an unconnected approval default in %s reads and saves",
       async (scope) => {
@@ -337,7 +613,6 @@ describe("role-based model settings API", () => {
         });
       },
     );
-
     it.each(["deployment", "connection", "local"])(
       "keeps an approval default runnable through %s configuration",
       async (configuration) => {
@@ -360,7 +635,6 @@ describe("role-based model settings API", () => {
         });
       },
     );
-
     it.each([true, false])(
       "says whether the deployment pays for its approval default with credits on: %s",
       async (credits) => {
@@ -378,7 +652,6 @@ describe("role-based model settings API", () => {
         expect((await main.response.json()).json.deploymentIncluded).toBeUndefined();
       },
     );
-
     it("marks a verifier the deployment pays for as included", async () => {
       clearApprovalEnvironment();
       vi.stubEnv("RAKAZO_AUTO_REVIEW_PROVIDER", "jev");
@@ -390,7 +663,6 @@ describe("role-based model settings API", () => {
         deploymentIncluded: true,
       });
     });
-
     it("preserves a saved approval model when its connection is unavailable", async () => {
       clearApprovalEnvironment();
       const { call, prisma } = setup();
@@ -402,7 +674,6 @@ describe("role-based model settings API", () => {
       expect(response.status).toBe(200);
       expect((await response.json()).json).toMatchObject({ primary, deploymentPrimary: null });
     });
-
     it("keeps an approval default served by a connection stored under a provider alias", async () => {
       clearApprovalEnvironment();
       vi.stubEnv("RAKAZO_AUTO_REVIEW_PROVIDER", "azure");
@@ -415,7 +686,6 @@ describe("role-based model settings API", () => {
         modelId: "gpt-4o",
       });
     });
-
     it.each(["retired", "missing", "unreadable"])(
       "omits an approval default with %s authentication",
       async (state) => {
@@ -435,7 +705,6 @@ describe("role-based model settings API", () => {
         expect((await response.json()).json.deploymentPrimary).toBeNull();
       },
     );
-
     it.each([true, false])(
       "checks whether a compatible connection enables the approval model: %s",
       async (enabled) => {
@@ -452,7 +721,6 @@ describe("role-based model settings API", () => {
         );
       },
     );
-
     it.each([true, false])(
       "checks the current private endpoint policy for an approval default: %s",
       async (allowPrivateEndpoint) => {
@@ -470,7 +738,6 @@ describe("role-based model settings API", () => {
         );
       },
     );
-
     it.each([true, false])(
       "checks the current public endpoint policy for an approval default: %s",
       async (allowPublic) => {
@@ -492,7 +759,6 @@ describe("role-based model settings API", () => {
         );
       },
     );
-
     it.each([
       { name: "no authentication", apiKey: undefined, headers: undefined },
       { name: "an API key", apiKey: "fake-model-key", headers: undefined },
@@ -524,7 +790,6 @@ describe("role-based model settings API", () => {
         );
       }
     });
-
     it.each([true, false])(
       "checks subscription access to an approval model against the live catalog: %s",
       async (listed) => {
@@ -548,7 +813,7 @@ describe("role-based model settings API", () => {
               type: "oauth",
               access: "fake-access",
               refresh: "fake-refresh",
-              expires: Date.now() + 60_000,
+              expires: Date.now() + 60000,
               accountId: "fixture-account",
             },
           }),
@@ -560,7 +825,6 @@ describe("role-based model settings API", () => {
         );
       },
     );
-
     it("keeps reads and committed saves successful during a secret-store outage", async () => {
       clearApprovalEnvironment();
       const warn = vi.spyOn(getLogger(), "warn");
@@ -585,7 +849,6 @@ describe("role-based model settings API", () => {
       });
     });
   });
-
   it("saves a computer-use model only when it can see images", async () => {
     const { call } = setup();
     const accepted = await call("models/setRole", {
@@ -618,7 +881,10 @@ describe("role-based model settings API", () => {
   it("offers only image-capable models for computer use", async () => {
     const { call } = setup();
     const { response } = await call("models/forRole", { role: "computer" });
-    const entries: Array<{ id: string; images?: boolean }> = (await response.json()).json;
+    const entries: Array<{
+      id: string;
+      images?: boolean;
+    }> = (await response.json()).json;
     expect(entries.some((entry) => entry.id === visionModel.id)).toBe(true);
     expect(entries.some((entry) => entry.images === false)).toBe(false);
   });
@@ -688,25 +954,32 @@ describe("role-based model settings API", () => {
   it("lists the same model on two connections, each validated on its own", async () => {
     const { call, prisma, roles } = setup();
     const connections = ["credential-personal", "credential-work"];
-    const findFirst = vi.fn(async ({ where }: { where: { id: string; userId: string } }) =>
-      connections.includes(where.id) && where.userId === owner.userId
-        ? {
-            id: where.id,
-            userId: owner.userId,
-            provider: "openrouter",
-            label: where.id,
-            secretId: `${where.id}-secret`,
-            createdAt: new Date(0),
-            updatedAt: new Date(0),
-            userPreferences: [],
-          }
-        : null,
+    const findFirst = vi.fn(
+      async ({
+        where,
+      }: {
+        where: {
+          id: string;
+          userId: string;
+        };
+      }) =>
+        connections.includes(where.id) && where.userId === owner.userId
+          ? {
+              id: where.id,
+              userId: owner.userId,
+              provider: "openrouter",
+              label: where.id,
+              secretId: `${where.id}-secret`,
+              createdAt: new Date(0),
+              updatedAt: new Date(0),
+              userPreferences: [],
+            }
+          : null,
     );
     Object.assign(prisma.userModelCredential, { findFirst });
     const model = { provider: availableModel.provider, modelId: availableModel.id };
     const primary = { ...model, credentialId: "credential-personal" };
     const backup = { ...model, credentialId: "credential-work" };
-
     const { response } = await call("models/setRole", {
       role: "main",
       primary,
@@ -722,7 +995,6 @@ describe("role-based model settings API", () => {
       expect(findFirst).toHaveBeenCalledWith(
         expect.objectContaining({ where: expect.objectContaining({ id }) }),
       );
-
     // A row may only run on a connection the member still has.
     const gone = await call("models/setRole", {
       role: "main",
@@ -775,7 +1047,15 @@ describe("role-based model settings API", () => {
           connection("credential-personal"),
           connection("credential-work"),
         ]),
-        findFirst: vi.fn(async ({ where }: { where: { id: string } }) => connection(where.id)),
+        findFirst: vi.fn(
+          async ({
+            where,
+          }: {
+            where: {
+              id: string;
+            };
+          }) => connection(where.id),
+        ),
       });
       const serves = vi
         .spyOn(adapters, "connectionServesModel")
@@ -837,17 +1117,45 @@ describe("role-based model settings API", () => {
         connection("credential-personal"),
         connection("credential-work"),
       ]),
-      findFirst: vi.fn(async ({ where }: { where: { id: string } }) => connection(where.id)),
+      findFirst: vi.fn(
+        async ({
+          where,
+        }: {
+          where: {
+            id: string;
+          };
+        }) => connection(where.id),
+      ),
     });
-    const secretRow = ({ where }: { where: { id: string } }) => ({
+    const secretRow = ({
+      where,
+    }: {
+      where: {
+        id: string;
+      };
+    }) => ({
       id: where.id,
       ciphertext: `ciphertext-${where.id}`,
     });
-    const findSecret = vi.fn(async (args: { where: { id: string } }) => secretRow(args));
+    const findSecret = vi.fn(
+      async (args: {
+        where: {
+          id: string;
+        };
+      }) => secretRow(args),
+    );
     Object.assign(prisma.secret, {
       findFirst: findSecret,
-      findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
-        where.id.in.map((id) => secretRow({ where: { id } })),
+      findMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where: {
+            id: {
+              in: string[];
+            };
+          };
+        }) => where.id.in.map((id) => secretRow({ where: { id } })),
       ),
     });
     // The work account's live list adds models the personal one does not list.
@@ -863,7 +1171,10 @@ describe("role-based model settings API", () => {
     vi.stubEnv("RAKAZO_LIVE_MODEL_CATALOG", "on");
     try {
       const catalog = (await (await call("models/forRole", { role: "main" })).response.json())
-        .json as Array<{ id: string; credentialIds?: string[] }>;
+        .json as Array<{
+        id: string;
+        credentialIds?: string[];
+      }>;
       expect(catalog.filter((entry) => liveOnly.includes(entry.id))).toHaveLength(20);
       expect(catalog.find((entry) => entry.id === liveOnly[0])?.credentialIds).toEqual([
         "credential-work",
@@ -894,17 +1205,14 @@ describe("role-based model settings API", () => {
       upsert: ReturnType<typeof vi.fn>;
     };
     preferences.upsert.mockClear();
-
     const backups = [{ provider: other!.provider, modelId: other!.id }];
     const { response } = await call("models/setRole", { role: "main", primary, backups });
     expect(response.status).toBe(200);
-
     expect((await response.json()).json.primary).toEqual({ ...primary, thinkingLevel: "high" });
     expect(roles()[0]).toMatchObject({ position: 0, thinkingLevel: "high" });
     // The main model lives only in its role; the connection's own choice is untouched.
     expect(preferences.upsert).not.toHaveBeenCalled();
   });
-
   it("serves a compatible main model from the connection that enables it", async () => {
     // Connection A owns the model; model B is enabled only on connection B.
     const { call, prisma, roles } = setup({
@@ -923,12 +1231,16 @@ describe("role-based model settings API", () => {
     });
     const [connectionA, connectionB] = [connection("a"), connection("b")];
     const client = prisma as unknown as {
-      userModelCredential: { findMany: ReturnType<typeof vi.fn> };
+      userModelCredential: {
+        findMany: ReturnType<typeof vi.fn>;
+      };
       userModelPreference: {
         findMany: ReturnType<typeof vi.fn>;
         upsert: ReturnType<typeof vi.fn>;
       };
-      secret: { findFirst: ReturnType<typeof vi.fn> };
+      secret: {
+        findFirst: ReturnType<typeof vi.fn>;
+      };
     };
     client.userModelCredential.findMany.mockResolvedValue([connectionA, connectionB]);
     client.userModelPreference.findMany.mockResolvedValue([
@@ -937,26 +1249,32 @@ describe("role-based model settings API", () => {
         credential: connectionA,
       },
     ]);
-    client.secret.findFirst.mockImplementation(async ({ where }: { where: { id: string } }) => ({
-      id: where.id,
-      ciphertext: serializeModelSecret({
-        kind: "openai_compatible",
-        baseUrl: "http://127.0.0.1:11434/v1",
-        enabledModelIds: [where.id === connectionB.secretId ? "model-b" : "model-a"],
+    client.secret.findFirst.mockImplementation(
+      async ({
+        where,
+      }: {
+        where: {
+          id: string;
+        };
+      }) => ({
+        id: where.id,
+        ciphertext: serializeModelSecret({
+          kind: "openai_compatible",
+          baseUrl: "http://127.0.0.1:11434/v1",
+          enabledModelIds: [where.id === connectionB.secretId ? "model-b" : "model-a"],
+        }),
       }),
-    }));
+    );
     const { response } = await call("models/setRole", {
       role: "main",
       primary: { provider: "openai-compatible", modelId: "model-b" },
     });
-
     expect(response.status).toBe(200);
     expect(roles()).toEqual([
       expect.objectContaining({ position: 0, provider: "openai-compatible", modelId: "model-b" }),
     ]);
     expect(client.userModelPreference.upsert).not.toHaveBeenCalled();
   });
-
   it("retains backwards-compatible main backup storage", async () => {
     const { call } = setup();
     const backups = [{ provider: availableModel.provider, modelId: availableModel.id }];

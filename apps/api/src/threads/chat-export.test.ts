@@ -50,6 +50,16 @@ function chatHistory(texts: readonly string[]) {
 }
 
 describe("chat export", () => {
+  it("omits private Coach cards from the conversation export", () => {
+    const blocks: ThreadMessage["blocks"] = [
+      { kind: "coach_summary", view: "nutrition", date: "2026-01-01" },
+      { kind: "coach_check_in", check: "weekly", date: "2026-01-02" },
+    ];
+    expect(chatMarkdown("Conversation", [message({ blocks })], () => "Coach")).toBe(
+      "# Conversation\n",
+    );
+  });
+
   it("writes each message's sender, time, text and files, leaving out activity and receipts", () => {
     const markdown = chatMarkdown(
       "Launch\n# team",

@@ -11,6 +11,7 @@ import type {
   V1Status,
 } from "@kubernetes/client-node";
 import type { AdapterContext, ComputerRef } from "@rakazo/adapter-kit";
+import { trimEndChars, trimStartChars } from "@rakazo/contracts";
 import { COMPUTER_CACHE_ENV } from "@rakazo/core/node/desktop-runtime";
 import { bestEffort } from "@rakazo/logging";
 import type { RawExecEvent } from "../../../computers/sandbox/exec-computer.js";
@@ -28,7 +29,7 @@ import { sandboxNotFoundError } from "../../../computers/sandbox/sandbox-errors.
 const DEFAULT_NAMESPACE = "rakazo-sandboxes";
 // The Compose stack's default image. Pin a digest with KUBERNETES_SANDBOX_COMPUTER_IMAGE in
 // production so every pod runs the image the API was tested against.
-const DEFAULT_COMPUTER_IMAGE = "ghcr.io/elie222/rakazo/computer:edge";
+const DEFAULT_COMPUTER_IMAGE = "ghcr.io/tasksmart/taskilo/computer:edge";
 const DEFAULT_READY_TIMEOUT_MS = 120_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 const CONTAINER_NAME = "computer";
@@ -516,11 +517,10 @@ function loadKubernetes(): Promise<typeof KubernetesClient> {
 }
 
 function podNameForBot(botId: string): string {
-  const normalized = botId
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9-]+/g, "-")
-    .replaceAll(/^-+|-+$/g, "")
-    .slice(0, 40);
+  const normalized = trimEndChars(
+    trimStartChars(botId.toLowerCase().replaceAll(/[^a-z0-9-]+/g, "-"), "-"),
+    "-",
+  ).slice(0, 40);
   const hash = createHash("sha256").update(botId).digest("hex").slice(0, 12);
   return `rakazo-${normalized || "bot"}-${hash}`;
 }

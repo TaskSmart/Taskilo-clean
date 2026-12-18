@@ -1,7 +1,7 @@
 import type { AgentRuntimeEvent } from "@rakazo/adapter-kit";
 import { isBackgroundRunTrigger, redactSecrets, redactSecretsAfter } from "@rakazo/core";
-import { RunHistoryWriteError, recordUsage } from "@rakazo/db";
-import { bestEffort } from "@rakazo/logging";
+import { isDatabaseUnavailable, RunHistoryWriteError, recordUsage } from "@rakazo/db";
+import { bestEffort, getLogger } from "@rakazo/logging";
 import { isStrategicInitiativeRun } from "../../routines/strategic-initiative.js";
 import { withRuntimeCleanup } from "../../runtime/runtime-stream.js";
 import { snapshotReply } from "../assembly/reply-snapshot.js";
@@ -81,7 +81,13 @@ export async function consumeRunEvents(
         // A read still in flight when the turn ended must not cancel the work that follows it.
         if (lost && watching) ctx.abortController.abort();
       })
-      .catch(() => {});
+      .catch((error) => {
+        // The heartbeat bounds transient outages by the last successful renewal.
+        if (!watching || isDatabaseUnavailable(error)) return;
+        ctx.state.lease.valid = false;
+        ctx.abortController.abort();
+        getLogger().error("check active run lease", error, { "run.id": ctx.runId });
+      });
   }, 1_000);
   watch.unref?.();
   try {

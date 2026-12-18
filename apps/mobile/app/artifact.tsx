@@ -13,46 +13,74 @@ import {
   ActivityIndicator,
   Alert,
   Image,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import { AudioFilePlayer } from "../components/audio-file-player";
 import { ArtifactMediaPager } from "../components/media/artifact-media-pager";
 import { PdfPreview } from "../components/media/pdf-preview";
 import { SandboxedHtmlPreview } from "../components/media/sandboxed-html-preview";
-import { VideoPreview } from "../components/media/video-preview";
 import { NativeSymbol } from "../components/native/native-symbol";
+import { VideoFilePlayer } from "../components/video-file-player";
 import { useSpaceChanges } from "../lib/api/roster-signals";
 import { errorText } from "../lib/api/user-error";
 import { mobileTokens } from "../lib/appearance/appearance";
+import type { ArtifactPreviewContent } from "../lib/artifact-preview";
 import { artifactContentRead } from "../lib/artifacts/artifact-detail-read";
 import { downloadArtifactToDevice } from "../lib/artifacts/artifact-download";
 import { isMediaArtifact, parseArtifactGallery } from "../lib/artifacts/artifact-gallery";
 import { shareLocalFile, writeArtifactCacheFile } from "../lib/artifacts/artifact-open";
 import { artifactThreadTarget } from "../lib/artifacts/artifacts";
+import { t as translate } from "../lib/i18n/i18n";
+
 import { formatActivityRelativeTime } from "../lib/inbox/activity";
+
 import { useFloatingHeaderInset } from "../lib/layout/floating-header";
-import { useSideInsets } from "../lib/layout/side-insets";
+
 import { presentMessageActionSheet } from "../lib/messages/message-action-sheet";
+
 import { native, useResolvedAppearance, useThemedStyles } from "../lib/native/native";
+
 import { useScreenHeader } from "../lib/navigation/screen-header";
+
 import { rpcQuery, useSave } from "../lib/query/query";
+
 import { useScreenQuery } from "../lib/query/screen-query";
 
 type PreviewContent =
-  | { kind: "html"; html: string }
-  | { kind: "markdown"; text: string }
-  | { kind: "text"; text: string }
-  | { kind: "pdf"; uri: string }
-  | { kind: "image"; uri: string }
-  | { kind: "video"; uri: string }
-  | { kind: "unsupported" };
+  | {
+      kind: "html";
+      html: string;
+    }
+  | {
+      kind: "markdown";
+      text: string;
+    }
+  | {
+      kind: "text";
+      text: string;
+    }
+  | {
+      kind: "pdf";
+      uri: string;
+    }
+  | {
+      kind: "image";
+      uri: string;
+    }
+  | {
+      kind: "video";
+      uri: string;
+    }
+  | {
+      kind: "unsupported";
+    };
 
 /** Past this a plain-text view gets slow to lay out; share the file to read the rest. */
-const TEXT_PREVIEW_LIMIT = 100_000;
+const TEXT_PREVIEW_LIMIT = 100000;
 
 async function computePreview(mimeType: string, file: File): Promise<PreviewContent> {
   switch (artifactPreviewKind(mimeType)) {
@@ -125,13 +153,11 @@ function ArtifactDetail({
   const familyContext = useRef<object | null>(null);
   const versionContext = useRef<object | null>(null);
   const downloading = useRef(new Set<string>());
-
   const gallery = useMemo(() => parseArtifactGallery(galleryParam), [galleryParam]);
   const pagerGallery =
     !exact && gallery.length > 1 && gallery.some((item) => item.id === artifactId) ? gallery : null;
   const [activeId, setActiveId] = useState(artifactId);
   const [pickedVersionId, setPickedVersionId] = useState<string>();
-
   const versionsRead = rpcQuery("artifacts/listVersions", { familyId: activeId });
   const versionsQuery = useScreenQuery({
     ...versionsRead,
@@ -167,7 +193,6 @@ function ArtifactDetail({
   const unavailable = artifactUnavailable(loadError);
   const content = unavailable ? undefined : contentQuery.data;
   useSpaceChanges("artifacts", () => versionsQuery.refetch({ cancelRefetch: false }), focused);
-
   const familyScope = JSON.stringify(versionsRead.queryKey);
   const versionScope = JSON.stringify(contentRead.queryKey);
   useFocusEffect(
@@ -187,8 +212,10 @@ function ArtifactDetail({
       };
     }, [activeId, unavailable, versionScope]),
   );
-
-  const remove = useSave<{ id: string; isCurrent: () => boolean }>({
+  const remove = useSave<{
+    id: string;
+    isCurrent: () => boolean;
+  }>({
     save: ({ id }, send) => send("artifacts/remove", { artifactId: id }),
     onSaved: (_, { isCurrent }) => {
       if (isCurrent()) router.back();
@@ -198,7 +225,6 @@ function ArtifactDetail({
         Alert.alert(t`Could not delete this artifact`, errorText(error, t`Try again.`));
     },
   });
-
   const confirmDelete = (isCurrent: () => boolean) => {
     if (!content || !isCurrent()) return;
     const shownFamily = familyContext.current;
@@ -223,7 +249,6 @@ function ArtifactDetail({
       ],
     );
   };
-
   // The full-screen viewer fetches through the thread the artifact belongs to.
   const imageTarget = content ? artifactThreadTarget(content.artifact) : null;
   const openImage =
@@ -239,7 +264,6 @@ function ArtifactDetail({
             },
           })
       : null;
-
   function pickVersion() {
     const shown = versionContext.current;
     if (!shown || !versions || versions.length < 2) return;
@@ -257,7 +281,6 @@ function ArtifactDetail({
       })),
     });
   }
-
   async function exportArtifact(save: boolean, isCurrent: () => boolean) {
     if (!content || !isCurrent()) return;
     const { mimeType, name } = content.artifact;
@@ -285,7 +308,6 @@ function ArtifactDetail({
       downloading.current.delete(versionScope);
     }
   }
-
   function showActions() {
     const shown = versionContext.current;
     if (!content || !shown) return;
@@ -304,14 +326,12 @@ function ArtifactDetail({
       ],
     });
   }
-
   useScreenHeader({
     title: content?.artifact.name ?? pagerGallery?.find((item) => item.id === activeId)?.name ?? "",
     action: content
       ? { label: t`More`, onPress: showActions, prominence: "secondary", busy: remove.pending }
       : null,
   });
-
   const scrolling = content?.preview.kind === "markdown" || content?.preview.kind === "text";
   const versionPicker =
     content && versions && versions.length > 1 ? (
@@ -329,13 +349,12 @@ function ArtifactDetail({
         </Pressable>
       </View>
     ) : null;
-
   const activePreview = content ? (
     <ArtifactPreview
       key={content.artifact.id}
       preview={content.preview}
       scrollHeader={scrolling ? versionPicker : undefined}
-      name={content.artifact.name}
+      imageLabel={content.artifact.name}
       onOpenImage={openImage}
     />
   ) : (
@@ -349,7 +368,6 @@ function ArtifactDetail({
       )}
     </View>
   );
-
   return (
     <View style={[styles.screen, { paddingTop: scrolling ? 0 : headerInset }]}>
       {scrolling ? null : versionPicker}
@@ -376,15 +394,14 @@ function ArtifactDetail({
 function ArtifactPreview({
   preview,
   scrollHeader,
-  name,
+  imageLabel,
   onOpenImage,
 }: {
-  preview: PreviewContent;
+  preview: PreviewContent | ArtifactPreviewContent;
   scrollHeader?: ReactNode;
-  name: string;
+  imageLabel: string;
   onOpenImage: (() => void) | null;
 }) {
-  const sideInsets = useSideInsets();
   const styles = useThemedStyles(createStyles);
   const tokens = mobileTokens();
   const colorScheme = useResolvedAppearance();
@@ -398,7 +415,6 @@ function ArtifactPreview({
   if (preview.kind === "markdown") {
     return (
       <ScrollView
-        style={sideInsets}
         contentContainerStyle={styles.markdownScroll}
         contentInsetAdjustmentBehavior="automatic"
       >
@@ -409,39 +425,27 @@ function ArtifactPreview({
       </ScrollView>
     );
   }
-  if (preview.kind === "text") {
+  if (preview.kind === "text")
     return (
       <ScrollView
-        style={sideInsets}
         contentContainerStyle={styles.markdownScroll}
         contentInsetAdjustmentBehavior="automatic"
       >
         {scrollHeader}
-        <Text selectable style={styles.plainText}>
+        <Text selectable style={{ color: tokens.foreground }}>
           {preview.text}
         </Text>
       </ScrollView>
     );
-  }
-  if (preview.kind === "pdf") {
-    return (
-      <View style={styles.previewCard}>
-        <PdfPreview uri={preview.uri} name={name} />
-      </View>
-    );
-  }
-  if (preview.kind === "video") {
-    return (
-      <View style={styles.previewCard}>
-        <VideoPreview uri={preview.uri} name={name} />
-      </View>
-    );
-  }
+  if (preview.kind === "pdf") return <PdfPreview uri={preview.uri} name={imageLabel} />;
+  if (preview.kind === "audio") return <AudioFilePlayer key={preview.uri} uri={preview.uri} />;
+  if (preview.kind === "video")
+    return <VideoFilePlayer key={preview.uri} uri={preview.uri} name={imageLabel} />;
   if (preview.kind === "image") {
     return (
       <Pressable
         accessibilityRole="imagebutton"
-        accessibilityLabel={name}
+        accessibilityLabel={imageLabel}
         disabled={!onOpenImage}
         onPress={onOpenImage ?? undefined}
         style={styles.imageWrap}
@@ -452,7 +456,7 @@ function ArtifactPreview({
   }
   return (
     <View style={styles.centered}>
-      <Text style={styles.errorText}>{t`No preview for this file type.`}</Text>
+      <Text style={styles.errorText}>{translate("No preview for this file type.")}</Text>
     </View>
   );
 }
@@ -477,12 +481,6 @@ function createStyles() {
     errorText: { color: native.secondaryLabel, fontSize: 14, textAlign: "center" },
     previewCard: { flex: 1, borderRadius: 18, overflow: "hidden" },
     markdownScroll: { padding: 20 },
-    plainText: {
-      color: native.label,
-      fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }),
-      fontSize: 13,
-      lineHeight: 19,
-    },
     imageWrap: {
       flex: 1,
       alignItems: "center",

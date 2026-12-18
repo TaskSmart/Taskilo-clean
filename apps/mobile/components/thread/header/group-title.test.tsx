@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -10,17 +10,26 @@ import { threadGroupMembers } from "../../../lib/thread/thread-snapshot";
 import { useThreadHeader } from "../thread-header";
 import { publishChatTitle } from "./chat-header-title";
 
-vi.mock("../../../lib/api/api", () => ({ currentApiBase: () => "http://api.test" }));
+vi.mock("../../../lib/api/api", () => ({
+  currentApiBase: () => "http://api.test",
+  currentApiEndpointGeneration: () => 1,
+  selectedSpaceId: () => "space-1",
+  subscribeApiBase: () => () => {},
+}));
 vi.mock("../../../lib/api/session", () => ({
   currentSessionGeneration: () => 1,
   subscribeSessionGeneration: () => () => undefined,
 }));
 vi.mock("expo-router", () => ({
+  useFocusEffect: (effect: () => void) => useEffect(effect, [effect]),
   useNavigation: () => ({ setOptions: vi.fn() }),
   useRoute: () => ({ key: "route-1" }),
   useRouter: () => ({}),
 }));
-vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+vi.mock("react-native", () => ({
+  Platform: { OS: "ios" },
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+}));
 vi.mock("./chat-header-title", () => ({ publishChatTitle: vi.fn(() => () => {}) }));
 vi.mock("../../native/sheet-header", () => ({ trailingHeaderOptions: () => ({}) }));
 vi.mock("./thread-header-right", () => ({ threadHeaderRight: () => ({}) }));

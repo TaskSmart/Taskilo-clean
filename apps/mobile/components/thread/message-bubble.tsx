@@ -1,15 +1,16 @@
-import { ph, t } from "@lingui/core/macro";
+import { ph } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import { ChatMarkdown, MarkdownLongPressContext, withBlockMentions } from "@rakazo/chat-ui/native";
 import type { LoginFieldInput, MessageBlock } from "@rakazo/contracts";
-import { isAttachmentAudioMimeType } from "@rakazo/contracts";
+import { isAttachmentAudioMimeType, shownMessageBlocks } from "@rakazo/contracts";
 import type { ChildBotBlock, PeerExchange } from "@rakazo/core";
 import {
+  approvalReviewDetail,
   isApprovalAskBlock,
   isQuestionAskBlock,
   messagingProviderLabel,
+  messagingProviderLogo,
   resolveAskChoice,
-  selectedAskActionLabel,
 } from "@rakazo/core";
 import { fontWeight, typeScale } from "@rakazo/ui-tokens";
 import type { ComponentProps } from "react";
@@ -22,7 +23,6 @@ import { errorText } from "../../lib/api/user-error";
 import { mobileTokens } from "../../lib/appearance/appearance";
 import type { MobileArtifactTarget } from "../../lib/artifacts/artifact-open";
 import { openMobileArtifact } from "../../lib/artifacts/artifact-open";
-import { allowsSpace } from "../../lib/cards/ask-action-label";
 import { plainAskTitle } from "../../lib/cards/ask-title";
 import { attachmentGroups } from "../../lib/messages/attachment-groups";
 import { isInlineImageBlock } from "../../lib/messages/inline-image";
@@ -61,32 +61,16 @@ import { ImageAttachmentDeck } from "../media/image-attachment-deck";
 import { InlineImageAttachment } from "../media/inline-image-attachment";
 import { MessageMentions } from "../messages/bot-mention";
 import { MessageCaption } from "../messages/message-caption";
+import { ProviderLogo } from "../models/provider-logo";
 import { NativeSymbol } from "../native/native-symbol";
+import { CardMessageBlock, isCardBlock } from "../review/card-message-block";
+import { formatApprovalAnswer } from "./approval-answer";
 import { AskBlock } from "./ask-block";
 import { McpAppCard } from "./mcp-app-card";
 import type { MessageRowActions } from "./message-row";
 import { PeerReceiptLine } from "./peer-receipt-line";
 import { RoutineEventRows } from "./routine-event-row";
 import { isSpecialMessageBlock, SpecialMessageCard } from "./special-message-card";
-
-type AskAction = NonNullable<Extract<MessageBlock, { kind: "ask" }>["actions"]>[number];
-
-function formatApprovalAnswer(
-  answer: string | undefined,
-  actions: AskAction[] | undefined,
-  approval: boolean,
-): string {
-  if (!answer) return t`Answered`;
-  const selectedAction = actions?.find((action) => action.id === answer);
-  const outcome = selectedAction?.outcome;
-  if (approval && outcome === "created") return t`Created`;
-  if (approval && outcome === "cancelled") return t`Cancelled`;
-  if (approval && answer === "allow")
-    return allowsSpace(actions) ? t`Allowed in this space` : t`Allowed once`;
-  if (approval && answer === "always") return t`Always allowed`;
-  if (approval && answer === "deny") return t`Denied`;
-  return t`Answered: ${ph({ answer: selectedAskActionLabel(answer, actions) })}`;
-}
 
 export type MessageActionProps = Pick<
   TextProps,
@@ -95,10 +79,16 @@ export type MessageActionProps = Pick<
 
 export const MessageBubble = memo(function MessageBubble({
   mentions,
-  ...props
+  message: received,
+  ...rest
 }: ComponentProps<typeof MessageBubbleContent> & {
   mentions?: readonly ChildBotBlock[];
 }) {
+  const message = useMemo(
+    () => ({ ...received, blocks: shownMessageBlocks(received.blocks) }),
+    [received],
+  );
+  const props = { ...rest, message };
   const { members, onOpenBot } = props;
   const userMentions = useMemo(
     () =>
@@ -155,7 +145,8 @@ function isOwnCardBlock(block: MessageBlock): boolean {
     isSpecialMessageBlock(block) ||
     block.kind === "page" ||
     block.kind === "app" ||
-    block.kind === "tool_question"
+    block.kind === "tool_question" ||
+    isCardBlock(block)
   );
 }
 
@@ -174,6 +165,8 @@ function MessageBubbleBody(props: ComponentProps<typeof MessageBubbleContent>) {
   const firstContent = pieces.findIndex(pieceShowsSender);
   const content = pieces.map((blocks, index) => {
     const first = blocks[0]!;
+    if (isCardBlock(first))
+      return <CardMessageBlock key={index} block={first} message={message} chat={props} />;
     if (first.kind === "page")
       return <PageCard key={`page-${index}`} block={first} messageId={message.id} />;
     if (first.kind === "tool_question")
@@ -402,9 +395,16 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
         {...actionProps}
         style={{ width: "100%", paddingVertical: 4, alignItems: "center" }}
       >
-        <Text style={{ color: tokens.mutedForeground, fontSize: 12, textAlign: "center" }}>
-          {messagingProviderLabel(channelMessage.provider, channelMessage.transport)}
-        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+          <ProviderLogo
+            asset={messagingProviderLogo(channelMessage.provider, channelMessage.transport)}
+            fallback="message"
+            size={13}
+          />
+          <Text style={{ color: tokens.mutedForeground, fontSize: 12, textAlign: "center" }}>
+            {messagingProviderLabel(channelMessage.provider, channelMessage.transport)}
+          </Text>
+        </View>
         <Text style={{ color: tokens.mutedForeground, fontSize: 13.5, textAlign: "center" }}>
           {channelMessage.fromLabel}: {channelMessage.text}
         </Text>
@@ -453,6 +453,7 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
   if (askBlock?.kind === "ask" && askBlock.actions?.length) {
     const question = isQuestionAskBlock(askBlock);
     const answered = askBlock.status === "answered";
+    const { detail, unavailable: reviewUnavailable } = approvalReviewDetail(askBlock);
     const answeredQuestion = question && answered;
     const selectedChoice = answeredQuestion
       ? resolveAskChoice(askBlock.answer ?? "", askBlock.actions)
@@ -494,28 +495,33 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
                     : plainAskTitle(askBlock.text)}
                 </Text>
               ) : null}
+              {reviewUnavailable && !answered ? (
+                <Text
+                  style={{ marginTop: 4, color: tokens.mutedForeground, ...typeScale.secondary }}
+                >
+                  {t`Automatic review was unavailable.`}
+                </Text>
+              ) : null}
               {askBlock.routineUpdate ? (
                 <RoutineApprovalDetail review={askBlock.routineUpdate} />
               ) : askBlock.receipt ? (
                 <AskReceiptView receipt={askBlock.receipt} />
-              ) : askBlock.detail ? (
+              ) : detail ? (
                 <Text
                   {...(askBlock.text ? {} : actionProps)}
                   style={{
                     color:
-                      askBlock.detailFormat === "text" && !answeredQuestion
+                      (askBlock.detailFormat === "text" || reviewUnavailable) && !answeredQuestion
                         ? tokens.foreground
                         : tokens.mutedForeground,
                     marginTop: askBlock.text ? 8 : 0,
-                    // Commands and an approval's tool arguments read as code; a bot's own note
-                    // under its question is text.
                     ...(askBlock.detailFormat === "code" ||
-                    (!askBlock.detailFormat && askBlock.approvalEffectId)
+                    (!askBlock.detailFormat && askBlock.approvalEffectId && !reviewUnavailable)
                       ? { ...typeScale.caption, fontFamily: "Menlo" }
                       : typeScale.secondary),
                   }}
                 >
-                  {askBlock.detail}
+                  {detail}
                 </Text>
               ) : null}
               {question && (answered || canAnswer) ? (

@@ -5,7 +5,6 @@ import {
   BotSectionName,
   CreateGroupInput,
   CreateRoutineInput,
-  canonicalPiProviderId,
   FLEET_WRITE_TOOL_NAMES,
   GROUP_MEMBER_MAX,
   GROUP_MEMBER_MIN,
@@ -35,14 +34,23 @@ import { getLogger } from "@rakazo/logging";
 import type { FleetCardSummary } from "../approvals/approval-ask.js";
 import { approvalDetailLength, MAX_APPROVAL_SUMMARY_LENGTH } from "../approvals/approval-ask.js";
 import { attachedImageArtifactIds, resolveUpdateBotAvatar } from "../bots/bot-avatar.js";
+
 import { createdByWhere, managedBotsWhere } from "../bots/child-bots.js";
+
 import { argumentGiven, parseUpdateBotPatch } from "../bots/update-bot-patch.js";
+
 import { stopCancelledGroupRuns } from "../computers/computer-idle.js";
+
 import { asRecord } from "../integrations/connector-http.js";
+
 import { resolveModelChoice } from "../models/model-choice.js";
+
 import type { BotModelChangeDeps } from "../models/model-selection.js";
+
 import { validateBotModelChange } from "../models/model-selection.js";
+
 import { routineEndInZone } from "../routines/routine-end.js";
+
 import {
   hasRoutineEvents,
   NO_ROUTINE_EVENTS,
@@ -50,9 +58,13 @@ import {
   routineEventsView,
   toolEventsFromArg,
 } from "../routines/routine-triggers.js";
+
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
+
 import { listPiCatalog, scriptedCatalogEntry } from "../runtime/pi/models/pi-models.js";
+
 import type { ScheduleToolDeps } from "./schedule-tools.js";
+
 import {
   compactScheduleInput,
   createScheduleFromTool,
@@ -63,6 +75,7 @@ import {
   toolRoutineEnd,
   userTimeZone,
 } from "./schedule-tools.js";
+
 import { describeRoutineTiming } from "./schedule-update-view.js";
 
 /** The fleet writes resolved up front so an approval card can show what will run. */
@@ -100,11 +113,25 @@ export type FleetPrepareDeps = {
 };
 
 export type FleetPrepared =
-  | { ok: true; canonical: Record<string, unknown>; summary: FleetCardSummary }
-  | { ok: false; error: string };
+  | {
+      ok: true;
+      canonical: Record<string, unknown>;
+      summary: FleetCardSummary;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
 
-type Member = { id: string; name: string };
-type Refusal = { ok: false; error: string };
+type Member = {
+  id: string;
+  name: string;
+};
+
+type Refusal = {
+  ok: false;
+  error: string;
+};
 
 const GROUP_SIZE_ERROR = `A group needs ${GROUP_MEMBER_MIN} to ${GROUP_MEMBER_MAX} bots.`;
 
@@ -205,7 +232,6 @@ async function prepareUpdateGroup(
     .filter((member) => member.bot.archivedAt === null)
     .map((member) => ({ id: member.botId, name: member.bot.name }));
   const currentIds = new Set(current.map((member) => member.id));
-
   const removeIds = stringList(args.remove_bot_ids, "remove_bot_ids");
   if (!Array.isArray(removeIds)) return removeIds;
   const requestedAdds = stringList(args.add_bot_ids, "add_bot_ids");
@@ -216,18 +242,15 @@ async function prepareUpdateGroup(
   if (run.groupId === group.id && removeIds.includes(run.botId)) {
     return refuse("You cannot remove yourself from the group you are running in.");
   }
-
   const addIds = requestedAdds.filter((id) => !currentIds.has(id));
   const added = addIds.length ? await resolveBots(deps.prisma, run, { ids: addIds }) : [];
   if ("error" in added) return added;
-
   const typedName = text(args.name);
   const nextName = typedName === undefined ? undefined : singleLine(typedName);
   const credential = credentialField({ name: nextName }, secrets);
   if (credential) return refuse(credential);
   const renamed = nextName !== undefined && nextName !== group.name;
   if (!renamed && !added.length && !removed.length) return refuse("Nothing to change.");
-
   const next = [...current.filter((member) => !removeIds.includes(member.id)), ...added];
   if (next.length < GROUP_MEMBER_MIN || next.length > GROUP_MEMBER_MAX) {
     return refuse(GROUP_SIZE_ERROR);
@@ -240,7 +263,6 @@ async function prepareUpdateGroup(
     expectedBotIds: current.map((member) => member.id),
   });
   if (!parsed.success) return refuse(issueMessage(parsed.error));
-
   const lines: string[] = [];
   if (parsed.data.name !== undefined) lines.push(`Rename to “${singleLine(parsed.data.name)}”`);
   if (added.length) lines.push(`Add: ${memberNames(added)}`);
@@ -277,12 +299,12 @@ async function prepareChildModel(
   if (thinkingLevel && !ThinkingLevelSchema.safeParse(thinkingLevel).success) {
     return refuse(`Thinking level must be one of: ${ThinkingLevelSchema.options.join(", ")}`);
   }
-
   const child = await resolveBot(deps.prisma, run, args);
   if ("error" in child) return child;
   const previous = {
     provider: child.modelProvider,
     model: child.modelId,
+    credentialId: child.modelCredentialId ?? null,
     thinkingLevel: child.thinkingLevel ?? null,
   };
   const chosen = model
@@ -376,7 +398,6 @@ async function prepareChildRoutine(
     },
   );
   if ("error" in end) return refuse(end.error);
-
   const child = await resolveBot(deps.prisma, run, args);
   if ("error" in child) return child;
   if (!child.thread) return refuse("That bot has no thread.");
@@ -394,7 +415,6 @@ async function prepareChildRoutine(
           .join(", ")}`,
       ]
     : [];
-
   const when = resolved ? formatTime(resolved.nextRunAt, timezone) : "";
   return {
     ok: true,
@@ -490,10 +510,15 @@ async function prepareChildInstructions(
 }
 
 const FLEET_BOT_LIMIT = 200;
+
 const FLEET_GROUP_LIMIT = 100;
+
 const FLEET_SECTION_LIMIT = 100;
-const FLEET_ROSTER_MAX_LENGTH = 60_000;
+
+const FLEET_ROSTER_MAX_LENGTH = 60000;
+
 const GROUP_PAGE_SIZE = 200;
+
 export const NOT_FOUND = "That bot or group is no longer available. Call list_fleet and try again.";
 
 type FleetBot = {
@@ -508,6 +533,7 @@ type FleetBot = {
   /** "default" when the bot follows the space's default thinking level. */
   thinkingLevel: string;
 };
+
 type FleetGroup = {
   id: string;
   name: string;
@@ -515,27 +541,47 @@ type FleetGroup = {
   section: string | null;
   pinned: boolean;
 };
+
 export type FleetListing = {
   bots: FleetBot[];
   groups: FleetGroup[];
   sections: string[];
   truncated: boolean;
   /** With `bot_id`: what an instruction edit must start from. */
-  bot?: { id: string; name: string; instructions: string; instructionsVersion: string };
+  bot?: {
+    id: string;
+    name: string;
+    instructions: string;
+    instructionsVersion: string;
+  };
 };
 
 /** The version an instruction edit must echo back: the newest history entry, or "initial". */
 export function instructionsVersionOf(bot: { instructionHistory: unknown }): string {
   const head = Array.isArray(bot.instructionHistory) ? bot.instructionHistory[0] : undefined;
-  const id = head && typeof head === "object" ? (head as { id?: unknown }).id : undefined;
+  const id =
+    head && typeof head === "object"
+      ? (
+          head as {
+            id?: unknown;
+          }
+        ).id
+      : undefined;
   return typeof id === "string" ? id : "initial";
 }
 
 export async function listFleet(
   deps: FleetPrepareDeps,
   run: FleetRun,
-  args: { bot_id?: unknown },
-): Promise<FleetListing | { error: string }> {
+  args: {
+    bot_id?: unknown;
+  },
+): Promise<
+  | FleetListing
+  | {
+      error: string;
+    }
+> {
   const { prisma } = deps;
   let detail: FleetListing["bot"];
   if (text(args.bot_id)) {
@@ -571,7 +617,7 @@ export async function listFleet(
     }),
     visibleGroups(prisma, run),
     prisma.botSection.findMany({
-      where: { spaceId: run.spaceId },
+      where: { spaceId: run.spaceId, userId: run.userId },
       select: { name: true },
       orderBy: { position: "asc" },
       take: FLEET_SECTION_LIMIT + 1,
@@ -582,7 +628,7 @@ export async function listFleet(
   // Only the listed bots need the creator flag, so this read is bounded by the bot cap.
   const children = await prisma.bot.findMany({
     where: {
-      ...createdByWhere({ botId: run.botId, spaceId: run.spaceId }),
+      ...createdByWhere(run),
       archivedAt: null,
       id: { in: listedBots.map((bot) => bot.id) },
     },
@@ -636,7 +682,7 @@ async function visibleGroups(prisma: PrismaClient, run: FleetRun): Promise<Fleet
   let cursor: string | undefined;
   for (;;) {
     const page = await prisma.chatGroup.findMany({
-      where: { spaceId: run.spaceId, archivedAt: null },
+      where: { spaceId: run.spaceId, userId: run.userId, archivedAt: null },
       select: {
         id: true,
         name: true,
@@ -672,10 +718,19 @@ async function visibleGroups(prisma: PrismaClient, run: FleetRun): Promise<Fleet
 
 /** Move a bot or group into a section, clear its section, or pin it. Any of the user's. */
 export async function organizeBot(
-  deps: FleetDeps & { runSecrets: readonly string[] },
+  deps: FleetDeps & {
+    runSecrets: readonly string[];
+  },
   run: FleetRun,
   args: Record<string, unknown>,
-): Promise<{ ok: true } | { error: string }> {
+): Promise<
+  | {
+      ok: true;
+    }
+  | {
+      error: string;
+    }
+> {
   const bot = text(args.bot_id) ?? text(args.bot_name);
   const group = text(args.group_id) ?? text(args.group_name);
   if (bot && group) return { error: "Pass a bot or a group, not both." };
@@ -704,7 +759,6 @@ export async function organizeBot(
   if (section === undefined && pinned === undefined) {
     return { error: "Pass section, clear_section or pinned." };
   }
-
   const actor = actorOf(run);
   try {
     if (bot) {
@@ -722,6 +776,7 @@ export async function organizeBot(
         threadId: target.thread.id,
         botId: target.id,
         emitBotUpdated: true,
+        expectedSettings: { userId: run.userId, archivedAt: null },
         data: {
           ...(pinned !== undefined ? { pinned } : {}),
           ...(section === null ? { sectionId: null } : {}),
@@ -757,14 +812,22 @@ export async function createFleetGroup(
   run: FleetRun,
   canonical: Record<string, unknown>,
 ): Promise<
-  { groupId: string; threadId: string; name: string; members: Member[] } | { error: string }
+  | {
+      groupId: string;
+      threadId: string;
+      name: string;
+      members: Member[];
+    }
+  | {
+      error: string;
+    }
 > {
   const parsed = CreateGroupInput.safeParse({ name: canonical.name, botIds: canonical.botIds });
   if (!parsed.success) return { error: issueMessage(parsed.error) };
   const { name, botIds } = parsed.data;
   const wanted = new Set(botIds);
   const sameName = await deps.prisma.chatGroup.findMany({
-    where: { spaceId: run.spaceId, archivedAt: null, name },
+    where: { spaceId: run.spaceId, userId: run.userId, archivedAt: null, name },
     select: {
       id: true,
       name: true,
@@ -814,8 +877,18 @@ export async function updateFleetGroup(
   run: FleetRun,
   canonical: Record<string, unknown>,
 ): Promise<
-  | { ok: true; group: { id: string; name: string; threadId: string; members: Member[] } }
-  | { error: string }
+  | {
+      ok: true;
+      group: {
+        id: string;
+        name: string;
+        threadId: string;
+        members: Member[];
+      };
+    }
+  | {
+      error: string;
+    }
 > {
   const parsed = UpdateGroupInput.safeParse({
     groupId: canonical.groupId,
@@ -854,7 +927,17 @@ export async function setChildInstructions(
   deps: Pick<FleetDeps, "prisma" | "events">,
   run: FleetRun,
   canonical: Record<string, unknown>,
-): Promise<{ ok: true; botId: string; name: string; length: number } | { error: string }> {
+): Promise<
+  | {
+      ok: true;
+      botId: string;
+      name: string;
+      length: number;
+    }
+  | {
+      error: string;
+    }
+> {
   const instructions =
     typeof canonical.instructions === "string" ? canonical.instructions : undefined;
   const expectedVersion = text(canonical.expectedVersion);
@@ -879,8 +962,10 @@ export async function setChildInstructions(
       threadId: child.thread.id,
       botId: child.id,
       emitBotUpdated: true,
+      expectedSettings: { userId: run.userId, archivedAt: null },
       data: { instructions },
       expectedInstructions: current.instructions,
+      expectedInstructionVersion: expectedVersion,
       reason: `Updated by ${singleLine(caller?.name ?? "a bot")}`,
     });
   } catch (error) {
@@ -904,7 +989,9 @@ export async function setChildBotModel(
       model: string | null;
       thinkingLevel: string | null;
     }
-  | { error: string }
+  | {
+      error: string;
+    }
 > {
   const child = await resolveBot(deps.prisma, run, { bot_id: canonical.botId });
   if ("error" in child) return { error: child.error };
@@ -913,6 +1000,7 @@ export async function setChildBotModel(
   if (
     (previous?.provider ?? null) !== child.modelProvider ||
     (previous?.model ?? null) !== child.modelId ||
+    (previous?.credentialId ?? null) !== (child.modelCredentialId ?? null) ||
     (previous?.thinkingLevel ?? null) !== (child.thinkingLevel ?? null)
   ) {
     return { error: "That bot's model changed since you approved; ask again." };
@@ -925,7 +1013,11 @@ export async function setChildBotModel(
       provider: text(canonical.provider) ?? null,
       model: text(canonical.model) ?? null,
       thinkingLevel: text(canonical.thinkingLevel) ?? null,
-      current: { provider: child.modelProvider, model: child.modelId },
+      current: {
+        provider: child.modelProvider,
+        model: child.modelId,
+        credentialId: child.modelCredentialId ?? null,
+      },
     },
   );
   if (!validated.ok) return { error: validated.error };
@@ -938,13 +1030,17 @@ export async function setChildBotModel(
       botId: child.id,
       emitBotUpdated: true,
       expectedSettings: {
+        userId: run.userId,
+        archivedAt: null,
         modelProvider: child.modelProvider,
         modelId: child.modelId,
+        modelCredentialId: child.modelCredentialId ?? null,
         thinkingLevel: child.thinkingLevel ?? null,
       },
       data: {
         modelProvider: validated.provider,
         modelId: validated.model,
+        modelCredentialId: null,
         thinkingLevel: validated.thinkingLevel,
       },
     });
@@ -978,7 +1074,6 @@ export async function createChildRoutine(
   const child = await resolveBot(deps.prisma, run, { bot_id: canonical.botId });
   if ("error" in child) return { error: child.error };
   if (!child.thread || child.thread.id !== canonical.threadId) return { error: NOT_FOUND };
-
   const on = asRecord(canonical.on);
   // The approved app, as the bot is linked now: a routine for an app it was linked to before
   // is not the approved one.
@@ -1055,10 +1150,9 @@ export async function createChildRoutine(
   }
   const created = await createScheduleFromTool(deps, {
     spaceId: run.spaceId,
-    botId: run.botId,
+    botId: child.id,
     userId: run.userId,
-    threadId: run.threadId,
-    target: { botId: child.id, threadId: child.thread.id },
+    threadId: child.thread.id,
     name,
     prompt,
     ...(pinnedTimezone === undefined ? {} : { timezone: pinnedTimezone }),
@@ -1076,7 +1170,9 @@ export function actorOf(run: FleetRun): Actor {
 const DEFAULT_ISOLATION_MESSAGE = new IsolationError().message;
 
 /** A bare isolation failure says only "not found"; one with its own message says why. */
-function repoRefusal(error: unknown): { error: string } {
+function repoRefusal(error: unknown): {
+  error: string;
+} {
   if (error instanceof IsolationError) {
     return { error: error.message === DEFAULT_ISOLATION_MESSAGE ? NOT_FOUND : error.message };
   }
@@ -1089,7 +1185,11 @@ async function appendGroupEvent(
   deps: FleetDeps,
   run: FleetRun,
   type: "group.created" | "group.updated",
-  group: { id: string; name: string; threadId: string },
+  group: {
+    id: string;
+    name: string;
+    threadId: string;
+  },
 ) {
   try {
     await deps.events.append({
@@ -1111,6 +1211,7 @@ const botSelect = {
   name: true,
   modelProvider: true,
   modelId: true,
+  modelCredentialId: true,
   thinkingLevel: true,
   userId: true,
   thread: { select: { id: true } },
@@ -1124,7 +1225,10 @@ function activeBotsWhere(run: FleetRun): Prisma.BotWhereInput {
 async function resolveBots(
   prisma: PrismaClient,
   run: FleetRun,
-  input: { ids?: string[]; names?: string[] },
+  input: {
+    ids?: string[];
+    names?: string[];
+  },
 ): Promise<Member[] | Refusal> {
   const ids = input.ids ?? [];
   const names = input.names ?? [];
@@ -1190,6 +1294,7 @@ async function resolveGroup(prisma: PrismaClient, run: FleetRun, args: Record<st
   const groups = await prisma.chatGroup.findMany({
     where: {
       spaceId: run.spaceId,
+      userId: run.userId,
       archivedAt: null,
       ...(id ? { id } : { name }),
     },
@@ -1277,8 +1382,14 @@ function memberNames(members: Member[]): string {
 
 /** A bot's model as its own settings read shows it: the space default is marked "(default)". */
 export function botModelLabel(
-  bot: { modelProvider: string | null; modelId: string | null },
-  fallback: { provider: string | null; model: string | null },
+  bot: {
+    modelProvider: string | null;
+    modelId: string | null;
+  },
+  fallback: {
+    provider: string | null;
+    model: string | null;
+  },
 ): string {
   if (bot.modelProvider && bot.modelId) return modelLabel(bot.modelProvider, bot.modelId);
   return `${modelLabel(fallback.provider, fallback.model)} (default)`;
@@ -1287,14 +1398,19 @@ export function botModelLabel(
 export function modelLabel(provider: string | null, model: string | null): string {
   if (!provider || !model) return "Default model";
   const catalog = [...listPiCatalog(), scriptedCatalogEntry];
-  const catalogProvider = canonicalPiProviderId(provider);
+  const catalogProvider = provider;
   const entry = catalog.find((item) => item.provider === catalogProvider && item.id === model);
   const providerName =
     catalog.find((item) => item.provider === catalogProvider)?.providerName ?? provider;
   return entry ? `${entry.providerName}: ${entry.label}` : `${model} (${providerName})`;
 }
 
-function issueMessage(error: { issues: Array<{ path: PropertyKey[]; message: string }> }): string {
+function issueMessage(error: {
+  issues: Array<{
+    path: PropertyKey[];
+    message: string;
+  }>;
+}): string {
   return error.issues
     .map((issue) =>
       issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message,
@@ -1314,13 +1430,21 @@ function formatTime(date: Date, timezone: string): string {
 /** update_bot on the calling bot's own profile. */
 export async function updateOwnBotFromTool(
   deps: ExecutorDeps,
-  run: { id: string; spaceId: string; userId: string; sourceMessageId: string | null },
+  run: {
+    id: string;
+    spaceId: string;
+    userId: string;
+    sourceMessageId: string | null;
+  },
   threadId: string,
-  bot: { id: string; name: string },
+  bot: {
+    id: string;
+    name: string;
+  },
   args: Record<string, unknown>,
   context: AdapterContext,
 ) {
-  const parsed = parseUpdateBotPatch(args);
+  const parsed = parseUpdateBotPatch(args, bot.name);
   if ("error" in parsed) return parsed;
   const patch = parsed.patch;
   const wantsImage = args.artifact_id !== undefined || args.use_attached_image === true;
@@ -1360,7 +1484,7 @@ export async function updateOwnBotFromTool(
   if (Object.keys(patch).length === 0) {
     return {
       error:
-        "Provide at least one of name, description, notifyOnFinish, color, artifact_id, or use_attached_image.",
+        "Provide at least one of name, title, description, notifyOnFinish, dailyCheckIns, color, artifact_id, or use_attached_image.",
     };
   }
   const updated = await deps.prisma.bot.update({

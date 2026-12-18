@@ -1,5 +1,39 @@
+export const PluginSubmissionHttpsUrlSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2048)
+  .refine(
+    (value) =>
+      !Array.from(value).some(
+        (char) => char === "\\" || char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127,
+      ),
+    "Use an https:// URL",
+  )
+  .transform((value) => (/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`))
+  .pipe(
+    z
+      .string()
+      .max(2048)
+      .url()
+      .refine((value) => {
+        try {
+          const url = new URL(value);
+          return (
+            url.protocol === "https:" &&
+            !url.username &&
+            !url.password &&
+            (!url.port || url.port === "443")
+          );
+        } catch {
+          return false;
+        }
+      }, "Use an https:// URL without credentials"),
+  );
+
 import * as z from "zod";
 import { SpaceAvailabilitySchema } from "../account/space-availability.js";
+import { taskiloWebsiteOrigin } from "../clients/taskilo-site.js";
 import { Id } from "../ids.js";
 
 export const CapabilityInstallSchema = z.object({
@@ -101,25 +135,24 @@ export const PLUGIN_SUBMISSIONS_PATH = "/api/v1/plugin-submissions";
 export const INTEGRATION_CLAIMS_PATH = "/api/v1/integration-claims";
 /** Opened from the email that proves a claimant reads mail at the app's domain. */
 export const INTEGRATION_CLAIM_CONFIRM_PATH = "/api/v1/integration-claims/confirm";
-export const SUBMIT_PLUGIN_URL = "https://rakazo.com/plugins/submit/";
-export const integrationPageUrl = (slug: string) => `https://rakazo.com/integrations/${slug}/`;
-
-/** People type a bare domain like `acme.com`, so a URL without a scheme gets `https://`. */
-const HttpsUrlSchema = z
-  .string()
-  .trim()
-  .transform((value) => (/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`))
-  .pipe(
-    z
-      .string()
-      .max(2048)
-      .url()
-      .refine((value) => value.startsWith("https://"), "Use an https:// URL"),
-  );
+export const submitPluginUrl = (appUrl?: string) =>
+  `${taskiloWebsiteOrigin(appUrl)}/plugins/submit/`;
+export const integrationPageUrl = (slug: string, appUrl?: string) =>
+  `${taskiloWebsiteOrigin(appUrl)}/integrations/${slug}/`;
+const HttpsUrlSchema = PluginSubmissionHttpsUrlSchema;
 
 export const PluginSubmissionInputSchema = z.object({
   email: z.string().trim().max(254).email(),
-  name: z.string().trim().min(1).max(80),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .refine(
+      (value) =>
+        !Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127),
+      "Use a single-line name",
+    ),
   website: HttpsUrlSchema.optional(),
   logo: HttpsUrlSchema,
   source: HttpsUrlSchema,
@@ -136,7 +169,16 @@ export const IntegrationClaimInputSchema = z.object({
     .max(100)
     .regex(/^[a-z0-9-]+$/, "Use the page's URL slug"),
   email: z.string().trim().max(254).email(),
-  name: z.string().trim().min(1).max(80),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .refine(
+      (value) =>
+        !Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127),
+      "Use a single-line name",
+    ),
   website: HttpsUrlSchema,
 });
 
@@ -151,6 +193,7 @@ export type PluginSubmissionStatus = z.infer<typeof PluginSubmissionStatusSchema
 
 export const PluginSubmissionSchema = PluginSubmissionInputSchema.omit({ tested: true }).extend({
   id: z.string(),
+  revision: z.number().int().nonnegative(),
   website: z.string().nullable(),
   logo: z.string().nullable(),
   source: z.string().nullable(),
@@ -167,7 +210,14 @@ export const PluginSubmissionSchema = PluginSubmissionInputSchema.omit({ tested:
 export type PluginSubmission = z.infer<typeof PluginSubmissionSchema>;
 
 export const PluginSubmissionReviewSchema = z.discriminatedUnion("decision", [
-  z.object({ id: Id, decision: z.literal("approve") }),
-  z.object({ id: Id, decision: z.literal("reject"), reason: z.string().trim().min(1).max(1000) }),
+  z.object({ id: Id, revision: z.number().int().nonnegative(), decision: z.literal("approve") }),
+  z.object({
+    id: Id,
+    revision: z.number().int().nonnegative(),
+    decision: z.literal("reject"),
+    reason: z.string().trim().min(1).max(1000),
+  }),
 ]);
 export type PluginSubmissionReview = z.infer<typeof PluginSubmissionReviewSchema>;
+
+/** People type a bare domain like `acme.com`, so a URL without a scheme gets `https://`. */

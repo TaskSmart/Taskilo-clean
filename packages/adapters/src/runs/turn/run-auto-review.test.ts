@@ -123,6 +123,42 @@ it.each([false, true])(
   },
 );
 
+it("uses the configured deployment connection for its default reviewer", async () => {
+  vi.stubEnv("PI_DEFAULT_PROVIDER", "openrouter");
+  vi.stubEnv("PI_DEFAULT_MODEL", "openrouter/auto");
+  vi.mocked(findConnectedModelCredential).mockClear();
+  const deps = {
+    billingEnabled: false,
+    deploymentModelKey: "fixture-deployment-key",
+    prisma: {},
+    secretStore: {},
+  } as unknown as ExecutorDeps;
+  await autoReviewCheckerProvider(
+    deps,
+    {
+      runId: "run",
+      spaceId: "space",
+      userId: "user",
+      botId: "bot",
+      threadId: "thread",
+      operationId: "auto-review:run:effect",
+    },
+    { memberChecker: false, registerSecrets: vi.fn() },
+    { provider: "openrouter", model: "openrouter/auto" },
+  );
+  expect(findConnectedModelCredential).not.toHaveBeenCalled();
+  expect(resolveModelKey).toHaveBeenLastCalledWith(
+    deps,
+    "user",
+    "space",
+    null,
+    "openrouter",
+    "openrouter/auto",
+    expect.any(Function),
+    expect.objectContaining({ operatorFunded: false }),
+  );
+});
+
 it("preserves personal authentication for a legacy hosted deployment checker", async () => {
   vi.mocked(findConnectedModelCredential).mockClear();
   const deps = { billingEnabled: true, prisma: {}, secretStore: {} } as unknown as ExecutorDeps;

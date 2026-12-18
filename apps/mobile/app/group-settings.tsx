@@ -1,25 +1,44 @@
 import { useLingui } from "@lingui/react/macro";
+
 import { GROUP_MEMBER_MAX, GROUP_MEMBER_MIN, GROUP_NAME_MAX_LENGTH } from "@rakazo/contracts";
+
 import { useQuery } from "@tanstack/react-query";
+
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+
 import { useContext, useEffect, useRef, useState } from "react";
+
 import { ScrollView, Text, TextInput } from "react-native";
+
 import { BotMemberPicker } from "../components/bots/bot-member-picker";
+
 import { glassHeaderOptions } from "../components/native/glass-title";
+
 import { NativeActionButton } from "../components/native/native-action-button";
+
 import { selectedSpaceId } from "../lib/api/api";
+
 import type { MobileBot, MobileGroup } from "../lib/api/mobile-types";
+
 import { errorText } from "../lib/api/user-error";
+
 import { alertGroupNotDeleted, confirmDeleteGroup, deleteGroup } from "../lib/bots/bot-lifecycle";
+
 import { CallKeyboardContext } from "../lib/calls/call-keyboard-context";
+
 import {
   notifyArchivedChatsChanged,
   onArchivedChatsChanged,
 } from "../lib/inbox/archived/archived-chats";
+
 import { useSideInsets } from "../lib/layout/side-insets";
+
 import { announceToScreenReader } from "../lib/native/announce";
+
 import { native, useMobileTokens } from "../lib/native/native";
+
 import { formRead, queryClient, rpcQuery, useSave } from "../lib/query/query";
+
 import type { SettingsTarget } from "../lib/query/settings-target";
 import { useChatExport } from "../lib/thread/chat-export";
 
@@ -29,7 +48,9 @@ export default function GroupSettingsScreen() {
   const { t } = useLingui();
   const tokens = useMobileTokens();
   const router = useRouter();
-  const { groupId } = useLocalSearchParams<{ groupId: string }>();
+  const { groupId } = useLocalSearchParams<{
+    groupId: string;
+  }>();
   // The group belongs to the Space it was opened in; its reads and saves stay there.
   const [spaceId] = useState(() => selectedSpaceId() ?? undefined);
   const target: SettingsTarget | undefined = spaceId ? { scope: "space", spaceId } : undefined;
@@ -51,12 +72,10 @@ export default function GroupSettingsScreen() {
     : missing
       ? t`Group not found`
       : null;
-
   // A failed read is shown here and read out once, when it appears.
   useEffect(() => {
     if (loadError) announceToScreenReader(loadError);
   }, [loadError]);
-
   useEffect(
     () =>
       onArchivedChatsChanged(() => {
@@ -67,7 +86,6 @@ export default function GroupSettingsScreen() {
       }),
     [spaceId, refetchGroups, refetchBots],
   );
-
   useEffect(() => {
     // Only what this visit read: a copy an earlier one left is not the group as it is now.
     const groups = groupsQuery.isFetchedAfterMount ? groupsQuery.data : undefined;
@@ -117,11 +135,15 @@ export default function GroupSettingsScreen() {
     botsQuery.data,
     groupId,
   ]);
-
   const saving = useSave({
     target,
     save: async (
-      input: { groupId: string; name?: string; botIds?: string[]; expectedBotIds?: string[] },
+      input: {
+        groupId: string;
+        name?: string;
+        botIds?: string[];
+        expectedBotIds?: string[];
+      },
       send,
     ) => {
       if (input.name || input.botIds) await send("groups/update", input);
@@ -143,7 +165,6 @@ export default function GroupSettingsScreen() {
     onFailed: alertGroupNotDeleted,
     closesScreen: true,
   });
-
   function save() {
     if (!groupId || !group) return;
     const input: {
@@ -166,7 +187,6 @@ export default function GroupSettingsScreen() {
   function remove() {
     if (groupId && group) confirmDeleteGroup(group, () => removal.run(groupId));
   }
-
   return (
     <>
       <Stack.Screen options={glassHeaderOptions(t`Group settings`)} />

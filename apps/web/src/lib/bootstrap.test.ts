@@ -1,19 +1,28 @@
 import { deferred } from "@rakazo/core/test-async";
-import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./query/rpc", () => {
   // Query keys walk the client's procedure paths; these tests never call through it.
   const client = (): unknown => new Proxy(() => undefined, { get: () => client() });
   return {
     rpc: { bootstrap: vi.fn() },
+    selectSpace: vi.fn(),
     selectedSpaceId: vi.fn(),
     createSpaceRpc: client,
     rpcForSpace: client,
   };
 });
+
+vi.mock("./auth/auth", () => ({ authClient: { $store: { notify: vi.fn() } } }));
 vi.mock("./platform/performance", () => ({ markOnce: vi.fn() }));
 
-import { rpc, selectedSpaceId } from "./query/rpc";
+import { rpc, selectedSpaceId, selectSpace } from "./query/rpc";
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(selectedSpaceId).mockReturnValue(null);
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -35,6 +44,37 @@ describe("bootstrap upload configuration", () => {
   );
 });
 
+describe("deleted Space bootstrap recovery", () => {
+  function setup() {
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { pathname: "/sign-in", replace } });
+    vi.mocked(selectedSpaceId).mockReturnValue("removed");
+    vi.mocked(selectSpace).mockReturnValue(true);
+    return replace;
+  }
+  it("leaves recovery to the RPC transport without replaying a bot request in a different Space", async () => {
+    const replace = setup();
+    const unauthorized = { code: "UNAUTHORIZED" };
+    vi.mocked(rpc.bootstrap).mockRejectedValueOnce(unauthorized);
+    const { takeInitialBootstrap } = await import("./bootstrap");
+    await expect(takeInitialBootstrap("old-bot")).rejects.toBe(unauthorized);
+    expect(rpc.bootstrap).toHaveBeenCalledExactlyOnceWith({ botId: "old-bot" });
+    expect(selectSpace).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+  it.each(["INTERNAL_SERVER_ERROR", "FORBIDDEN"])(
+    "does not recover %s as a Space auth failure",
+    async (code) => {
+      const replace = setup();
+      vi.mocked(rpc.bootstrap).mockRejectedValueOnce({ code });
+      const { takeInitialBootstrap } = await import("./bootstrap");
+      await expect(takeInitialBootstrap()).rejects.toEqual({ code });
+      expect(rpc.bootstrap).toHaveBeenCalledTimes(1);
+      expect(replace).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe("the first load of a group link", () => {
   it("asks which Space holds the group, and asks again for another group", async () => {
     vi.stubGlobal("window", { location: { pathname: "/app/g/group-1" } });
@@ -45,7 +85,6 @@ describe("the first load of a group link", () => {
     await expect(takeInitialBootstrap(undefined, "group-1")).resolves.toEqual(first);
     expect(rpc.bootstrap).toHaveBeenCalledTimes(1);
   });
-
   it("does not answer for a group it did not ask about", async () => {
     vi.stubGlobal("window", { location: { pathname: "/app/g/group-1" } });
     vi.mocked(rpc.bootstrap)
@@ -73,7 +112,6 @@ describe("switching spaces in place", () => {
     await expect(takeInitialBootstrap("bot-b")).resolves.toBe(other);
     expect(rpc.bootstrap).toHaveBeenCalledTimes(1);
   });
-
   it("never hands a discarded switch's bootstrap to a later shell", async () => {
     vi.stubGlobal("window", { location: { pathname: "/sign-in" } });
     vi.mocked(rpc.bootstrap)
@@ -113,7 +151,6 @@ describe("revisiting a space", () => {
     );
     expect(peekBootstrapSeed("bot-b")).toBeUndefined();
   });
-
   it("opens a visited space through any of its chats, not only the one it was left on", async () => {
     vi.stubGlobal("window", { location: { pathname: "/sign-in" } });
     vi.mocked(rpc.bootstrap)
@@ -133,7 +170,6 @@ describe("revisiting a space", () => {
     expect(queryClient.getQueryData(spaceSeedKey("user-b", "space-b"))).toBeUndefined();
     queryClient.clear();
   });
-
   it("never seeds a shell for another space", async () => {
     vi.stubGlobal("window", { location: { pathname: "/sign-in" } });
     vi.mocked(rpc.bootstrap)
@@ -178,7 +214,6 @@ describe("primed space isolation", () => {
     expect(getLabs()).toEqual(["board"]);
     expect(listener).toHaveBeenCalledOnce();
   });
-
   it("does not let a superseded response overwrite the selected space's capabilities", async () => {
     vi.stubGlobal("window", { location: { pathname: "/sign-in" } });
     type Bootstrap = Awaited<ReturnType<typeof rpc.bootstrap>>;
@@ -205,7 +240,6 @@ describe("primed space isolation", () => {
     expect(getMaxUploadSizeBytes()).toBe(4321);
     expect(getLabs()).toEqual(["board"]);
   });
-
   it("drops another space's group bootstrap and requests the selected space", async () => {
     vi.stubGlobal("window", { location: { pathname: "/sign-in" } });
     vi.mocked(selectedSpaceId).mockReturnValue("space-a");
@@ -221,7 +255,6 @@ describe("primed space isolation", () => {
     expect(rpc.bootstrap).toHaveBeenCalledTimes(2);
     expect(getLabs()).toEqual([]);
   });
-
   it("does not expose a switch bootstrap to the subscription gate", async () => {
     vi.stubGlobal("window", { location: { pathname: "/sign-in" } });
     vi.mocked(rpc.bootstrap).mockResolvedValue({ me: {} } as Awaited<
@@ -231,7 +264,6 @@ describe("primed space isolation", () => {
     await primeSpaceBootstrap("space-b");
     expect(peekInitialBootstrap()).toBeUndefined();
   });
-
   it("keeps the first-load speculative bootstrap available without an explicit space", async () => {
     vi.stubGlobal("window", { location: { pathname: "/app" } });
     const initial = { me: { labs: ["board"] } } as Awaited<ReturnType<typeof rpc.bootstrap>>;
@@ -242,7 +274,6 @@ describe("primed space isolation", () => {
     await expect(takeInitialBootstrap()).resolves.toBe(initial);
     expect(rpc.bootstrap).toHaveBeenCalledTimes(1);
   });
-
   it("applies a saved Labs list to subscribers at once", async () => {
     vi.stubGlobal("window", { location: { pathname: "/sign-in" } });
     const { getLabs, setLabs, subscribeLabs } = await import("./bootstrap");

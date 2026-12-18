@@ -2,7 +2,7 @@ import path from "node:path";
 import type { DesktopReachability, DesktopSetup } from "@rakazo/contracts";
 import { parseServerHeaders } from "@rakazo/contracts";
 import type { Session } from "electron";
-import { app, BrowserWindow, screen, shell } from "electron";
+import { app, BrowserWindow, nativeTheme, screen, shell } from "electron";
 import { desktop } from "../desktop-state.js";
 import { desktopDirection, desktopLocale, desktopMessages, t } from "../i18n.js";
 import { handleIpc } from "../ipc/ipc.js";
@@ -10,8 +10,21 @@ import { dockerDownloadUrl, isDesktopSetupLink } from "../this-computer/docker-c
 import type { createAppOpener } from "../windows/app-opener.js";
 import { markOnce, windowIcon } from "../windows/app-window.js";
 import { setupWindowOptions } from "../windows/window-options.js";
-import { managedLocalOpenUrl, parseSetupInput, RAKAZO_CLOUD_URL } from "./setup-config.js";
+import {
+  DEFAULT_TASKILO_SERVER_URL,
+  desktopSetupEntryUrl,
+  managedLocalOpenUrl,
+  normalizeServerUrl,
+  parseSetupInput,
+} from "./setup-config.js";
 import { writeSetup } from "./setup-store.js";
+
+function savedHeadersFor(url: string) {
+  const saved = desktop.currentSetup;
+  if (saved?.mode !== "existing" || !saved.headers) return undefined;
+  const origin = normalizeServerUrl(url);
+  return origin && origin === normalizeServerUrl(saved.serverUrl) ? saved.headers : undefined;
+}
 
 let setupSaveInProgress = false;
 let onAppReadyCallback: (() => void) | undefined;
@@ -23,7 +36,11 @@ export function isSetupSaveInProgress(): boolean {
 function createSetupWindow() {
   const icon = windowIcon();
   const win = new BrowserWindow({
-    ...setupWindowOptions(process.platform, screen.getPrimaryDisplay().workAreaSize),
+    ...setupWindowOptions(
+      process.platform,
+      screen.getPrimaryDisplay().workAreaSize,
+      nativeTheme.shouldUseDarkColors,
+    ),
     ...(icon ? { icon } : {}),
     webPreferences: {
       preload: path.join(import.meta.dirname, "setup-preload.cjs"),
@@ -145,14 +162,23 @@ export function registerSetupIpc({
   }));
   handleIpc("desktop.setup.state", () => ({
     defaultLocalUrl: desktop.localStack.webUrl(),
-    cloudUrl: RAKAZO_CLOUD_URL,
-    saved: desktop.currentSetup,
+    cloudUrl: DEFAULT_TASKILO_SERVER_URL,
+    taskiloServerUrl: DEFAULT_TASKILO_SERVER_URL,
+    saved: desktop.currentSetup
+      ? {
+          mode: desktop.currentSetup.mode,
+          serverUrl: desktop.currentSetup.serverUrl,
+          headerNames: Object.keys(desktop.currentSetup.headers ?? {}),
+        }
+      : null,
     error: desktop.setupError ?? undefined,
   }));
 
   handleIpc("desktop.setup.test", async (_event, url, headers) => {
     if (typeof url !== "string") return { ok: false, error: t("Enter a server address.") };
-    const parsedHeaders = parseServerHeaders(headers ?? {});
+    const parsedHeaders = parseServerHeaders(
+      headers === undefined ? (savedHeadersFor(url) ?? {}) : headers,
+    );
     if (parsedHeaders === null) return { ok: false, error: t("Invalid custom headers") };
     return probeServer(url, undefined, parsedHeaders);
   });
@@ -178,13 +204,22 @@ export function registerSetupIpc({
 
       // Only open the exact origin selected and authenticated by the managed stack.
       let openSetup = setup;
+      if (
+        setup.mode === "existing" &&
+        typeof payload === "object" &&
+        payload !== null &&
+        (!("headers" in payload) || payload.headers === undefined)
+      ) {
+        const retained = savedHeadersFor(setup.serverUrl);
+        if (retained) openSetup = { ...setup, headers: retained };
+      }
       if (setup.mode === "new") {
         await settleLocalStack();
         const managedUrl = managedLocalOpenUrl(setup.serverUrl, desktop.localStack.webUrl());
         if (managedUrl === null || !(await desktop.localStack.matchesDesiredStack())) {
           return {
             ok: false,
-            error: t("The app-managed Rakazo services are not ready. Retry setup."),
+            error: t("The app-managed Taskilo services are not ready. Retry setup."),
           };
         }
         openSetup = { mode: "new", serverUrl: managedUrl };
@@ -195,7 +230,7 @@ export function registerSetupIpc({
 
       // Open before persisting so a failed renderer load keeps the last working setup.
       desktop.currentSetup = openSetup;
-      const opened = await appOpener.open(openSetup.serverUrl, { switching: true });
+      const opened = await appOpener.open(desktopSetupEntryUrl(openSetup), { switching: true });
       if (!opened) {
         desktop.currentSetup = previousSetup;
         configureHeaderSession(desktop.mainWindow?.webContents.session);
@@ -264,10 +299,10 @@ export function registerSetupIpc({
     await shell.openExternal(dockerDownloadUrl(process.platform, arch));
   });
   handleIpc("desktop.setup.stack.state", () => desktop.localStack.state());
-  handleIpc("desktop.setup.stack.start", async () => {
+  handleIpc("desktop.setup.stack.start", async (_event, retryRuntime) => {
     await settleLocalStack();
     // Respond right away; the setup window polls `stack.state` until a terminal phase.
-    void desktop.localStack.start();
+    void desktop.localStack.start(retryRuntime === true);
     return desktop.localStack.state();
   });
 }

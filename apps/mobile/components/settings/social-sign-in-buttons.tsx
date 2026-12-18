@@ -27,14 +27,15 @@ export function SocialSignInButtons({
   const { width } = useWindowDimensions();
   if (providers.length === 0 && !onEmail && !onPasskey) return null;
   const { primary, secondary } = signInProviderGroups(providers);
-  const row = primary.length > 1 && width >= 720;
+  const row = !onEmail && primary.length > 1 && width >= 720;
   const dark = scheme === "dark";
   const outline = providerStyle("outline", tokens);
+  const gap = onEmail ? 8 : 12;
   return (
-    <View style={{ marginTop: 24 }}>
-      <View style={{ gap: 12 }}>
+    <View style={{ marginTop: onEmail ? 16 : 24 }}>
+      <View style={{ gap }}>
         {primary.length > 0 ? (
-          <View style={{ flexDirection: row ? "row" : "column", gap: 12 }}>
+          <View style={{ flexDirection: row ? "row" : "column", gap }}>
             {primary.map((provider) => (
               <NativeProviderButton
                 key={provider.id}
@@ -83,16 +84,7 @@ export function SocialSignInButtons({
             style={outline}
           />
         ) : null}
-        {onPasskey ? (
-          <Choice
-            label={t`Continue with passkey`}
-            mark={<KeyMark color={tokens.foreground} />}
-            disabled={disabled}
-            onPress={onPasskey}
-            fill
-            style={outline}
-          />
-        ) : null}
+        {onPasskey ? <PasskeyButton disabled={disabled} onPress={onPasskey} /> : null}
       </View>
       {secondary.map((provider) => (
         <Pressable
@@ -126,9 +118,28 @@ export function SocialSignInButtons({
   );
 }
 
+export function PasskeyButton({ disabled, onPress }: { disabled?: boolean; onPress: () => void }) {
+  const { t } = useLingui();
+  const tokens = useMobileTokens();
+  return (
+    <Choice
+      label={t`Continue with passkey`}
+      mark={<KeyMark color={tokens.foreground} />}
+      disabled={disabled}
+      onPress={onPress}
+      fill
+      style={providerStyle("outline", tokens)}
+    />
+  );
+}
+
 function providerStyle(variant: string | undefined, tokens: ReturnType<typeof useMobileTokens>) {
   return variant === "outline"
-    ? { backgroundColor: tokens.background, borderColor: tokens.border, color: tokens.foreground }
+    ? {
+        backgroundColor: tokens.card,
+        borderColor: tokens.border,
+        color: tokens.foreground,
+      }
     : {
         backgroundColor: tokens.primary,
         borderColor: tokens.primary,
@@ -173,7 +184,16 @@ function Choice({
       }}
     >
       {mark}
-      <Text numberOfLines={1} style={{ color: style.color, fontSize: 16, fontWeight: "600" }}>
+      <Text
+        style={{
+          flexShrink: 1,
+          textAlign: "center",
+          paddingVertical: 8,
+          color: style.color,
+          fontSize: 17,
+          fontWeight: "600",
+        }}
+      >
         {label}
       </Text>
     </Pressable>

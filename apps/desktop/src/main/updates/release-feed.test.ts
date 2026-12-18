@@ -88,6 +88,25 @@ it.each([undefined, "false", "true", "invalid"])("selects release platforms for 
 });
 
 describe("release repository feed", () => {
+  it("removes the stable update feed from a staging package", () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "release-feed-"));
+    try {
+      const file = path.join(root, "package.json");
+      const build = { appId: "dev.example.app", mac: { notarize: true } };
+      writeFileSync(
+        file,
+        JSON.stringify({ build: { ...build, publish: [{ provider: "github" }] } }),
+      );
+      const result = spawnSync(process.execPath, [script, "--disable", file]);
+      expect(result.status, result.stderr.toString()).toBe(0);
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
+        build: { ...build, publish: null },
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it.each(["own-app", ".rakazo", "_rakazo", "-rakazo"])(
     "packages repository %s without changing identity or signing settings",
     (repo) => {
@@ -172,4 +191,22 @@ describe("packaged update feed verification", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+});
+
+it.each([
+  ["generic", "https://downloads.taskilo.ai/desktop", true],
+  ["generic", "https://downloads.taskilo.ai.example.test/desktop", false],
+  ["github", "https://downloads.taskilo.ai/desktop", false],
+] as const)("checks the stable desktop feed %s %s", (provider, url, accepted) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "release-channel-"));
+  try {
+    const file = path.join(root, "app-update.yml");
+    const contents = stringify({ provider, url });
+    writeFileSync(file, contents);
+    const result = spawnSync(process.execPath, [script, "--verify-channel", file]);
+    expect(result.status === 0, result.stderr.toString()).toBe(accepted);
+    expect(readFileSync(file, "utf8")).toBe(contents);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

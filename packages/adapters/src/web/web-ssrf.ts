@@ -1,5 +1,7 @@
 import { lookup } from "node:dns/promises";
+
 import { MIMEType } from "node:util";
+
 import {
   ipVersion,
   isCloudMetadataHost,
@@ -7,19 +9,36 @@ import {
   isNonPublicAddress,
   normalizeHost,
 } from "@rakazo/contracts";
-import { ResponseTooLargeError, readBoundedResponseBytes } from "@rakazo/core";
+
+import { parseRetryAfter, ResponseTooLargeError, readBoundedResponseBytes } from "@rakazo/core";
+
 import type { Dispatcher } from "undici";
+
 import type { ResolvedAddress, ResolveHostname } from "../network/network-address.js";
 import { egressRefused } from "../network/network-address.js";
 import { createCheckedProxyDispatcher } from "../network/proxy-dispatcher.js";
+
 import { fetchPairedWithDispatcher } from "../network/undici-fetch.js";
 
-const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_TIMEOUT_MS = 15000;
+
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
+
 const MAX_REDIRECTS = 5;
-const DEFAULT_USER_AGENT = "Rakazo/0.1 (+https://github.com/elie222/rakazo)";
+
+const DEFAULT_USER_AGENT = "Taskilo/0.1 (+https://github.com/TaskSmart/Taskilo)";
 
 export type { ResolveHostname } from "../network/network-address.js";
+
+export class WebHttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly retryAfterMs: number | undefined,
+  ) {
+    super(`Request failed: HTTP ${status}`);
+    this.name = "WebHttpError";
+  }
+}
 
 export interface SafeWebFetchOptions {
   fetch?: typeof globalThis.fetch;
@@ -70,18 +89,9 @@ export async function assertSafeWebUrl(
   }
   const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
   if (allowedPorts && !allowedPorts.includes(port)) {
-    throw new Error("URL port is not allowed");
+    throw egressRefused(url.hostname, new Error("URL port is not allowed"));
   }
-  await resolvePublicHost(url.hostname, resolve, signal);
-  return url;
-}
-
-async function resolvePublicHost(
-  host: string,
-  resolve: ResolveHostname,
-  signal?: AbortSignal,
-): Promise<ResolvedAddress[]> {
-  const hostname = host.replace(/^\[|\]$/g, "");
+  const hostname = url.hostname.replace(/^\[|\]$/g, "");
   if (isBlockedHostname(hostname)) {
     throw egressRefused(hostname, new Error("URL targets a private or internal host"));
   }
@@ -91,7 +101,7 @@ async function resolvePublicHost(
   } catch (error) {
     throw egressRefused(hostname, error);
   }
-  return addresses;
+  return url;
 }
 
 export function isBlockedHostname(hostname: string): boolean {
@@ -100,7 +110,11 @@ export function isBlockedHostname(hostname: string): boolean {
   return ipVersion(host) !== 0 && isNonPublicAddress(host);
 }
 
-type SafeWebResponse<Body> = { url: string; body: Body; contentType: string | null };
+type SafeWebResponse<Body> = {
+  url: string;
+  body: Body;
+  contentType: string | null;
+};
 
 export async function fetchSafeWebText(
   url: string,
@@ -131,10 +145,10 @@ export async function fetchSafeWebBytes(
       baseFetch,
       resolve,
       dispatcher,
+      signal,
       maxBytes: options.maxBytes ?? DEFAULT_MAX_BYTES,
       userAgent: options.userAgent ?? DEFAULT_USER_AGENT,
       headers: options.headers,
-      signal,
       redirectsRemaining: options.maxRedirects ?? MAX_REDIRECTS,
       truncate: options.truncate ?? false,
       allowedPorts: options.allowedPorts,
@@ -157,7 +171,11 @@ export interface SafeHttpResponse {
  */
 export async function fetchSafeHttpRequest(
   url: string,
-  request: { method: string; headers?: Record<string, string>; body?: string },
+  request: {
+    method: string;
+    headers?: Record<string, string>;
+    body?: string;
+  },
   options: Omit<SafeWebFetchOptions, "headers" | "maxRedirects" | "truncate"> = {},
 ): Promise<SafeHttpResponse> {
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
@@ -168,10 +186,15 @@ export async function fetchSafeHttpRequest(
         method: request.method,
         redirect: "manual",
         signal,
-        headers: { "user-agent": options.userAgent ?? DEFAULT_USER_AGENT, ...request.headers },
+        headers: {
+          "user-agent": options.userAgent ?? DEFAULT_USER_AGENT,
+          ...request.headers,
+        },
         ...(request.body !== undefined ? { body: request.body } : {}),
         dispatcher,
-      } as RequestInit & { dispatcher: Dispatcher }),
+      } as RequestInit & {
+        dispatcher: Dispatcher;
+      }),
       signal,
     );
     const body = await readBodyPrefix(response, maxBytes + 1, signal);
@@ -197,10 +220,7 @@ async function withSafeEgress<T>(
   const resolve = options.resolveHostname ?? defaultResolveHostname;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const baseFetch = fetchPairedWithDispatcher(options.fetch);
-  const dispatcher = createCheckedProxyDispatcher(resolve, (addresses, hostname) => {
-    if (isBlockedHostname(hostname)) throw new Error("URL targets a private or internal host");
-    assertPublicAddresses(addresses);
-  });
+  const dispatcher = createCheckedProxyDispatcher(resolve, assertPublicAddresses);
   // One deadline for the whole redirect chain + body read + cleanup, not per hop.
   const signal = combineSignals(options.signal, AbortSignal.timeout(timeoutMs));
   const cleanup =
@@ -211,7 +231,6 @@ async function withSafeEgress<T>(
         () => undefined,
       ));
   const destroy = options.destroy ?? (() => dispatcher.destroy());
-
   try {
     return await run({ baseFetch, resolve, dispatcher, signal });
   } finally {
@@ -261,10 +280,11 @@ async function followRedirects(
         ...state.headers,
       },
       dispatcher: state.dispatcher,
-    } as RequestInit & { dispatcher: Dispatcher }),
+    } as RequestInit & {
+      dispatcher: Dispatcher;
+    }),
     state.signal,
   );
-
   if (response.status >= 300 && response.status < 400) {
     if (state.redirectsRemaining <= 0) {
       await cancelResponseBody(response, state.signal);
@@ -285,22 +305,18 @@ async function followRedirects(
       redirectsRemaining: state.redirectsRemaining - 1,
     });
   }
-
   if (!response.ok) {
     await cancelResponseBody(response, state.signal);
-    throw new Error(`Request failed: HTTP ${response.status}`);
+    throw new WebHttpError(response.status, parseRetryAfter(response.headers.get("retry-after")));
   }
-
   const contentLength = response.headers.get("content-length");
   if (!state.truncate && contentLength && Number(contentLength) > state.maxBytes) {
     await cancelResponseBody(response, state.signal);
     throw new ResponseTooLargeError();
   }
-
   const body = state.truncate
     ? await readBodyPrefix(response, state.maxBytes, state.signal)
     : await readBodyCapped(response, state.maxBytes, state.signal);
-
   return { url: validated.href, body, contentType: response.headers.get("content-type") };
 }
 

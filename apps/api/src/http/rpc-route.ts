@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { onError } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/fetch";
 import { databaseOutage } from "@rakazo/db";
@@ -20,7 +21,13 @@ export function mountRpcRoute(
   app: Hono,
   router: ReturnType<typeof createRouter>,
   requestSession: ReturnType<typeof requestSessions>["requestSession"],
-  env: Pick<AppEnv, "minimumClientBuilds" | "maxUploadSizeBytes"> &
+  env: Pick<
+    AppEnv,
+    | "minimumClientBuilds"
+    | "maxUploadSizeBytes"
+    | "adminDashboardOrigin"
+    | "adminDashboardProxyToken"
+  > &
     Parameters<typeof isTrustedOrigin>[1],
 ) {
   const rpc = new RPCHandler(router, {
@@ -49,6 +56,13 @@ export function mountRpcRoute(
       prefix: "/rpc",
       context: {
         actor,
+        deletingMember: session?.deletingMember,
+        adminDashboardAllowed:
+          !env.adminDashboardOrigin ||
+          adminProxyAuthenticated(
+            c.req.header("x-taskilo-admin-proxy"),
+            env.adminDashboardProxyToken,
+          ),
         sessionId: session?.sessionId,
         nativeSessionId:
           c.req.header("origin") === "rakazo://" &&
@@ -74,6 +88,13 @@ export function mountRpcRoute(
     else if (actor && reply.status < 500) databaseOutage.succeeded();
     return reply;
   });
+}
+
+function adminProxyAuthenticated(received: string | undefined, token: string | undefined) {
+  if (!received || !token) return false;
+  const actual = Buffer.from(received);
+  const expected = Buffer.from(token);
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
 /**

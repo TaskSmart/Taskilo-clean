@@ -56,7 +56,7 @@ function themeFor(kind: Kind) {
     },
     fill: {
       primary: web.primary,
-      primaryHover: web.primaryHover,
+      primaryHover: web.secondary,
       secondary: `${tone.other}${alpha}`,
       hover: `${ink}${kind === "light" ? "0f" : "14"}`,
       pressed: `${ink}${kind === "light" ? "17" : "1f"}`,

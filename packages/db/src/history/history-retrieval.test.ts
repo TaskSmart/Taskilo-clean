@@ -231,7 +231,10 @@ describe("local history retrieval", () => {
     expect(mock.run.findMany).not.toHaveBeenCalled();
     expect(mock.artifact.findMany).not.toHaveBeenCalled();
     expect(sql(mock).sql).toContain('t."spaceId" =');
-    expect(sql(mock).sql).not.toContain('"userId" =');
+    expect(sql(mock).sql).toContain('b."spaceId" =');
+    expect(sql(mock).sql).toContain('b."archivedAt" IS NULL');
+    expect(sql(mock).sql).toContain('member."botId" =');
+    expect(sql(mock).values).toEqual(expect.arrayContaining([scope.spaceId, scope.botId]));
     expect(sql(mock).sql).toContain('t."botId" =');
   });
   it("reuses originals without inference and invalidates snapshots when content changes", async () => {

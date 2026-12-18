@@ -1,6 +1,6 @@
 import type { Locator } from "@playwright/test";
 import { expect, test } from "@playwright/test";
-import { captureScreenshot, completeOnboarding, signup } from "../helpers/helpers";
+import { captureScreenshot, completeOnboarding, signupThroughForm } from "../helpers/helpers";
 
 const meetingUrl = "https://teams.microsoft.com/meet/123456789012?p=fake-passcode";
 const launchDecision = "We agreed to send the launch draft on Friday.";
@@ -18,9 +18,15 @@ test("a bot joins a meeting and saves its transcript as an artifact", async ({
     process.env.MEETING_PROVIDER?.trim() !== "emulator",
     "This flow requires MEETING_PROVIDER=emulator to exercise the offline meeting adapter.",
   );
-  await signup(page, `meeting-${Date.now()}@rakazo.test`, "password12", "Meeting Tester");
+  await signupThroughForm(
+    page,
+    `meeting-${Date.now()}@rakazo.test`,
+    "password12",
+    "Meeting Tester",
+  );
   await completeOnboarding(page);
   const chat = page.url();
+  await captureScreenshot(page, testInfo, "meeting-header");
   await page.getByRole("button", { name: "Meetings", exact: true }).click();
 
   const meetings = page.getByRole("dialog", { name: "Meetings" });

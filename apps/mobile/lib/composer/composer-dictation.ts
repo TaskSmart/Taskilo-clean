@@ -5,26 +5,38 @@ import {
   requestDeadline,
   VOICE_RESPONSE_TIMEOUT_MS,
 } from "@rakazo/core";
+
 import { useNavigation, useRouter } from "expo-router";
+
 import { useCallback, useEffect, useRef, useState } from "react";
+
 import { Alert, AppState } from "react-native";
-import { captureApiRequestContext, rpc } from "../api/api";
-import { currentSessionGeneration } from "../api/session";
+
+import { captureApiRequestContext, rpc, subscribeSpaceSelection } from "../api/api";
+
+import { currentSessionGeneration, subscribeSessionGeneration } from "../api/session";
+
 import { errorText } from "../api/user-error";
+
 import { resolveVoiceCallPlan } from "../calls/voice-call-entry";
+
 import { deviceLanguage, getActiveUiLocale } from "../i18n/i18n";
+
 import { loadDeviceVoiceEnabled } from "../voice/device-voice";
+
 import * as dictation from "../voice/dictation";
+
 import { ensureVoiceConsent } from "../voice/voice";
+
 import { microphonePermission, recordClip, transcribeClip } from "../voice/voice-clip";
 
 /** A pause long enough to think in; one this long, or a mic that never hears anything, ends it. */
-const DICTATION_PAUSE_MS = 30_000;
+const DICTATION_PAUSE_MS = 30000;
 
 export type ComposerDictationStatus = "idle" | "listening" | "transcribing";
 
 /** How long a session hidden during setup waits for the app to come back from a prompt. */
-const RETURN_FROM_PROMPT_MS = 1_000;
+const RETURN_FROM_PROMPT_MS = 1000;
 
 function untilActive(timeoutMs: number): Promise<void> {
   return new Promise((resolve) => {
@@ -88,32 +100,36 @@ export function useComposerDictation({
       levelListeners.current.delete(listener);
     };
   }, []);
-
   function end(mine: Session) {
     if (session.current !== mine) return false;
     session.current = null;
     setStatus("idle");
     return true;
   }
-
   /** The microphone is closed. Blur and background must not drop the words still in flight. */
   function markTranscribing(mine: Session) {
     mine.live = false;
     mine.transcribing = true;
     setStatus("transcribing");
   }
-
   function cancel() {
     const mine = session.current;
     if (!mine) return;
     mine.cancel.abort();
     end(mine);
   }
-
   useEffect(() => {
     if (disabled) cancel();
   }, [disabled]);
-  useEffect(() => cancel, []);
+  useEffect(() => {
+    const stopSession = subscribeSessionGeneration(cancel);
+    const stopSpace = subscribeSpaceSelection(cancel);
+    return () => {
+      stopSession();
+      stopSpace();
+      cancel();
+    };
+  }, []);
   // A hidden composer must not keep listening: leaving the chat or the app drops the session
   // and its audio.
   useEffect(() => {
@@ -140,7 +156,6 @@ export function useComposerDictation({
       appState.remove();
     };
   }, [navigation]);
-
   /** Opens the mic only for a session still current and in front; a hidden one is dropped. */
   async function goLive(mine: Session) {
     // A permission answer can land just before Android reports the app in front again.
@@ -153,7 +168,6 @@ export function useComposerDictation({
     mine.live = true;
     return true;
   }
-
   async function start(mine: Session) {
     const plan = await resolveVoiceCallPlan(
       {
@@ -259,7 +273,6 @@ export function useComposerDictation({
     });
     if (stopRequested && session.current === mine) dictation.finishListening();
   }
-
   function toggle() {
     if (session.current) {
       session.current.finish();
@@ -282,7 +295,6 @@ export function useComposerDictation({
       Alert.alert(t`Could not dictate`, errorText(error, t`Try again.`));
     });
   }
-
   /** Stops listening and keeps the words, then runs `then` once they are in. */
   function finish(then: () => void) {
     const mine = session.current;
@@ -296,6 +308,5 @@ export function useComposerDictation({
     cancel();
     then();
   }
-
   return { status, toggle, finish, cancel, onLevel };
 }

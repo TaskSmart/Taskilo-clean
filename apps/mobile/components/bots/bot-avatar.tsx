@@ -1,6 +1,12 @@
 import { useLingui } from "@lingui/react/macro";
-import type { BotAvatarSet } from "@rakazo/contracts";
-import type { AvatarEyes, AvatarMotionMode, LogoAvatarActivity } from "@rakazo/core";
+import type { AvatarStyle, BotAvatarSet, TaskiloCompanionId } from "@rakazo/contracts";
+import { parseBotAvatarValue } from "@rakazo/contracts";
+import type {
+  AvatarEyes,
+  AvatarMotionMode,
+  LogoAvatarActivity,
+  LogoAvatarReplyBeat,
+} from "@rakazo/core";
 import {
   AVATAR_LID_CLOSE,
   AVATAR_MOTION_UNITS,
@@ -22,18 +28,28 @@ import {
   ORGANIC_AVATAR_VIEWBOX,
   organicAvatarEyeTilt,
   organicAvatarPath,
+  robotAvatarColor,
   SHIPPED_BOT_AVATAR_EYES,
   SHIPPED_BOT_AVATAR_VIEWBOX,
+  superbotAvatarSvg,
   usesLogoAvatar,
 } from "@rakazo/core";
-import { memo, useSyncExternalStore } from "react";
+import type { TaskiloMascotState } from "@taskilo/brand";
+import { botCompanionId, taskiloCompanion, taskiloPetSvg } from "@taskilo/brand";
+import { memo, useEffect, useSyncExternalStore } from "react";
 import { Image, Pressable, View } from "react-native";
 import Animated, {
+  cancelAnimation,
+  Easing,
   useAnimatedProps,
   useAnimatedStyle,
   useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
 } from "react-native-reanimated";
-import Svg, { G, Path, Rect } from "react-native-svg";
+import Svg, { G, Path, Rect, SvgXml } from "react-native-svg";
 import type { AvatarLife } from "../../lib/bots/avatar-life";
 import { useAvatarOnScreen, useLife, usePoke, useSettling } from "../../lib/bots/avatar-life";
 import { mobileBotAvatarPresentation } from "../../lib/bots/bot-avatar";
@@ -118,12 +134,15 @@ function eyeState(life: AvatarLife) {
 }
 
 export interface BotAvatarProps {
+  variant?: AvatarStyle;
+  mascotState?: TaskiloMascotState;
   color: string;
   size?: number;
   status?: string;
   identity?: string;
   avatarSet?: BotAvatarSet;
   activity?: LogoAvatarActivity;
+  previewReplyBeat?: LogoAvatarReplyBeat;
   muted?: boolean;
   motion?: AvatarMotionMode;
   composing?: boolean;
@@ -132,21 +151,33 @@ export interface BotAvatarProps {
 
 /** Missing set metadata deliberately preserves every existing avatar. */
 export const BotAvatar = memo(function BotAvatar(props: BotAvatarProps) {
+  const companionId = botCompanionId(props.color, props.avatarSet);
+  if (companionId)
+    return (
+      <TaskiloCompanionImage
+        companionId={companionId}
+        size={props.size ?? 54}
+        state={props.mascotState ?? (isRunWorking(props.status) ? "working" : "idle")}
+        muted={props.muted ?? false}
+      />
+    );
   if (usesLogoAvatar(props)) {
-    return <RakazoBotAvatar {...props} />;
+    return <BotRobotAvatar {...props} />;
   }
   return <LegacyBotAvatar {...props} />;
 });
 
-function RakazoBotAvatar({
+function BotRobotAvatar({
+  avatarSet,
   color,
   identity,
   size = 54,
   status,
   activity,
+  previewReplyBeat,
   composing = false,
   muted = false,
-  motion = "static",
+  motion,
   pokeable = false,
 }: BotAvatarProps) {
   const liveActivity = useSyncExternalStore(
@@ -154,22 +185,49 @@ function RakazoBotAvatar({
     () => mobileLogoAvatarActivity.getActivity(identity ?? "", status),
     (): LogoAvatarActivity => "idle",
   );
+  const parsed = parseBotAvatarValue(color, avatarSet);
+  const taskiloType = parsed.kind === "taskilo" ? parsed.type : undefined;
+  const preview = taskiloType ? previewReplyBeat : undefined;
   const resolved = botAvatarActivity(
-    { color, avatarSet: "rakazo" },
-    activity ??
-      (composing && (liveActivity === "working" || liveActivity === "idle")
-        ? "writing"
-        : liveActivity),
+    { color, avatarSet },
+    preview
+      ? "writing"
+      : (activity ??
+          (composing && (liveActivity === "working" || liveActivity === "idle")
+            ? "writing"
+            : liveActivity)),
   );
-  const working = isRunWorking(status) && resolved !== "writing" && motion !== "running";
+  const replyBeat = useSyncExternalStore(
+    mobileLogoAvatarActivity.subscribe,
+    () =>
+      taskiloType && identity && activity === undefined
+        ? mobileLogoAvatarActivity.getReplyBeat(identity)
+        : undefined,
+    () => undefined,
+  );
+  const motionMode = motion ?? (taskiloType ? "lazy" : "static");
+  const avatarIdentity = identity || color || "agent";
+  const fill = robotAvatarColor(color, avatarIdentity);
+  const robotSvg = taskiloType
+    ? undefined
+    : superbotAvatarSvg(
+        fill,
+        avatarIdentity,
+        parsed.kind === "shape" ? parsed.shapeIndex : undefined,
+        resolved,
+      );
+  const working = isRunWorking(status) && resolved !== "writing" && motionMode !== "running";
   return (
     <View style={{ width: size, height: size }}>
       <LogoAvatar
-        color={color}
+        robotSvg={robotSvg}
+        color={taskiloType ? fill : color}
         identity={identity}
         size={size}
         activity={resolved}
-        motion={motion}
+        motion={motionMode}
+        taskiloType={taskiloType}
+        replyBeat={preview ?? replyBeat}
         pokeable={pokeable}
       />
       {working ? <WorkingDot size={size} muted={muted} /> : null}
@@ -470,5 +528,67 @@ function OrganicAvatar({
         </G>
       </Svg>
     </Animated.View>
+  );
+}
+
+function TaskiloCompanionImage({
+  companionId,
+  size,
+  state,
+  muted,
+}: {
+  companionId: TaskiloCompanionId;
+  size: number;
+  state: TaskiloMascotState;
+  muted: boolean;
+}) {
+  const companion = taskiloCompanion(companionId);
+  const progress = useSharedValue(0);
+  const reducedMotion = useReducedMotion();
+  useEffect(() => {
+    cancelAnimation(progress);
+    progress.value = 0;
+    if (!reducedMotion && state === "speaking") {
+      progress.value = withRepeat(
+        withTiming(1, { duration: 360, easing: Easing.linear }),
+        -1,
+        true,
+      );
+    } else if (!reducedMotion && state === "celebrating") {
+      progress.value = withSequence(
+        withTiming(1, { duration: 280 }),
+        withTiming(0, { duration: 420 }),
+      );
+    }
+    return () => cancelAnimation(progress);
+  }, [progress, reducedMotion, state]);
+  const characterStyle = useAnimatedStyle(() => {
+    if (state !== "celebrating") return { transform: [] };
+    return {
+      transform: [
+        { translateY: -progress.value * Math.max(2, size * 0.06) },
+        { rotate: `${progress.value * -2}deg` },
+      ],
+    };
+  });
+  const speakingStyle = useAnimatedStyle(() => {
+    if (state !== "speaking") return { transform: [] };
+    return { transform: [{ scale: 0.98 + progress.value * 0.04 }] };
+  });
+  return (
+    <View
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={companion.name}
+      style={{ width: size, height: size, overflow: "visible" }}
+    >
+      <Animated.View
+        style={[{ position: "absolute", width: size, height: size }, characterStyle, speakingStyle]}
+      >
+        <SvgXml xml={taskiloPetSvg(companionId)} width={size} height={size} />
+      </Animated.View>
+      {state === "working" ? <WorkingDot size={size} muted={muted} /> : null}
+      {muted ? <MutedBadge size={size} /> : null}
+    </View>
   );
 }

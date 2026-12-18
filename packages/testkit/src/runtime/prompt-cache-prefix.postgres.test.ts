@@ -55,6 +55,7 @@ describe.skipIf(!databaseAvailable)("prompt cache prefix across turns", () => {
       const result = await runTrial(
         {
           id: "cache-prefix-fixture",
+          alwaysAllowTools: ["write_file"],
           purpose: "Each new turn extends the request the previous turn ended with.",
           steps: TURNS.map(({ ask }) => ({ ask })),
           grade: () => [],

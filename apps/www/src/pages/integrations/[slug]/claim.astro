@@ -1,0 +1,23 @@
+---
+import SiteFrame from "../../../components/SiteFrame.astro";
+import SubmissionForm from "../../../components/SubmissionForm.astro";
+import { INTEGRATIONS, integrationPath, integrationUrlSlug, type Integration } from "../../../integrations";
+export function getStaticPaths() { return INTEGRATIONS.map(integration => ({ params: { slug: integrationUrlSlug(integration.slug) }, props: { integration } })); }
+const { integration } = Astro.props as { integration: Integration };
+---
+<SiteFrame title={`Claim ${integration.name}'s integration page`} description="Verify your app's website to request an owner link." index={false}>
+  <p><a href={integrationPath(integration.slug)}>Back to {integration.name}</a></p>
+  <h1>Claim {integration.name}'s page</h1>
+  <p>Use an email address at your app's website domain. We'll email you a confirmation link, then review your request.</p>
+  <p data-claim-confirmed hidden role="status">Your email is confirmed. Your claim is awaiting review.</p>
+  <p data-claim-expired hidden role="alert">That confirmation link has expired. Submit the form again to request a new link.</p>
+  <div data-claim-form><SubmissionForm claim={{ slug: integrationUrlSlug(integration.slug), name: integration.name }} submitLabel="Request confirmation" fields={[
+    { name: "email", label: "Work email", type: "email", required: true, maxLength: 254 },
+    { name: "website", label: "Your app's website", type: "url", required: true },
+  ]} /></div>
+</SiteFrame>
+<script>
+  const query = new URLSearchParams(window.location.search);
+  if (query.has("confirmed")) { document.querySelector<HTMLElement>("[data-claim-confirmed]")!.hidden = false; document.querySelector<HTMLElement>("[data-claim-form]")!.hidden = true; }
+  else if (query.has("expired")) document.querySelector<HTMLElement>("[data-claim-expired]")!.hidden = false;
+</script>

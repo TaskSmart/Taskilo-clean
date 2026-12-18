@@ -1,5 +1,6 @@
 import { useLingui } from "@lingui/react/macro";
 import type { BotTemplate } from "@rakazo/contracts";
+import { COACH_TEMPLATE_ID } from "@rakazo/contracts";
 
 export type BotTemplateCopy = Pick<BotTemplate, "name" | "summary" | "sample">;
 
@@ -11,6 +12,12 @@ export function useBotTemplateCopy(): (template: BotTemplate) => BotTemplateCopy
   const { t } = useLingui();
   return (template) => {
     switch (template.id) {
+      case COACH_TEMPLATE_ID:
+        return {
+          name: t`Coach`,
+          summary: t`Plan workouts, log meals and runs, and track your fitness progress`,
+          sample: t`Open **Today** to build a training plan, log a meal, or record a workout.`,
+        };
       case "morning-briefing":
         return {
           name: t`Morning briefing`,

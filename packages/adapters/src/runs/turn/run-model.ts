@@ -11,7 +11,12 @@ import {
   creditOfferingFromConnectionId,
   OPENAI_COMPATIBLE_PROVIDER_ID,
 } from "@rakazo/contracts";
-import { MISSING_MODEL_RUN_ERROR, savedThinkingLevel } from "@rakazo/core";
+import {
+  MISSING_MODEL_RUN_ERROR,
+  savedThinkingLevel,
+  UNREADABLE_MODEL_CONNECTION_RUN_ERROR,
+} from "@rakazo/core";
+import { decisionModel } from "../../approvals/decision-models.js";
 import {
   approvedModelCreditOffering,
   modelCreditOfferings,
@@ -76,6 +81,7 @@ import {
   CHATGPT_OAUTH_PROVIDER,
   isRetiredModelCredentialError,
 } from "../../runtime/pi/models/pi-oauth.js";
+import { isPermanentDecryptFailure } from "../../secrets/secrets.js";
 import type { FleetPrepareDeps } from "../../tools/fleet-tools.js";
 import type { ExecutorDeps } from "../executor/executor-deps.js";
 
@@ -182,6 +188,12 @@ export async function modelCreditBillingEnabled(
 export async function resolveModelKey(...args: Parameters<typeof resolveModelKeyMaterial>) {
   const [deps, userId, spaceId, , provider] = args;
   const selectedConnection = args[7]?.connectionId;
+  const operatorFunded = args[7]?.operatorFunded === true;
+  if (
+    operatorFunded &&
+    (args[3] || selectedConnection || args[7]?.creditOfferingId || args[7]?.requireStoredSecret)
+  )
+    throw new UnavailableModelForAuthError("Conflicting model funding sources");
   if (selectedConnection?.startsWith(ORGANIZATION_MODEL_CONNECTION_PREFIX)) {
     return resolveOrganizationModelKey(
       deps,
@@ -192,9 +204,6 @@ export async function resolveModelKey(...args: Parameters<typeof resolveModelKey
       args[6],
     );
   }
-  const operatorFunded = args[7]?.operatorFunded === true;
-  if (operatorFunded && (args[3] || args[7]?.creditOfferingId || args[7]?.requireStoredSecret))
-    throw new UnavailableModelForAuthError("Conflicting model funding sources");
   const billingEnabled = !operatorFunded && (await modelCreditBillingEnabled(deps));
   const scope = { userId, spaceId };
   if (
@@ -232,7 +241,11 @@ export async function resolveModelKey(...args: Parameters<typeof resolveModelKey
     (!credential && deployment.provider === provider && deployment.hostCredentials);
   // Match Pi's OpenRouter fallback only when no explicit key overrides it.
   const runtimeKey =
-    material.apiKey === undefined && (provider === "openrouter" || provider === "scripted")
+    material.apiKey === undefined &&
+    provider === "openrouter" &&
+    deployment.provider === provider &&
+    deps.deploymentModelConfigured &&
+    !credential
       ? process.env.OPENROUTER_API_KEY
       : undefined;
   if (!material.apiKey?.trim() && !runtimeKey?.trim() && !keyless) {
@@ -433,7 +446,14 @@ async function resolveModelKeyMaterial(
         cloudflareProviderEnv({ provider });
         return { apiKey: operatorModelKey(deps, provider), redact: [] };
       }
-      const plaintext = await deps.secretStore.load(row.ciphertext, row.id);
+      const plaintext = await deps.secretStore
+        .load(row.ciphertext, row.id)
+        .catch((error: unknown) => {
+          if (isPermanentDecryptFailure(error)) {
+            throw new UnavailableModelForAuthError(UNREADABLE_MODEL_CONNECTION_RUN_ERROR);
+          }
+          throw error;
+        });
       registerSecrets?.(secretValuesToRedact(parseModelSecret(plaintext)));
       const retire = retireToReconnectMarker(
         deps.prisma,
@@ -535,6 +555,11 @@ async function resolveModelKeyMaterial(
     );
     registerSecrets?.(material!.redact);
     return material!;
+  }
+  if (operatorFunded) {
+    const checker = decisionModel(provider, modelId);
+    if (checker?.includedByDefault)
+      return { apiKey: checker.deploymentApiKey(process.env), redact: [] };
   }
   cloudflareProviderEnv({ provider });
   const admin = !operatorFunded && matchingAdminDeploymentModel(adminSettings, provider, modelId);

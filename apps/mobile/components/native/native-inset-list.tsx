@@ -7,7 +7,7 @@ import {
   listSectionMargins,
   listStyle,
 } from "@expo/ui/swift-ui/modifiers";
-import type { ReactNode, Ref } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import type { ColorValue } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFloatingHeaderInset } from "../../lib/layout/floating-header";
@@ -33,7 +33,7 @@ export function NativeInsetList({
   children,
 }: {
   /** The hosting view, for native calls that act on the list inside it. */
-  hostRef?: Ref<unknown>;
+  hostRef?: ComponentProps<typeof Host>["ref"];
   variant?: "insetGrouped" | "plain";
   modifiers?: ViewModifier[];
   background?: ColorValue;

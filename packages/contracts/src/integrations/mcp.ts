@@ -1,9 +1,13 @@
 import * as z from "zod";
+
 import { SpaceAvailabilitySchema } from "../account/space-availability.js";
+
 import { Id } from "../ids.js";
+
 import { MCP_OAUTH_CLIENT_REQUIRED } from "./connector-errors.js";
 
 export const McpTransportSchema = z.enum(["streamable_http", "sse", "stdio"]);
+
 export type McpTransport = z.infer<typeof McpTransportSchema>;
 
 export const McpRemoteEndpointSchema = z
@@ -32,12 +36,6 @@ export const McpHeadersSchema = z
     }
   });
 
-/**
- * Credentials a stdio MCP server can receive from its host. The MCP spec leaves
- * stdio servers out of the OAuth flow and has them read credentials from the
- * environment, so an env value may reference the host-held grant as
- * `{{oauth.access_token}}` (alone or inside other text, e.g. `Bearer {{oauth.access_token}}`).
- */
 export const MCP_OAUTH_ENV_FIELDS = [
   "access_token",
   "refresh_token",
@@ -48,6 +46,7 @@ export const MCP_OAUTH_ENV_FIELDS = [
   "scope",
   "token_type",
 ] as const;
+
 export type McpOAuthEnvField = (typeof MCP_OAUTH_ENV_FIELDS)[number];
 
 const OAUTH_ENV_REFERENCE = /\{\{\s*oauth\.([^{}]*)\}\}/g;
@@ -127,74 +126,6 @@ export function resolveMcpOAuthFileTemplate(
   return resolveMcpOAuthTemplate(template, escaped, label);
 }
 
-/**
- * Credential files for stdio servers whose packages read a file path rather than
- * a value. The key is the env variable that receives the file's path; the value
- * is the file content template, which may use the same `{{oauth.*}}` references.
- */
-export const McpStdioFilesSchema = z
-  .record(z.string().regex(/^[A-Z_][A-Z0-9_]*$/), z.string().max(65536))
-  .superRefine((value, ctx) => {
-    if (Object.keys(value).length > 8) {
-      ctx.addIssue({ code: "custom", message: "At most 8 credential files are allowed" });
-    }
-  });
-
-/** Parameters the OAuth flow sets itself; extra authorization parameters may not override them. */
-const MCP_OAUTH_FLOW_PARAMS = new Set([
-  "response_type",
-  "client_id",
-  "redirect_uri",
-  "scope",
-  "state",
-  "code_challenge",
-  "code_challenge_method",
-  "resource",
-]);
-
-/**
- * Extra parameters for the authorization request, in query-string form. Some
- * providers need them to issue a refresh token, e.g. Google's
- * `access_type=offline&prompt=consent`.
- */
-export function parseMcpOAuthAuthorizationParams(value: string): Record<string, string> {
-  const params: Record<string, string> = {};
-  for (const [key, entry] of new URLSearchParams(value.trim().replace(/^\?/, ""))) {
-    if (MCP_OAUTH_FLOW_PARAMS.has(key))
-      throw new Error(`${key} is set by the OAuth flow and cannot be an extra parameter`);
-    params[key] = entry;
-  }
-  return params;
-}
-
-/** A remote MCP service offered as a one-step source. */
-export const McpSourcePresetSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  /** Fixed endpoint; omitted when the person enters their own. */
-  url: z.string().url().optional(),
-  /** Endpoint filled in for the person to keep or change, when `url` is not fixed. */
-  defaultUrl: z.string().url().optional(),
-  urlPlaceholder: z.string().optional(),
-  /** The server signs the person in itself (OAuth), so no token is asked for. Otherwise
-   * the preset connects with a bearer token. */
-  signIn: z.boolean().optional(),
-  featured: z.boolean().optional(),
-  credentialHelpUrl: z.url({ protocol: /^https$/ }).optional(),
-});
-export type McpSourcePreset = z.infer<typeof McpSourcePresetSchema>;
-
-const McpServerBaseInput = z.object({
-  slug: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
-  name: z.string().trim().min(1).max(120),
-  description: z.string().max(2000).default(""),
-  enabled: z.boolean().default(true),
-  /** Keep this server's tool results whole instead of cutting them to fit context. Omitted keeps the stored value. */
-  verbatimResults: z.boolean().optional(),
-  /** Update-only: drop the stored static credential (secret/env/headers).
-   * OAuth state survives so a connected server stays connected. */
-  clearCredential: z.boolean().optional(),
-});
 const McpOAuthClientFields = {
   clientId: z.string().trim().min(1).max(512),
   clientSecret: z.string().min(1).max(4096).optional(),
@@ -218,11 +149,92 @@ const McpOAuthClientFields = {
     }, "Extra authorization parameters cannot set the OAuth flow's own parameters")
     .optional(),
 };
+
+export const McpStdioOAuthClientConfigSchema = z.object({
+  ...McpOAuthClientFields,
+  authorizationServer: McpRemoteEndpointSchema,
+});
+
+export type McpStdioOAuthClientConfig = z.infer<typeof McpStdioOAuthClientConfigSchema>;
+
+/** Contents are encrypted; each key becomes an environment variable containing a private file path. */
+export const McpStdioFilesSchema = z
+  .record(z.string().regex(/^[A-Z_][A-Z0-9_]*$/), z.string().max(65536))
+  .superRefine((files, ctx) => {
+    if (Object.keys(files).length > 8)
+      ctx.addIssue({ code: "custom", message: "At most 8 credential files are allowed" });
+  });
+
+/** Parameters the OAuth flow sets itself; extra authorization parameters may not override them. */
+const MCP_OAUTH_FLOW_PARAMS = new Set([
+  "response_type",
+  "client_id",
+  "redirect_uri",
+  "scope",
+  "state",
+  "code_challenge",
+  "code_challenge_method",
+  "resource",
+]);
+
+/**
+ * Extra parameters for the authorization request, in query-string form. Some
+ * providers need them to issue a refresh token, e.g. Google's
+ * `access_type=offline&prompt=consent`.
+ */
+export function parseMcpOAuthAuthorizationParams(value: string): Record<string, string> {
+  const params: Record<string, string> = Object.create(null);
+  for (const [key, entry] of new URLSearchParams(value.trim().replace(/^\?/, ""))) {
+    if (MCP_OAUTH_FLOW_PARAMS.has(key))
+      throw new Error(`${key} is set by the OAuth flow and cannot be an extra parameter`);
+    params[key] = entry;
+  }
+  return params;
+}
+
+/** A remote MCP service offered as a one-step source. */
+export const McpSourcePresetSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  logo: z.url({ protocol: /^https?$/ }).optional(),
+  /** Fixed endpoint; omitted when the person enters their own. */
+  url: z.string().url().optional(),
+  /** Endpoint filled in for the person to keep or change, when `url` is not fixed. */
+  defaultUrl: z.string().url().optional(),
+  urlPlaceholder: z.string().optional(),
+  /** The server signs the person in itself (OAuth), so no token is asked for. */
+  signIn: z.boolean().optional(),
+  /** The endpoint is public. Presets without this or sign-in use a bearer token. */
+  noAuthentication: z.boolean().optional(),
+  featured: z.boolean().optional(),
+  credentialHelpUrl: z.url({ protocol: /^https$/ }).optional(),
+});
+
+export type McpSourcePreset = z.infer<typeof McpSourcePresetSchema>;
+
+const McpServerBaseInput = z.object({
+  slug: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(2000).default(""),
+  enabled: z.boolean().default(true),
+  /** Keep this server's tool results whole instead of cutting them to fit context. Omitted keeps the stored value. */
+  verbatimResults: z.boolean().optional(),
+  /** Update-only: drop the stored static credential (secret/env/headers).
+   * OAuth state survives so a connected server stays connected. */
+  clearCredential: z.boolean().optional(),
+  credentialUpdate: z.enum(["keep", "replace", "clear"]).optional(),
+});
+
+export const McpOAuthClientConfigSchema = z.object(McpOAuthClientFields);
+
+export type McpOAuthClientConfig = z.infer<typeof McpOAuthClientConfigSchema>;
+
 /** A client registered with the server's OAuth provider out of band, for
  * providers without dynamic client registration. On update, omit it to keep
  * the stored client and send null to remove it. A remote server discovers its
  * authorization server, so the client is bound to it on first use. */
 const McpOAuthClientInput = z.object(McpOAuthClientFields).nullable().optional();
+
 /** A stdio server has no URL to discover from, so its client names the
  * authorization server (its issuer, e.g. https://accounts.google.com). Rakazo
  * runs the OAuth flow and passes the grant through `{{oauth.*}}` env references. */
@@ -230,55 +242,67 @@ const McpStdioOAuthClientInput = z
   .object({ ...McpOAuthClientFields, authorizationServer: McpRemoteEndpointSchema })
   .nullable()
   .optional();
-export const McpServerConfigInput = z.discriminatedUnion("transport", [
-  McpServerBaseInput.extend({
-    transport: z.literal("streamable_http"),
-    endpoint: McpRemoteEndpointSchema,
-    headers: McpHeadersSchema.default({}),
-    secret: z.string().max(16384).optional(),
-    oauthClient: McpOAuthClientInput,
-  }),
-  McpServerBaseInput.extend({
-    transport: z.literal("sse"),
-    endpoint: McpRemoteEndpointSchema,
-    headers: McpHeadersSchema.default({}),
-    secret: z.string().max(16384).optional(),
-    oauthClient: McpOAuthClientInput,
-  }),
-  McpServerBaseInput.extend({
-    transport: z.literal("stdio"),
-    command: z.string().min(1).max(512),
-    /** Update: send none to keep the stored arguments while the command is unchanged. */
-    args: z.array(z.string().max(2048)).max(64).default([]),
-    env: z
-      .record(z.string().regex(/^[A-Z_][A-Z0-9_]*$/), z.string().max(4096))
-      .superRefine((value, ctx) => {
-        if (Object.keys(value).length > 32) {
-          ctx.addIssue({ code: "custom", message: "At most 32 environment variables are allowed" });
-        }
-      })
-      .default({}),
-    /** Update: omit to keep the stored files, send the complete set to replace them. */
-    files: McpStdioFilesSchema.optional(),
-    secret: z.string().max(16384).optional(),
-    oauthClient: McpStdioOAuthClientInput,
-  }),
-]);
+
+export const McpServerConfigInput = z
+  .discriminatedUnion("transport", [
+    McpServerBaseInput.extend({
+      transport: z.literal("streamable_http"),
+      endpoint: McpRemoteEndpointSchema,
+      headers: McpHeadersSchema.default({}),
+      secret: z.string().max(16384).optional(),
+      oauthClient: McpOAuthClientInput,
+    }),
+    McpServerBaseInput.extend({
+      transport: z.literal("sse"),
+      endpoint: McpRemoteEndpointSchema,
+      headers: McpHeadersSchema.default({}),
+      secret: z.string().max(16384).optional(),
+      oauthClient: McpOAuthClientInput,
+    }),
+    McpServerBaseInput.extend({
+      transport: z.literal("stdio"),
+      command: z.string().min(1).max(512),
+      /** Update: send none to keep the stored arguments while the command is unchanged. */
+      args: z.array(z.string().max(2048)).max(64).optional(),
+      env: z
+        .record(z.string().regex(/^[A-Z_][A-Z0-9_]*$/), z.string().max(4096))
+        .superRefine((value, ctx) => {
+          if (Object.keys(value).length > 32) {
+            ctx.addIssue({
+              code: "custom",
+              message: "At most 32 environment variables are allowed",
+            });
+          }
+        })
+        .default({}),
+      /** Update: omit to keep the stored files, send the complete set to replace them. */
+      files: McpStdioFilesSchema.optional(),
+      secret: z.string().max(16384).optional(),
+      oauthClient: McpStdioOAuthClientInput,
+    }),
+  ])
+  .superRefine((config, ctx) => {
+    if (config.transport !== "stdio") return;
+    for (const key of Object.keys(config.files ?? {})) {
+      if (Object.hasOwn(config.env, key))
+        ctx.addIssue({
+          code: "custom",
+          path: ["files", key],
+          message: "A credential file and environment variable cannot share a name.",
+        });
+    }
+  });
+
 export type McpServerConfigInput = z.infer<typeof McpServerConfigInput>;
 
-/**
- * Last observed launch/discovery outcome of an MCP server. `installing` covers a stdio
- * package being prepared; `unknown` means nothing has tried to reach the server yet.
- */
 export const McpServerHealthSchema = z.object({
   status: z.enum(["unknown", "installing", "ok", "error"]),
-  /** Redacted, human-readable failure reason (stderr tail included for stdio). */
   message: z.string().nullable(),
-  /** A failure the user fixes in the server's settings, so clients can say how. */
   code: z.enum([MCP_OAUTH_CLIENT_REQUIRED]).nullable().optional(),
   toolCount: z.number().int().nonnegative().nullable(),
   checkedAt: z.string().nullable(),
 });
+
 export type McpServerHealth = z.infer<typeof McpServerHealthSchema>;
 
 export const McpServerSchema = z.object({
@@ -316,6 +340,7 @@ export const McpServerSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
 });
+
 export type McpServer = z.infer<typeof McpServerSchema>;
 
 export type McpServerConnection =
@@ -354,4 +379,5 @@ export const BotMcpServerSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
 });
+
 export type BotMcpServer = z.infer<typeof BotMcpServerSchema>;

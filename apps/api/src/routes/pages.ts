@@ -1,6 +1,8 @@
+import type { Actor } from "@rakazo/contracts";
 import { AI_CONSENT_REQUIRED } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import { aiConsentStatus } from "../account/ai-consent.js";
+import { readCoachReportSources } from "../coach/reports.js";
 import {
   addPageComment,
   getPageGrants,
@@ -32,6 +34,8 @@ export function pagesRoutes(ctx: RouterContext) {
     artifacts: deps.artifacts,
     webOrigin: deps.env.webOrigin,
     events: deps.events,
+    ownerSources: (actor: Actor, pageId: string) =>
+      readCoachReportSources(deps.prisma, actor, pageId),
   });
   return {
     pageReviews: {

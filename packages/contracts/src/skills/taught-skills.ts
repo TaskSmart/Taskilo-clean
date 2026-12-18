@@ -57,3 +57,5 @@ export const TaughtSkillSchema = z.object({
   updatedAt: z.string(),
 });
 export type TaughtSkill = z.infer<typeof TaughtSkillSchema>;
+
+export type TaughtSkillStatus = z.infer<typeof TaughtSkillStatusSchema>;

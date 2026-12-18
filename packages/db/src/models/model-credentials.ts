@@ -1,5 +1,14 @@
-import { canonicalPiProviderId, storedPiProviderIds, usableModelId } from "@rakazo/contracts";
+import type { SettingsScope } from "@rakazo/contracts";
+import {
+  canonicalPiProviderId,
+  storedPiProviderIds,
+  ThinkingLevelSchema,
+  usableModelId,
+} from "@rakazo/contracts";
 import type { PrismaClient } from "../database/client.js";
+
+import { lockSpaceSettings } from "../spaces/space-settings.js";
+import { appliedModelRole, modelRoleTarget, writeModelRole } from "./model-roles.js";
 
 export const newestCredentialOrder = [
   { updatedAt: "desc" as const },
@@ -328,4 +337,70 @@ export async function findModelCredentialById(
   return preference
     ? withModelPreference({ ...preference, credential: row })
     : { ...row, defaultModel: null, thinkingLevel: null };
+}
+
+/** Compatibility entry point for existing clients: the default is the applied main role.
+ * This helper runs inside the caller's transaction so preference and role change together. */
+export async function selectSpaceModelPreference(
+  tx: Pick<
+    PrismaClient,
+    | "$queryRaw"
+    | "userModelPreference"
+    | "userModelCredential"
+    | "spaceSettingOverride"
+    | "spaceModelRoleChoice"
+    | "userModelRoleChoice"
+  >,
+  scope: { userId: string; spaceId: string; scope?: SettingsScope },
+  credentialId: string,
+  modelId: string | null | undefined,
+  thinkingLevel?: string | null,
+) {
+  await lockSpaceSettings(tx, scope);
+  const target = await modelRoleTarget(tx, scope, scope.scope);
+  await tx.$queryRaw`SELECT 1 FROM "user" WHERE "id" = ${scope.userId} FOR UPDATE`;
+  const credential = await tx.userModelCredential.findFirst({
+    where: { id: credentialId, userId: scope.userId },
+  });
+  if (!credential) throw new Error("Connection not found");
+  const saved = await saveModelPreference(tx, scope, credentialId, modelId, thinkingLevel);
+  const id = usableModelId(modelId);
+  await writeModelRole(tx, target, "main", {
+    primary: id
+      ? {
+          provider: credential.provider,
+          modelId: id,
+          credentialId,
+          thinkingLevel: ThinkingLevelSchema.nullable().parse(thinkingLevel ?? null),
+        }
+      : null,
+  });
+  return { ...saved, isDefault: true };
+}
+
+/** A role's connection and effort always travel with the selected model. */
+export async function findDefaultModelCredential(
+  prisma: Pick<
+    PrismaClient,
+    | "spaceModelRoleChoice"
+    | "userModelRoleChoice"
+    | "spaceSettingOverride"
+    | "userModelPreference"
+    | "userModelCredential"
+  >,
+  scope: { userId: string; spaceId: string },
+) {
+  const { primary } = await appliedModelRole(prisma, scope, "main");
+  if (!primary) return null;
+  const credential = primary.credentialId
+    ? await findModelCredentialById(prisma, scope, primary.credentialId, primary.provider)
+    : await findModelCredential(prisma, scope, primary.provider, primary.modelId);
+  return credential
+    ? {
+        ...credential,
+        isDefault: true,
+        defaultModel: primary.modelId,
+        thinkingLevel: primary.thinkingLevel ?? null,
+      }
+    : null;
 }

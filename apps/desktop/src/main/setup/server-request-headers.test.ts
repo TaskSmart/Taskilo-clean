@@ -1,66 +1,72 @@
 import type { DesktopSetup } from "@rakazo/contracts";
 import type { Session } from "electron";
-import { describe, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { installServerHeaders } from "./server-request-headers.js";
 
-const setup: DesktopSetup = {
-  mode: "existing",
-  serverUrl: "https://server.example:8443",
-  headers: { "X-Access-Token": "fake-secret" },
-};
-
-function hook(config: DesktopSetup | null = setup) {
-  const register = vi.fn();
+type Listener = Parameters<Session["webRequest"]["onBeforeSendHeaders"]>[0];
+it("injects only into the selected app origin and removes inherited credentials from redirects, popups and old selections", () => {
+  let listener!: NonNullable<Listener>;
+  let setup: DesktopSetup | null = {
+    mode: "existing",
+    serverUrl: "https://app.example.com",
+    headers: { "X-Access": "fake-access" },
+  };
+  const onBeforeSendHeaders = vi.fn((_filter, callback: Listener) => {
+    listener = callback!;
+  });
   installServerHeaders(
-    { webRequest: { onBeforeSendHeaders: register } } as unknown as Session,
-    () => config,
-    () => 7,
+    { webRequest: { onBeforeSendHeaders } } as unknown as Pick<Session, "webRequest">,
+    () => setup,
+    () => 42,
   );
-  return register;
-}
-
-describe("server header hook", () => {
-  it("does not register without configured headers", () => {
-    expect(hook(null)).not.toHaveBeenCalled();
-    expect(hook({ ...setup, headers: {} })).not.toHaveBeenCalled();
-    expect(hook({ mode: "existing", serverUrl: setup.serverUrl })).not.toHaveBeenCalled();
+  const send = (overrides: Record<string, unknown> = {}) => {
+    const callback = vi.fn();
+    listener(
+      {
+        url: "https://app.example.com/rpc/me",
+        webContentsId: 42,
+        resourceType: "xhr",
+        frame: { url: "https://app.example.com/app" },
+        requestHeaders: { "Content-Type": "application/json", "x-access": "inherited" },
+        ...overrides,
+      } as unknown as Parameters<typeof listener>[0],
+      callback,
+    );
+    return callback.mock.calls[0]?.[0].requestHeaders;
+  };
+  expect(send()).toEqual({ "Content-Type": "application/json", "X-Access": "fake-access" });
+  expect(send({ url: "https://external.example.com" })).toEqual({
+    "Content-Type": "application/json",
   });
-
-  it("scopes each request and redirected request to the exact origin and app", () => {
-    const handler = hook().mock.calls[0]![0];
-    const send = (url: string, webContentsId = 7, frameUrl = setup.serverUrl) => {
-      const callback = vi.fn();
-      handler(
-        {
-          url,
-          webContentsId,
-          frame: { url: frameUrl },
-          requestHeaders: { "x-access-token": "inherited-secret", Accept: "*/*" },
-        },
-        callback,
-      );
-      return callback.mock.calls[0]![0].requestHeaders;
-    };
-    expect(send("https://server.example:8443/rpc/me")).toEqual({
-      Accept: "*/*",
-      "X-Access-Token": "fake-secret",
-    });
-    expect(send("wss://server.example:8443/screen")).toHaveProperty("X-Access-Token");
-    const nativeCallback = vi.fn();
-    handler({ url: setup.serverUrl, webContentsId: -1, requestHeaders: {} }, nativeCallback);
-    expect(nativeCallback.mock.calls[0]![0].requestHeaders).toEqual({});
-    for (const url of [
-      "https://server.example/rpc",
-      "http://server.example:8443/rpc",
-      "https://server.example.evil:8443/rpc",
-      "https://other.example/rpc",
-      "devtools://devtools/",
-      "chrome-extension://example/",
-    ])
-      expect(send(url)).toEqual({ Accept: "*/*" });
-    expect(send("https://server.example:8443/rpc", 8)).toEqual({ Accept: "*/*" });
-    for (const frame of ["devtools://devtools/", "chrome-extension://example/"]) {
-      expect(send("https://server.example:8443/rpc", 7, frame)).toEqual({ Accept: "*/*" });
-    }
+  expect(send({ webContentsId: 43 })).toEqual({ "Content-Type": "application/json" });
+  expect(send({ webContentsId: -1 })).toEqual({ "Content-Type": "application/json" });
+  expect(
+    send({ webContentsId: -1, frame: null, requestHeaders: { "X-Access": "fake-access" } }),
+  ).toEqual({ "X-Access": "fake-access" });
+  expect(
+    send({
+      webContentsId: -1,
+      frame: null,
+      url: "https://external.example.com",
+      requestHeaders: { "X-Access": "fake-access" },
+    }),
+  ).toEqual({});
+  expect(send({ frame: { url: "https://untrusted.example.com/frame" } })).toEqual({
+    "Content-Type": "application/json",
   });
+  expect(send({ resourceType: "mainFrame", frame: null })).toHaveProperty(
+    "X-Access",
+    "fake-access",
+  );
+  setup = {
+    mode: "existing",
+    serverUrl: "https://new.example.com",
+    headers: { "X-New": "fake-new" },
+  };
+  expect(send()).toEqual({ "Content-Type": "application/json" });
+  expect(
+    send({ url: "https://new.example.com/rpc/me", frame: { url: "https://new.example.com" } }),
+  ).toEqual({ "Content-Type": "application/json", "X-New": "fake-new" });
+  setup = null;
+  expect(send({ requestHeaders: { "x-new": "inherited" } })).toEqual({});
 });

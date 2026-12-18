@@ -1,4 +1,5 @@
 import { inferAttachmentMimeType } from "@rakazo/core";
+
 import type { IncomingShare } from "./incoming-share";
 
 /** Preview source URIs directly: choosing a target must not copy or read entire files. */
@@ -11,7 +12,8 @@ export function sharePreview(share: IncomingShare) {
         ? file.mimeType
         : (inferAttachmentMimeType(file.name) ??
           inferAttachmentMimeType(file.uri.split(/[?#]/, 1)[0] ?? ""));
-    (mimeType?.startsWith("image/") ? images : files).push(file);
+    const local = file.uri.startsWith("file:///") || file.uri.startsWith("content://");
+    (local && mimeType?.startsWith("image/") ? images : files).push(file);
   }
   return {
     text: share.text,

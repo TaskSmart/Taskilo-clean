@@ -77,7 +77,7 @@ export function markThreadReadFor(prisma: PrismaClient, reader: Reader): Promise
       const [read] = await tx.$queryRaw<
         Array<{ unread: boolean; lastReadSeq: number; woke: boolean }>
       >`
-        SELECT unread, "lastReadSeq", "snoozedUntil" <= now() AS woke FROM thread_reads
+        SELECT unread, "lastReadSeq", "snoozedUntil" <= (now() AT TIME ZONE 'UTC') AS woke FROM thread_reads
         WHERE "threadId" = ${threadId} AND "userId" = ${userId}
         FOR UPDATE`;
       if (!read || (!read.unread && !read.woke && read.lastReadSeq >= latestSeq)) return null;
@@ -194,3 +194,9 @@ export async function membersSnoozing(
   );
   return new Set(rows.map((row) => row.userId));
 }
+
+export type ThreadReader = {
+  threadId: string;
+  spaceId: string;
+  userId: string;
+};

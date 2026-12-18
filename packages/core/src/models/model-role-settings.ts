@@ -126,7 +126,10 @@ export function createModelRoleSettings(
       queue.tail = write;
       pendingWrites.set(scopeKey, queue);
       await write;
-      if (queue.tail === write) pendingWrites.delete(scopeKey);
+      if (queue.tail === write) {
+        pendingWrites.delete(scopeKey);
+        if (current === generation && !state.busy && !state.stale) publish({ settings: confirmed });
+      }
     },
   };
 }

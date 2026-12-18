@@ -67,10 +67,55 @@ async function mount(status?: string) {
   );
 }
 const live = () => container.querySelector<SVGSVGElement>('[data-testid="live"] svg')!;
-it("projects production feed events into the live avatar and subscribes only live Rakazo consumers", async () => {
+
+it("only animates the Taskilo mouth for visible reply text, then closes it for approval", async () => {
+  await act(async () =>
+    root.render(
+      <BotAvatarActivityProvider source={webLogoAvatarActivity}>
+        <BotAvatar identity="bot-a" color="#FF781C::taskilo_bookmark" size={76} />
+      </BotAvatarActivityProvider>,
+    ),
+  );
+  const layer = (activity: string) =>
+    container.querySelector(`[data-logo-layer][data-activity="${activity}"]`);
+  const face = (activity: string) => ({
+    eyes: Array.from(layer(activity)?.querySelectorAll(".taskilo-avatar-eye") ?? []).map((eye) =>
+      eye.getAttribute("ry"),
+    ),
+    mouth: layer(activity)?.querySelector(".taskilo-avatar-mouth"),
+  });
+
+  expect(layer("idle")?.querySelector(".taskilo-avatar-posture")).not.toBeNull();
+  await act(async () => {
+    webLogoAvatarActivity.hydrate("chat", snapshot);
+    webLogoAvatarActivity.apply(
+      "chat",
+      event(1, "agent.tool.called", { name: "write_file", executionId: "write" }),
+    );
+  });
+  expect(face("writing").mouth?.getAttribute("data-replying")).toBe("false");
+  await act(async () => {
+    webLogoAvatarActivity.apply("chat", event(2, "agent.tool.completed", { executionId: "write" }));
+    webLogoAvatarActivity.apply(
+      "chat",
+      event(3, "thread.progress", { streaming: true, shown: true, delta: "A reply" }),
+    );
+  });
+  const writing = face("writing");
+  expect(writing.eyes).toHaveLength(2);
+  expect(writing.mouth?.getAttribute("data-replying")).toBe("true");
+
+  await act(async () => webLogoAvatarActivity.apply("chat", event(4, "run.waiting_input")));
+  const waiting = face("waiting");
+  expect(waiting.eyes).toHaveLength(2);
+  expect(waiting.eyes).not.toEqual(writing.eyes);
+  expect(waiting.mouth?.getAttribute("data-replying")).toBe("false");
+});
+
+it("projects production feed events into the live avatar and subscribes only live Taskilo robots", async () => {
   const subscribe = vi.spyOn(webLogoAvatarActivity, "subscribe");
   await mount();
-  expect(subscribe).toHaveBeenCalledTimes(1);
+  expect(subscribe).toHaveBeenCalledTimes(2);
   expect(live().dataset.activity).toBe("idle");
   await act(async () => webLogoAvatarActivity.hydrate("chat", snapshot));
   const steps = [
@@ -99,7 +144,7 @@ it("projects production feed events into the live avatar and subscribes only liv
     expect(live().dataset.activity).toBe(expected);
     expect(live().dataset.working).toBe(String(expected !== "idle" && expected !== "error"));
   }
-  expect(subscribe).toHaveBeenCalledTimes(1);
+  expect(subscribe).toHaveBeenCalledTimes(2);
 });
 it("retains the live pose through overlapping feed hydration, hidden updates and reconnect", async () => {
   await mount();
@@ -138,7 +183,7 @@ it("retains the live pose through overlapping feed hydration, hidden updates and
   expect(live().dataset.activity).toBe("working");
 });
 
-it("keeps static SVG artwork mounted through rapid live activity changes", async () => {
+it("keeps a small robot mounted through rapid live activity changes", async () => {
   await act(async () =>
     root.render(
       <BotAvatarActivityProvider source={webLogoAvatarActivity}>
@@ -147,8 +192,8 @@ it("keeps static SVG artwork mounted through rapid live activity changes", async
     ),
   );
   await act(async () => webLogoAvatarActivity.hydrate("chat", snapshot));
-  const body = container.querySelector(".logo-avatar-art");
-  const definition = body!.querySelector("defs");
+  const body = container.querySelector(".rakazo-logo-avatar image");
+  expect(body).not.toBeNull();
   for (let seq = 1; seq <= 40; seq++) {
     await act(async () =>
       webLogoAvatarActivity.apply(
@@ -159,10 +204,20 @@ it("keeps static SVG artwork mounted through rapid live activity changes", async
     expect(container.querySelector(".rakazo-logo-avatar")!.getAttribute("data-activity")).toBe(
       seq % 2 === 0 ? "thinking" : "working",
     );
-    expect(container.querySelector(".logo-avatar-art")).toBe(body);
-    expect(body!.querySelector("defs")).toBe(definition);
+    expect(container.querySelector(".rakazo-logo-avatar image")).toBe(body);
     expect(container.querySelectorAll("[data-logo-layer]")).toHaveLength(1);
   }
+});
+
+it("renders a saved color as the Taskilo bookmark and switches back to Original", async () => {
+  const renderStyle = async (avatarSet: "organic" | "rakazo") =>
+    act(async () =>
+      root.render(<BotAvatar identity="bot-a" color="#F97316" avatarSet={avatarSet} />),
+    );
+  await renderStyle("rakazo");
+  expect(container.querySelector('[data-taskilo-type="bookmark"]')).not.toBeNull();
+  await renderStyle("organic");
+  expect(container.querySelector("[data-taskilo-type]")).toBeNull();
 });
 
 it("renders generic work elsewhere when the open chat is idle, preserving live detail", async () => {

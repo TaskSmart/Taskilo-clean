@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import { isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import type { Duplex } from "node:stream";
 import type { UserDeviceSummary } from "@rakazo/contracts";
@@ -30,9 +31,9 @@ import {
 export const USER_DEVICE_FORWARD_PATH = "/internal/user-devices/request";
 export const USER_DEVICE_DISCONNECT_PATH = "/internal/user-devices/disconnect";
 export const USER_DEVICE_OFFLINE_MESSAGE =
-  "Your computer is not connected. Open the Rakazo desktop app.";
+  "Your computer is not connected. Open the Taskilo desktop app.";
 const DISCONNECTED_MESSAGE = "Your computer disconnected. Check the result before retrying.";
-const REVOKED_MESSAGE = "This computer was disconnected from Rakazo.";
+const REVOKED_MESSAGE = "This computer was disconnected from Taskilo.";
 export const USER_DEVICE_LIMIT = 10;
 const PING_INTERVAL_MS = 25_000;
 /** A connection row older than this has lost its holding process. */
@@ -63,28 +64,22 @@ export function userDeviceBearer(header: string | null | undefined): string | nu
 export function userDeviceForwardSecret(encryptionKey: string): string {
   return createHmac("sha256", encryptionKey).update("rakazo:user-device-forward:v1").digest("hex");
 }
-
 export function validUserDeviceForwardSecret(expected: string, header: string | null | undefined) {
-  const supplied = /^Bearer (.+)$/.exec(header ?? "")?.[1];
-  if (!supplied) return false;
-  const a = Buffer.from(expected);
-  const b = Buffer.from(supplied);
-  return a.length === b.length && timingSafeEqual(a, b);
+  const supplied = /^Bearer ([a-f0-9]{64})$/.exec(header ?? "")?.[1];
+  return (
+    !!supplied &&
+    /^[a-f0-9]{64}$/.test(expected) &&
+    timingSafeEqual(Buffer.from(expected), Buffer.from(supplied))
+  );
 }
-
-/** The base URL other processes reach this API process at; a bound wildcard host uses the first network address. */
 export function userDeviceInternalAddress(host: string, port: number): string {
-  let address = host;
-  if (!host || host === "0.0.0.0" || host === "::") {
-    const candidates = Object.values(networkInterfaces())
-      .flat()
-      .filter((entry) => entry && !entry.internal);
-    address =
-      candidates.find((entry) => entry?.family === "IPv4")?.address ??
-      candidates.find((entry) => entry?.family === "IPv6" && !entry.address.startsWith("fe80"))
-        ?.address ??
-      "127.0.0.1";
-  }
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid internal port");
+  const normalized = host.replace(/^\[|\]$/g, "");
+  const candidates = Object.values(networkInterfaces()).flatMap((entries) => entries ?? []);
+  const address = privateAddress(normalized)
+    ? normalized
+    : (candidates.find((entry) => !entry.internal && privateAddress(entry.address))?.address ??
+      "127.0.0.1");
   return `http://${address.includes(":") ? `[${address}]` : address}:${port}`;
 }
 
@@ -270,8 +265,10 @@ export class UserDeviceHub {
         `HTTP/1.1 ${status} ${text}\r\n${why}Connection: close\r\nContent-Length: 0\r\n\r\n`,
       );
     };
-    const path = new URL(request.url ?? "/", "http://device").pathname;
+    const path = request.url;
     if (path !== USER_DEVICE_CONNECT_PATH || this.closed) return reject(404, "Not Found");
+    if (request.headers.origin !== undefined || request.headers.cookie !== undefined)
+      return reject(403, "Forbidden");
     void this.lookup(request.headers.authorization)
       .then(({ device, reason }) => {
         if (!device) return reject(401, "Unauthorized", reason);
@@ -666,7 +663,9 @@ export class UserDevices implements UserDeviceGateway {
   ): AsyncIterable<unknown> {
     let response: Response;
     try {
-      response = await this.fetch(new URL(USER_DEVICE_FORWARD_PATH, address), {
+      const origin = userDeviceInternalOrigin(address);
+      if (!origin) throw new UserDeviceOfflineError();
+      response = await this.fetch(new URL(USER_DEVICE_FORWARD_PATH, origin), {
         method: "POST",
         headers: {
           authorization: `Bearer ${this.deps.forwardSecret}`,
@@ -694,12 +693,14 @@ export const userDeviceDisconnectBody = z.object({
   reason: userDeviceRevokeReason.optional(),
 });
 
-export const userDeviceForwardBody = z.object({
-  deviceId: z.string().min(1).max(64),
-  userId: z.string().min(1).max(128),
-  connectionId: z.string().min(1).max(64),
-  request: hostComputerRequest,
-});
+export const userDeviceForwardBody = z
+  .object({
+    deviceId: z.string().min(1).max(64),
+    userId: z.string().min(1).max(128),
+    connectionId: z.string().min(1).max(64),
+    request: hostComputerRequest,
+  })
+  .strict();
 
 async function* framesToValues<T>(
   frames: AsyncIterable<unknown>,
@@ -808,5 +809,33 @@ class FrameQueue implements AsyncIterable<unknown> {
       });
       this.wake = undefined;
     }
+  }
+}
+
+function privateAddress(host: string): boolean {
+  if (isIP(host) === 4) {
+    const [a, b] = host.split(".").map(Number);
+    return (
+      a === 127 ||
+      a === 10 ||
+      (a === 172 && b! >= 16 && b! <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b! >= 64 && b! <= 127)
+    );
+  }
+  return isIP(host) === 6 && (host === "::1" || /^(fc|fd)/i.test(host));
+}
+
+/** HTTP forwarding is confined to numeric private addresses; DNS cannot redirect a bearer. */
+export function userDeviceInternalOrigin(value: string): string | null {
+  try {
+    const url = new URL(value);
+    if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    return url.protocol === "https:" || (url.protocol === "http:" && privateAddress(host))
+      ? url.origin
+      : null;
+  } catch {
+    return null;
   }
 }

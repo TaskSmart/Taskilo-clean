@@ -93,9 +93,14 @@ vi.mock("../native/native", () => ({
   useMobileTokens: () => ({}),
   useResolvedAppearance: () => "light",
 }));
-vi.mock("../api/session", () => ({ registerSessionDiskCache: () => undefined }));
+vi.mock("../api/session", () => ({
+  currentSessionGeneration: () => 1,
+  registerSessionDiskCache: () => undefined,
+}));
 vi.mock("./page-runtime", () => ({ loadPageRuntime: async () => "" }));
 vi.mock("../api/api", () => ({
+  currentApiBase: () => "https://api.example.test",
+  selectedSpaceId: () => "space-1",
   rpc: vi.fn(async (proc: string, input: Record<string, string>) => {
     const page = host.server.find((each) => each.id === input.pageId);
     if (proc === "pages/list") {

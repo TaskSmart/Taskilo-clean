@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   API_PROBE_TIMEOUT_MS,
@@ -26,14 +29,26 @@ describe("normalizeApiBase", () => {
       ok: true,
       url: "https://rakazo.example.com:8443",
     });
-    expect(normalizeApiBase("http://192.168.1.20:3100/")).toEqual({
-      ok: true,
-      url: "http://192.168.1.20:3100",
-    });
+    expect(normalizeApiBase("http://192.168.1.20:3100/")).toMatchObject({ ok: false });
+    expect(normalizeApiBase("http://[fd1e:7c6e:7855::2]:45173/")).toMatchObject({ ok: false });
     expect(normalizeApiBase("http://app.example.com")).toEqual({
       ok: false,
-      error: "Public servers need https://. HTTP only works on your local network.",
+      error: "Use https:// to connect to this server.",
     });
+  });
+
+  it("allows private HTTP only with explicit opt-in in a development build", () => {
+    vi.stubEnv("EXPO_PUBLIC_ALLOW_LAN_HTTP", "1");
+    try {
+      vi.stubGlobal("__DEV__", false);
+      expect(normalizeApiBase("http://192.168.1.20")).toMatchObject({ ok: false });
+      vi.stubGlobal("__DEV__", true);
+      expect(normalizeApiBase("http://192.168.1.20")).toMatchObject({ ok: true });
+      expect(normalizeApiBase("http://public.example.com")).toMatchObject({ ok: false });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("rejects empty, non-http, and malformed values", () => {
@@ -71,6 +86,37 @@ describe("display and warnings", () => {
     vi.unstubAllEnvs();
   });
 
+  it("pins managed builds to a valid compile-time endpoint", async () => {
+    vi.stubEnv("EXPO_PUBLIC_TASKILO_DISTRIBUTION", "managed");
+    vi.stubEnv("EXPO_PUBLIC_API_URL", "https://managed.example.com/path");
+    vi.resetModules();
+    const endpoint = await import("./endpoint.js");
+
+    expect(endpoint.isManagedDistribution()).toBe(true);
+    expect(endpoint.defaultApiBase()).toBe("https://managed.example.com");
+    vi.unstubAllEnvs();
+  });
+
+  it("fails closed when a managed build has no valid endpoint", async () => {
+    vi.stubEnv("EXPO_PUBLIC_TASKILO_DISTRIBUTION", "managed");
+    vi.stubEnv("EXPO_PUBLIC_API_URL", "http://public.example.com");
+    vi.resetModules();
+    const endpoint = await import("./endpoint.js");
+
+    expect(() => endpoint.defaultApiBase()).toThrow(/EXPO_PUBLIC_API_URL/);
+    vi.unstubAllEnvs();
+  });
+
+  it("fails closed when a managed build omits its endpoint", async () => {
+    vi.stubEnv("EXPO_PUBLIC_TASKILO_DISTRIBUTION", "managed");
+    vi.stubEnv("EXPO_PUBLIC_API_URL", undefined);
+    vi.resetModules();
+    const endpoint = await import("./endpoint.js");
+
+    expect(() => endpoint.defaultApiBase()).toThrow(/EXPO_PUBLIC_API_URL/);
+    vi.unstubAllEnvs();
+  });
+
   it("shows host and non-default port", () => {
     expect(displayApiHost("https://rakazo.example.com")).toBe("rakazo.example.com");
     expect(displayApiHost("http://10.0.0.8:3100")).toBe("10.0.0.8:3100");
@@ -82,28 +128,29 @@ describe("display and warnings", () => {
     expect(displaySavedServer("http://10.0.0.8:3100")).toBe("http://10.0.0.8:3100");
   });
 
-  it("warns on public http but not LAN or loopback", () => {
+  it("warns on HTTP outside loopback", () => {
     expect(apiBaseWarning("https://app.example.com")).toBeNull();
     expect(apiBaseWarning("http://127.0.0.1:3100")).toBeNull();
-    expect(apiBaseWarning("http://192.168.1.20:3100")).toBeNull();
-    expect(apiBaseWarning("http://100.64.0.1:3100")).toBeNull();
-    expect(apiBaseWarning("http://100.119.57.55:3100")).toBeNull();
-    expect(apiBaseWarning("http://100.127.255.255:3100")).toBeNull();
+    expect(apiBaseWarning("http://192.168.1.20:3100")).toMatch(/https/i);
+    expect(apiBaseWarning("http://100.64.0.1:3100")).toMatch(/https/i);
+    expect(apiBaseWarning("http://100.119.57.55:3100")).toMatch(/https/i);
+    expect(apiBaseWarning("http://100.127.255.255:3100")).toMatch(/https/i);
+    expect(apiBaseWarning("http://[fd1e:7c6e:7855::2]:45173")).toMatch(/https/i);
     expect(apiBaseWarning("http://app.example.com")).toMatch(/https/i);
-  });
-
-  it("shares the desktop private-network rules for cleartext servers", () => {
-    expect(apiBaseWarning("http://127.0.0.2:3100")).toBeNull();
-    expect(apiBaseWarning("http://[fd00::1]:3100")).toBeNull();
-    expect(apiBaseWarning("http://rakazo.localhost:3100")).toBeNull();
-    expect(apiBaseWarning("http://169.254.169.254")).toMatch(/https/i);
-    expect(apiBaseWarning("http://100.100.100.200")).toMatch(/https/i);
-    expect(apiBaseWarning("http://[fe80::1]:3100")).toMatch(/https/i);
   });
 
   it("treats the compile-time default as not custom", () => {
     expect(usesCustomApiBase(defaultApiBase())).toBe(false);
     expect(usesCustomApiBase("https://rakazo.example.com")).toBe(true);
+  });
+
+  it("shares the desktop loopback rules for cleartext servers", () => {
+    expect(apiBaseWarning("http://127.0.0.2:3100")).toBeNull();
+    expect(apiBaseWarning("http://[fd00::1]:3100")).toMatch(/https/i);
+    expect(apiBaseWarning("http://rakazo.localhost:3100")).toBeNull();
+    expect(apiBaseWarning("http://169.254.169.254")).toMatch(/https/i);
+    expect(apiBaseWarning("http://100.100.100.200")).toMatch(/https/i);
+    expect(apiBaseWarning("http://[fe80::1]:3100")).toMatch(/https/i);
   });
 });
 
@@ -176,4 +223,37 @@ describe("probeApiBase", () => {
     });
     expect(cancel).toHaveBeenCalledOnce();
   });
+});
+
+describe("mobile custom server UI", () => {
+  it("exposes a sign-in control that writes the stored origin", () => {
+    const dir = path.dirname(fileURLToPath(import.meta.url));
+    const signIn = readFileSync(path.join(dir, "../../app/sign-in.tsx"), "utf8");
+    const server = readFileSync(path.join(dir, "../../app/server.tsx"), "utf8");
+    const api = readFileSync(path.join(dir, "api.ts"), "utf8");
+    expect(signIn).toContain("Use a custom server");
+    expect(signIn).toContain('router.push("/server")');
+    expect(signIn).toContain("!managedDistribution");
+    expect(server).toContain("saveApiBase");
+    expect(server).toContain("probeApiBase");
+    expect(server).toContain("isManagedDistribution()");
+    expect(api).toContain("currentApiBase()");
+    expect(api).not.toMatch(/export const API /);
+  });
+});
+
+it("probes draft access headers without following redirects and rejects cleartext LAN credentials", async () => {
+  const fetchImpl = vi
+    .fn()
+    .mockResolvedValue(new Response(JSON.stringify({ json: { ok: true } }), { status: 200 }));
+  await probeApiBase("https://app.example.com", fetchImpl, { "X-Access": "fake" });
+  expect(fetchImpl.mock.calls[0]?.[1]).toMatchObject({
+    redirect: "error",
+    headers: { "X-Access": "fake" },
+  });
+  fetchImpl.mockClear();
+  expect(await probeApiBase("http://192.168.1.7", fetchImpl, { "X-Access": "fake" })).toMatchObject(
+    { ok: false },
+  );
+  expect(fetchImpl).not.toHaveBeenCalled();
 });

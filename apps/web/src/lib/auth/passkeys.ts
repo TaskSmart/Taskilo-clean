@@ -1,10 +1,15 @@
 import { t } from "@lingui/core/macro";
+
 import { hostMatchesPasskeyRpId } from "@rakazo/core";
+
 import { WebAuthnAbortService } from "@simplewebauthn/browser";
+
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { RakazoDesktop } from "../platform/desktop";
+
 import { desktopBridge } from "../platform/desktop";
+
 import { authErrorText } from "../query/user-error";
+
 import { fetchAuthCapabilities } from "./auth-capabilities";
 
 type PasskeyBrowser = {
@@ -12,7 +17,12 @@ type PasskeyBrowser = {
   credential?: {
     isUserVerifyingPlatformAuthenticatorAvailable?: () => Promise<boolean>;
   };
-  desktop?: Pick<RakazoDesktop, "platform" | "passkeys">;
+  desktop?: {
+    platform: string;
+    passkeys?: {
+      rpIds: () => Promise<string[]>;
+    };
+  };
 };
 
 function currentBrowser(): PasskeyBrowser {
@@ -75,6 +85,7 @@ export function usePasskeysSupported(): boolean {
 }
 
 let passkeysVersion = 0;
+
 const passkeyListeners = new Set<() => void>();
 
 /** Tells every passkey view on the page that the account's passkeys changed. */

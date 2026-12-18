@@ -4,6 +4,7 @@ import {
   ipVersion,
   isCloudMetadataHost,
   isLinkLocalAddress,
+  isLoopbackAddress,
   isLoopbackHost,
   isNonPublicAddress,
   matchCompatibleEndpointPreset,
@@ -11,7 +12,9 @@ import {
   normalizeOpenAiCompatibleBaseUrl,
   OPENAI_COMPATIBLE_PROVIDER_ID,
 } from "@rakazo/contracts";
+
 import { parseEnvFlag } from "@rakazo/core";
+
 import { modelProviderAllowlist } from "../model-provider-allowlist.js";
 
 export { normalizeOpenAiCompatibleBaseUrl, OPENAI_COMPATIBLE_PROVIDER_ID };
@@ -72,6 +75,13 @@ export function openAiCompatAllowPublicHosts(
   );
 }
 
+function normalizeHostname(hostname: string): string {
+  return hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "");
+}
+
 export function isPrivateOpenAiCompatibleHostname(hostname: string): boolean {
   const normalized = normalizeHost(hostname);
   // mDNS names (`.local`, RFC 6762) name a machine on the local network; as for allowlisted
@@ -89,13 +99,19 @@ export function isPrivateOpenAiCompatibleHostname(hostname: string): boolean {
     .some((entry) => entry.trim() !== "" && normalizeHost(entry.trim()) === normalized);
 }
 
-/**
- * Inside a container, loopback is the container itself, so a server the person runs
- * on their own computer is reached through the host address the deployment names.
- */
+/** Container deployments name the address of the computer hosting local models. */
 export function loopbackOnHost(url: URL): URL {
   const host = process.env.RAKAZO_LOOPBACK_HOST?.trim();
-  if (!host || !isLoopbackHost(normalizeHost(url.hostname))) return url;
+  const originalHost = normalizeHostname(url.hostname);
+  if (
+    !host ||
+    !(
+      originalHost === "localhost" ||
+      originalHost.endsWith(".localhost") ||
+      isLoopbackAddress(originalHost)
+    )
+  )
+    return url;
   const target = new URL(url);
   target.hostname = host;
   return target;
@@ -113,14 +129,20 @@ function isBlockedHostname(hostname: string): boolean {
  * Who may reach which model endpoints. `allowPrivate` comes from
  * operator configuration; absent means deny.
  */
-export type OpenAiCompatibleUrlPolicy = { allowPublic?: boolean; allowPrivate?: boolean };
+export type OpenAiCompatibleUrlPolicy = {
+  allowPublic?: boolean;
+  allowPrivate?: boolean;
+};
 
 export const PRIVATE_MODEL_ENDPOINT_MESSAGE =
-  "Private model endpoints need MCP_ALLOW_PRIVATE_ENDPOINT=true on the API and worker.";
+  "Private model and speech endpoints are limited to the deployment owner or explicitly enabled instances.";
 
 export function assertAllowedOpenAiCompatibleUrl(
   raw: string,
-  opts?: OpenAiCompatibleUrlPolicy,
+  opts?: {
+    allowPublic?: boolean;
+    allowPrivate?: boolean;
+  },
 ): URL {
   const normalized = normalizeOpenAiCompatibleBaseUrl(raw);
   return assertAllowedOpenAiCompatibleRequestUrl(normalized, opts);

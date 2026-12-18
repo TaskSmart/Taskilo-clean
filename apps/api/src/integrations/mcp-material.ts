@@ -13,18 +13,16 @@ type McpOAuthClient = {
 };
 
 /** Shape of the encrypted MCP credential blob. `oauth` holds SDK OAuth state
- * (tokens, client registration, PKCE verifier) managed by McpOAuthBroker.
- * `oauthClient` is a client the user registered with the provider themselves. */
+ * (tokens, client registration, PKCE verifier) managed by McpOAuthBroker. */
 export type McpSecretMaterial = {
   secret?: string;
-  /** Stdio launch arguments, which may carry tokens. */
   args?: string[];
-  env?: Record<string, string>;
-  /** Credential file templates by the env variable that receives the file's path. */
   files?: Record<string, string>;
+  env?: Record<string, string>;
   headers?: Record<string, string>;
-  oauthClient?: McpOAuthClient;
   oauth?: Record<string, unknown>;
+  oauthClient?: McpOAuthClient;
+  oauthGeneration?: number;
 };
 
 /** Arguments a row still holds in plaintext from before they moved into its secret. */
@@ -35,8 +33,13 @@ export function legacyMcpArgs(value: unknown): string[] {
 }
 
 export type McpMaterialUpdate =
-  | { action: "keep" }
-  | { action: "store"; material: McpSecretMaterial };
+  | {
+      action: "keep";
+    }
+  | {
+      action: "store";
+      material: McpSecretMaterial;
+    };
 
 /** An empty "store" material means credentials were cleared: the caller deletes the secret
  * row and nulls `secretId` instead of storing an empty object. env/headers are full-replace;
@@ -48,7 +51,11 @@ export type McpMaterialUpdate =
 export function buildMcpUpdateMaterial(
   existing: McpSecretMaterial,
   config: McpServerConfigInput,
-  options: { clearOAuth?: boolean; endpointChanged?: boolean; commandChanged?: boolean } = {},
+  options: {
+    clearOAuth?: boolean;
+    endpointChanged?: boolean;
+    commandChanged?: boolean;
+  } = {},
 ): McpMaterialUpdate {
   const input = "oauthClient" in config ? config.oauthClient : undefined;
   // On a move, a client typed again starts afresh and binds at the new endpoint's authorization
@@ -59,19 +66,35 @@ export function buildMcpUpdateMaterial(
     ? nextOAuthClient(existing.oauthClient, input)
     : input
       ? { next: nextOAuthClient(undefined, input).next, changed: true }
-      : input === null || !existing.oauthClient?.authorization_server
-        ? { changed: true }
-        : { next: existing.oauthClient, changed: false };
+      : { changed: true };
   // Tokens are issued to one client, so a different client must authorize again.
-  const clearOAuth = options.clearOAuth === true || client.changed;
-  const material = clearOAuth ? { ...existing } : existing;
+  const clearOAuth =
+    options.endpointChanged === true || options.clearOAuth === true || client.changed;
+  const material = { ...existing };
   const clearedOAuth = clearOAuth && (material.oauth !== undefined || client.changed);
-  if (clearOAuth) delete material.oauth;
+  if (clearOAuth) {
+    delete material.oauth;
+    material.oauthGeneration = (existing.oauthGeneration ?? 0) + 1;
+  }
   if (client.changed) {
     if (client.next) material.oauthClient = client.next;
     else delete material.oauthClient;
   }
-  const { files: storedFiles, args: storedArgs, ...rest } = material;
+  const clearing = config.clearCredential === true || config.credentialUpdate === "clear";
+  if (!clearing && !options.endpointChanged && config.credentialUpdate === "keep") {
+    return clearedOAuth ? { action: "store", material } : { action: "keep" };
+  }
+  const replacing = config.credentialUpdate === "replace";
+  const { files: storedFiles, args: storedArgs, ...retained } = material;
+  const rest = replacing
+    ? {
+        ...(material.oauth ? { oauth: material.oauth } : {}),
+        ...(material.oauthClient ? { oauthClient: material.oauthClient } : {}),
+        ...(material.oauthGeneration !== undefined
+          ? { oauthGeneration: material.oauthGeneration }
+          : {}),
+      }
+    : retained;
   if (options.endpointChanged) {
     delete rest.secret;
     // A transport switch moves the endpoint too; the old transport's credentials do not apply.
@@ -81,11 +104,10 @@ export function buildMcpUpdateMaterial(
   const args =
     config.transport !== "stdio"
       ? []
-      : config.args?.length || options.commandChanged
+      : config.args !== undefined || options.commandChanged
         ? (config.args ?? [])
         : (storedArgs ?? []);
   const withArgs = args.length > 0 ? { args } : {};
-  const clearing = config.clearCredential === true;
   if (clearing) {
     return {
       action: "store",
@@ -93,6 +115,9 @@ export function buildMcpUpdateMaterial(
         ...withArgs,
         ...(material.oauthClient ? { oauthClient: material.oauthClient } : {}),
         ...(material.oauth ? { oauth: material.oauth } : {}),
+        ...(material.oauthGeneration !== undefined
+          ? { oauthGeneration: material.oauthGeneration }
+          : {}),
       },
     };
   }
@@ -100,7 +125,7 @@ export function buildMcpUpdateMaterial(
   // Clients never read stored values back, so a blank one keeps what is stored under its
   // name, unless that would send it to a different endpoint.
   const keepBlank = (next: Record<string, string>, stored: Record<string, string> = {}) =>
-    options.endpointChanged
+    options.endpointChanged || replacing
       ? next
       : Object.fromEntries(
           Object.entries(next).map(([name, value]) => [name, value || (stored[name] ?? "")]),
@@ -146,7 +171,7 @@ export function buildMcpUpdateMaterial(
     }
     // Leftover empty arguments are not a credential either.
     const { args: _emptyArgs, ...kept } = material;
-    return clearedOAuth ? { action: "store", material: kept } : { action: "keep" };
+    return clearOAuth ? { action: "store", material: kept } : { action: "keep" };
   }
   const stored: McpSecretMaterial = {
     ...rest,
@@ -161,11 +186,31 @@ export function buildMcpUpdateMaterial(
   // credential: dropping it lets an emptied material reach {} so the caller deletes the
   // secret row instead of storing `{"env":{}}` or `{"headers":{}}` and reporting a saved
   // credential.
-  if (stored.env !== undefined && Object.keys(stored.env).length === 0) delete stored.env;
-  if (stored.headers !== undefined && Object.keys(stored.headers).length === 0) {
+  if (!replacing && stored.env !== undefined && Object.keys(stored.env).length === 0)
+    delete stored.env;
+  if (!replacing && stored.headers !== undefined && Object.keys(stored.headers).length === 0) {
     delete stored.headers;
   }
   return { action: "store", material: stored };
+}
+
+/** Credentials belong to one remote server or one exact local invocation. */
+export function mcpCredentialDestinationChanged(
+  existing: {
+    transport: string;
+    endpoint?: string | null;
+    command?: string | null;
+    args?: unknown;
+  },
+  config: McpServerConfigInput,
+): boolean {
+  if (existing.transport !== config.transport) return true;
+  if (config.transport !== "stdio") return existing.endpoint !== config.endpoint;
+  return (
+    existing.command !== config.command ||
+    (config.args !== undefined &&
+      JSON.stringify(existing.args ?? []) !== JSON.stringify(config.args))
+  );
 }
 
 /** Resolve the client an update asks for. A resent client ID at the same authorization server
@@ -186,7 +231,10 @@ function nextOAuthClient(
       }
     | null
     | undefined,
-): { next?: McpOAuthClient; changed: boolean } {
+): {
+  next?: McpOAuthClient;
+  changed: boolean;
+} {
   if (input === undefined) return { next: existing, changed: false };
   if (input === null) return { changed: existing !== undefined };
   const sameClient = existing?.client_id === input.clientId;

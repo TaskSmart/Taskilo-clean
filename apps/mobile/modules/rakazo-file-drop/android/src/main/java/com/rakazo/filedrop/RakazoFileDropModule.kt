@@ -40,7 +40,7 @@ class RakazoFileDropModule : Module() {
       if (context != null) runCatching {
         val root = File(context.cacheDir, "dropped").canonicalFile
         val parsed = Uri.parse(uri)
-        if (parsed.scheme == "file") {
+        if (parsed.scheme == "file" && parsed.authority.isNullOrEmpty()) {
           val target = File(parsed.path ?: "").canonicalFile
           if (target.path.startsWith(root.path + File.separator) && target.isFile) {
             target.delete()

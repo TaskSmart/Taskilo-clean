@@ -1,15 +1,22 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+
 import { passkeyOfferDismissedKey, shouldOfferPasskey } from "@rakazo/core";
+
 import { Button } from "@rakazo/ui-web";
+
 import { X } from "lucide-react";
+
 import { useEffect, useState } from "react";
+
 import { authClient } from "../../lib/auth/auth";
+
 import {
   passkeyErrorText,
   passkeysChanged,
   usePasskeysSupported,
   usePasskeysVersion,
 } from "../../lib/auth/passkeys";
+
 import { useSave } from "../../lib/query/query";
 
 function readDismissed(key: string): boolean {
@@ -30,8 +37,16 @@ function writeDismissed(key: string) {
 
 /** A one-time, dismissible offer to add a passkey right after signup. */
 export function PasskeyOffer() {
-  const { t } = useLingui();
   const session = authClient.useSession().data;
+  return session ? <SessionPasskeyOffer key={session.user.id} session={session} /> : null;
+}
+
+function SessionPasskeyOffer({
+  session,
+}: {
+  session: NonNullable<ReturnType<typeof authClient.useSession>["data"]>;
+}) {
+  const { t } = useLingui();
   const supported = usePasskeysSupported();
   // A passkey added in settings must close the offer too.
   const passkeysVersion = usePasskeysVersion();
@@ -52,12 +67,11 @@ export function PasskeyOffer() {
   });
   const pending = offer.pending;
   const error = offer.error?.message || null;
-  const userId = session?.user.id;
+  const userId = session.user.id;
   // Timestamps, so a session refetch with equal dates does not re-check.
-  const userCreatedAt = session ? new Date(session.user.createdAt).getTime() : Number.NaN;
-  const sessionCreatedAt = session ? new Date(session.session.createdAt).getTime() : Number.NaN;
+  const userCreatedAt = new Date(session.user.createdAt).getTime();
+  const sessionCreatedAt = new Date(session.session.createdAt).getTime();
   const key = userId ? passkeyOfferDismissedKey(userId) : null;
-
   useEffect(() => {
     setOpen(false);
     if (!supported || !key) return;
@@ -81,14 +95,11 @@ export function PasskeyOffer() {
       active = false;
     };
   }, [supported, key, userCreatedAt, sessionCreatedAt, passkeysVersion]);
-
   if (!open || !key) return null;
-
   function close() {
     if (key) writeDismissed(key);
     setOpen(false);
   }
-
   return (
     <section
       data-testid="passkey-offer"

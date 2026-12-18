@@ -395,7 +395,7 @@ export function useComputerControls({
       const leaseId = computerRef.current?.controlLeaseId ?? ownControlLease(botId);
       if (leaseId) expectOwnControlEvent(botId, "computer.takeover.released", leaseId);
       if (reason !== undefined) expectOwnAnswer(botId);
-      await rpc.computer.release({ botId, reason }).catch(async (error) => {
+      await rpc.computer.release({ botId, reason, leaseId }).catch(async (error) => {
         await forgetOwnControlEvent(botId);
         throw error;
       });
@@ -424,7 +424,7 @@ export function useComputerControls({
         : ownControlLease(botId);
     if (leaseId) expectOwnControlEvent(botId, "computer.takeover.released", leaseId);
     expectOwnAnswer(botId);
-    await rpc.computer.release({ botId, runId, reason }).catch(async (error) => {
+    await rpc.computer.release({ botId, runId, reason, leaseId }).catch(async (error) => {
       await forgetOwnControlEvent(botId);
       throw error;
     });

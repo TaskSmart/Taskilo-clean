@@ -13,7 +13,6 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InvalidGrantError, OAuthError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import type {
-  OAuthClientInformation,
   OAuthClientInformationMixed,
   OAuthClientMetadata,
   OAuthTokens,
@@ -41,6 +40,12 @@ import { sanitizeConnectorError } from "../integrations/connector-safety.js";
 import { isUnreachableHost } from "../integrations/connector-source.js";
 import { advisoryLock } from "../locks/advisory-lock.js";
 import { REFRESH_REQUEST_TIMEOUT_MS, withRefreshLock } from "../locks/refresh-lock.js";
+import type { McpOAuthClient as PreRegisteredClient } from "../mcp-oauth-client.js";
+import {
+  boundMcpClient,
+  McpOAuthServerMismatchError,
+  sameMcpOAuthClient,
+} from "../mcp-oauth-client.js";
 import type { SecretCleanup, SecretCleanupDeps } from "../secrets/secret-cleanup.js";
 import { attemptSecretCleanup, cleanUpUnsavedSecret } from "../secrets/secret-cleanup.js";
 import { persistPreparedSecret } from "../secrets/secret-persistence.js";
@@ -87,10 +92,14 @@ export type OAuthMaterial = {
   oauthGeneration?: number;
 };
 
+// Keep the previous and attempted grant out of serialized material while in-flight calls finish.
+const refreshRedactions = new WeakMap<OAuthMaterial, string[]>();
+
 /** Values that must never appear in model-visible tool results or errors. */
 export function oauthMaterialSecrets(material: OAuthMaterial): string[] {
   const values: string[] = [];
   const add = (value: string | undefined) => addSecret(values, value);
+  for (const secret of refreshRedactions.get(material) ?? []) add(secret);
   add(material.secret);
   add(material.oauth?.tokens?.access_token);
   add(material.oauth?.tokens?.refresh_token);
@@ -106,8 +115,7 @@ export function oauthMaterialSecrets(material: OAuthMaterial): string[] {
   for (const [key, value] of Object.entries(material.env ?? {})) {
     if (isConfiguredSecret(key, value)) add(value);
   }
-  // A file without references is a literal credential (for example a service-account key).
-  // One that uses references is covered by the grant values it embeds.
+  // Resolved fields (including short passwords) are collected at launch.
   for (const content of Object.values(material.files ?? {})) {
     if (
       mcpOAuthEnvReferences(content).fields.length === 0 &&
@@ -150,9 +158,9 @@ export function launchArgSecrets(args: string[]): string[] {
       const header = value.match(/^([^:]+):\s*([\s\S]*)$/);
       if (!header?.[1] || !header[2]) continue;
       const [, headerName, headerValue] = header;
-      // `--header Authorization:Bearer <token>` splits the token into the next argument, which
+      // A split Authorization scheme puts the token in the next argument, which
       // may itself start with "-"; only an argument shaped like a flag is not the token.
-      if (isAuthHeaderKey(headerName) && /^bearer$/i.test(headerValue)) {
+      if (isAuthHeaderKey(headerName) && /^(?:bearer|basic)$/i.test(headerValue)) {
         const token = args[index + 2];
         if (flag[2] === undefined && !/^(--|-.$)/.test(token ?? "")) add(token);
       } else if (
@@ -376,36 +384,6 @@ const COMMON_CONFIG_VALUES = new Set([
   "async",
 ]);
 
-/** `authorization_server` binds the client to the server it was first used with,
- * so an MCP server cannot later steer the secret to another one via discovery.
- * `scope` is the space-separated scope to request; it is ours, not part of the
- * client information the SDK sends. */
-type PreRegisteredClient = OAuthClientInformation & {
-  authorization_server?: string;
-  scope?: string;
-  /** Extra authorization request parameters, query-string form. */
-  authorization_params?: string;
-};
-
-function boundClient(
-  client: PreRegisteredClient,
-  authorizationServerUrl: string | undefined,
-): OAuthClientInformation {
-  if (!authorizationServerUrl) throw new Error("MCP OAuth authorization server is unknown");
-  if (
-    client.authorization_server &&
-    client.authorization_server !== new URL(authorizationServerUrl).href
-  )
-    throw new McpOAuthServerMismatchError();
-  const {
-    authorization_server: _bound,
-    scope: _scope,
-    authorization_params: _params,
-    ...information
-  } = client;
-  return information;
-}
-
 type ServerRef = { id: string; endpoint: string | null; secretId: string | null };
 type ActorRef = { spaceId: string; userId: string };
 
@@ -415,16 +393,7 @@ function isCredentialRefusal(error: unknown): boolean {
   return error instanceof McpCredentialRefusedError || error instanceof McpOAuthServerMismatchError;
 }
 
-/** Our own text, so callers may show it as is. */
-export class McpOAuthServerMismatchError extends ClientError {
-  constructor() {
-    super(
-      "BAD_REQUEST",
-      "MCP OAuth authorization server differs from the one this client was first used with; reconfigure the server's OAuth client",
-    );
-    this.name = "McpOAuthServerMismatchError";
-  }
-}
+export { McpOAuthServerMismatchError } from "../mcp-oauth-client.js";
 
 /** The authorization server cannot register a client, so the user must enter one. */
 export class McpOAuthClientRequiredError extends ClientError {
@@ -471,7 +440,10 @@ export class McpReauthorizationRequiredError extends Error {
 }
 
 /** The grant a provider holds: tokens and when they were issued. */
-type TokenGrant = Pick<OAuthState, "tokens" | "obtainedAt">;
+type TokenGrant = Pick<OAuthState, "tokens" | "obtainedAt"> & {
+  replacement?: OAuthState;
+  localOnly?: boolean;
+};
 
 /** Identifies a grant by its refresh and access token, so servers that never rotate the refresh token still tell grants apart. */
 function grantKey(tokens: OAuthTokens | undefined): string | null {
@@ -619,6 +591,7 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
   private refreshing?: Promise<void>;
   /** The stored grant `wrapFetch` last handed the SDK in place of a token response. */
   private served?: OAuthTokens;
+  private localOnly?: OAuthTokens;
   /** The grant storage held when this provider last read or wrote it. */
   private storedGrantKey: string | null;
 
@@ -663,7 +636,7 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
       : registrationAuthMethod(this.material.oauth?.discoveryState);
     return {
       redirect_uris: [redirectUri],
-      client_name: "Rakazo",
+      client_name: "Taskilo",
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       ...(authMethod ? { token_endpoint_auth_method: authMethod } : {}),
@@ -686,7 +659,7 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
     // The SDK saves discovery before asking for the client, so this is the server
     // about to receive it. The first one is kept and written with the next persist.
     const server = this.material.oauth?.discoveryState?.authorizationServerUrl;
-    const information = boundClient(client, server);
+    const information = boundMcpClient(client, server);
     if (!client.authorization_server && server)
       this.material.oauthClient = { ...client, authorization_server: new URL(server).href };
     return information;
@@ -698,7 +671,8 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
   adoptClientBinding(stored: PreRegisteredClient | undefined): void {
     const client = this.material.oauthClient;
     const bound = stored?.authorization_server;
-    if (!client || !bound || !sameOAuthClient(client, stored)) return;
+    if (!client || !bound || !sameMcpOAuthClient(client, stored)) return;
+    if (conflictsWithBinding(stored, this.material)) throw new McpOAuthServerMismatchError();
     this.material.oauthClient = { ...client, authorization_server: bound };
   }
   async saveClientInformation(value: OAuthClientInformationMixed): Promise<void> {
@@ -713,7 +687,9 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
   async tokens(): Promise<OAuthTokens | undefined> {
     if (this.options.refresh && accessTokenExpired(this.material.oauth)) {
       // Transient setup or transport failures must not discard a usable token.
-      await this.renew().catch(() => undefined);
+      await this.renew().catch((error) => {
+        if (error instanceof McpReauthorizationRequiredError) throw error;
+      });
     }
     return this.material.oauth?.tokens;
   }
@@ -738,6 +714,10 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
         }
       }
       const tokens = this.material.oauth?.tokens;
+      // A grant issued during a storage outage is usable only in this run.
+      // Do not let the SDK persist it as a successful shared refresh.
+      if (tokens && tokens === this.localOnly)
+        return Response.json({ error: "temporarily_unavailable" }, { status: 503 });
       this.served = tokens;
       return tokens
         ? Response.json(tokens)
@@ -775,14 +755,19 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
     try {
       grant = await this.options.refresh(held.refresh_token);
     } catch (error) {
-      if (isCredentialRefusal(error) && this.material.oauth === oauth && oauth.tokens === held)
+      if (
+        (isCredentialRefusal(error) || error instanceof McpReauthorizationRequiredError) &&
+        this.material.oauth === oauth &&
+        oauth.tokens === held
+      )
         applyGrant(oauth, {});
       throw error;
     }
     // A write that landed while the refresh ran is newer than the grant it replaced.
     if (this.material.oauth !== oauth || oauth.tokens !== held) return;
     applyGrant(oauth, grant);
-    this.storedGrantKey = grantKey(grant.tokens);
+    this.localOnly = grant.localOnly ? grant.tokens : undefined;
+    if (!grant.localOnly) this.storedGrantKey = grantKey(grant.tokens);
   }
 
   async saveTokens(value: OAuthTokens): Promise<void> {
@@ -813,6 +798,7 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
         cause: error,
       });
     }
+    if (this.configuredScope) authorizationUrl.searchParams.set("scope", this.configuredScope);
     const extra = this.material.oauthClient?.authorization_params;
     if (extra) {
       for (const [key, value] of Object.entries(parseMcpOAuthAuthorizationParams(extra)))
@@ -840,6 +826,8 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
     return canonicalResource(resource, this.options.allowPrivateEndpoint);
   }
   async saveDiscoveryState(value: OAuthDiscoveryState): Promise<void> {
+    const client = this.material.oauthClient;
+    if (client?.authorization_server) boundMcpClient(client, value.authorizationServerUrl);
     this.oauth().discoveryState = value;
     await this.persist();
   }
@@ -883,11 +871,18 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
       try {
         kept = await this.persistMaterial(snapshot, storedGrantKey);
       } catch (error) {
+        if (error instanceof McpReauthorizationRequiredError) {
+          delete this.material.oauth;
+          throw error;
+        }
         if (isCredentialRefusal(error) || error instanceof ClientError) throw error;
         throw new McpOAuthStoreError(error);
       }
       const oauth = this.material.oauth;
-      if (kept && oauth && oauth.tokens === held) applyGrant(oauth, kept);
+      if (kept && oauth && oauth.tokens === held) {
+        if (kept.replacement) this.material.oauth = structuredClone(kept.replacement);
+        else applyGrant(oauth, kept);
+      }
       this.storedGrantKey = grantKey((kept ?? snapshot.oauth)?.tokens);
     });
     this.persistQueue = next.catch(() => undefined);
@@ -1198,7 +1193,7 @@ async function requestRefresh(
 ): Promise<OAuthTokens> {
   const discovery = material.oauth?.discoveryState;
   const clientInformation = material.oauthClient
-    ? boundClient(material.oauthClient, discovery?.authorizationServerUrl)
+    ? boundMcpClient(material.oauthClient, discovery?.authorizationServerUrl)
     : material.oauth?.clientInformation;
   if (!discovery?.authorizationServerUrl || !clientInformation)
     throw new Error("MCP OAuth state cannot refresh");
@@ -1219,10 +1214,7 @@ function sameOAuthClient(
 ): boolean {
   const bound = left?.authorization_server && right?.authorization_server;
   return (
-    left?.client_id === right?.client_id &&
-    left?.client_secret === right?.client_secret &&
-    left?.scope === right?.scope &&
-    left?.authorization_params === right?.authorization_params &&
+    sameMcpOAuthClient(left, right) &&
     (!bound || left?.authorization_server === right?.authorization_server)
   );
 }
@@ -1562,10 +1554,12 @@ export class McpOAuthBroker {
       where: { id: pending.serverId, ...personalOrOrganizationItemIn(input) },
       select: { id: true, endpoint: true, secretId: true },
     });
-    if (current) {
-      const stored = await this.loadMaterial(current, input);
-      pending.provider.adoptClientBinding(stored.material.oauthClient);
-    }
+    if (!current || current.endpoint !== (pending.stdio ? null : pending.endpoint))
+      throw new McpOAuthRefusedError(SESSION_INVALID);
+    const stored = await this.loadMaterial(current, input);
+    if ((stored.material.oauthGeneration ?? 0) !== pending.generation)
+      throw new McpOAuthRefusedError(SESSION_INVALID);
+    pending.provider.adoptClientBinding(stored.material.oauthClient);
     const networkFetch = oauthFetch(
       pending.endpoint,
       this.network,
@@ -1728,6 +1722,7 @@ export class McpOAuthBroker {
                     target,
                     context,
                     held,
+                    loaded.material,
                     options.onPersisted,
                   ),
                 ),
@@ -1752,6 +1747,7 @@ export class McpOAuthBroker {
     target: string,
     context: ActorRef,
     held: string,
+    original: OAuthMaterial,
     onPersisted?: ProviderOptions["onPersisted"],
   ): Promise<TokenGrant> {
     // Resolve the network before taking a connection for the lock.
@@ -1768,13 +1764,35 @@ export class McpOAuthBroker {
             this.prisma,
             (tx) => lockMcpOAuthMaterial(tx, serverId),
             async (tx) => {
-              const snapshot = await this.snapshot(tx, serverId, context, endpoint);
+              const snapshot = await this.snapshot(tx, serverId, context, endpoint, true);
               const material = snapshot.secret
                 ? await this.read(snapshot.secret.ciphertext, snapshot.secret.id)
                 : {};
               const oauth = material.oauth;
               const current = oauth?.tokens?.refresh_token;
-              if (!oauth || !current || (current !== held && !accessTokenExpired(oauth)))
+              refreshRedactions.set(
+                original,
+                [
+                  original.oauth?.tokens?.access_token,
+                  original.oauth?.tokens?.refresh_token,
+                ].filter((value): value is string => !!value),
+              );
+              if (
+                (material.oauthGeneration ?? 0) !== (original.oauthGeneration ?? 0) ||
+                !sameOAuthClient(original.oauthClient, material.oauthClient) ||
+                conflictsWithBinding(material.oauthClient, original) ||
+                (oauth?.tokens?.issuer &&
+                  oauth.tokens.issuer !== original.oauth?.tokens?.issuer &&
+                  oauth.tokens.issuer !== flowAuthorizationServer(original))
+              )
+                throw new McpReauthorizationRequiredError(serverId);
+              if (
+                !oauth ||
+                !current ||
+                ((current !== held ||
+                  grantKey(oauth.tokens) !== grantKey(original.oauth?.tokens)) &&
+                  (accessTokenExpiresAt(oauth) ?? Infinity) > Date.now())
+              )
                 return { grant: { tokens: oauth?.tokens, obtainedAt: oauth?.obtainedAt } };
               let grant: TokenGrant;
               try {
@@ -1793,6 +1811,15 @@ export class McpOAuthBroker {
                 if (!(error instanceof InvalidGrantError)) throw error;
                 grant = {};
               }
+              refreshRedactions.set(
+                original,
+                [
+                  oauth.tokens?.access_token,
+                  oauth.tokens?.refresh_token,
+                  grant.tokens?.access_token,
+                  grant.tokens?.refresh_token,
+                ].filter((value): value is string => !!value),
+              );
               const spent = grantKey(oauth.tokens);
               applyGrant(oauth, grant);
               if (grant.tokens) rotated = { material, grant, spent };
@@ -1813,7 +1840,7 @@ export class McpOAuthBroker {
       if (isCredentialRefusal(error) || !rotated) throw error;
       // The authorization server already rotated the grant, so the stored one is spent.
       // Store the new one over the grant it replaced; a login or disconnect that landed
-      // meanwhile wins. On a transient failure, keep observed state or the issued grant.
+      // meanwhile wins. If storage is unavailable, never publish the grant to the SDK.
       getLogger().warn("MCP OAuth refresh commit failed; storing the rotated grant again");
       let observed: TokenGrant | undefined;
       try {
@@ -1828,8 +1855,12 @@ export class McpOAuthBroker {
         });
         return kept ?? rotated.grant;
       } catch (fallbackError) {
-        if (isCredentialRefusal(fallbackError)) throw fallbackError;
-        return observed ?? rotated.grant;
+        if (
+          isCredentialRefusal(fallbackError) ||
+          fallbackError instanceof McpReauthorizationRequiredError
+        )
+          throw fallbackError;
+        return observed ?? { ...rotated.grant, localOnly: true };
       }
     } finally {
       await network.close().catch(() => undefined);
@@ -1876,46 +1907,40 @@ export class McpOAuthBroker {
       const storedOAuth = nextMaterial.oauth;
       let kept: TokenGrant | undefined;
       if (material.oauth) {
+        // Never persist or adopt a later authorization from an ended session, even on a CAS retry.
+        if ((material.oauthGeneration ?? 0) !== (nextMaterial.oauthGeneration ?? 0))
+          throw new McpReauthorizationRequiredError(serverId);
+        if (conflictsWithBinding(nextMaterial.oauthClient, material))
+          throw new McpOAuthServerMismatchError();
         // OAuth state belongs to the client that obtained it; a client changed in
         // settings meanwhile has already dropped the grant this write carries.
         if (!sameOAuthClient(material.oauthClient, nextMaterial.oauthClient))
           throw new McpCredentialRefusedError(
             "MCP OAuth client changed during authorization; reconnect this server",
           );
-        // Overlapping flows may have bound the same unbound client to different servers;
-        // the first binding saved wins and any other flow's state is refused.
-        if (conflictsWithBinding(nextMaterial.oauthClient, material))
-          throw new McpOAuthServerMismatchError();
-        // A disconnect discarded the stored state and raised its generation; a write from
-        // that earlier flow, issued tokens included, must not bring the grant back.
-        const superseded = (material.oauthGeneration ?? 0) !== (nextMaterial.oauthGeneration ?? 0);
         const bound = material.oauthClient?.authorization_server;
-        // A superseded write keeps the stored client exactly as stored: a first-use
-        // binding belongs to an authorization the user ended.
-        if (
-          !superseded &&
-          nextMaterial.oauthClient &&
-          bound &&
-          !nextMaterial.oauthClient.authorization_server
-        )
+        if (nextMaterial.oauthClient && bound && !nextMaterial.oauthClient.authorization_server)
           nextMaterial.oauthClient = { ...nextMaterial.oauthClient, authorization_server: bound };
         nextMaterial.oauth = structuredClone(material.oauth);
         // A process that spent the rotated-away token meanwhile cleared the grant this write renews.
         const staleClear = options.replaceCleared && storedOAuth && !storedOAuth.tokens;
         if (
-          superseded ||
-          (options.storedGrantKey !== undefined &&
-            grantKey(storedOAuth?.tokens) !== options.storedGrantKey &&
-            !staleClear)
+          options.storedGrantKey !== undefined &&
+          grantKey(storedOAuth?.tokens) !== options.storedGrantKey &&
+          !staleClear
         ) {
           // Another process rotated or replaced the grant; never overwrite it with an older one.
           // A disconnect removed the state altogether, and this write must not bring it back.
           kept = { tokens: storedOAuth?.tokens, obtainedAt: storedOAuth?.obtainedAt };
           options.onKept?.(kept);
-          if (superseded && storedOAuth) {
+          if (
+            storedOAuth &&
+            storedOAuth.clientInformation?.client_id !== material.oauth.clientInformation?.client_id
+          ) {
             // The stored state belongs to a newer authorization, so keep it whole: its client
             // and discovery too, not just its grant, or a later refresh pairs one flow's
             // tokens with another's client.
+            kept.replacement = storedOAuth;
             nextMaterial.oauth = structuredClone(storedOAuth);
           } else if (storedOAuth) applyGrant(nextMaterial.oauth, kept);
           else delete nextMaterial.oauth;
@@ -1970,11 +1995,18 @@ export class McpOAuthBroker {
     serverId: string,
     context: ActorRef,
     expectedEndpoint?: string | null,
+    forRefresh = false,
   ): Promise<MaterialSnapshot> {
     const server = await tx.mcpServer.findFirst({
-      where: { id: serverId, ...personalOrOrganizationItemIn(context) },
+      where: {
+        id: serverId,
+        ...personalOrOrganizationItemIn(context),
+        ...(forRefresh ? { enabled: true } : {}),
+      },
       select: { endpoint: true, secretId: true },
     });
+    if (forRefresh && (!server || server.endpoint !== expectedEndpoint))
+      throw new McpReauthorizationRequiredError(serverId);
     if (!server) throw new McpCredentialRefusedError("MCP server is unavailable");
     if (expectedEndpoint !== undefined && server.endpoint !== expectedEndpoint)
       throw new McpCredentialRefusedError(

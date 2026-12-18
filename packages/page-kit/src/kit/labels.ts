@@ -1,5 +1,5 @@
-import type { AppLocaleSchema } from "@rakazo/contracts";
 import { createContext, useContext } from "react";
+import { am } from "./locales/am.js";
 import { de } from "./locales/de.js";
 import type { LabelKey, Messages } from "./locales/en.js";
 import { en } from "./locales/en.js";
@@ -19,7 +19,7 @@ import { zhCN } from "./locales/zh-CN.js";
 import { zhTW } from "./locales/zh-TW.js";
 
 /** The app's languages; the kit has words for every one. */
-type PageLocale = (typeof AppLocaleSchema.options)[number];
+type PageLocale = (typeof PAGE_LOCALES)[number];
 
 /**
  * Every word the kit writes on its own (buttons, empty states, accessible names), in the app's
@@ -28,6 +28,7 @@ type PageLocale = (typeof AppLocaleSchema.options)[number];
  */
 export const PAGE_LOCALES = [
   "en",
+  "am",
   "de",
   "es",
   "fr",
@@ -43,10 +44,11 @@ export const PAGE_LOCALES = [
   "tr",
   "zh-CN",
   "zh-TW",
-] as const satisfies readonly PageLocale[];
+] as const;
 
 export const PAGE_MESSAGES: Record<PageLocale, Messages> = {
   en,
+  am,
   de,
   es,
   fr,

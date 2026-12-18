@@ -1,4 +1,5 @@
 import { displayName } from "@rakazo/core";
+
 import { getLogger } from "@rakazo/logging";
 import type { Bot, Prisma, PrismaClient } from "../database/client.js";
 import { appendEventInTransaction, THREAD_LOCK_TRANSACTION_OPTIONS } from "../threads/events.js";
@@ -21,11 +22,20 @@ export async function commitBotUpdate(
     data: Omit<Prisma.BotUncheckedUpdateInput, "instructions"> & { instructions?: string };
     emitBotUpdated: boolean;
     expectedInstructions?: string;
+    expectedInstructionVersion?: string;
     /** Write only while these settings hold; otherwise Prisma throws P2025. */
     expectedSettings?: Partial<
       Pick<
         Bot,
-        "modelProvider" | "modelId" | "thinkingLevel" | "autoSpeak" | "voiceId" | "avatarSetPinned"
+        | "modelProvider"
+        | "modelId"
+        | "modelCredentialId"
+        | "thinkingLevel"
+        | "autoSpeak"
+        | "voiceId"
+        | "avatarSetPinned"
+        | "userId"
+        | "archivedAt"
       >
     >;
     /**
@@ -52,7 +62,7 @@ export async function commitBotUpdate(
     !options.instructionRestore
   ) {
     return options.prisma.bot.update({
-      where: { id: options.botId, ...options.expectedSettings },
+      where: { id: options.botId, spaceId: options.spaceId, ...options.expectedSettings },
       data: options.data,
       select: { id: true, name: true, description: true },
     });
@@ -76,11 +86,12 @@ export async function commitBotUpdate(
         instructions,
         reason: options.instructionRestore ? "Restore" : (options.reason ?? "Manual edit"),
         expectedInstructions: options.expectedInstructions,
+        expectedVersion: options.expectedInstructionVersion,
         ...options.instructionRestore,
       });
     }
     const updated = await tx.bot.update({
-      where: { id: options.botId, ...options.expectedSettings },
+      where: { id: options.botId, spaceId: options.spaceId, ...options.expectedSettings },
       data,
       select: { id: true, name: true, description: true },
     });
@@ -107,12 +118,14 @@ export async function commitBotUpdate(
 
 export function botProfileLabelsChanged(input: {
   name?: unknown;
+  title?: unknown;
   description?: unknown;
   color?: unknown;
   avatarSet?: unknown;
 }): boolean {
   return (
     input.name !== undefined ||
+    input.title !== undefined ||
     input.description !== undefined ||
     input.color !== undefined ||
     input.avatarSet !== undefined

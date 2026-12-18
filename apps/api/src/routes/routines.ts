@@ -22,7 +22,11 @@ import {
   wakeRun,
 } from "@rakazo/adapters";
 import type { Actor, RoutineWatch } from "@rakazo/contracts";
-import { canonicalPiProviderId, ROUTINE_TRIGGER_REQUIRED } from "@rakazo/contracts";
+import {
+  canonicalPiProviderId,
+  ROUTINE_TRIGGER_REQUIRED,
+  WATCH_EVENT_CONFLICT,
+} from "@rakazo/contracts";
 import {
   ClientError,
   expandSkillReferencesInPrompt,
@@ -30,7 +34,8 @@ import {
   isOneShotRoutineCrons,
 } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { IsolationError, isRecordNotFound, Prisma } from "@rakazo/db";
+import { IsolationError, isRecordNotFound, Prisma, routineOpenTo } from "@rakazo/db";
+import { bestEffort } from "@rakazo/logging";
 import { assertRoutineModel } from "../bots/model-pins.js";
 import { assertEmailTrigger } from "../email/bot-email-address.js";
 import { listRoutineRuns } from "../routines/routine-runs.js";
@@ -184,16 +189,27 @@ export function routinesRoutes(ctx: RouterContext) {
         });
         return await routineView(deps, context.actor, row);
       }),
-      update: authed.routines.update.handler(async ({ context, input }) => {
+      update: authed.routines.update.handler(async ({ context, input: requested }) => {
         // Archived bots keep their routines paused, so resolve an active parent before any write.
         const existing = await deps.prisma.routine.findFirst({
           where: {
-            id: input.routineId,
+            id: requested.routineId,
             spaceId: context.actor.spaceId,
             bot: { archivedAt: null },
           },
         });
-        if (!existing) throw new ORPCError("NOT_FOUND");
+        if (!existing || !(await routineOpenTo(deps.prisma, context.actor, existing)))
+          throw new ORPCError("NOT_FOUND");
+        // A built-in check keeps its own instruction and triggers; anything else sent is ignored.
+        const input = existing.handler
+          ? {
+              routineId: requested.routineId,
+              name: requested.name,
+              active: requested.active,
+              crons: requested.crons,
+              timezone: requested.timezone,
+            }
+          : requested;
         // A routine runs with its owner's accounts, so only they change what it does. Anyone in
         // the Space may still turn it on or off, which keeps it theirs.
         if (existing.userId !== context.actor.userId) {
@@ -222,9 +238,18 @@ export function routinesRoutes(ctx: RouterContext) {
         const modelChanged =
           canonicalPiProviderId(modelProvider ?? "") !==
             canonicalPiProviderId(existing.modelProvider ?? "") || modelId !== existing.modelId;
+        const modelCredentialId = !hasModel
+          ? null
+          : input.modelCredentialId !== undefined
+            ? input.modelCredentialId
+            : modelChanged
+              ? null
+              : existing.modelCredentialId;
+        const credentialChanged = modelCredentialId !== existing.modelCredentialId;
         const touchesModel =
           input.modelProvider !== undefined ||
           input.modelId !== undefined ||
+          input.modelCredentialId !== undefined ||
           input.thinkingLevel !== undefined;
         if (Boolean(modelProvider) !== Boolean(modelId)) {
           throw new ORPCError("BAD_REQUEST", {
@@ -242,8 +267,16 @@ export function routinesRoutes(ctx: RouterContext) {
               ? null
               : existing.thinkingLevel
             : input.thinkingLevel;
-        if (modelChanged) {
-          await assertRoutineModel(deps, context.actor, { modelProvider, modelId }, codexCatalog);
+        if (!hasModel && input.modelCredentialId) {
+          throw new ORPCError("BAD_REQUEST", { message: "Pick a model for this routine first" });
+        }
+        if (modelChanged || credentialChanged) {
+          await assertRoutineModel(
+            deps,
+            context.actor,
+            { modelProvider, modelId, modelCredentialId },
+            codexCatalog,
+          );
         }
         const watch = input.watch === undefined ? parseRoutineWatch(existing.watch) : input.watch;
         if (input.watch) await assertRoutineWatch(input.watch, context.actor, bot);
@@ -259,6 +292,17 @@ export function routinesRoutes(ctx: RouterContext) {
           !watch
         ) {
           throw new ORPCError("BAD_REQUEST", { message: ROUTINE_TRIGGER_REQUIRED });
+        }
+        if (
+          watch &&
+          hasRoutineEvents({ webhookEnabled, githubEnabled, messageProvider, emailSenders }) &&
+          (watchChanged ||
+            webhookEnabled !== existing.webhookEnabled ||
+            githubEnabled !== existing.githubEnabled ||
+            messageProvider !== existing.messageProvider ||
+            emailSenders !== existing.emailSenders)
+        ) {
+          throw new ORPCError("BAD_REQUEST", { message: WATCH_EVENT_CONFLICT });
         }
         if (watch && crons.length > 0) {
           throw new ORPCError("BAD_REQUEST", {
@@ -392,6 +436,7 @@ export function routinesRoutes(ctx: RouterContext) {
                 ? {
                     modelProvider: existing.modelProvider,
                     modelId: existing.modelId,
+                    modelCredentialId: existing.modelCredentialId,
                     thinkingLevel: existing.thinkingLevel,
                   }
                 : {}),
@@ -414,12 +459,14 @@ export function routinesRoutes(ctx: RouterContext) {
               githubEnabled: input.githubEnabled,
               messageProvider: input.messageProvider,
               emailSenders: input.emailSenders,
-              ...(touchesModel ? { modelProvider, modelId, thinkingLevel } : {}),
+              ...(touchesModel ? { modelProvider, modelId, modelCredentialId, thinkingLevel } : {}),
               // A changed watch starts from a fresh baseline.
               ...(input.watch === undefined
                 ? {}
                 : { watch: (input.watch as Prisma.InputJsonValue | null) ?? Prisma.DbNull }),
-              ...(watchChanged ? { watchState: Prisma.DbNull } : {}),
+              ...(watchChanged || (watch && active && !existing.active)
+                ? { watchState: Prisma.DbNull }
+                : {}),
               ...(writesSchedule ? { nextRunAt } : {}),
               ...(endChanged ? { endsAt } : {}),
             },
@@ -496,9 +543,23 @@ export function routinesRoutes(ctx: RouterContext) {
         const existing = await deps.prisma.routine.findFirst({
           where: { id: input.routineId, spaceId: context.actor.spaceId },
         });
-        if (!existing) throw new IsolationError();
-        await deps.prisma.routine.delete({ where: { id: existing.id } });
-        await deps.jobs.cancel(routineJobKey(existing.id));
+        if (!existing || !(await routineOpenTo(deps.prisma, context.actor, existing)))
+          throw new IsolationError();
+        const removed = await deps.prisma.routine.deleteMany({
+          where: {
+            id: existing.id,
+            spaceId: context.actor.spaceId,
+            botId: existing.botId,
+            userId: existing.userId,
+            handler: existing.handler,
+            bot: { archivedAt: null },
+          },
+        });
+        if (!removed.count) throw new IsolationError();
+        await bestEffort(
+          "cancel deleted routine wakeup",
+          deps.jobs.cancel(routineJobKey(existing.id)),
+        );
         await postRoutineNotice(deps, {
           spaceId: context.actor.spaceId,
           threadId: existing.threadId,

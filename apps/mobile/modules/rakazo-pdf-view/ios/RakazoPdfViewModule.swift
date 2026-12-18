@@ -35,7 +35,7 @@ final class RakazoPdfView: ExpoView {
   func load(_ next: String) {
     guard next != uri else { return }
     uri = next
-    guard let url = URL(string: next), url.isFileURL, let document = PDFDocument(url: url) else {
+    guard let url = URL(string: next), url.isFileURL, url.host == nil || url.host?.isEmpty == true, let document = PDFDocument(url: url) else {
       pdfView.document = nil
       onLoadError([:])
       return

@@ -30,7 +30,6 @@ describe("secrets-guard", () => {
       DEV_AUTH_SECRET_PLACEHOLDER,
     );
   });
-
   it("rejects missing secrets outside local/test", () => {
     expect(() => resolveAuthSecret({ NODE_ENV: "production" })).toThrow(/BETTER_AUTH_SECRET/);
     expect(() => resolveEncryptionKey({ NODE_ENV: "production" })).toThrow(/ENCRYPTION_KEY/);
@@ -41,7 +40,6 @@ describe("secrets-guard", () => {
       /SCREEN_PROXY_SECRET/,
     );
   });
-
   it("rejects placeholder values outside local/test", () => {
     expect(() =>
       resolveAuthSecret({
@@ -80,7 +78,6 @@ describe("secrets-guard", () => {
       }),
     ).toThrow(/SCREEN_PROXY_SECRET/);
   });
-
   it("rejects blank and whitespace-padded placeholder secrets in production", () => {
     expect(() => resolveAuthSecret({ NODE_ENV: "production", BETTER_AUTH_SECRET: "   " })).toThrow(
       /BETTER_AUTH_SECRET/,
@@ -101,7 +98,6 @@ describe("secrets-guard", () => {
       }),
     ).toThrow(/ENCRYPTION_KEY/);
   });
-
   it("does not treat disabled Vitest flags as a test environment", () => {
     expect(() => resolveAuthSecret({ NODE_ENV: "production", VITEST: "0" })).toThrow(
       /BETTER_AUTH_SECRET/,
@@ -110,7 +106,6 @@ describe("secrets-guard", () => {
       /ENCRYPTION_KEY/,
     );
   });
-
   it("accepts real dedicated credentials in production", () => {
     expect(
       resolveSupervisorToken({
@@ -126,7 +121,6 @@ describe("secrets-guard", () => {
       }),
     ).toBe("prod-screen-proxy-secret-with-enough-length");
   });
-
   it("accepts real secrets in production", () => {
     expect(
       resolveAuthSecret({
@@ -141,13 +135,11 @@ describe("secrets-guard", () => {
       }),
     ).toBe("prod-encryption-key-with-enough-entropy");
   });
-
   it("keeps an existing non-placeholder encryption key usable during upgrades", () => {
     expect(resolveEncryptionKey({ NODE_ENV: "production", ENCRYPTION_KEY: "existing-key" })).toBe(
       "existing-key",
     );
   });
-
   it("warns about a weak production encryption key without rejecting it", () => {
     expect(
       encryptionKeyWarning({ NODE_ENV: "production", ENCRYPTION_KEY: "existing-key" }),
@@ -163,7 +155,6 @@ describe("secrets-guard", () => {
     ).toBeUndefined();
     expect(encryptionKeyWarning({ NODE_ENV: "development" })).toBeUndefined();
   });
-
   it("requires dedicated supervisor and screen-proxy credentials", () => {
     expect(
       resolveSupervisorToken({
@@ -208,7 +199,6 @@ describe("secrets-guard", () => {
       }),
     ).toThrow(/at least 32 characters/);
   });
-
   it("requires the updater to use a dedicated token", () => {
     expect(() =>
       resolveUpdaterToken({ NODE_ENV: "test", BETTER_AUTH_SECRET: "custom-auth" }),
@@ -249,7 +239,6 @@ describe("secrets-guard", () => {
       }),
     ).toThrow(/at least 32 characters/);
   });
-
   it("compares raw strings in constant time", () => {
     expect(timingSafeStringEqual("secret-token", "secret-token")).toBe(true);
     expect(timingSafeStringEqual("secret-token-longer", "secret-token")).toBe(false);
@@ -258,7 +247,6 @@ describe("secrets-guard", () => {
     expect(timingSafeStringEqual(undefined, "secret-token")).toBe(false);
     expect(timingSafeStringEqual("", "")).toBe(true);
   });
-
   it("compares bearer tokens without leaking a length or a prefix match", () => {
     expect(hasValidBearerToken("Bearer secret-token", "secret-token")).toBe(true);
     expect(hasValidBearerToken("bearer secret-token", "secret-token")).toBe(true);
@@ -276,6 +264,24 @@ describe("secrets-guard", () => {
   });
 });
 
+describe("content encryption defaults", () => {
+  it("enables encryption for server and test environments, and accepts explicit overrides", () => {
+    expect(resolveContentEncryption({ NODE_ENV: "production" })).toBe(true);
+    expect(resolveContentEncryption({ NODE_ENV: "test" })).toBe(true);
+    expect(resolveContentEncryption({ NODE_ENV: "development" })).toBe(false);
+    expect(resolveContentEncryption({ RAKAZO_ALLOW_DEV_SECRETS: "1" })).toBe(false);
+    expect(resolveContentEncryption({ NODE_ENV: "development", CONTENT_ENCRYPTION: " ON " })).toBe(
+      true,
+    );
+    expect(resolveContentEncryption({ NODE_ENV: "production", CONTENT_ENCRYPTION: "OFF" })).toBe(
+      false,
+    );
+    expect(() => resolveContentEncryption({ CONTENT_ENCRYPTION: "maybe" })).toThrow(
+      /CONTENT_ENCRYPTION/,
+    );
+  });
+});
+
 describe("resolveContentEncryption", () => {
   it("defaults to on for servers and tests, off for local development", () => {
     expect(resolveContentEncryption({ NODE_ENV: "production" })).toBe(true);
@@ -286,7 +292,6 @@ describe("resolveContentEncryption", () => {
       resolveContentEncryption({ NODE_ENV: "production", RAKAZO_ALLOW_DEV_SECRETS: "1" }),
     ).toBe(false);
   });
-
   it("follows an explicit setting in every mode", () => {
     expect(resolveContentEncryption({ NODE_ENV: "development", CONTENT_ENCRYPTION: "on" })).toBe(
       true,
@@ -299,7 +304,6 @@ describe("resolveContentEncryption", () => {
       false,
     );
   });
-
   it("rejects anything but on or off", () => {
     for (const value of ["true", "1", "yes", "disabled"])
       expect(() => resolveContentEncryption({ CONTENT_ENCRYPTION: value })).toThrow(

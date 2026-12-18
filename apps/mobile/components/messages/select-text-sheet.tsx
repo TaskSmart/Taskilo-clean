@@ -1,9 +1,13 @@
 import { useLingui } from "@lingui/react/macro";
-import { typeScale } from "@rakazo/ui-tokens";
+
 import { Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+
 import { mobileTokens } from "../../lib/appearance/appearance";
+
 import { useSheetPadding } from "../../lib/layout/side-insets";
+
 import { useThemedStyles } from "../../lib/native/native";
+
 import { SheetBar, SheetBarClose } from "../native/sheet-bar";
 
 /** A message as one block of plain text, so a selection can span paragraphs. */
@@ -48,7 +52,7 @@ function createStyles() {
   return StyleSheet.create({
     sheet: { flex: 1, backgroundColor: tokens.background },
     content: { paddingHorizontal: 20, paddingBottom: 40 },
-    text: { color: tokens.foreground, ...typeScale.body },
+    text: { color: tokens.foreground, fontSize: 16, lineHeight: 24 },
     iosTextInput: { paddingTop: 0, paddingBottom: 0 },
   });
 }

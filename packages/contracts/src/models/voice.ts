@@ -6,6 +6,7 @@ export const MAX_TRANSCRIPTION_VOCABULARY_LENGTH = 500;
 export const VoiceCatalogEntrySchema = z.object({
   id: z.string(),
   name: z.string(),
+  logo: z.string().optional(),
   description: z.string(),
   transcribe: z.boolean(),
   /** The connection accepts vocabulary hints for transcription. */
@@ -75,5 +76,22 @@ export const VoiceStatusSchema = z.object({
   transcribe: z.boolean(),
   provider: z.string().nullable(),
   voiceId: z.string(),
+  live: z.object({ label: z.string(), channel: z.string() }).optional(),
 });
 export type VoiceStatus = z.infer<typeof VoiceStatusSchema>;
+
+export const LiveVoiceAnswerSchema = z.object({
+  sdp: z.string().min(1).max(32_768),
+  events: z.object({
+    started: z.string(),
+    transcript: z.string(),
+    caption: z.string(),
+    delegate: z.string(),
+    progress: z.string(),
+    reply: z.string(),
+    close: z.string(),
+    closed: z.string(),
+    error: z.string(),
+  }),
+});
+export type LiveVoiceAnswer = z.infer<typeof LiveVoiceAnswerSchema>;

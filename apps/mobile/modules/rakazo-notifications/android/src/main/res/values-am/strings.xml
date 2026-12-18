@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="rakazo_channel_live">የረዳት የአሁን ሁኔታ</string>
+  <string name="rakazo_channel_messages">የረዳት መልእክቶች</string>
+  <string name="rakazo_channel_scheduled">የታቀዱ ሥራዎች</string>
+  <string name="rakazo_channel_attention">ትኩረት ያስፈልጋል</string>
+
+  <string name="rakazo_live_one">%1$s እየሠራ ነው</string>
+  <string name="rakazo_live_many">%1$s እና ሌሎች %2$d እየሠሩ ናቸው</string>
+  <string name="rakazo_live_working">በሥራ ላይ</string>
+
+  <string name="rakazo_scheduled_title">%1$s · የታቀደ ሥራ</string>
+  <string name="rakazo_replied_group">%1$s በ%2$s ውስጥ መልሷል</string>
+  <string name="rakazo_replied">%1$s መልሷል</string>
+
+  <string name="rakazo_attention_failed">%1$s ችግር ገጥሞታል</string>
+  <string name="rakazo_attention_takeover">%1$s በማያ ገጹ ላይ እርዳታዎን ይፈልጋል</string>
+  <string name="rakazo_attention_input">%1$s ግብዓትዎን ይፈልጋል</string>
+</resources>

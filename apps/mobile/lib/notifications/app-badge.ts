@@ -1,55 +1,69 @@
+import { chatSnoozed } from "@rakazo/core";
+import { bestEffort } from "@rakazo/logging/best-effort";
 import * as Notifications from "expo-notifications";
+import { registerSessionDiskCache } from "../api/session";
 
 type InboxChats = {
-  bots: readonly { unread?: boolean }[];
-  groups: readonly { unread?: boolean }[];
+  bots: readonly { unread?: boolean; snoozedUntil?: string | null }[];
+  groups: readonly { unread?: boolean; snoozedUntil?: string | null }[];
 };
 
 let written: number | null = null;
 let generation = 0;
+let writes: Promise<void> = Promise.resolve();
 
-/** Chats with unread replies across every Space in the inbox: what the app icon shows. */
-export function unreadChatCount(spaces: readonly InboxChats[]): number {
+/** Counts bot and group dots across the visible inbox, excluding future snoozes. */
+export function unreadChatCount(spaces: readonly InboxChats[], now = Date.now()): number {
   return spaces.reduce(
     (count, space) =>
       count +
-      space.bots.filter((bot) => bot.unread).length +
-      space.groups.filter((group) => group.unread).length,
+      [...space.bots, ...space.groups].filter((chat) => chat.unread && !chatSnoozed(chat, now))
+        .length,
     0,
   );
 }
 
-/**
- * A push can set the icon while the app is in the background, so the last count written is
- * no longer what the icon shows. The next sync writes the full count again.
- */
+/** A push may have changed the icon while the app was suspended. */
 export function forgetAppBadge(): void {
-  generation += 1;
+  generation++;
   written = null;
 }
 
-/** Puts the count on the app icon, writing only when it changes. iOS ignores it without permission. */
-export async function syncAppBadge(count: number): Promise<void> {
-  if (count === written) return;
-  written = count;
-  const set = await Notifications.setBadgeCountAsync(count).catch(() => false);
-  if (!set && written === count) written = null;
+/** Serial writes keep a slower old count from covering a newer count or session clear. */
+export function syncAppBadge(count: number): Promise<void> {
+  return writeAppBadge(count);
 }
 
-/** Capture when an inbox request starts; pre-foreground responses cannot overwrite a push. */
+function writeAppBadge(count: number, clearing = false): Promise<void> {
+  const owner = generation;
+  const task = writes.then(async () => {
+    if (!clearing && (owner !== generation || count === written)) return;
+    const saved =
+      (await bestEffort(
+        "app badge set badge count async",
+        Notifications.setBadgeCountAsync(count),
+      )) ?? false;
+    if (owner === generation) written = saved ? count : null;
+  });
+  writes = bestEffort("app badge write app badge", task);
+  return task;
+}
+
+/** Capture at the start of a live inbox load; saved/offline inboxes have no generation. */
 export function appBadgeGeneration(): number {
   return generation;
 }
 
-export async function syncInboxAppBadge(
-  count: number,
-  loadedGeneration: number | null,
-): Promise<void> {
-  if (loadedGeneration !== generation) return;
-  await syncAppBadge(count);
+export function syncInboxAppBadge(count: number, loadedGeneration: number | null): Promise<void> {
+  return loadedGeneration === generation ? syncAppBadge(count) : Promise.resolve();
 }
 
-export async function clearAppBadge(): Promise<void> {
+export function clearAppBadge(): Promise<void> {
   forgetAppBadge();
-  await syncAppBadge(0);
+  // A later foreground invalidation must not discard a pending sign-out clear.
+  return writeAppBadge(0, true);
 }
+
+registerSessionDiskCache(() => {
+  void bestEffort("app badge clear app badge", clearAppBadge());
+});

@@ -110,6 +110,11 @@ const catalog = Array.from({ length: 11 }, (_, index) => ({
   ...(index === 1 ? { live: true } : {}),
 }));
 
+vi.mock("../../components/models/provider-logo", () => ({
+  ModelIdentityLogo: () => null,
+  ProviderLogo: () => null,
+  providerLogoSource: () => undefined,
+}));
 vi.mock("../platform/app-version", () => ({ analyticsAppVersion: () => undefined }));
 vi.mock("../layout/side-insets", () => ({ useSideInsets: () => ({}) }));
 vi.mock("react-native-safe-area-context", () => ({
@@ -127,12 +132,17 @@ vi.mock("../notifications/live-notifications", () => ({
 vi.mock("../api/session", () => ({
   loadSessionToken: async () => "token",
   currentSessionGeneration: () => 1,
+  subscribeSessionGeneration: () => () => {},
 }));
 // Cache updates reach the screen inside act instead of on a later timer.
 notifyManager.setScheduler((callback) => callback());
 vi.mock("../platform/app-foreground", () => ({ useAppForeground: () => true }));
 vi.mock("../api/api", () => ({
   currentApiBase: () => "https://app.example.test",
+  currentApiEndpointGeneration: () => 1,
+  currentSpaceSelectionGeneration: () => 1,
+  subscribeApiBase: () => () => {},
+  subscribeSpaceSelection: () => () => {},
   captureApiRequestContext: async (spaceId: string | null = "space-fixture") => ({
     apiBase: "https://app.example.test",
     sessionGeneration: 1,
@@ -591,6 +601,7 @@ vi.mock("../../components/settings/settings-group", () => ({
   },
 }));
 vi.mock("../../components/bots/bot-avatar", () => ({ BotAvatar: () => null }));
+vi.mock("../../components/bots/bot-look-picker", () => ({ BotLookPicker: () => null }));
 vi.mock("../../components/models/model-mark", () => ({ ModelMarkIcon: () => null }));
 vi.mock("../../components/computers/computer-mode-picker", () => ({
   ComputerModePicker: () => null,
@@ -1028,7 +1039,7 @@ describe("provider connection screen", () => {
     expect(buttonWithText("Sign in again")).toBeDefined();
   });
 
-  it("aborts pending subscription sign-in when the screen unmounts", async () => {
+  it("stops watching an opened device sign-in when the screen unmounts", async () => {
     mocks.connected = false;
     mocks.subscriptionSignIn = true;
     const completeSignIn = deferred<{ status: "ready" }>();
@@ -1050,7 +1061,7 @@ describe("provider connection screen", () => {
     });
     act(() => root.render(null));
     expect(signal.aborted).toBe(true);
-    expect(mocks.rpc).toHaveBeenCalledWith("models/cancelOAuth", {
+    expect(mocks.rpc).not.toHaveBeenCalledWith("models/cancelOAuth", {
       loginId: "login-fixture",
       reason: "left",
     });
@@ -1131,7 +1142,7 @@ describe("provider connection screen", () => {
     mocks.openURL.mockClear();
     mocks.openURL.mockRejectedValueOnce(new Error("Browser unavailable"));
     await act(async () => buttonWithText("2. Get a sign-in code")!.click());
-    expect(container.textContent).toContain("paste this code when asked. Then return to Rakazo.");
+    expect(container.textContent).toContain("paste this code when asked. Then return to Taskilo.");
 
     await act(async () => buttonWithText("Copy code and open")!.click());
     expect(mocks.copyCode).toHaveBeenCalledOnce();
@@ -1328,6 +1339,15 @@ describe("model role lists", () => {
     searchModels("vendor/model-5e");
     await act(async () => pickerRows()[0]!.click());
     expect(roleSaves()).toEqual([{ backups: [pinned(5), model(3)] }]);
+  });
+
+  it("returns the main model to the deployment default without disconnecting the saved account", async () => {
+    mocks.primary = model(1);
+    mocks.backups = [];
+    await renderModels();
+    await menuAction("Model 1", "remove");
+    expect(roleSaves()).toEqual([{ primary: null, backups: [] }]);
+    expect(mocks.rpc.mock.calls.some(([path]) => path === "models/disconnect")).toBe(false);
   });
 
   it("moves, removes and promotes with the full list", async () => {

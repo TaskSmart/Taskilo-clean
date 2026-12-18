@@ -79,6 +79,22 @@ type Desktop = { [Key in keyof RakazoDesktop]-?: NonNullable<RakazoDesktop[Key]>
  * copies the preloads unbundled. `ipc-channels.test.ts` fails when the three disagree.
  */
 export const ipcChannels = {
+  "desktop.localAgent.state": appPage<Desktop["localAgent"]["state"]>({
+    status: "unavailable",
+    deviceId: null,
+    message: "Open the main Taskilo window to use a local agent.",
+  }),
+  "desktop.localAgent.pair": appPage<Desktop["localAgent"]["pair"]>({
+    status: "unavailable",
+    deviceId: null,
+    message: "Open the main Taskilo window to use a local agent.",
+  }),
+  "desktop.localAgent.refresh": appPage<Desktop["localAgent"]["refresh"]>({
+    status: "unavailable",
+    deviceId: null,
+    message: "Open the main Taskilo window to use a local agent.",
+  }),
+  "desktop.localAgent.selectFolder": appPage<Desktop["localAgent"]["selectFolder"]>(REJECTS),
   "desktop.appIcon.get": appPageLive<Desktop["appIcon"]["get"]>(),
   "desktop.appIcon.set": appPage<Desktop["appIcon"]["set"]>(false),
   "desktop.badge.set": appPage<Desktop["badge"]["set"]>(false),
@@ -93,6 +109,8 @@ export const ipcChannels = {
   "desktop.oauth.cancel": appPage<NonNullable<Desktop["oauth"]["cancel"]>>(undefined),
   "desktop.oauth.open": appPage<NonNullable<Desktop["oauth"]["open"]>>(REJECTS),
   "desktop.passkeys.rpIds": appPage<Desktop["passkeys"]["rpIds"]>([]),
+  "desktop.phoneAccess.state": appPage<Desktop["phoneAccess"]["state"]>(null),
+  "desktop.phoneAccess.update": appPage<Desktop["phoneAccess"]["update"]>(null),
   "desktop.server.change": appPage<Desktop["server"]["change"]>(undefined),
   "desktop.speech.abort": appPage<Desktop["speech"]["abort"]>(undefined),
   "desktop.speech.start": appPage<Desktop["speech"]["start"]>(false),

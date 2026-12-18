@@ -1,5 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { AI_PRIVACY_URL } from "@rakazo/contracts";
+import { taskiloWebsiteOrigin } from "@rakazo/contracts";
 import { pageRevisionDataDisclosure } from "@rakazo/i18n/page-review";
 import type { VoiceConsentRequest } from "../../lib/calls/voice-consent";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -36,7 +36,11 @@ export function AiDataConsentDialog({ request }: { request: VoiceConsentRequest 
     >
       <a
         className="text-body text-muted-foreground underline underline-offset-4"
-        href={request.recipient.privacyUrl ?? request.privacyUrl ?? AI_PRIVACY_URL}
+        href={
+          request.recipient.privacyUrl ??
+          request.privacyUrl ??
+          `${taskiloWebsiteOrigin(window.location.origin)}/privacy/`
+        }
         target="_blank"
         rel="noopener noreferrer"
       >

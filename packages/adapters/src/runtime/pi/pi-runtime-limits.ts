@@ -1,18 +1,30 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
+
 import { DEFAULT_MODEL_MAX_TOKENS } from "@rakazo/contracts";
+
 import { sliceWellFormed } from "@rakazo/core";
+
 import { LOCAL_PROVIDER_ID } from "./models/pi-local-provider-id.js";
 
+/** Hung completions must fail before the typical 5-minute run lease. */
 /** Per-attempt wait for response headers; this does not cap active streaming duration. */
-export const MODEL_STREAM_TIMEOUT_MS = 120_000;
+export const MODEL_STREAM_TIMEOUT_MS = 120000;
+
 /** Bound connection establishment independently of response streaming. */
-export const MODEL_CONNECT_TIMEOUT_MS = 30_000;
+export const MODEL_CONNECT_TIMEOUT_MS = 30000;
+
+/**
+ * `timeoutMs` bounds only time-to-headers; the SSE body that follows is
+ * unbounded. A Codex stream silent this long is a dead connection — reasoning
+ * models emit thinking deltas continuously while generating.
+ */
 /**
  * `timeoutMs` bounds only time-to-headers; the SSE body that follows is
  * unbounded. Bound silence for every provider so a stalled stream can fail
  * and advance the configured fallback chain.
  */
-export const MODEL_STREAM_IDLE_TIMEOUT_MS = 180_000;
+export const MODEL_STREAM_IDLE_TIMEOUT_MS = 180000;
+
 export const DEFAULT_MODEL_STREAM_MAX_RETRIES = 1;
 
 /**
@@ -38,8 +50,8 @@ export function modelStreamMaxRetries(): number {
 function timeoutMsFromEnv(
   value: string | undefined,
   fallback: number,
-  min: number = 1_000,
-  max: number = 300_000,
+  min: number = 1000,
+  max: number = 300000,
 ): number {
   const raw = Number(value?.trim() || fallback);
   return Number.isInteger(raw) && raw >= min && raw <= max ? raw : fallback;
@@ -49,8 +61,8 @@ export function modelStreamTimeoutMs(): number {
   return timeoutMsFromEnv(
     process.env.MODEL_STREAM_TIMEOUT_MS,
     MODEL_STREAM_TIMEOUT_MS,
-    1_000,
-    2_147_483_647,
+    1000,
+    2147483647,
   );
 }
 
@@ -58,16 +70,17 @@ export function modelConnectTimeoutMs(): number {
   return timeoutMsFromEnv(process.env.MODEL_CONNECT_TIMEOUT_MS, MODEL_CONNECT_TIMEOUT_MS);
 }
 
+/** CLI exchange silence limit; zero disables the watchdog. Invalid values keep the default. */
 export function modelStreamIdleTimeoutMs(): number {
-  return timeoutMsFromEnv(
-    process.env.MODEL_STREAM_IDLE_TIMEOUT_MS,
-    MODEL_STREAM_IDLE_TIMEOUT_MS,
-    0,
-    2_147_483_647,
+  const raw = Number(
+    process.env.MODEL_STREAM_IDLE_TIMEOUT_MS?.trim() || MODEL_STREAM_IDLE_TIMEOUT_MS,
   );
+  return Number.isInteger(raw) && raw >= 0 && raw <= 2147483647
+    ? raw
+    : MODEL_STREAM_IDLE_TIMEOUT_MS;
 }
 
-export const TOOL_RESULT_TEXT_LIMIT = 12_000;
+export const TOOL_RESULT_TEXT_LIMIT = 12000;
 
 export function clipToolResultText(text: string, limit: number = TOOL_RESULT_TEXT_LIMIT): string {
   return text.length > limit ? `${sliceWellFormed(text, limit)}…` : text;
@@ -88,14 +101,24 @@ export function clipToolResultContent<T>(
       !part ||
       typeof part !== "object" ||
       !("type" in part) ||
-      (part as { type?: unknown }).type !== "text" ||
+      (
+        part as {
+          type?: unknown;
+        }
+      ).type !== "text" ||
       !("text" in part)
     ) {
       clipped.push(part);
       continue;
     }
     if (remaining <= 0) continue;
-    const text = String((part as { text: unknown }).text);
+    const text = String(
+      (
+        part as {
+          text: unknown;
+        }
+      ).text,
+    );
     if (text.length <= remaining) {
       clipped.push(part);
       remaining -= text.length;
@@ -137,7 +160,7 @@ export function billedPromptTokens(usage: {
  * can be consumed before the reply starts. Wide enough for thinking plus an answer,
  * still far below a model card's 128k ceiling.
  */
-export const REASONING_MODEL_MAX_TOKENS = 32_768;
+export const REASONING_MODEL_MAX_TOKENS = 32768;
 
 /** Leave at least three quarters of the window for input; token limits are positive integers. */
 export function effectiveOutputReserve(contextWindow: number, maxTokens: number): number {
@@ -157,6 +180,12 @@ export function operatorMaxTokens(
     : undefined;
 }
 
+/**
+ * Completions default to a modest output cap so OpenRouter-style providers do not
+ * hold credit for a model card's 128k ceiling. A configured maxTokens is the escape.
+ * Reasoning models get the wider default because their thinking is billed against
+ * the same ceiling: at 4k a hard question can leave no room for the reply at all.
+ */
 /**
  * Completions default to a modest output cap so OpenRouter-style providers do not
  * hold credit for a model card's 128k ceiling. A configured maxTokens overrides this

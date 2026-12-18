@@ -1,45 +1,62 @@
 // @vitest-environment jsdom
 import { passkeyOfferDismissedKey } from "@rakazo/core";
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
 import type { ComponentProps, ReactNode } from "react";
+
 import { act } from "react";
+
 import { createRoot as createReactRoot } from "react-dom/client";
+
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
 import { authClient } from "../../lib/auth/auth";
+
 import type * as Passkeys from "../../lib/auth/passkeys";
+
 import { passkeysChanged, usePasskeysSupported } from "../../lib/auth/passkeys";
+
 import { PasskeyOffer } from "./PasskeyOffer";
 
 vi.mock("@lingui/react/macro", () => ({
   useLingui: () => ({ t: (strings: TemplateStringsArray) => strings.join("") }),
   Trans: ({ children }: { children: ReactNode }) => children,
 }));
+
 vi.mock("@rakazo/ui-web", () => ({
   Button: ({
     variant: _variant,
     size: _size,
     ...props
-  }: ComponentProps<"button"> & { variant?: string; size?: string }) => <button {...props} />,
+  }: ComponentProps<"button"> & {
+    variant?: string;
+    size?: string;
+  }) => <button {...props} />,
 }));
+
 vi.mock("../../lib/auth/auth", () => ({
   authClient: {
     useSession: vi.fn(),
     passkey: { listUserPasskeys: vi.fn(), addPasskey: vi.fn() },
   },
 }));
+
 vi.mock("../../lib/auth/passkeys", async (importActual) => ({
   ...(await importActual<typeof Passkeys>()),
   usePasskeysSupported: vi.fn(),
 }));
 
 const created = new Date("2026-10-21T10:00:00Z");
+
 let host: HTMLDivElement;
+
 let root: ReturnType<typeof createRoot>;
 
-function signedIn(sessionCreatedAt: Date) {
+function signedIn(sessionCreatedAt: Date, userId = "user-1") {
   vi.mocked(authClient.useSession).mockReturnValue({
     data: {
-      user: { id: "user-1", createdAt: created },
+      user: { id: userId, createdAt: created },
       session: { createdAt: sessionCreatedAt },
     },
   } as unknown as ReturnType<typeof authClient.useSession>);
@@ -49,7 +66,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   window.localStorage.clear();
   vi.mocked(usePasskeysSupported).mockReturnValue(true);
-  signedIn(new Date(created.getTime() + 1_000));
+  signedIn(new Date(created.getTime() + 1000));
   vi.mocked(authClient.passkey.listUserPasskeys).mockResolvedValue({
     data: [],
     error: null,
@@ -85,7 +102,7 @@ it("stays hidden when the browser cannot use passkeys", async () => {
 });
 
 it("stays hidden for later sessions without asking for passkeys", async () => {
-  signedIn(new Date(created.getTime() + 2 * 60 * 60_000));
+  signedIn(new Date(created.getTime() + 2 * 60 * 60000));
   await render();
   expect(offer()).toBeNull();
   expect(authClient.passkey.listUserPasskeys).not.toHaveBeenCalled();
@@ -106,7 +123,6 @@ it("remembers a dismissal", async () => {
   await act(async () => dismiss?.click());
   expect(offer()).toBeNull();
   expect(window.localStorage.getItem(passkeyOfferDismissedKey("user-1"))).not.toBeNull();
-
   await act(async () => root.unmount());
   root = createRoot(host);
   await render();
@@ -152,6 +168,40 @@ it("closes when a passkey is added elsewhere on the page", async () => {
   await act(async () => passkeysChanged());
   expect(offer()).toBeNull();
 });
+
+for (const outcome of ["success", "error", "rejection"] as const) {
+  it(`ignores a passkey ceremony's ${outcome} after an account switch`, async () => {
+    let finish!: (result: unknown) => void;
+    let reject!: (error: Error) => void;
+    vi.mocked(authClient.passkey.addPasskey).mockImplementation(
+      () =>
+        new Promise((resolve, fail) => {
+          finish = resolve as typeof finish;
+          reject = fail;
+        }) as never,
+    );
+    await render();
+    const add = Array.from(host.querySelectorAll("button")).find(
+      (button) => button.textContent === "Add passkey",
+    );
+    await act(async () => add?.click());
+    signedIn(new Date(created.getTime() + 1000), "user-2");
+    await render();
+    expect(offer()).not.toBeNull();
+    await act(async () => {
+      if (outcome === "rejection") reject(new Error("stale"));
+      else
+        finish({
+          data: outcome === "success" ? {} : null,
+          error: outcome === "error" ? { message: "stale" } : null,
+        });
+    });
+    expect(offer()).not.toBeNull();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(window.localStorage.getItem(passkeyOfferDismissedKey("user-1"))).toBeNull();
+    expect(window.localStorage.getItem(passkeyOfferDismissedKey("user-2"))).toBeNull();
+  });
+}
 
 /** Saves need a query client; each root gets its own. */
 function createRoot(container: Element) {

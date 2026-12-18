@@ -1,13 +1,20 @@
 // @vitest-environment jsdom
-
 import type { Deferred } from "@rakazo/core/test-async";
+
 import { deferred } from "@rakazo/core/test-async";
+
 import type { ReactNode } from "react";
+
 import { act, createElement } from "react";
+
 import type { Root } from "react-dom/client";
+
 import { createRoot } from "react-dom/client";
+
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
 import ChangePassword from "../../app/(settings)/change-password";
+
 import { announceToScreenReader } from "../native/announce";
 
 vi.mock("../native/announce", () => ({ announceToScreenReader: vi.fn() }));
@@ -22,25 +29,37 @@ const session = vi.hoisted(() => ({
   }),
 }));
 
+vi.mock("../api/api", () => ({ changePassword: session.changePassword }));
+
+vi.mock("../i18n/i18n", () => ({ useI18n: () => ({ t: (text: string) => text }) }));
+
 vi.mock("../calls/call-session", () => ({
   endCallBeforeSessionEnd: session.endCallBeforeSessionEnd,
 }));
+
 vi.mock("./api-auth", () => ({ changePassword: session.changePassword }));
+
 vi.mock("../appearance/appearance", () => ({ mobileTokens: () => ({ destructive: "red" }) }));
+
 vi.mock("../native/native", () => ({
   native: { page: "white", fill: "gray", tertiaryLabel: "gray", label: "black" },
   useThemedStyles: (create: () => unknown) => create(),
 }));
+
 vi.mock("../layout/side-insets", () => ({ useSideInsets: () => ({}) }));
+
 vi.mock("../api/user-error", () => ({
   errorText: (_error: unknown, fallback: string) => fallback,
 }));
+
 vi.mock("expo-router", () => ({
   useRouter: () => ({ canGoBack: () => true, back: vi.fn(), replace: vi.fn() }),
 }));
+
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
 }));
+
 vi.mock("../../components/native/native-action-button", () => ({
   NativeActionButton: ({
     label,
@@ -52,6 +71,7 @@ vi.mock("../../components/native/native-action-button", () => ({
     disabled?: boolean;
   }) => createElement("button", { type: "button", disabled, onClick: onPress }, label),
 }));
+
 vi.mock("react-native", () => {
   const View = ({ children }: { children?: ReactNode }) => createElement("div", null, children);
   return {
@@ -75,12 +95,17 @@ vi.mock("react-native", () => {
         "aria-label": accessibilityLabel,
         disabled: editable === false,
         value,
-        onChange: (event: { target: { value: string } }) => onChangeText?.(event.target.value),
+        onChange: (event: {
+          target: {
+            value: string;
+          };
+        }) => onChangeText?.(event.target.value),
       }),
   };
 });
 
 let root: Root;
+
 let container: HTMLDivElement;
 
 beforeEach(() => {

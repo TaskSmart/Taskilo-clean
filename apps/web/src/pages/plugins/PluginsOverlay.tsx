@@ -48,16 +48,27 @@ import { useBoundSpaceId } from "../../lib/query/space-rpc";
 import { errorCode, errorText } from "../../lib/query/user-error";
 import { useOrganizations } from "../../lib/spaces/organizations";
 import { AddMenu } from "./add-menu";
+
 import { ConnectorDetail } from "./connector-detail";
+
 import { DomainSearch, useDomainSearch } from "./domain-search";
+
 import { GithubImport } from "./github-import";
+
 import { ManageView } from "./manage-view";
+
 import type { TileContext } from "./parts";
+
 import { ViewTitle } from "./parts";
+
 import { PluginBrowse } from "./plugin-browse";
+
 import type { SourceKind } from "./source-form";
+
 import { SourceFormView, useSourceForm } from "./source-form";
+
 import { PLUGIN_PAGE_SIZE, useCatalogBrowse } from "./use-catalog-browse";
+
 import { usePluginConnections } from "./use-plugin-connections";
 
 type OverlayView = "browse" | "manage" | "github" | "source" | "browseMcp" | "domain";
@@ -125,6 +136,7 @@ export function PluginsOverlay({
     pending,
     setPending,
     catalogError,
+    signInNotice,
     setCatalogError,
     itemConnected,
     connect,
@@ -149,7 +161,6 @@ export function PluginsOverlay({
   } = browse;
   const sourceForm = useSourceForm();
   const domainSearch = useDomainSearch();
-
   const detailItem = useMemo(() => {
     if (!detailKey) return null;
     return (
@@ -158,7 +169,6 @@ export function PluginsOverlay({
       ) ?? null
     );
   }, [catalog, detailKey]);
-
   const pluginServers = (install: CapabilityInstall | undefined) =>
     install ? mcpServers.filter((server) => server.installId === install.id) : [];
   const standaloneServers = mcpServers.filter((server) => !server.installId);
@@ -191,30 +201,24 @@ export function PluginsOverlay({
       return { key: install.id, name: entry?.displayName ?? install.name, logo: entry?.logo };
     }),
   ].slice(0, 4);
-
   const browsing = !plugin && !detailItem && view === "browse";
-
   function openPlugin(selection: PluginSelection) {
     setCatalogError(null);
     setPlugin(selection);
   }
-
   /** A managed app whose brand also has a plugin opens one page with its skills. */
   function openApp(item: ConnectionCatalogItem) {
     const entry = pluginForApp.get(catalogItemKey(item));
     if (entry) openPlugin(pluginSelection(entry));
     else openDetail(item);
   }
-
   const appForPlugin = (selection: PluginSelection) => {
     const entry = catalogEntries.find((row) => row.installedSource === selection.installedSource);
     return entry ? managedAppFor(entry, catalog) : undefined;
   };
-
   function installedSelection(install: CapabilityInstall): PluginSelection {
     return installedPluginSelection(install, catalogEntries);
   }
-
   function managedLink(selection: PluginSelection): ManagedAppLink | undefined {
     const item = appForPlugin(selection);
     if (!item) return undefined;
@@ -235,16 +239,13 @@ export function PluginsOverlay({
       },
     };
   }
-
   function openDetail(item: ConnectionCatalogItem) {
     setCatalogError(null);
     setDetailKey({ connectorId: item.connectorId, slug: item.slug });
   }
-
   function closeDetail() {
     setDetailKey(null);
   }
-
   const tileContext: TileContext = {
     connections: state,
     pluginForApp,
@@ -253,7 +254,6 @@ export function PluginsOverlay({
     organizationName,
     onOpenChatApp: onOpenMessaging,
   };
-
   function beginSource(kind: SourceKind, preset: McpSourcePreset | null = null) {
     if (preset?.url && addedMcpEndpoints(sources, mcpServers).has(preset.url)) {
       openAddView("manage");
@@ -269,7 +269,6 @@ export function PluginsOverlay({
     sourceAction.current += 1;
     if (pending === "install-source") setPending(null);
   }
-
   function beginCatalogSurface(
     result: IntegrationCatalogResult,
     surface: IntegrationCatalogSurface,
@@ -283,7 +282,6 @@ export function PluginsOverlay({
     sourceAction.current += 1;
     if (pending === "install-source") setPending(null);
   }
-
   async function installSource() {
     const { sourceKind, sourcePreset, sourceName, sourceUrl, credential, authType, authName } =
       sourceForm;
@@ -361,7 +359,6 @@ export function PluginsOverlay({
       if (!savedForOauth && action === sourceAction.current) setPending(null);
     }
   }
-
   async function removeSource(install: CapabilityInstall) {
     if (reachesOtherSpaces(install.availability, spaceCount) && confirmingSource !== install.id) {
       setConfirmingSource(install.id);
@@ -384,7 +381,6 @@ export function PluginsOverlay({
       setPending(null);
     }
   }
-
   function openAddView(next: OverlayView) {
     setPlugin(null);
     setDetailKey(null);
@@ -394,7 +390,6 @@ export function PluginsOverlay({
     if (pending === "install-source") setPending(null);
     setView(next);
   }
-
   function leaveSource() {
     sourceForm.close();
     setSourceError(null);
@@ -403,7 +398,6 @@ export function PluginsOverlay({
     if (pending === "install-source") setPending(null);
     setView(sourceBack);
   }
-
   return (
     <Dialog
       open
@@ -412,7 +406,7 @@ export function PluginsOverlay({
       }}
     >
       <DialogContent showCloseButton={false} size="2xl" className="bg-card">
-        <DialogHeader className="flex-row flex-wrap items-start gap-2 px-8 pt-7">
+        <DialogHeader className="flex-row flex-wrap items-start gap-2 px-4 pt-5 sm:px-8 sm:pt-7">
           <DialogTitle className="mr-auto text-heading2 text-foreground">
             <Trans>Integrations</Trans>
           </DialogTitle>
@@ -495,7 +489,7 @@ export function PluginsOverlay({
         </DialogHeader>
 
         {browsing ? (
-          <div className="space-y-4 px-8 pt-4">
+          <div className="space-y-4 px-4 pt-4 sm:px-8">
             <Input
               disabled={loading}
               value={query}
@@ -578,7 +572,7 @@ export function PluginsOverlay({
         <div
           id="integration-list"
           hidden={loading}
-          className="rk-scroll flex-1 overflow-y-auto px-8 py-6"
+          className="rk-scroll flex-1 overflow-y-auto px-4 py-6 sm:px-8"
         >
           {catalogError || loadError ? (
             <div className="mb-4 flex items-center gap-3">
@@ -589,6 +583,11 @@ export function PluginsOverlay({
                 </Button>
               ) : null}
             </div>
+          ) : null}
+          {signInNotice ? (
+            <p role="status" className="mb-4 text-body text-muted-foreground">
+              {signInNotice}
+            </p>
           ) : null}
 
           {plugin ? (

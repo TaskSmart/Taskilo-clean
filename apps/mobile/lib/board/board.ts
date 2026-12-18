@@ -1,6 +1,7 @@
 import { t } from "@lingui/core/macro";
 import type { Ticket, TicketStatus } from "@rakazo/contracts";
 import { TICKET_STATUSES } from "@rakazo/contracts";
+import { t as translate } from "../i18n/i18n";
 
 /** The board's columns, in the order the web board shows them. */
 export const BOARD_COLUMN_STATUSES = TICKET_STATUSES;
@@ -28,16 +29,16 @@ export function boardRefreshFailure(detail: string): string {
 export function ticketStatusLabel(status: TicketStatus): string {
   switch (status) {
     case "todo":
-      return t`To do`;
+      return translate("To do");
     case "doing":
-      return t`In progress`;
+      return translate("In progress");
     case "review":
-      return t`In review`;
+      return translate("In review");
     case "blocked":
-      return t`Blocked`;
+      return translate("Blocked");
     case "done":
-      return t`Done`;
+      return translate("Done");
     case "closed":
-      return t`Won't do`;
+      return translate("Won't do");
   }
 }

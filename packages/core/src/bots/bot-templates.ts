@@ -1,5 +1,11 @@
 import type { BotTemplate, ConnectionCatalogItem } from "@rakazo/contracts";
+import { COACH_TEMPLATE_ID } from "@rakazo/contracts";
 import { matchConnectedAppCatalog } from "../integrations/app-connect.js";
+import {
+  FEATURED_CONNECTOR_LABELS,
+  matchFeaturedConnectorId,
+} from "../integrations/featured-connectors.js";
+import { coachInstructions } from "./coach.prompt.js";
 
 /**
  * Reviewed, ready-made bots. Bump a template's `version` whenever any of its content changes:
@@ -220,6 +226,32 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = [
     ],
     apps: [],
   },
+  {
+    id: COACH_TEMPLATE_ID,
+    version: 1,
+    name: "Coach",
+    description: "Fitness and nutrition",
+    summary: "Plan workouts, log meals and runs, and track your fitness progress",
+    sample: "Open **Today** to build a training plan, log a meal, or record a workout.",
+    instructions: coachInstructions,
+    skills: [],
+    // Built-in checks: each installs paused and runs Coach's own check, never a model.
+    routines: [
+      {
+        name: "Weekly review",
+        prompt: "Review this week's training and nutrition.",
+        crons: ["0 18 * * 0"],
+        handler: "coach.weekly",
+      },
+      {
+        name: "Food check-in",
+        prompt: "Check in if no meal was logged in the meal window.",
+        crons: ["30 13 * * *"],
+        handler: "coach.food",
+      },
+    ],
+    apps: [],
+  },
 ];
 
 export function findBotTemplate(id: string): BotTemplate | undefined {
@@ -234,5 +266,13 @@ export function botTemplateApps(
   return template.apps.flatMap((app) => {
     const entry = matchConnectedAppCatalog(catalog, app);
     return entry ? [entry] : [];
+  });
+}
+
+/** Human names for optional apps in a reviewed template, independent of connector providers. */
+export function botTemplateAppNames(template: Pick<BotTemplate, "apps">): string[] {
+  return template.apps.map((app) => {
+    const featured = matchFeaturedConnectorId(app);
+    return featured ? FEATURED_CONNECTOR_LABELS[featured] : app === "github" ? "GitHub" : app;
   });
 }

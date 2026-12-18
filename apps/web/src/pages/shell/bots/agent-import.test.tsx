@@ -1,15 +1,24 @@
 // @vitest-environment jsdom
-
 import { i18n } from "@lingui/core";
+
 import type { AgentImportPlan, Bot } from "@rakazo/contracts";
+
 import type * as Core from "@rakazo/core";
+
 import type { Deferred } from "@rakazo/core/test-async";
+
 import { deferred } from "@rakazo/core/test-async";
+
 import { QueryClient } from "@tanstack/react-query";
+
 import type { ReactNode } from "react";
+
 import { act } from "react";
+
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+
 import { AGENT_DOCUMENT_MAX_BYTES } from "../../../lib/bots/agent-document";
+
 import { createQueryRoot } from "../../../lib/query/query-root.test-support";
 
 vi.mock("@lingui/react/macro", () => {
@@ -24,17 +33,32 @@ vi.mock("@lingui/react/macro", () => {
 });
 
 const importPreview = vi.fn();
+
 const importCreate = vi.fn();
+
+const space = vi.hoisted(() => ({ id: "space-one" }));
+
 const importMany = vi.fn();
+
 vi.mock("../../../lib/query/rpc", () => {
   const rpc = {
     bots: {
-      importPreview: (input: unknown) => importPreview(input),
+      importPreview: (input: unknown, options: unknown) => importPreview(input, options),
       importCreate: (input: unknown) => importCreate(input),
       importMany: (input: unknown) => importMany(input),
     },
   };
-  return { rpc, rpcForSpace: () => rpc, createSpaceRpc: () => rpc, selectedSpaceId: () => null };
+  return {
+    rpc,
+    rpcForSpace: (spaceId: string) => ({
+      bots: {
+        ...rpc.bots,
+        importCreate: (input: unknown) => importCreate(input, { context: { spaceId } }),
+      },
+    }),
+    createSpaceRpc: () => rpc,
+    selectedSpaceId: () => space.id,
+  };
 });
 
 vi.mock("@rakazo/core", async (importOriginal) => ({
@@ -52,6 +76,7 @@ vi.mock("@rakazo/core", async (importOriginal) => ({
 import { AgentImportForm } from "./agent-import";
 
 let root: ReturnType<typeof createQueryRoot> | null = null;
+
 let container: HTMLDivElement | null = null;
 
 function press(label: string) {
@@ -86,17 +111,30 @@ function field<T extends Element>(selector: string) {
 }
 
 beforeEach(() => {
+  space.id = "space-one";
+
   importPreview.mockReset();
+
   importCreate.mockReset();
+
   importMany.mockReset();
+
   i18n.load("en", {});
+
   i18n.activate("en");
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+  (
+    globalThis as {
+      IS_REACT_ACT_ENVIRONMENT?: boolean;
+    }
+  ).IS_REACT_ACT_ENVIRONMENT = true;
+
   window.matchMedia ??= (() => ({
     matches: true,
     addEventListener() {},
     removeEventListener() {},
   })) as unknown as typeof window.matchMedia;
+
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}
@@ -110,33 +148,36 @@ describe("choosing backups while a file is being read", () => {
     Object.defineProperty(file, "arrayBuffer", { value: () => read });
     return file;
   }
-
   async function render() {
-    importPreview.mockImplementation(async ({ files }: { files: { content: string }[] }) => ({
-      ...plan,
-      suggestedName: files[0]?.content,
-    }));
+    importPreview.mockImplementation(
+      async ({
+        files,
+      }: {
+        files: {
+          content: string;
+        }[];
+      }) => ({
+        ...plan,
+        suggestedName: files[0]?.content,
+      }),
+    );
     await open("OpenClaw");
     return field<HTMLInputElement>('[data-testid="agent-import-archive"]');
   }
-
   async function documentInput() {
     await press("Back");
     await press("Another assistant");
     return field<HTMLInputElement>('[data-testid="agent-import-document"]');
   }
-
   async function select(input: HTMLInputElement, file?: File) {
     await act(async () => {
       Object.defineProperty(input, "files", { configurable: true, value: file ? [file] : [] });
       input.dispatchEvent(new Event("change", { bubbles: true }));
     });
   }
-
   function names() {
     return [...container!.querySelectorAll("input")].map((input) => input.value);
   }
-
   it("keeps the newer preview when an older backup finishes later", async () => {
     const first = deferred<ArrayBuffer>();
     const second = deferred<ArrayBuffer>();
@@ -145,25 +186,21 @@ describe("choosing backups while a file is being read", () => {
     await select(input, backup(second.promise));
     await act(async () => second.resolve(new Uint8Array([2]).buffer));
     expect(names()).toContain("Second");
-
     await act(async () => first.resolve(new Uint8Array([1]).buffer));
     expect(names()).toContain("Second");
     expect(names()).not.toContain("First");
     expect(importPreview).toHaveBeenCalledTimes(1);
   });
-
   it("does not show a late failure over the newer preview", async () => {
     const first = deferred<ArrayBuffer>();
     const input = await render();
     await select(input, backup(first.promise));
     await select(input, backup(Promise.resolve(new Uint8Array([2]).buffer)));
     expect(names()).toContain("Second");
-
     await act(async () => first.reject(new Error("read failed")));
     expect(names()).toContain("Second");
     expect(container!.querySelector('[role="alert"]')).toBeNull();
   });
-
   it("keeps a document selected while an older backup is still reading", async () => {
     const first = deferred<ArrayBuffer>();
     const archive = await render();
@@ -172,13 +209,11 @@ describe("choosing backups while a file is being read", () => {
     Object.defineProperty(documentFile, "text", { value: async () => "Document" });
     await select(await documentInput(), documentFile);
     expect(names()).toContain("Document");
-
     await act(async () => first.resolve(new Uint8Array([1]).buffer));
     expect(names()).toContain("Document");
     expect(names()).not.toContain("First");
     expect(importPreview).toHaveBeenCalledTimes(1);
   });
-
   it("keeps a backup selected while an older document is still reading", async () => {
     const documentRead = deferred<string>();
     await render();
@@ -192,13 +227,11 @@ describe("choosing backups while a file is being read", () => {
       backup(Promise.resolve(new Uint8Array([2]).buffer)),
     );
     expect(names()).toContain("Second");
-
     await act(async () => documentRead.resolve("Document"));
     expect(names()).toContain("Second");
     expect(names()).not.toContain("Document");
     expect(importPreview).toHaveBeenCalledTimes(1);
   });
-
   it("reports an oversized document and releases busy state while an older preview is pending", async () => {
     const finishPreview = deferred<AgentImportPlan>();
     const archive = await render();
@@ -207,7 +240,6 @@ describe("choosing backups while a file is being read", () => {
     const button = (label: string) =>
       [...container!.querySelectorAll("button")].find((item) => item.textContent === label)!;
     expect(button("Choose backup").disabled).toBe(true);
-
     const documentFile = new File([], "large.md", { type: "text/markdown" });
     Object.defineProperty(documentFile, "size", { value: AGENT_DOCUMENT_MAX_BYTES + 1 });
     await select(await documentInput(), documentFile);
@@ -215,7 +247,6 @@ describe("choosing backups while a file is being read", () => {
       "These files are too large to import.",
     );
     expect(button("Choose file").disabled).toBe(false);
-
     await act(async () => finishPreview.resolve({ ...plan, suggestedName: "First" }));
     expect(container!.querySelector('[role="alert"]')?.textContent).toContain(
       "These files are too large to import.",
@@ -223,7 +254,6 @@ describe("choosing backups while a file is being read", () => {
     expect(container!.querySelector('[data-testid="agent-import-preview"]')).toBeNull();
     expect(button("Choose file").disabled).toBe(false);
   });
-
   it("discards a pending backup when the native file picker is cancelled", async () => {
     const first = deferred<ArrayBuffer>();
     const input = await render();
@@ -235,7 +265,6 @@ describe("choosing backups while a file is being read", () => {
     expect(importPreview).not.toHaveBeenCalled();
     expect(container!.querySelector('[data-testid="agent-import-files"]')).not.toBeNull();
   });
-
   it("discards a pending backup when the selection is cleared", async () => {
     const first = deferred<ArrayBuffer>();
     const input = await render();
@@ -245,7 +274,6 @@ describe("choosing backups while a file is being read", () => {
     expect(importPreview).not.toHaveBeenCalled();
     expect(container!.querySelector('[data-testid="agent-import-files"]')).not.toBeNull();
   });
-
   it.each(["Back", "Close"])("discards a pending backup on %s", async (label) => {
     const first = deferred<ArrayBuffer>();
     const input = await render();
@@ -255,7 +283,6 @@ describe("choosing backups while a file is being read", () => {
     await act(async () => first.resolve(new Uint8Array([1]).buffer));
     expect(importPreview).not.toHaveBeenCalled();
   });
-
   it("discards a pending backup on unmount", async () => {
     const first = deferred<ArrayBuffer>();
     const input = await render();
@@ -265,7 +292,6 @@ describe("choosing backups while a file is being read", () => {
     await act(async () => first.resolve(new Uint8Array([1]).buffer));
     expect(importPreview).not.toHaveBeenCalled();
   });
-
   it("shows the current backup read failure", async () => {
     const current = deferred<ArrayBuffer>();
     const input = await render();
@@ -333,7 +359,6 @@ describe("an item whose text looks like it contains a key", () => {
       reply.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await press("Continue");
-
     const box = (label: string) =>
       container!.querySelector<HTMLElement>(`[role="checkbox"][aria-label="${label}"]`)!;
     const memory = container!.querySelector('[data-testid="agent-import-memory"]')!;
@@ -343,11 +368,9 @@ describe("an item whose text looks like it contains a key", () => {
     expect(box("Instructions")).toBeNull();
     await press("Instructions");
     expect(box("Instructions").getAttribute("aria-checked")).toBe("true");
-
     await act(async () => box("notes").click());
     expect(box("notes").getAttribute("aria-checked")).toBe("true");
   });
-
   it("never shows a key as a title: a key-looking heading or skill name gets a plain label", async () => {
     // Synthetic, built from parts so no scanner mistakes it for a leak.
     const key = ["sk", "-proj-", "Ab3dE5gH7jK9mN1pQ2rS4tU6vW8xY0zA12345678"].join("");
@@ -421,15 +444,42 @@ describe("creating a bot", () => {
     const { onClose, onCreated } = await openPreview();
     await act(async () => button("Create").click());
     expect(button("Back").disabled).toBe(true);
-
     await act(async () => button("Back").click());
     expect(onClose).not.toHaveBeenCalled();
     expect(container!.querySelector('[data-testid="agent-import-preview"]')).not.toBeNull();
     expect(button("Creating…").disabled).toBe(true);
-
     await act(async () => finish.resolve({ id: "bot-1" } as Bot));
     expect(onCreated).toHaveBeenCalledTimes(1);
     expect(importCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("pins preview and creation to the original Space and ignores a late result after a switch", async () => {
+    let finish!: (bot: Bot) => void;
+    const finishGate = deferred<Bot>();
+    finish = finishGate.resolve;
+    importCreate.mockReturnValue(finishGate.promise);
+    const { onCreated } = await openPreview();
+    expect(importPreview.mock.calls[0]?.[1]).toEqual({ context: { spaceId: "space-one" } });
+    await act(async () => button("Create").click());
+    expect(importCreate.mock.calls[0]?.[1]).toEqual({ context: { spaceId: "space-one" } });
+    space.id = "space-two";
+    await act(async () => finish({ id: "bot-1" } as Bot));
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it("ignores creation after the account's form was unmounted", async () => {
+    let finish!: (bot: Bot) => void;
+    const finishGate = deferred<Bot>();
+    finish = finishGate.resolve;
+    importCreate.mockReturnValue(finishGate.promise);
+    const { onCreated } = await openPreview();
+    await act(async () => button("Create").click());
+    await act(async () => {
+      root!.unmount();
+      root = null;
+    });
+    await act(async () => finish({ id: "bot-1" } as Bot));
+    expect(onCreated).not.toHaveBeenCalled();
   });
 
   it("lets Back leave the preview after creation fails", async () => {
@@ -471,7 +521,6 @@ describe("creating a bot", () => {
     });
     await press("Continue");
     expect(container!.querySelector('[data-testid="agent-import-preview"]')).not.toBeNull();
-
     await act(async () => refuse.reject(new Error("denied")));
     await act(async () => button("Back").click());
     expect(container!.querySelector('[data-testid="agent-import-another"]')).not.toBeNull();
@@ -483,7 +532,6 @@ describe("a plain-HTTP LAN server, where crypto.randomUUID is missing", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
-
   it("previews a pasted document", async () => {
     vi.stubGlobal("crypto", {
       getRandomValues: (bytes: Uint8Array) => {
@@ -539,12 +587,25 @@ describe("a Grok Bot reply with several Bots", () => {
     ...container!.querySelectorAll('[data-testid="agent-import-grok-bots"] [role="checkbox"]'),
   ];
   const sent = () =>
-    (importMany.mock.calls.at(-1)![0] as { agents: { files: { content: string }[] }[] }).agents.map(
+    (
+      importMany.mock.calls.at(-1)![0] as {
+        agents: {
+          files: {
+            content: string;
+          }[];
+        }[];
+      }
+    ).agents.map(
       (agent) =>
-        (JSON.parse(agent.files[0]!.content) as { bots: { name: string }[] }).bots[0]!.name,
+        (
+          JSON.parse(agent.files[0]!.content) as {
+            bots: {
+              name: string;
+            }[];
+          }
+        ).bots[0]!.name,
     );
   const bot = (name: string) => ({ bot: { id: name, name } as Bot });
-
   it("imports only the ticked Bots in one request, then opens the first", async () => {
     await paste();
     expect(boxes()).toHaveLength(3);
@@ -555,7 +616,6 @@ describe("a Grok Bot reply with several Bots", () => {
     expect(sent()).toEqual(["Bramble", "Finch"]);
     expect(created).toEqual(["Bramble"]);
   });
-
   it("keeps the list after a refusal, and imports again only what is left", async () => {
     await paste();
     importMany.mockResolvedValue([bot("Bramble"), { error: "Too long" }, bot("Finch")]);
@@ -563,13 +623,11 @@ describe("a Grok Bot reply with several Bots", () => {
     expect(created).toEqual([]);
     expect(container!.textContent).toContain("Too long");
     expect(boxes()).toHaveLength(1);
-
     importMany.mockResolvedValue([bot("Wren")]);
     await press("Import 1 Bot");
     expect(sent()).toEqual(["Wren"]);
     expect(created).toEqual(["Bramble"]);
   });
-
   it("finishes with what was imported once the refused Bots are unticked", async () => {
     await paste();
     importMany.mockResolvedValue([
@@ -588,40 +646,58 @@ describe("a Grok Bot reply with several Bots", () => {
     await press("Done");
     expect(created).toEqual(["Bramble"]);
   });
-
   it("reviews one Bot on its own, and comes back to the list keeping what was imported", async () => {
     importPreview.mockResolvedValue(plan);
     await paste();
     importMany.mockResolvedValue([bot("Bramble"), { error: "Too long" }, bot("Finch")]);
     await press("Import 3 Bots");
-    const key = (importMany.mock.calls[0]![0] as { agents: { importKey: string }[] }).agents[1]!
-      .importKey;
+    const key = (
+      importMany.mock.calls[0]![0] as {
+        agents: {
+          importKey: string;
+        }[];
+      }
+    ).agents[1]!.importKey;
     await press("Review Wren");
     expect(importPreview).toHaveBeenCalledTimes(1);
     expect(container!.querySelector('[data-testid="agent-import-preview"]')).not.toBeNull();
-
     await press("Back");
     expect(boxes()).toHaveLength(1);
     importMany.mockResolvedValue([bot("Wren")]);
     await press("Import 1 Bot");
     expect(
-      (importMany.mock.calls[1]![0] as { agents: { importKey: string }[] }).agents[0]!.importKey,
+      (
+        importMany.mock.calls[1]![0] as {
+          agents: {
+            importKey: string;
+          }[];
+        }
+      ).agents[0]!.importKey,
     ).toBe(key);
   });
-
   it("creates a reviewed Bot under the key its batch used", async () => {
     importPreview.mockResolvedValue(plan);
     await paste();
     importMany.mockRejectedValue(new Error("server down"));
     await press("Import 3 Bots");
-    const key = (importMany.mock.calls[0]![0] as { agents: { importKey: string }[] }).agents[1]!
-      .importKey;
+    const key = (
+      importMany.mock.calls[0]![0] as {
+        agents: {
+          importKey: string;
+        }[];
+      }
+    ).agents[1]!.importKey;
     await press("Review Wren");
     importCreate.mockResolvedValue({ id: "wren", name: "Wren" });
     await press("Create");
-    expect((importCreate.mock.calls[0]![0] as { importKey: string }).importKey).toBe(key);
+    expect(
+      (
+        importCreate.mock.calls[0]![0] as {
+          importKey: string;
+        }
+      ).importKey,
+    ).toBe(key);
   });
-
   it("forgets the Bots on Back", async () => {
     await paste();
     await press("Back");
@@ -645,7 +721,6 @@ describe("choosing Grok Bot files", () => {
     const button = (label: string) =>
       [...grok.querySelectorAll("button")].find((item) => item.textContent === label)!;
     expect(button("Continue").disabled).toBe(false);
-
     let finish!: Deferred<string>;
     const file = new File(["{}"], "grok-bot-export-a.json", { type: "application/json" });
     Object.defineProperty(file, "text", {

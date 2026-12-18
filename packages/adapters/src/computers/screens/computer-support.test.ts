@@ -1,5 +1,7 @@
 import path from "node:path";
+
 import { describe, expect, it } from "vitest";
+
 import {
   displayBotWorkspacePath,
   resolveBotUploadPath,
@@ -9,17 +11,16 @@ import {
   workspaceCwd,
   workspacePath,
 } from "./computer-support.js";
+
 import { teamWorkspaceInstruction } from "./computer-support.prompt.js";
 
 describe("workspaceCwd", () => {
   const root = "/home/user/rakazo-home";
-
   it("maps empty, '.', '/', the root and home aliases to the root", () => {
     for (const cwd of [undefined, "", ".", "/", root, "/home/rakazo", "/home/user"]) {
       expect(workspaceCwd(root, cwd, ["/home/user"])).toBe(root);
     }
   });
-
   it("keeps paths inside the root, a home alias or the bot-visible home", () => {
     expect(workspaceCwd(root, `${root}/notes/a`, ["/home/user"])).toBe(`${root}/notes/a`);
     expect(workspaceCwd(root, "/home/rakazo/notes", ["/home/user"])).toBe(`${root}/notes`);
@@ -27,7 +28,6 @@ describe("workspaceCwd", () => {
     expect(workspaceCwd(root, "notes/a")).toBe(`${root}/notes/a`);
     expect(workspaceCwd(root, "/etc")).toBe(`${root}/etc`);
   });
-
   it("rejects '..' segments, including under an absolute workspace path", () => {
     for (const cwd of [
       `${root}/../etc`,
@@ -195,5 +195,19 @@ describe("resolveBotUploadPath", () => {
     expect(() => resolveBotUploadPath("team", "bot-1", "bots/bot-2/secret.txt")).toThrow(
       /escapes the bot workspace/,
     );
+  });
+});
+
+describe("dedicated computer shell home", () => {
+  it.each([
+    ["~", undefined],
+    ["~/src", "src"],
+    ["~\\src", "src"],
+    ["src", "src"],
+    [undefined, undefined],
+    ["~user/src", "~user/src"],
+    ["/absolute/project", "/absolute/project"],
+  ])("resolves %s without interpreting another user's home", (requested, expected) => {
+    expect(resolveBotWorkspaceCwd("dedicated", "bot-1", requested)).toBe(expected);
   });
 });

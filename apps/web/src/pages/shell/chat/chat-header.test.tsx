@@ -7,10 +7,13 @@ import type { ComponentProps, ReactNode } from "react";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const billing = vi.hoisted(() => ({ status: null as Partial<BillingStatus> | null }));
 const writeText = vi.hoisted(() => vi.fn(async () => undefined));
+
+vi.mock("../coach/coach-control", () => ({ CoachControl: () => null }));
 
 vi.mock("@lingui/react/macro", () => ({
   useLingui: () => ({
@@ -73,26 +76,33 @@ afterEach(() => {
 function renderHeader({ inGroup = false } = {}) {
   act(() =>
     root.render(
-      <ChatHeader
-        inGroup={inGroup}
-        active={
-          inGroup ? undefined : ({ id: "bot-1", name: "Helper", color: BOT_COLORS[0] } as Bot)
-        }
-        activeGroup={undefined}
-        activeSnapshot={null}
-        phoneCallsEnabled={false}
-        voiceReady={false}
-        inCall={false}
-        panelOpen={false}
-        onOpenNavigation={() => undefined}
-        onTogglePanel={() => undefined}
-        onCall={() => undefined}
-      />,
+      <MemoryRouter>
+        <ChatHeader
+          inGroup={inGroup}
+          active={
+            inGroup ? undefined : ({ id: "bot-1", name: "Helper", color: BOT_COLORS[0] } as Bot)
+          }
+          activeGroup={undefined}
+          activeSnapshot={null}
+          phoneCallsEnabled={false}
+          voiceReady={false}
+          inCall={false}
+          panelOpen={false}
+          onOpenNavigation={() => undefined}
+          onTogglePanel={() => undefined}
+          onCall={() => undefined}
+        />
+      </MemoryRouter>,
     ),
   );
 }
 
 const gift = () => container.querySelector<HTMLButtonElement>('[aria-label="Invite a friend"]');
+
+it("offers Meetings in a bot chat independently of phone calling", () => {
+  renderHeader();
+  expect(container.querySelector('button[aria-label="Meetings"]')).not.toBeNull();
+});
 
 it("clears the macOS traffic lights beside Open navigation on a narrow desktop window", () => {
   window.rakazoDesktop = { platform: "darwin" } as never;

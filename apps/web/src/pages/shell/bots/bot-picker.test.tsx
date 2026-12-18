@@ -70,6 +70,7 @@ it("matches the French New bot label without losing English aliases or bot searc
           bots={bots}
           onCreateBot={onCreateBot}
           onImportAgent={onImportAgent}
+          onOpenTemplates={vi.fn()}
           onOpenBot={onOpenBot}
           onCreateGroup={vi.fn()}
           onCreateSpace={vi.fn()}

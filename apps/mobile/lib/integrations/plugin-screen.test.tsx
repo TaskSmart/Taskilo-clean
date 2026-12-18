@@ -23,7 +23,9 @@ const state = vi.hoisted(() => ({
   params: {} as Record<string, string>,
   botId: "",
   focused: true,
-  header: undefined as undefined | (() => ReactElement<{ label: string; onPress: () => void }>),
+  header: undefined as
+    | undefined
+    | (() => ReactElement<{ label: string; onPress: () => void; disabled?: boolean }>),
 }));
 vi.mock("../api/api", () => ({
   currentApiBase: () => "https://app.example.test",
@@ -203,6 +205,15 @@ const pinned = {
     headers: { "x-rakazo-space-id": "space-fixture" },
   },
 };
+
+it("allows removing an installed skill pack when its preview is unavailable", async () => {
+  state.params.skillsOnly = "1";
+  answers["capabilities/list"] = async () => [{ ...install, config: { parts: ["skills"] } }];
+
+  await render();
+
+  expect(state.header?.().props).toMatchObject({ label: "Remove", disabled: false });
+});
 
 it("keeps an install that succeeded when the reload after it fails", async () => {
   await render();

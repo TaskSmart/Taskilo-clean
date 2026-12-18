@@ -1,16 +1,19 @@
 import path from "node:path";
 import type { AgentToolExecutionResult, ProcessEvent } from "@rakazo/adapter-kit";
+import {
+  USER_COMPUTER_ACT_TOOL,
+  USER_COMPUTER_OBSERVE_TOOL,
+  USER_COMPUTER_SHELL_TOOL,
+} from "@rakazo/contracts";
 import type { ApprovalMode } from "@rakazo/core";
 import { redactSecrets } from "@rakazo/core";
 import { sandboxCommandTimeoutMs } from "@rakazo/core/node/sandbox-command";
 import { z } from "zod";
 import type { HostComputerEnvironment } from "../../computers/host/host-computer-protocol.js";
 import { nativeShellCommandArgv } from "../../computers/host/native-shell.js";
+import { userComputerGate as savedUserComputerConsent } from "../../computers/host/user-computer-consent.js";
 import {
-  USER_COMPUTER_ACT_TOOL,
-  USER_COMPUTER_OBSERVE_TOOL,
   USER_COMPUTER_SCREEN_TOOLS,
-  USER_COMPUTER_SHELL_TOOL,
   USER_COMPUTER_TOOLS,
   userComputerAppName,
 } from "../../computers/host/user-computer-tools.js";
@@ -19,14 +22,27 @@ import {
   observeShellCommand,
   SHELL_STILL_RUNNING_NOTICE,
 } from "../../computers/sandbox/shell-command-stream.js";
+
+export const shellArgs = z.strictObject({
+  computerId: z.string().trim().min(1).optional(),
+  command: z.string().min(1).max(3000),
+  cwd: z.string().max(512).optional(),
+});
+
+const UNCERTAIN = "Your computer did not finish the request. Check the result before retrying.";
+
 import type {
   HostScreenAction,
   HostScreenActResult,
   HostScreenObservation,
 } from "../../computers/screens/host-screen.js";
+
 import { HOST_SCREEN_MAX_ACTIONS, hostScreenAction } from "../../computers/screens/host-screen.js";
+
 import type { RunContext } from "../assembly/run-context.js";
+
 import { isRunTaintedBeyondOwnComputer } from "../assembly/run-context.js";
+
 import type { ToolCall } from "./run-tool-gate.js";
 
 export {
@@ -42,7 +58,7 @@ export {
 export type UserComputerState = "connected" | "offline" | undefined;
 
 const USER_COMPUTER_UNAVAILABLE =
-  'The user\'s computer is not connected. If the task needs it, ask them to open the Rakazo desktop app and turn on "Let bots use this computer" in its settings.';
+  'The user\'s computer is not connected. If the task needs it, ask them to open the Taskilo desktop app and turn on "Let bots use this computer" in its settings.';
 
 /**
  * Whose own computer this run may reach: the bot owner's, when their own message started it or it
@@ -66,11 +82,8 @@ export function userComputerOwner(input: {
 }
 
 /**
- * The user's own computer asks a person first in Ask and Auto, whatever the rules allow, until they
- * choose "Allow in this space"; Never ask runs it, since pairing was consent, and a block refuses it. These tools run
- * only in the user's own runs (see userComputerOwner), so any effect of them past "intended" in
- * this space traces back to that approval. Removing every paired computer ends it, so pairing again
- * asks again. Screen control is approved per app. A routine runs unattended, so once it has read
+ * Only an explicit Space grant made since pairing permits later calls without asking.
+ * A one-time allowance never persists. Screen grants are per app. Once a routine reads
  * outside content, such as a fetched page, every call asks again whatever the mode or earlier
  * approvals. The owner's own computer output does not count, so a routine can take several steps.
  */
@@ -79,56 +92,21 @@ export async function userComputerGate(
   blocked: boolean,
   name: string,
   args: Record<string, unknown>,
-  mode: ApprovalMode,
+  _mode: ApprovalMode,
 ): Promise<"deny" | "allow" | "ask"> {
   if (blocked) return "deny";
   if (ctx.run.trigger === "routine" && (await isRunTaintedBeyondOwnComputer(ctx))) return "ask";
-  // Pairing the desktop was the owner's consent; Never ask does not ask again.
-  if (mode === "never") return "allow";
-  const { deps, run } = ctx;
-  const pairedSince = await deps.userDevices?.pairedSince(run.userId);
-  if (!pairedSince) return "ask";
-  const where = {
-    spaceId: run.spaceId,
-    status: { in: ["approved", "executing", "completed", "uncertain"] },
-    createdAt: { gte: pairedSince },
-    run: { userId: run.userId },
-  };
-  if (!USER_COMPUTER_SCREEN_TOOLS.has(name)) {
-    const allowed = await deps.prisma.externalEffect.findFirst({
-      where: { ...where, kind: USER_COMPUTER_SHELL_TOOL },
-      select: { id: true },
-    });
-    return allowed ? "allow" : "ask";
-  }
-  const app = userComputerAppName(args.app).toLowerCase();
-  if (!app) return "ask";
-  // Every screen action records an effect, so page through them rather than cap the search.
-  let cursor: string | undefined;
-  for (;;) {
-    const page = await deps.prisma.externalEffect.findMany({
-      where: { ...where, kind: { in: [...USER_COMPUTER_SCREEN_TOOLS] } },
-      select: { id: true, request: true },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: SCREEN_APPROVAL_PAGE,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-    });
-    if (
-      page.some(
-        (effect) =>
-          userComputerAppName((effect.request as { app?: unknown } | null)?.app).toLowerCase() ===
-          app,
-      )
-    )
-      return "allow";
-    if (page.length < SCREEN_APPROVAL_PAGE) return "ask";
-    cursor = page.at(-1)!.id;
-  }
+  return savedUserComputerConsent({
+    prisma: ctx.deps.prisma,
+    pairedSince: (await ctx.deps.userDevices?.pairedSince(ctx.run.userId)) ?? null,
+    spaceId: ctx.run.spaceId,
+    userId: ctx.run.userId,
+    blocked,
+    name,
+    args,
+  });
 }
 
-const SCREEN_APPROVAL_PAGE = 200;
-
-/** The working directory on the user's computer: their home or a folder inside it. */
 export function userComputerCwd(environment: HostComputerEnvironment, cwd: unknown): string {
   const paths = environment.platform === "win32" ? path.win32 : path.posix;
   const requested = typeof cwd === "string" ? cwd.trim() : "";
@@ -143,8 +121,14 @@ export function userComputerCwd(environment: HostComputerEnvironment, cwd: unkno
   return resolved;
 }
 
+/** Every step uses one captured connection. Transport failures remain an uncertain durable effect. */
+
 async function lastValue<T>(values: AsyncIterable<T>): Promise<T> {
-  let result: { value: T } | undefined;
+  let result:
+    | {
+        value: T;
+      }
+    | undefined;
   for await (const value of values) result = { value };
   if (!result) throw new Error("no response");
   return result.value;
@@ -162,7 +146,10 @@ async function connectedUserComputer(ctx: RunContext, computerId?: string) {
 const TARGET_UNAVAILABLE =
   "The selected computer is disconnected or not allowed for this user. Use user_computer_list to see available computers.";
 
-function requestedComputer(args: Record<string, unknown>): { computerId?: string; error?: string } {
+function requestedComputer(args: Record<string, unknown>): {
+  computerId?: string;
+  error?: string;
+} {
   if (args.computerId === undefined) return {};
   if (typeof args.computerId !== "string" || !args.computerId.trim() || args.computerId.length > 64)
     return { error: "computerId must be a non-empty computer id from user_computer_list." };
@@ -183,6 +170,42 @@ export async function userComputerList(ctx: RunContext, call: ToolCall) {
   return call.finish({ computers });
 }
 
+class UncertainComputerResult extends Error {
+  constructor() {
+    super(UNCERTAIN);
+  }
+}
+
+// Keep draining the stream for its exit status even after the output budget is spent.
+async function* pairedCommandEvents(
+  stream: AsyncIterable<ProcessEvent>,
+  signal: AbortSignal,
+  uncertain: UncertainComputerResult,
+): AsyncGenerator<ProcessEvent> {
+  let remaining = 1024 * 1024;
+  let receivedOutput = false;
+  let truncated = false;
+  try {
+    for await (const event of stream) {
+      if (event.type === "exit") {
+        if (truncated) yield { type: "stderr", data: "\nOutput truncated.\n" };
+        yield event;
+        return;
+      }
+      if (event.type !== "stdout" && event.type !== "stderr") continue;
+      receivedOutput = true;
+      const data = event.data.slice(0, remaining);
+      remaining -= data.length;
+      if (data.length < event.data.length) truncated = true;
+      if (data) yield { ...event, data };
+    }
+  } catch (error) {
+    if (signal.aborted || !receivedOutput) throw error;
+    throw uncertain;
+  }
+  throw uncertain;
+}
+
 export async function userComputerShell(ctx: RunContext, call: ToolCall) {
   const { bot, runId } = ctx;
   const target = requestedComputer(call.args);
@@ -194,12 +217,16 @@ export async function userComputerShell(ctx: RunContext, call: ToolCall) {
     });
   const { owner, devices, deviceId } = connected;
   const { signal } = ctx.context;
-  const command = String(call.args.command ?? "");
+  const parsed = shellArgs.safeParse(call.args);
+  if (!parsed.success) return call.finish({ error: "Invalid shell arguments." });
+  const { command } = parsed.data;
   try {
+    signal.throwIfAborted();
     // The device only executes for a provisioned bot; provisioning is idempotent.
     await lastValue(
       devices.request(owner, { method: "provision", botId: bot.id, runId }, signal, deviceId),
     );
+    signal.throwIfAborted();
     const environment = await lastValue(
       devices.request<HostComputerEnvironment>(
         owner,
@@ -208,23 +235,29 @@ export async function userComputerShell(ctx: RunContext, call: ToolCall) {
         deviceId,
       ),
     );
+    signal.throwIfAborted();
+    const uncertain = new UncertainComputerResult();
     const observed = await observeShellCommand(
-      devices.request<ProcessEvent>(
-        owner,
-        {
-          method: "execute",
-          botId: bot.id,
-          runId,
-          command: {
-            argv: nativeShellCommandArgv(command, environment),
-            cwd: userComputerCwd(environment, call.args.cwd),
-            timeoutMs: sandboxCommandTimeoutMs(),
+      pairedCommandEvents(
+        devices.request<ProcessEvent>(
+          owner,
+          {
+            method: "execute",
+            botId: bot.id,
+            runId,
+            command: {
+              argv: nativeShellCommandArgv(command, environment),
+              cwd: userComputerCwd(environment, call.args.cwd),
+              timeoutMs: sandboxCommandTimeoutMs(),
+            },
           },
-        },
+          signal,
+          deviceId,
+        ),
         signal,
-        deviceId,
+        uncertain,
       ),
-      { secrets: ctx.secrets },
+      { secrets: ctx.secrets, uncertainError: uncertain },
     );
     if (!observed.completion) return call.finish(observed.result);
     void observed.completion.catch(() => undefined);
@@ -232,7 +265,7 @@ export async function userComputerShell(ctx: RunContext, call: ToolCall) {
     if (isRunningShellCommand(returned)) call.observer?.onShellStillRunning?.(observed.completion);
     return returned;
   } catch (error) {
-    if (signal.aborted) throw error;
+    if (signal.aborted || error instanceof UncertainComputerResult) throw error;
     const reason = redactSecrets(
       error instanceof Error ? error.message : "command failed",
       ctx.secrets,
@@ -267,8 +300,16 @@ export function userComputerAct(ctx: RunContext, call: ToolCall) {
 }
 
 type ScreenRequest =
-  | { method: "screenObserve"; app: string; query?: string }
-  | { method: "screenAct"; app: string; actions: HostScreenAction[] };
+  | {
+      method: "screenObserve";
+      app: string;
+      query?: string;
+    }
+  | {
+      method: "screenAct";
+      app: string;
+      actions: HostScreenAction[];
+    };
 
 /** The device gets the app name the approval card showed, never the raw argument. */
 async function userComputerScreen(ctx: RunContext, call: ToolCall, request: ScreenRequest) {
@@ -295,16 +336,16 @@ async function userComputerScreen(ctx: RunContext, call: ToolCall, request: Scre
       return call.finish(screenToolResult(ctx, value as HostScreenObservation, "observed"));
     const acted = value as HostScreenActResult;
     const total = request.actions.length;
-    const note = `completed ${acted.completed} of ${total} action${total === 1 ? "" : "s"}${
-      acted.error ? `; stopped: ${redactSecrets(acted.error, ctx.secrets)}` : ""
-    }`;
+    if (!Number.isInteger(acted.completed) || acted.completed < 0 || acted.completed > total)
+      throw new UncertainComputerResult();
+    const note = `completed ${acted.completed} of ${total} action${total === 1 ? "" : "s"}${acted.error ? `; stopped: ${redactSecrets(acted.error, ctx.secrets)}` : ""}`;
     return call.finish(
       acted.observation
         ? screenToolResult(ctx, acted.observation, note)
         : { completed: acted.completed, ...(acted.error ? { error: note } : {}) },
     );
   } catch (error) {
-    if (signal.aborted) throw error;
+    if (signal.aborted || error instanceof UncertainComputerResult) throw error;
     const reason = redactSecrets(
       error instanceof Error ? error.message : "screen control failed",
       ctx.secrets,

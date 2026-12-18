@@ -31,6 +31,9 @@ vi.mock("../i18n/i18n", () => ({
   getActiveUiLocale: () => "de",
 }));
 
+vi.mock("../api/session", () => ({ currentSessionGeneration: () => 1 }));
+vi.mock("../api/api", () => ({ currentApiEndpointGeneration: () => 1 }));
+
 import { microphonePermission, transcribeClip } from "./voice-clip";
 
 describe("transcribeClip", () => {

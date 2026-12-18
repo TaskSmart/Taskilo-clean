@@ -1,6 +1,8 @@
 import { BOT_TEMPLATES } from "@rakazo/core";
 import { afterEach, describe, expect, it } from "vitest";
+
 import { resetI18nForTests } from "../i18n/i18n";
+
 import { botTemplateCopy } from "./bot-template-copy";
 
 afterEach(() => resetI18nForTests());
@@ -16,7 +18,6 @@ describe("botTemplateCopy", () => {
       });
     }
   });
-
   it("translates every template", () => {
     resetI18nForTests("de");
     for (const template of BOT_TEMPLATES) {
@@ -25,7 +26,6 @@ describe("botTemplateCopy", () => {
       expect(copy.sample).not.toBe(template.sample);
     }
   });
-
   it("shows the server's English for a template it does not know", () => {
     resetI18nForTests("de");
     const template = { ...BOT_TEMPLATES[0]!, id: "new-template", name: "New", summary: "S" };

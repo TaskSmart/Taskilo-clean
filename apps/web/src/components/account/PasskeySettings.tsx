@@ -33,7 +33,7 @@ export function PasskeySettings() {
 
 function PasskeyList({ onRetry }: { onRetry: () => void }) {
   const { t } = useLingui();
-  const [passkeys, setPasskeys] = useState<PasskeyRow[]>([]);
+  const [passkeys, setPasskeys] = useState<PasskeyRow[] | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState<PasskeyRow | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -93,7 +93,7 @@ function PasskeyList({ onRetry }: { onRetry: () => void }) {
           <Button
             variant="secondary"
             size="sm"
-            disabled={pending}
+            disabled={pending || passkeys === null}
             onClick={() => change.run(() => authClient.passkey.addPasskey())}
           >
             <Trans>Add passkey</Trans>
@@ -114,7 +114,7 @@ function PasskeyList({ onRetry }: { onRetry: () => void }) {
           </p>
         ) : null}
       </SettingsRow>
-      {passkeys.length > 0 ? (
+      {passkeys && passkeys.length > 0 ? (
         <ul className="divide-y divide-border">
           {passkeys.map((passkey) => (
             <li key={passkey.id} className="flex min-h-15 items-center gap-2 px-4 py-3">

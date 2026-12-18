@@ -1,21 +1,35 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+
 import type { Bot } from "@rakazo/contracts";
+
 import { BOT_COLOR_LIST, BOT_DESCRIPTION_MAX_LENGTH } from "@rakazo/contracts";
+
 import type { AgentImportAssistant } from "@rakazo/core";
+
 import {
   AGENT_IMPORT_ASSISTANTS,
   AGENT_IMPORT_PROMPT,
   agentImportSelection,
   GROK_BOT_EXPORT_PROMPT,
 } from "@rakazo/core";
+
 import { Button, CopyTextFallback, Spinner, Textarea, useCopyText } from "@rakazo/ui-web";
+
 import { ArrowLeft, Check, Copy, MessagesSquare, X } from "lucide-react";
+
 import type { ReactNode } from "react";
+
 import { useCallback, useId, useState } from "react";
-import { rpc } from "../../../lib/query/rpc";
+
+import { useSave } from "../../../lib/query/query";
+import { selectedSpaceId } from "../../../lib/query/rpc";
+
 import { useEventListener } from "../../../lib/use-event-listener";
+
 import { AgentImportPlanReview } from "./agent-import-plan";
+
 import { GrokBotPicker } from "./grok-bot-picker";
+
 import { useAgentImportSource } from "./use-agent-import-source";
 
 /** What the import comes from: a named assistant, or any other one that can answer a prompt. */
@@ -218,7 +232,6 @@ export function AgentImportForm({
     name,
     description,
     busy,
-    setBusy,
     error,
     setError,
     failure,
@@ -247,39 +260,39 @@ export function AgentImportForm({
   }, []);
   const [reply, setReply] = useState("");
   const [grokReply, setGrokReply] = useState("");
-  const [creating, setCreatingState] = useState(false);
+  const [batchCreating, setCreatingState] = useState(false);
   function setCreating(next: boolean) {
     setCreatingState(next);
     onCreatingChange?.(next);
   }
   const assistant = AGENT_IMPORT_ASSISTANTS.find((item) => item.id === origin);
   const assistantName = assistant?.name;
-
-  async function create() {
-    if (!plan || !ready || busy) return;
-    setError(null);
-    setCreating(true);
-    setBusy(true);
-    try {
-      const bot = await rpc.bots.importCreate({
+  const createBot = useSave({
+    save: (selection: ReturnType<typeof agentImportSelection>, client) =>
+      client.bots.importCreate({
         importKey: importKey.current ?? undefined,
         files,
         includeSecrets,
         skillFiles,
         name: name.trim(),
-        // The review has no field for it, so an over-long suggestion is cut, never refused.
         description: description.trim().slice(0, BOT_DESCRIPTION_MAX_LENGTH),
         computerMode: "team",
-        selection: agentImportSelection(plan, { unchecked, destinations, modelUsable }),
-      });
-      onCreated(bot);
-    } catch (err) {
+        selection,
+      }),
+    closesScreen: true,
+    onSaved: onCreated,
+    onFailed: (err) => {
       failure(err, t`Could not create bot`);
-      setCreating(false);
-      setBusy(false);
-    }
+      onCreatingChange?.(false);
+    },
+  });
+  const creating = batchCreating || createBot.pending;
+  function create() {
+    if (!plan || !ready || busy || creating || selectedSpaceId() !== source.ownerSpace) return;
+    setError(null);
+    onCreatingChange?.(true);
+    createBot.run(agentImportSelection(plan, { unchecked, destinations, modelUsable }));
   }
-
   function back() {
     setError(null);
     // From one Bot's review, back to the Bots its export listed.
@@ -291,7 +304,6 @@ export function AgentImportForm({
       setOrigin(null);
     }
   }
-
   function step() {
     if (plan) return <AgentImportPlanReview ids={ids} plan={plan} source={source} />;
     if (!origin)
@@ -407,7 +419,6 @@ export function AgentImportForm({
       </PromptReplySteps>
     );
   }
-
   return (
     <div data-testid="agent-import" className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-1 px-6 pt-5 pb-4">
@@ -457,8 +468,8 @@ export function AgentImportForm({
       </div>
       {plan ? (
         <div className="flex justify-end border-t border-border/60 px-6 py-4">
-          <Button disabled={!ready || busy} onClick={() => void create()}>
-            {busy ? <Trans>Creating…</Trans> : <Trans>Create</Trans>}
+          <Button disabled={!ready || busy || creating} onClick={create}>
+            {busy || creating ? <Trans>Creating…</Trans> : <Trans>Create</Trans>}
           </Button>
         </div>
       ) : null}

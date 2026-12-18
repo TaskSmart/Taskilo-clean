@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- SuperBot jelly avatar, copyright (c) 2026 David Ondrej. MIT, see LICENSE.txt.
+       Source https://github.com/davidondrej/superbot/blob/652e100fc3412239fd5a07ca7bb8566213c5b6fa/web/app.js -->
+  <g id="bot-body" transform="rotate(18 24 24)">
+    <ellipse cx="24" cy="25" rx="13.5" ry="19" fill="#8b5cf6"/>
+    <rect x="14.5" y="16.5" width="19" height="11" rx="5.5" fill="#141414"/>
+  </g>
+  <g id="bot-eyes" transform="rotate(18 24 24)">
+    <rect x="18.445" y="19.3417" width="2.75" height="5.31667" rx="1.375" fill="#8b5cf6"/>
+    <rect x="26.805" y="19.3417" width="2.75" height="5.31667" rx="1.375" fill="#8b5cf6"/>
+  </g>
+</svg>

@@ -105,3 +105,17 @@ export const ServerUpdateRequestSchema = z.object({
   repoUrl: z.string().max(400).optional(),
   branch: z.string().max(200).optional(),
 });
+
+export type ServerUpdateSource = z.infer<typeof ServerUpdateSourceSchema>;
+
+export type ServerUpdateStrategy = z.infer<typeof ServerUpdateStrategySchema>;
+
+export type ServerUpdateMode = z.infer<typeof ServerUpdateModeSchema>;
+
+export type ServerUpdateInstallKind = z.infer<typeof ServerUpdateInstallKindSchema>;
+
+export type ServerUpdateStatus = z.infer<typeof ServerUpdateStatusSchema>;
+
+export type ServerUpdateCheck = z.infer<typeof ServerUpdateCheckSchema>;
+
+export type ServerUpdateRequest = z.infer<typeof ServerUpdateRequestSchema>;

@@ -1,0 +1,16 @@
+.taskilo-auth {
+  --background: var(--brand-background);
+  --card: var(--brand-surface);
+  --primary: var(--brand);
+  --primary-hover: var(--brand-hover);
+  --primary-foreground: var(--brand-foreground);
+  --ring: var(--brand-accent);
+}
+
+.taskilo-auth a {
+  color: var(--brand-accent);
+}
+
+.taskilo-auth a:hover {
+  text-decoration: underline;
+}

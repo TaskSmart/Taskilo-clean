@@ -1,12 +1,19 @@
 import type { ArtifactStore } from "@rakazo/adapter-kit";
+
 import { SHARED_PAGE_PATH_PREFIX } from "@rakazo/contracts";
+
 import type { PrismaClient } from "@rakazo/db";
+
 import type { Context, Hono } from "hono";
+
 import { throttleKey, windowCounter } from "../http/window-counter.js";
+
 import { readSharedPage, readSharedPageImage } from "./pages.js";
 
-const MINUTE_MS = 60_000;
+const MINUTE_MS = 60000;
+
 const READS_PER_IP_PER_MINUTE = 120;
+
 const IMAGE_READS_PER_IP_PER_MINUTE = 480;
 
 const HEADERS = {
@@ -21,7 +28,10 @@ const HEADERS = {
  */
 export function mountSharedPages(
   app: Hono,
-  deps: { prisma: PrismaClient; artifacts: ArtifactStore },
+  deps: {
+    prisma: PrismaClient;
+    artifacts: ArtifactStore;
+  },
   clientIp: (c: Context) => string | undefined,
 ) {
   const reads = windowCounter(MINUTE_MS);

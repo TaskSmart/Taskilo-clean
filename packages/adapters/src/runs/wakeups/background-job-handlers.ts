@@ -23,8 +23,11 @@ import {
 } from "@rakazo/adapter-kit";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import { runAsSystem, runAsTenant } from "@rakazo/db";
+
 import { getLogger } from "@rakazo/logging";
+
 import { expireApprovalCard } from "../../approvals/approval-expiry.js";
+
 import { expireTaughtSkillTeaching } from "../../bots/teaching-session.js";
 import { settleCallRequest } from "../../calls/call-request.js";
 import type {
@@ -32,39 +35,61 @@ import type {
   UserCloudAgents,
 } from "../../cloud-agents/cloud-agent-factory.js";
 import { pollCloudAgent } from "../../cloud-agents/cloud-agent-poll.js";
+import { deliverCoachFollowUp } from "../../coach/coach-reminders.js";
+
 import {
   rateLimitEnds,
   scheduleComputerSleep,
   sleepComputerIfIdle,
 } from "../../computers/computer-idle.js";
+
 import { performComputerUpdate } from "../../computers/computer-update.js";
+
 import { retryMachineCleanup } from "../../computers/machine-cleanup.js";
+
 import {
   expireComputerControl,
   scheduleComputerControlExpiry,
 } from "../../computers/screens/computer-control.js";
+
 import { retryConnectionCleanup } from "../../integrations/connection-cleanup.js";
+
 import type { ConnectorRegistry } from "../../integrations/connector-registry.js";
+
 import { pollMediaVideo } from "../../media/media-video-poll.js";
+
 import {
   abandonRetainedConversation,
   retainRunConversation,
   settleRetainedConversation,
 } from "../../memory/conversation-memory.js";
+
 import { retryConversationMemoryPurge } from "../../memory/conversation-memory-cleanup.js";
+
 import type { MemoryProviderResolver } from "../../memory/memory-provider-factory.js";
+
 import { settleInboundMessage } from "../../messaging/intake/settle-inbound.js";
+
 import type { MessagingDelivery } from "../../messaging/messaging-delivery.js";
+
 import type { TeamChat } from "../../messaging/team-chat/team-chat.js";
+
 import type { ExpoPushProvider } from "../../notifications/expo-push.js";
+
 import { pollPurchase } from "../../payments/purchase-poll.js";
+
 import { compactHistory } from "../../runtime/context/history-compaction.js";
+
 import { expireRunSecrets } from "../../secrets/run-secrets-expiry.js";
+
 import { retrySecretCleanup } from "../../secrets/secret-cleanup.js";
 import { deliverTaskCallback } from "../../tasks/task-callbacks.js";
 import type { createRunExecutor } from "../executor/executor.js";
 
-type Tenant = { spaceId: string; userId: string };
+type Tenant = {
+  spaceId: string;
+  userId: string;
+};
 
 /**
  * A job that acts for one run, routine, computer, skill, thread, cloud agent or purchase runs
@@ -89,13 +114,17 @@ function asOwner<Key, P extends Key>(
 }
 
 const OWNER = { spaceId: true, userId: true } as const;
-const CONTROL_EXPIRE_RETRY_MS = 30_000;
+
+const CONTROL_EXPIRE_RETRY_MS = 30000;
+
 /**
  * How long to wait before asking again whether the memory provider stored a turn: 5 s, doubling
  * up to 10 min. 150 checks wait about 24 h in all, long enough for a backed-up provider.
  */
-const RETAIN_TURN_FIRST_CHECK_MS = 5_000;
-const RETAIN_TURN_MAX_CHECK_MS = 10 * 60_000;
+const RETAIN_TURN_FIRST_CHECK_MS = 5000;
+
+const RETAIN_TURN_MAX_CHECK_MS = 10 * 60000;
+
 const MAX_RETAIN_TURN_CHECKS = 150;
 
 export function createBackgroundJobHandlers(deps: {
@@ -135,6 +164,8 @@ export function createBackgroundJobHandlers(deps: {
     deps.prisma.run.findUnique({ where: { id: runId }, select: OWNER });
   const routine = ({ routineId }: { routineId: string }) =>
     deps.prisma.routine.findUnique({ where: { id: routineId }, select: OWNER });
+  const coach = ({ botId }: { botId: string }) =>
+    deps.prisma.coachReminder.findUnique({ where: { botId }, select: OWNER });
   const computer = ({ computerId }: { computerId: string }) =>
     deps.prisma.computer.findUnique({ where: { id: computerId }, select: OWNER });
   const thread = ({ threadId }: { threadId: string }) =>
@@ -163,7 +194,6 @@ export function createBackgroundJobHandlers(deps: {
         select: { computer: { select: OWNER } },
       })
     )?.computer ?? null;
-
   return {
     "page.revise": async ({ requestId }, _execution, attempt) => {
       await deps.pageRevisionWork?.(requestId, attempt);
@@ -265,6 +295,9 @@ export function createBackgroundJobHandlers(deps: {
         await deps.events.publishSpaceChange?.(spaceId, "runs");
       }
     }),
+    "coach.follow-up": asOwner(coach, async (payload, _execution, owner) => {
+      await deliverCoachFollowUp(deps, owner, payload);
+    }),
     "computer.update": asOwner(updatedComputer, async ({ updateId }) => {
       await performComputerUpdate(deps, updateId);
     }),
@@ -325,11 +358,11 @@ export function createBackgroundJobHandlers(deps: {
       );
     }),
     "meeting.calendar-sync": async (payload) => {
-      if (!deps.meetingCalendarSync) throw new RetryJobLaterError(60_000);
+      if (!deps.meetingCalendarSync) throw new RetryJobLaterError(60000);
       await deps.meetingCalendarSync(payload);
     },
     "meeting.work": async (payload) => {
-      if (!deps.meetingWork) throw new RetryJobLaterError(60_000);
+      if (!deps.meetingWork) throw new RetryJobLaterError(60000);
       await deps.meetingWork(payload);
     },
     "purchase.poll": asOwner(purchase, async (payload) => {

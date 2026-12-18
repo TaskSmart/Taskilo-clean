@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { PrismaClient } from "../generated/prisma/client.js";
+import type { PrismaClient } from "./client.js";
 import { sanitizeWriteArgs, withTextSanitization } from "./text-sanitization.js";
 
 describe("sanitizeWriteArgs", () => {

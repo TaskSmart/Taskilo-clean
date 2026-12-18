@@ -22,6 +22,7 @@ jobs:
     permissions:
       contents: write
     env:
+      RAKAZO_EXPO_PROJECT_ID: ${{ vars.RAKAZO_EXPO_PROJECT_ID }}
       RELEASE_TAG: android
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -32,8 +33,9 @@ jobs:
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
+          : "${RAKAZO_EXPO_PROJECT_ID:?Set the mobile release project}"
           if [[ -z "$EXPO_TOKEN" ]]; then
-            echo "Add an EXPO_TOKEN repository secret with access to the inbox-zero/rakazo Expo project." >&2
+            echo "Add an EXPO_TOKEN repository secret with access to the configured Expo project." >&2
             exit 1
           fi
 

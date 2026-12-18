@@ -1,20 +1,30 @@
 import { randomBytes } from "node:crypto";
+
 import { PrismaPg } from "@prisma/adapter-pg";
+
 import { deferred } from "@rakazo/core/test-async";
+
 import { Pool } from "pg";
+
 import { afterAll, describe, expect, it, vi } from "vitest";
+
 import { PrismaClient } from "../database/client.js";
+
 import {
   contentEncryptionOf,
   loadSpaceContentKeys,
   withContentEncryption,
 } from "./content-encryption.js";
+
 import type { SpaceKeyRecord, SpaceKeyStore } from "./content-keys.js";
+
 import { ContentKeyRing, LocalKeyProvider } from "./content-keys.js";
 
 // No query reaches the database: every case fails before the driver is used.
 const pool = new Pool({ connectionString: "postgres://offline:offline@127.0.0.1:9/offline" });
+
 const unreachable = () => Promise.reject(new Error("unexpected key store access"));
+
 const store: SpaceKeyStore = {
   forSpace: unreachable,
   byId: unreachable,
@@ -22,7 +32,9 @@ const store: SpaceKeyStore = {
   rowContext: unreachable,
   sampleByMasterKey: unreachable,
 };
+
 const ring = new ContentKeyRing(new LocalKeyProvider([{ id: "a", key: randomBytes(32) }]), store);
+
 const prisma = withContentEncryption(new PrismaClient({ adapter: new PrismaPg(pool) }), ring);
 
 afterAll(async () => {
@@ -34,7 +46,6 @@ describe("withContentEncryption", () => {
     expect(contentEncryptionOf(prisma)?.ring).toBe(ring);
     expect(contentEncryptionOf({})).toBeUndefined();
   });
-
   it("rejects nested writes that would bypass encryption", async () => {
     await expect(
       prisma.thread.create({
@@ -74,7 +85,6 @@ describe("withContentEncryption", () => {
       }),
     ).rejects.toThrow(/nested write/);
   });
-
   it("requires encrypted updates to name one row by id", async () => {
     await expect(
       prisma.message.updateMany({ where: { threadId: "t" }, data: { blocks: [] } }),
@@ -90,7 +100,6 @@ describe("withContentEncryption", () => {
       }),
     ).rejects.toThrow(/Upserts/);
   });
-
   it("forgets a deleted Space's keys, its own vault's included", async () => {
     const forget = vi.spyOn(ring, "forget");
     try {
@@ -100,7 +109,6 @@ describe("withContentEncryption", () => {
       forget.mockRestore();
     }
   });
-
   it("forgets a deleted member's account vault key", async () => {
     const forget = vi.spyOn(ring, "forget");
     try {
@@ -110,7 +118,6 @@ describe("withContentEncryption", () => {
       forget.mockRestore();
     }
   });
-
   it("requires creates to name their owner", async () => {
     await expect(
       prisma.memoryRevision.create({ data: { revision: 1, content: "x" } as never }),
@@ -132,14 +139,17 @@ describe("withContentEncryption with encryption off", () => {
     query: {
       $allModels: {
         async $allOperations({ args }) {
-          const data = (args as { data?: object }).data;
+          const data = (
+            args as {
+              data?: object;
+            }
+          ).data;
           writes.push(data);
           return { id: "m1", threadId: "t", ...data };
         },
       },
     },
   }) as unknown as PrismaClient;
-
   it("stores new content as given, without touching keys", async () => {
     writes.length = 0;
     const blocks = [{ kind: "text", text: "plain words" }];
@@ -152,7 +162,6 @@ describe("withContentEncryption with encryption off", () => {
       { spaceId: "s", userId: "u", scope: "user", path: "p", content: "remember this" },
     ]);
   });
-
   it("keeps plaintext that looks like ciphertext from being read as ciphertext", async () => {
     writes.length = 0;
     const forged = "rkz1:missing:AAAA";
@@ -165,14 +174,12 @@ describe("withContentEncryption with encryption off", () => {
       { content: `\u200b${forged}` },
     ]);
   });
-
   it("drops the search tokens of a message rewritten in plaintext", async () => {
     writes.length = 0;
     await plain.message.update({ where: { id: "m1" }, data: { blocks: [] } });
     await plain.message.update({ where: { id: "m1" }, data: { role: "bot" } });
     expect(writes).toEqual([{ blocks: [], searchTokens: { set: [] } }, { role: "bot" }]);
   });
-
   it("still rejects writes that could not be encrypted once switched back on", async () => {
     await expect(
       plain.thread.create({
@@ -210,14 +217,17 @@ describe("withContentEncryption for bot inbox mail", () => {
     query: {
       $allModels: {
         async $allOperations({ args }) {
-          const data = (args as { data: Record<string, unknown> }).data;
+          const data = (
+            args as {
+              data: Record<string, unknown>;
+            }
+          ).data;
           writes.push(data);
           return { ...data };
         },
       },
     },
   }) as unknown as PrismaClient;
-
   it("seals the sender, subject and text, and indexes them for search", async () => {
     const mail = {
       spaceId: "s",
@@ -258,16 +268,13 @@ describe("loadSpaceContentKeys", () => {
     const unwrap = vi.spyOn(provider, "unwrap");
     const warm = new ContentKeyRing(provider, { ...store, forSpace });
     const client = withContentEncryption(new PrismaClient({ adapter: new PrismaPg(pool) }), warm);
-
     await loadSpaceContentKeys(client, "s");
     await loadSpaceContentKeys(client, "new-space");
     expect(unwrap).toHaveBeenCalledTimes(1);
-
     await expect(warm.current("s")).resolves.toMatchObject({ id: "key-1" });
     expect(forSpace).toHaveBeenCalledTimes(2);
     expect(unwrap).toHaveBeenCalledTimes(1);
   });
-
   it("reloads keys that would expire before the transaction ends", async () => {
     vi.useFakeTimers();
     try {
@@ -280,15 +287,13 @@ describe("loadSpaceContentKeys", () => {
       };
       const forSpace = vi.fn(async () => [record]);
       const unwrap = vi.spyOn(provider, "unwrap");
-      const warm = new ContentKeyRing(provider, { ...store, forSpace }, { ttlMs: 60_000 });
+      const warm = new ContentKeyRing(provider, { ...store, forSpace }, { ttlMs: 60000 });
       const client = withContentEncryption(new PrismaClient({ adapter: new PrismaPg(pool) }), warm);
-
       await loadSpaceContentKeys(client, "s");
-      vi.advanceTimersByTime(10_000);
+      vi.advanceTimersByTime(10000);
       await loadSpaceContentKeys(client, "s");
       expect(unwrap).toHaveBeenCalledTimes(1);
-
-      vi.advanceTimersByTime(40_000);
+      vi.advanceTimersByTime(40000);
       const reload = deferred<(typeof record)[]>();
       forSpace.mockReturnValueOnce(reload.promise);
       const loading = loadSpaceContentKeys(client, "s");
@@ -297,14 +302,13 @@ describe("loadSpaceContentKeys", () => {
       reload.resolve([record]);
       await loading;
       expect(unwrap).toHaveBeenCalledTimes(2);
-      vi.advanceTimersByTime(40_000);
+      vi.advanceTimersByTime(40000);
       await expect(warm.current("s")).resolves.toMatchObject({ id: "key-1" });
       expect(unwrap).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }
   });
-
   it("leaves a key that cannot be loaded for the transaction to meet where it seals", async () => {
     const failing = new ContentKeyRing(new LocalKeyProvider([{ id: "a", key: randomBytes(32) }]), {
       ...store,
@@ -316,7 +320,6 @@ describe("loadSpaceContentKeys", () => {
     );
     await expect(loadSpaceContentKeys(client, "s")).resolves.toBeUndefined();
   });
-
   it("does nothing for clients without content encryption", async () => {
     await expect(loadSpaceContentKeys({}, "s")).resolves.toBeUndefined();
   });

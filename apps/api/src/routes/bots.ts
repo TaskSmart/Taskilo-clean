@@ -347,8 +347,11 @@ export function botsRoutes(ctx: RouterContext) {
       }),
       create: authed.bots.create.handler(async ({ context, input }) => {
         // Older apps always send Original, which would pin every new bot to it.
-        const { avatarSet: _ignored, ...request } = input;
-        const bot = await repos.createBot(context.actor, request);
+        const { avatarSet: _ignored, chosenAvatarSet, ...request } = input;
+        const bot = await repos.createBot(context.actor, {
+          ...request,
+          ...(chosenAvatarSet && { avatarSet: chosenAvatarSet }),
+        });
         await enqueueBotIntroRun(deps, context.actor, bot).catch((error) => {
           getLogger().error("bot intro run enqueue", error);
         });
@@ -384,6 +387,7 @@ export function botsRoutes(ctx: RouterContext) {
         const source = await repos.getBot(context.actor, input.botId);
         const duplicate = await repos.createBot(context.actor, {
           name: duplicateBotName(source.name),
+          title: source.title,
           description: source.description,
           instructions: source.instructions,
           notifyOnFinish: source.notifyOnFinish,
@@ -433,6 +437,15 @@ export function botsRoutes(ctx: RouterContext) {
           });
           if (!section) throw new IsolationError();
         }
+        const modelChanged =
+          (input.modelProvider !== undefined && input.modelProvider !== existing.modelProvider) ||
+          (input.modelId !== undefined && input.modelId !== existing.modelId);
+        const modelCredentialId =
+          input.modelCredentialId !== undefined
+            ? input.modelCredentialId
+            : modelChanged
+              ? null
+              : existing.modelCredentialId;
         const modelChange = await validateBotModelChange(botModelValidation(context.actor), {
           userId: context.actor.userId,
           spaceId: context.actor.spaceId,
@@ -440,7 +453,12 @@ export function botsRoutes(ctx: RouterContext) {
             input.modelProvider !== undefined ? input.modelProvider : existing.modelProvider,
           model: input.modelId !== undefined ? input.modelId : existing.modelId,
           thinkingLevel: input.thinkingLevel,
-          current: { provider: existing.modelProvider, model: existing.modelId },
+          credentialId: modelCredentialId,
+          current: {
+            provider: existing.modelProvider,
+            model: existing.modelId,
+            credentialId: existing.modelCredentialId,
+          },
         });
         if (!modelChange.ok) throw new ORPCError("BAD_REQUEST", { message: modelChange.error });
         const thinkingLevel = input.thinkingLevel;
@@ -470,6 +488,7 @@ export function botsRoutes(ctx: RouterContext) {
           expectedSettings: input.expectedSettings,
           data: {
             name: input.name,
+            title: input.title,
             description: input.description,
             instructions: input.instructions,
             notifyOnFinish: input.notifyOnFinish,
@@ -483,6 +502,9 @@ export function botsRoutes(ctx: RouterContext) {
             autoSpeak: input.autoSpeak,
             ...(input.modelProvider !== undefined
               ? { modelProvider: input.modelProvider, modelId: input.modelId ?? null }
+              : {}),
+            ...(input.modelProvider !== undefined || input.modelCredentialId !== undefined
+              ? { modelCredentialId }
               : {}),
             ...(input.thinkingLevel !== undefined ? { thinkingLevel } : {}),
             ...(input.teamChatAmbientEnabled !== undefined

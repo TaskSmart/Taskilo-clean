@@ -12,10 +12,14 @@ import {
   loginAnswerValue,
   MessageBlock as MessageBlockSchema,
   normalizeOneTimeCode,
+  USER_COMPUTER_SCREEN_TOOLS,
+  USER_COMPUTER_TOOLS,
+  UserComputerAppSchema,
 } from "@rakazo/contracts";
 import {
   ACTIVE_RUN_STATUSES,
   BACKGROUND_HELPER_TRIGGER,
+  ClientError,
   callIdFromClientNonce,
   instructionUpdateDiff,
   isApprovalAskBlock,
@@ -335,6 +339,15 @@ async function commitAnswerRunInput(
       },
     });
     if (!approvalEffect) return null;
+    if (approvalAnswer !== "deny" && USER_COMPUTER_SCREEN_TOOLS.has(approvalEffect.kind)) {
+      const request = readJsonColumn(
+        JsonObject,
+        approvalEffect.request,
+        { table: "external_effects", column: "request", id: approvalEffect.id },
+        "reject",
+      );
+      if (!UserComputerAppSchema.safeParse(request.app).success) return null;
+    }
     if (pendingAsk.outgoingDraft && approvalAnswer === "allow") {
       editedDraft = editOutgoingDraft(approvalEffect, pendingAsk.outgoingDraft, input.answer);
       if (!editedDraft) return null;
@@ -451,6 +464,9 @@ async function commitAnswerRunInput(
       // An expired card carries a result, so a later call may ask again: nobody denied it.
       data: {
         status: allowed ? "approved" : "denied",
+        ...(USER_COMPUTER_TOOLS.has(approvalEffect!.kind)
+          ? { userComputerAllowance: input.answer === "always" }
+          : {}),
         ...(editedDraft ? { request: editedDraft.request as Prisma.InputJsonValue } : {}),
         ...(expired ? { result: APPROVAL_EXPIRED_RESULT } : {}),
       },
@@ -459,7 +475,11 @@ async function commitAnswerRunInput(
     // reach, and on a batch allows each action in it, never every action the batch tool can run.
     const site = alwaysAllowedSite(approvalEffect!);
     const tools = storedBatchActions(approvalEffect!.batchActions) ?? [approvalEffect!.kind];
-    if (input.answer === "always" && (site || approvalEffect!.kind !== "web_fetch")) {
+    if (
+      input.answer === "always" &&
+      !USER_COMPUTER_TOOLS.has(approvalEffect!.kind) &&
+      (site || approvalEffect!.kind !== "web_fetch")
+    ) {
       // Saved where the member's confirmations apply in this Space: the account or its override.
       for (const tool of site ? [site] : tools) {
         await saveApprovalRule(
@@ -648,6 +668,15 @@ export async function retireWaitingQuestionInTransaction(
   for (const message of messages) {
     const { blocks } = readMessageBlocks(message);
     const pending = blocks.filter((block) => block.kind === "ask" && block.status !== "answered");
+    // Unrelated requests can proceed, but a typed approval choice must go through the card.
+    if (
+      pending.some(
+        (block) =>
+          block.kind === "ask" && block.approvalEffectId && resolveAskChoice(answer, block.actions),
+      )
+    ) {
+      throw new ClientError("CONFLICT", "Answer the pending ask first.");
+    }
     // Never implicitly dismiss credentials or authorize an external effect, even on a mixed card.
     if (
       pending.some(

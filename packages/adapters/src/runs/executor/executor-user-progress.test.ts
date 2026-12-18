@@ -1,6 +1,7 @@
 import type { AgentRunRequest, AgentRuntimeEvent, BackgroundJob } from "@rakazo/adapter-kit";
 import type { MessageBlock } from "@rakazo/contracts";
 import { AGENT_IMPORT_ASK_ACTION_ID, FIRST_BOT_SPAWN_KEY } from "@rakazo/contracts";
+import { splitToolHistory } from "@rakazo/core";
 import { deferred } from "@rakazo/core/test-async";
 import type { AppendEventInput, Prisma } from "@rakazo/db";
 import {
@@ -13,16 +14,24 @@ import { describe, expect, it, vi } from "vitest";
 import type * as ComputerLifecycleModule from "../../computers/computer-lifecycle.js";
 import { PARTIAL_REPLY_NOTE } from "../../messaging/automated-messages.prompt.js";
 import { loadBotMessageContext, returnBotMessageOutcome } from "../../messaging/bot-messages.js";
+
 import type * as ModelVisionModule from "../../models/model-vision.js";
+
 import {
   GROUP_UNADDRESSED_REPLY_GUIDANCE,
   messagesModeReplyGuidance,
 } from "../assembly/run-replies.prompt.js";
+
 import { PEER_NOTHING_NEW_REPLY } from "../assembly/silent-reply.js";
+
 import type * as RunNotificationsModule from "../lifecycle/run-notifications.js";
+
 import { notifyRun } from "../lifecycle/run-notifications.js";
+
 import { userProgressClientNonce } from "../lifecycle/user-progress.js";
+
 import { createJobReconciler } from "../wakeups/job-reconciler.js";
+
 import { createRunExecutor } from "./executor.js";
 
 vi.mock("../../computers/computer-lifecycle.js", async (importOriginal) => ({
@@ -33,6 +42,7 @@ vi.mock("../../computers/computer-lifecycle.js", async (importOriginal) => ({
 }));
 
 const vision = vi.hoisted(() => ({ seesImages: false }));
+
 vi.mock("../../models/model-vision.js", async (importOriginal) => ({
   ...(await importOriginal<typeof ModelVisionModule>()),
   modelAcceptsImageInput: () => vision.seesImages,
@@ -63,19 +73,27 @@ async function runTurn(
   secrets: string[] = [],
   intent: "fyi" | "request" | "question" = "fyi",
   options: {
+    timezone?: string;
     trigger?: string;
     /** The run's bot is the one a new account starts with. */
     firstBot?: boolean;
     doneText?: string;
     splitText?: boolean;
     priorProgressText?: string;
+    completions?: Parameters<NonNullable<AgentRunRequest["onToolCompleted"]>>[0][];
     runtimeEvents?: AgentRuntimeEvent[];
     runtimeFailure?: boolean;
     runtimeError?: Error;
     runtimeCancel?: boolean;
     failHelperId?: string;
     failMessageOnce?: boolean;
-    history?: Array<{ id: string; seq: number; role: string; text: string; clientNonce?: string }>;
+    history?: Array<{
+      id: string;
+      seq: number;
+      role: string;
+      text: string;
+      clientNonce?: string;
+    }>;
     /** When the run started; defaults to now, a turn too fresh for interim messages. */
     startedAt?: Date;
     /** Runs each scripted tool call through the executor, as a real runtime does. */
@@ -88,7 +106,10 @@ async function runTurn(
     graphical?: boolean;
     replyMode?: "chat" | "messages";
     /** The run belongs to a group chat; `optional` is whether the send named nobody. */
-    group?: { optional: boolean; namedWhileRunning?: boolean };
+    group?: {
+      optional: boolean;
+      namedWhileRunning?: boolean;
+    };
     /** The run already put a message in the chat, such as an ask card answered by its button. */
     priorBotMessage?: boolean;
     /** A messaging run from a 1:1 chat instead of a group channel. */
@@ -127,6 +148,19 @@ async function runTurn(
       yield* options.runtime(request);
       return;
     }
+    if (options.completions) {
+      for (const completion of options.completions) {
+        yield {
+          type: "tool" as const,
+          name: completion.name,
+          args: {},
+          executionId: completion.executionId,
+        };
+        await request.onToolCompleted?.(completion);
+      }
+      yield { type: "done" as const, text: finalText };
+      return;
+    }
     if (options.runtimeEvents) {
       for (const event of options.runtimeEvents) {
         yield event;
@@ -158,13 +192,17 @@ async function runTurn(
     if (finalText) yield { type: "text" as const, text: finalText };
     yield { type: "done" as const, text: options.doneText ?? narrations.join("") + finalText };
   });
-  const messages: { blocks: MessageBlock[] }[] = [];
+  const messages: {
+    blocks: MessageBlock[];
+  }[] = [];
   const savedEvents: AppendEventInput[] = [];
   let failMessage = options.failMessageOnce;
   const prisma = {
     space: { findUnique: vi.fn(async () => null) },
     spaceMember: { findUnique: vi.fn(async () => ({ id: "member-1" })) },
-    user: { findUnique: vi.fn(async () => null) },
+    user: {
+      findUnique: vi.fn(async () => ({ timezone: options.timezone ?? null, deactivatedAt: null })),
+    },
     run: {
       findUnique: vi.fn(async () => run),
       findUniqueOrThrow: vi.fn(async () => run),
@@ -202,6 +240,7 @@ async function runTurn(
       findMany: vi.fn(async () => []),
     },
     attempt: {
+      findMany: vi.fn(async () => []),
       create: vi.fn(async () => ({ id: "attempt-1" })),
       update: vi.fn(),
       updateMany: vi.fn(async () => ({ count: 1 })),
@@ -223,8 +262,17 @@ async function runTurn(
       create: vi.fn(async ({ data }: { data: AppendEventInput }) => {
         if (
           data.type === "thread.subagent" &&
-          (data.payload as { status?: string; agentId?: string }).status === "failed" &&
-          (data.payload as { agentId?: string }).agentId === options.failHelperId
+          (
+            data.payload as {
+              status?: string;
+              agentId?: string;
+            }
+          ).status === "failed" &&
+          (
+            data.payload as {
+              agentId?: string;
+            }
+          ).agentId === options.failHelperId
         )
           throw new Error("fixture settlement unavailable");
         savedEvents.push(data);
@@ -232,47 +280,70 @@ async function runTurn(
       }),
     },
     message: {
-      create: vi.fn(async ({ data }: { data: { blocks: MessageBlock[] } }) => {
-        if (failMessage) {
-          failMessage = false;
-          throw new Error("fixture message unavailable");
-        }
-        messages.push(data);
-        return { ...data, id: `message-${messages.length}` };
-      }),
-      findMany: vi.fn(async ({ where }: { where: { runId?: string } }) =>
-        !where.runId && options.history
-          ? options.history.toReversed().map((message) => ({
-              ...message,
-              threadId: run.threadId,
-              botId: message.role === "bot" ? run.botId : null,
-              runId: null,
-              blocks: [{ kind: "text", text: message.text }],
-              createdAt: new Date("2026-10-24T08:00:00.000Z"),
-              replyToMessageId: null,
-              replyQuote: null,
-              replyTo: null,
-              clientNonce: message.clientNonce ?? null,
-              steeringMessages: [],
-            }))
-          : where.runId === run.id && options.priorProgressText
-            ? [
-                {
-                  blocks: [{ kind: "text", text: options.priorProgressText }],
-                  clientNonce: userProgressClientNonce(run.id),
-                },
-              ]
-            : [],
+      create: vi.fn(
+        async ({
+          data,
+        }: {
+          data: {
+            blocks: MessageBlock[];
+          };
+        }) => {
+          if (failMessage) {
+            failMessage = false;
+            throw new Error("fixture message unavailable");
+          }
+          messages.push(data);
+          return { ...data, id: `message-${messages.length}` };
+        },
+      ),
+      findMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where: {
+            runId?: string;
+          };
+        }) =>
+          !where.runId && options.history
+            ? options.history.toReversed().map((message) => ({
+                ...message,
+                threadId: run.threadId,
+                botId: message.role === "bot" ? run.botId : null,
+                runId: null,
+                blocks: [{ kind: "text", text: message.text }],
+                createdAt: new Date("2026-10-24T08:00:00.000Z"),
+                replyToMessageId: null,
+                replyQuote: null,
+                replyTo: null,
+                clientNonce: message.clientNonce ?? null,
+                steeringMessages: [],
+              }))
+            : where.runId === run.id && options.priorProgressText
+              ? [
+                  {
+                    blocks: [{ kind: "text", text: options.priorProgressText }],
+                    clientNonce: userProgressClientNonce(run.id),
+                  },
+                ]
+              : [],
       ),
       findUnique: vi.fn(async () =>
         run.trigger === "messaging" && !options.directChat
           ? { blocks: [{ kind: "channel_message", channelId: "channel-1" }] }
           : null,
       ),
-      findFirst: vi.fn(async ({ where }: { where?: { runId?: string; role?: string } } = {}) =>
-        options.priorBotMessage && where?.runId === run.id && where.role === "bot"
-          ? { id: "ask-1" }
-          : null,
+      findFirst: vi.fn(
+        async ({
+          where,
+        }: {
+          where?: {
+            runId?: string;
+            role?: string;
+          };
+        } = {}) =>
+          options.priorBotMessage && where?.runId === run.id && where.role === "bot"
+            ? { id: "ask-1" }
+            : null,
       ),
     },
     task: {
@@ -281,7 +352,10 @@ async function runTurn(
         prompt: "Look again",
       })),
     },
-    computer: { updateMany: vi.fn(async () => ({ count: 1 })) },
+    computer: {
+      findUnique: vi.fn(async () => ({ controlHolder: "none", controlRunId: null })),
+      updateMany: vi.fn(async () => ({ count: 1 })),
+    },
     connection: { findMany: vi.fn(async () => []) },
     userModelPreference: {
       findFirst: vi.fn<(...args: unknown[]) => Promise<Record<string, unknown> | null>>(
@@ -319,6 +393,7 @@ async function runTurn(
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
     $executeRaw: vi.fn(async () => 0),
+    $rowSecurityBypassKey: () => "test-only",
     $queryRaw: vi.fn(async () => [{ id: "row-1", scope: "dedicated" }]),
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => {
       const messageCount = messages.length;
@@ -342,7 +417,14 @@ async function runTurn(
   const pauseRunForInput = vi.fn(async () => ({ continuationRunId: null }));
   const jobs = { enqueue: vi.fn(async (_job: BackgroundJob) => undefined) };
   const messagingDelivery = {
-    deliverRun: vi.fn(async (_runId: string, _options?: { progress?: boolean }) => undefined),
+    deliverRun: vi.fn(
+      async (
+        _runId: string,
+        _options?: {
+          progress?: boolean;
+        },
+      ) => undefined,
+    ),
   };
   vision.seesImages = options.graphical ?? false;
   const executor = createRunExecutor({
@@ -386,7 +468,6 @@ async function runTurn(
         }
       : {}),
   } as unknown as Parameters<typeof createRunExecutor>[0]);
-
   await executor.continueRun(run.id, "worker-1");
   expect(runtimeRun).toHaveBeenCalled();
   if (!options.runtimeFailure)
@@ -403,6 +484,35 @@ async function runTurn(
     messagingDelivery,
   };
 }
+
+describe("withheld narration on short peer turns", () => {
+  it.each(["", "Checked: all clear."])(
+    "returns only the post-tool final %j when no narration can be promoted",
+    async (finalText) => {
+      vi.mocked(returnBotMessageOutcome).mockClear();
+      const { finalizeRun } = await runTurn(
+        finalText,
+        true,
+        finalText ? "I will check that." : "   ",
+      );
+      expect(finalizeRun).toHaveBeenCalledWith(expect.objectContaining({ outcome: "completed" }));
+      expect(finalizeRun.mock.calls[0]![0].blocks.filter((block) => block.kind === "text")).toEqual(
+        finalText ? [{ kind: "text", text: finalText }] : [],
+      );
+      if (finalText) {
+        expect(returnBotMessageOutcome).toHaveBeenCalledExactlyOnceWith(
+          expect.anything(),
+          expect.anything(),
+          expect.anything(),
+          finalText,
+          "result",
+        );
+      } else {
+        expect(returnBotMessageOutcome).not.toHaveBeenCalled();
+      }
+    },
+  );
+});
 
 /** Notes saved on the final reply's steps, in order. */
 function stepNotes(finalizeRun: Awaited<ReturnType<typeof runTurn>>["finalizeRun"]) {
@@ -446,7 +556,6 @@ describe.each(["routine", "reaction", "bot_message", "messaging"])(
         );
       }
     });
-
     it("keeps a non-empty post-tool final", async () => {
       const { finalizeRun } = await runTurn("Checked: all clear.", true, undefined, [], "fyi", {
         trigger,
@@ -455,7 +564,6 @@ describe.each(["routine", "reaction", "bot_message", "messaging"])(
         [{ kind: "text", text: "Checked: all clear." }],
       );
     });
-
     it.each([
       { narration: ["I will check that.", "NO_RESPONSE"], doneText: "" },
       { narration: ["NO_RESPONSE", "The draft is posted."], doneText: "" },
@@ -474,14 +582,12 @@ describe.each(["routine", "reaction", "bot_message", "messaging"])(
       );
       expect(returnBotMessageOutcome).not.toHaveBeenCalled();
     });
-
     it("respects an explicit silent final", async () => {
       const { finalizeRun } = await runTurn("NO_RESPONSE", true, undefined, [], "fyi", { trigger });
       expect(finalizeRun.mock.calls[0]![0].blocks.filter((block) => block.kind === "text")).toEqual(
         [],
       );
     });
-
     it("does not confuse an identifier with the silence token across chunks", async () => {
       const { finalizeRun } = await runTurn(
         "",
@@ -556,7 +662,6 @@ describe("held-back narration on peer requests", () => {
         "The draft is posted.",
         "result",
       );
-
       // A worker stopping after finalizeRun leaves only these saved blocks for retry.
       vi.mocked(returnBotMessageOutcome).mockClear();
       const terminalRun = {
@@ -568,8 +673,15 @@ describe("held-back narration on peer requests", () => {
       const reconciler = createJobReconciler({
         prisma: {
           run: {
-            findMany: vi.fn(async ({ where }: { where: { trigger?: string } }) =>
-              where.trigger === "bot_message" ? [terminalRun] : [],
+            findMany: vi.fn(
+              async ({
+                where,
+              }: {
+                where: {
+                  timezone?: string;
+                  trigger?: string;
+                };
+              }) => (where.trigger === "bot_message" ? [terminalRun] : []),
             ),
             updateMany: vi.fn(async () => ({ count: 1 })),
           },
@@ -610,6 +722,88 @@ describe("withheld narration on short reply-producing turns", () => {
   });
 });
 
+it("anchors the model in the account timezone for natural-language reminders", async () => {
+  const { runtimeRun, prisma } = await runTurn("Done.", false, undefined, [], "fyi", {
+    timezone: "Asia/Tokyo",
+  });
+  const request = runtimeRun.mock.calls[0]![0];
+  expect(request.prompt).toContain("Current date and time for the user:");
+  expect(request.prompt).toContain("(Asia/Tokyo)");
+  expect(prisma.user.findUnique).toHaveBeenCalledWith({
+    where: { id: "user-1" },
+    select: { timezone: true },
+  });
+});
+
+it("retains bounded tool evidence separately from public per-call outcomes", async () => {
+  const { finalizeRun } = await runTurn("Finished checks.", false, undefined, [], "fyi", {
+    completions: [
+      {
+        name: "shell",
+        executionId: "call-1",
+        durationMs: 1,
+        result: { code: 0, stdout: "private stdout" },
+      },
+      {
+        name: "shell",
+        executionId: "call-2",
+        durationMs: 1,
+        result: { code: 2, stderr: "private stderr" },
+      },
+      {
+        name: "read_file",
+        executionId: "call-3",
+        durationMs: 1,
+        result: { content: [], details: { isError: true } },
+      },
+    ],
+  });
+  const split = splitToolHistory(finalizeRun.mock.calls[0]![0].blocks);
+  const blocks = split.blocks;
+  expect(JSON.stringify(split.toolHistory)).toContain("private stdout");
+  expect(JSON.stringify(split.toolHistory)).toContain("private stderr");
+  expect(blocks.find((block) => block.kind === "steps")).toEqual({
+    kind: "steps",
+    steps: [
+      { label: "Shell", count: 2, outcomes: { succeeded: 1, failed: 1 } },
+      { label: "Read file", count: 1, outcomes: { failed: 1 } },
+    ],
+  });
+  expect(JSON.stringify(blocks)).not.toContain("private stdout");
+  expect(JSON.stringify(blocks)).not.toContain("private stderr");
+});
+
+it("keeps paused calls unsettled rather than claiming they succeeded", async () => {
+  const { finalizeRun } = await runTurn("Waiting.", false, undefined, [], "fyi", {
+    completions: [{ name: "shell", executionId: "call-1", durationMs: 1, paused: true }],
+  });
+  expect(
+    splitToolHistory(finalizeRun.mock.calls[0]![0].blocks).blocks.find(
+      (block) => block.kind === "steps",
+    ),
+  ).toEqual({
+    kind: "steps",
+    steps: [{ label: "Shell", count: 1 }],
+  });
+});
+
+it("records the loop-guard call as stopped while retaining earlier successes and failures", async () => {
+  const { messages } = await runTurn("", false, undefined, [], "fyi", {
+    completions: Array.from({ length: 11 }, (_, index) => ({
+      name: "shell",
+      executionId: `call-${index}`,
+      durationMs: 1,
+      ...(index >= 4 ? { error: new Error("command failed") } : { result: { code: 0 } }),
+    })),
+  });
+  expect(
+    splitToolHistory(messages.at(-1)?.blocks ?? []).blocks.find((block) => block.kind === "steps"),
+  ).toEqual({
+    kind: "steps",
+    steps: [{ label: "Shell", count: 10, outcomes: { succeeded: 4, failed: 5, stopped: 1 } }],
+  });
+});
+
 describe("text from separate assistant turns", () => {
   // The note now leaves the live text for the working line, so what streams after it is the
   // final text alone; the redactor's held-back copy of the note is not streamed again.
@@ -622,7 +816,14 @@ describe("text from separate assistant turns", () => {
     const payloads = append.mock.calls
       .map(([event]) => event)
       .filter((event) => event.type === "thread.progress")
-      .map((event) => event.payload as { text?: string; delta?: string; reset?: boolean });
+      .map(
+        (event) =>
+          event.payload as {
+            text?: string;
+            delta?: string;
+            reset?: boolean;
+          },
+      );
     const reset = payloads.findIndex((payload) => payload.reset);
     expect(payloads[reset]).toMatchObject({ text: narration });
     const after = payloads
@@ -646,7 +847,6 @@ describe("notes that can't be posted as messages", () => {
     messages.map((message) =>
       message.blocks.map((block) => ("text" in block ? block.text : "")).join(""),
     );
-
   it("leaves a fresh turn's note out of the reply and shows it as the working line", async () => {
     const { finalizeRun, append } = await runTurn("Checked: all clear.", false);
     expect(finalText(finalizeRun)).toBe("Checked: all clear.");
@@ -658,25 +858,36 @@ describe("notes that can't be posted as messages", () => {
       payload: { reset: true, text: "I will check that.", activity: true },
     });
   });
-
   it("keeps the last note as the reply when nothing comes after the last step", async () => {
     const { finalizeRun } = await runTurn("", false);
     expect(finalText(finalizeRun)).toBe("I will check that.");
   });
-
   it("posts three notes on a long turn and shows the rest only as the working line", async () => {
     const notes = ["One.", "Two.", "Three.", "Four.", "Five.", "Six."];
     const { finalizeRun, append, messages } = await runTurn("All done.", false, notes, [], "fyi", {
-      startedAt: new Date(Date.now() - 120_000),
+      startedAt: new Date(Date.now() - 120000),
     });
     expect(sentTexts(messages)).toEqual(["One.", "Two.", "Three."]);
     expect(finalText(finalizeRun)).toBe("All done.");
     const statuses = progress(append)
-      .filter((event) => (event.payload as { reset?: boolean }).reset)
-      .map((event) => (event.payload as { text: string }).text);
+      .filter(
+        (event) =>
+          (
+            event.payload as {
+              reset?: boolean;
+            }
+          ).reset,
+      )
+      .map(
+        (event) =>
+          (
+            event.payload as {
+              text: string;
+            }
+          ).text,
+      );
     expect(statuses).toEqual(["Four.", "Five.", "Six."]);
   });
-
   it.each([
     "Checking the totals.",
     `Opening the supplier portal ${"and checking every invoice ".repeat(4)}now.`,
@@ -688,11 +899,17 @@ describe("notes that can't be posted as messages", () => {
     const { finalizeRun, append } = await runTurn("Done.", false, narration);
     expect(finalText(finalizeRun)).toBe("Done.");
     expect(stepNotes(finalizeRun)).toEqual([narration]);
-    expect(progress(append).some((event) => (event.payload as { reset?: boolean }).reset)).toBe(
-      true,
-    );
+    expect(
+      progress(append).some(
+        (event) =>
+          (
+            event.payload as {
+              reset?: boolean;
+            }
+          ).reset,
+      ),
+    ).toBe(true);
   });
-
   it("keeps an answer written before the last step and replies with what follows it", async () => {
     const { finalizeRun } = await runTurn("", false, undefined, [], "fyi", {
       runtimeEvents: [
@@ -717,20 +934,17 @@ describe("notes that can't be posted as messages", () => {
       ],
     });
   });
-
   it("brings every working-line note back, in order, when nothing follows the last step", async () => {
     const { finalizeRun } = await runTurn("", false, ["Paragraph A.", "Paragraph B."]);
     expect(finalText(finalizeRun)).toBe("Paragraph A.\n\nParagraph B.");
     expect(stepNotes(finalizeRun)).toEqual([]);
   });
-
   it("keeps a long answer written before a closing step whole", async () => {
     const answer = `Here is the summary. ${"Every supplier was checked against the order. ".repeat(15)}`;
     const { finalizeRun } = await runTurn("", false, answer);
     expect(answer.length).toBeGreaterThan(500);
     expect(finalText(finalizeRun).trim()).toBe(answer.trim());
   });
-
   it("never cuts long text into a message, even once messages may be posted", async () => {
     const long =
       `Here is what I found so far. ${"Each supplier matched the order totals. ".repeat(15)}`.trim();
@@ -741,7 +955,7 @@ describe("notes that can't be posted as messages", () => {
       [],
       "fyi",
       {
-        startedAt: new Date(Date.now() - 120_000),
+        startedAt: new Date(Date.now() - 120000),
       },
     );
     expect(long.length).toBeGreaterThan(500);
@@ -750,7 +964,6 @@ describe("notes that can't be posted as messages", () => {
     expect(stepNotes(finalizeRun)).toEqual([long]);
     expect(finalText(finalizeRun)).toBe("Done.");
   });
-
   it("redacts notes like the reply", async () => {
     const { finalizeRun, append } = await runTurn("Done.", false, "The fake-secret-value is set.", [
       "fake-secret-value",
@@ -758,9 +971,8 @@ describe("notes that can't be posted as messages", () => {
     expect(stepNotes(finalizeRun)).toEqual(["The [redacted] is set."]);
     expect(JSON.stringify(append.mock.calls)).not.toContain("fake-secret-value");
   });
-
   it.each([
-    ["once messages may be posted", new Date(Date.now() - 120_000)],
+    ["once messages may be posted", new Date(Date.now() - 120000)],
     ["on a fresh turn", undefined],
   ])("hides the rest of a secret split across two steps, %s", async (_, startedAt) => {
     const { finalizeRun, append, messages } = await runTurn(
@@ -775,7 +987,6 @@ describe("notes that can't be posted as messages", () => {
     expect(shown).not.toContain("abcxyz");
     expect(shown).toContain("[redacted] saved.");
   });
-
   it("keeps tool status lines from replacing the note until the bot writes again", async () => {
     const { append } = await runTurn("", false, undefined, [], "fyi", {
       runtimeEvents: [
@@ -788,11 +999,16 @@ describe("notes that can't be posted as messages", () => {
     });
     const lines = progress(append)
       .filter((event) => event.type === "thread.progress")
-      .map((event) => event.payload as { text?: string; activity?: boolean });
+      .map(
+        (event) =>
+          event.payload as {
+            text?: string;
+            activity?: boolean;
+          },
+      );
     expect(lines.some((line) => line.text === "Reading totals.csv")).toBe(false);
     expect(lines.at(-1)).toMatchObject({ text: "They match." });
   });
-
   it("shows the next step's status line once a step starts without a note of its own", async () => {
     const { append } = await runTurn("", false, undefined, [], "fyi", {
       runtimeEvents: [
@@ -807,17 +1023,26 @@ describe("notes that can't be posted as messages", () => {
     // The live view drops the note when the next step starts, so that step's status shows.
     const lines = progress(append)
       .filter((event) => event.type === "thread.progress")
-      .map((event) => event.payload as { text?: string; activity?: boolean });
+      .map(
+        (event) =>
+          event.payload as {
+            text?: string;
+            activity?: boolean;
+          },
+      );
     expect(lines).toContainEqual({ text: "Reading march.csv", activity: true });
   });
-
   const updateTurn = async (
     updates: string[],
     {
       startedAt,
       steerAt = -1,
       final = "Done.",
-    }: { startedAt?: Date; steerAt?: number; final?: string } = {},
+    }: {
+      startedAt?: Date;
+      steerAt?: number;
+      final?: string;
+    } = {},
   ) => {
     const results: unknown[] = [];
     const { messages, append, finalizeRun } = await runTurn("", false, undefined, [], "fyi", {
@@ -834,11 +1059,24 @@ describe("notes that can't be posted as messages", () => {
       },
     });
     const statuses = progress(append)
-      .filter((event) => (event.payload as { reset?: boolean }).reset)
-      .map((event) => (event.payload as { text: string }).text);
+      .filter(
+        (event) =>
+          (
+            event.payload as {
+              reset?: boolean;
+            }
+          ).reset,
+      )
+      .map(
+        (event) =>
+          (
+            event.payload as {
+              text: string;
+            }
+          ).text,
+      );
     return { results, sent: sentTexts(messages), statuses, reply: finalText(finalizeRun) };
   };
-
   it("shows a message_user update it can't post as the working line, with nothing to retry", async () => {
     expect(await updateTurn(["On it, checking now."])).toEqual({
       results: [{ ok: true }],
@@ -847,7 +1085,7 @@ describe("notes that can't be posted as messages", () => {
       reply: "Done.",
     });
     const earlier = ["One.", "Two.", "Three."];
-    const longTurn = new Date(Date.now() - 120_000);
+    const longTurn = new Date(Date.now() - 120000);
     expect(await updateTurn([...earlier, "Four."], { startedAt: longTurn })).toEqual({
       results: Array(4).fill({ ok: true }),
       sent: earlier,
@@ -862,14 +1100,12 @@ describe("notes that can't be posted as messages", () => {
       }),
     ).toMatchObject({ sent: [...earlier, "Yes, still on it."], statuses: ["Nearly there."] });
   });
-
   it("replies with an update it couldn't post when the bot writes nothing after it", async () => {
     expect(await updateTurn(["The total is 4."], { final: "" })).toMatchObject({
       sent: [],
       reply: "The total is 4.",
     });
   });
-
   it("prefers that update over a note written before it", async () => {
     const { finalizeRun } = await runTurn("", false, undefined, [], "fyi", {
       runtime: async function* (request) {
@@ -882,15 +1118,13 @@ describe("notes that can't be posted as messages", () => {
     expect(finalText(finalizeRun)).toBe("The total is 4.");
     expect(stepNotes(finalizeRun)).toEqual(["Looking it up."]);
   });
-
   it("does not reply with an update it couldn't post once a later one was posted", async () => {
     expect(
       await updateTurn(["Starting.", "The total is 4."], { steerAt: 1, final: "" }),
     ).toMatchObject({ sent: ["The total is 4."], reply: "" });
   });
-
   it("does not post the same update twice in a row", async () => {
-    const longTurn = new Date(Date.now() - 120_000);
+    const longTurn = new Date(Date.now() - 120000);
     expect(
       await updateTurn(["Checking.", "Checking.", "Checking.", "Done checking."], {
         startedAt: longTurn,
@@ -900,45 +1134,40 @@ describe("notes that can't be posted as messages", () => {
       sent: ["Checking.", "Done checking."],
     });
   });
-
   it("posts a repeated update when it answers the person's message", async () => {
     expect(
       await updateTurn(["Still checking.", "Still checking."], {
-        startedAt: new Date(Date.now() - 120_000),
+        startedAt: new Date(Date.now() - 120000),
         steerAt: 1,
       }),
     ).toMatchObject({ sent: ["Still checking.", "Still checking."] });
   });
-
   it("replies with an update it couldn't post even when an earlier message said the same", async () => {
     expect(
       await updateTurn(["A.", "B.", "C.", "A."], {
-        startedAt: new Date(Date.now() - 120_000),
+        startedAt: new Date(Date.now() - 120000),
         final: "",
       }),
     ).toMatchObject({ sent: ["A.", "B.", "C."], statuses: ["A."], reply: "A." });
   });
-
   it("keeps an update it couldn't post as the reply when the bot then repeats an earlier one", async () => {
     expect(
       await updateTurn(["A.", "B.", "C.", "D.", "C."], {
-        startedAt: new Date(Date.now() - 120_000),
+        startedAt: new Date(Date.now() - 120000),
         final: "",
       }),
     ).toMatchObject({ sent: ["A.", "B.", "C."], statuses: ["D."], reply: "D." });
   });
-
   it("still says when an update was cut off, whether it was posted or shown as the working line", async () => {
     const long = `Checking ${"every invoice ".repeat(60)}`.trim();
     const cutOff = { ok: true, truncated: true, note: expect.stringContaining("cut off") };
     const fresh = await updateTurn([long]);
     expect(fresh.results).toEqual([cutOff]);
     expect(fresh.sent).toEqual([]);
-    const posted = await updateTurn([long], { startedAt: new Date(Date.now() - 120_000) });
+    const posted = await updateTurn([long], { startedAt: new Date(Date.now() - 120000) });
     expect(posted.results).toEqual([cutOff]);
     expect(posted.sent).toHaveLength(1);
   });
-
   it("posts one heads-up at once once a fresh turn calls a browser or desktop tool", async () => {
     const sent = async (trigger: string, step: string, graphical = true) => {
       const { messages } = await runTurn("", false, undefined, [], "fyi", {
@@ -976,7 +1205,6 @@ describe("interim messages in a chat app", () => {
     messages.map((message) =>
       message.blocks.map((block) => ("text" in block ? block.text : "")).join(""),
     );
-
   it("sends each message_user on once it is posted, not when the run ends", async () => {
     const run = async (options: { trigger: string; directChat?: boolean }) => {
       const turn = await runTurn("", false, undefined, [], "fyi", {
@@ -999,7 +1227,6 @@ describe("interim messages in a chat app", () => {
     expect(group).toEqual({ messages: chat.messages, sends: [] });
     expect((await run({ trigger: "user" })).sends).toEqual([]);
   });
-
   it("sends a note posted on a long turn on at once", async () => {
     const { messages, messagingDelivery } = await runTurn(
       "All done.",
@@ -1007,7 +1234,7 @@ describe("interim messages in a chat app", () => {
       ["Opening the report."],
       [],
       "fyi",
-      { trigger: "messaging", directChat: true, startedAt: new Date(Date.now() - 120_000) },
+      { trigger: "messaging", directChat: true, startedAt: new Date(Date.now() - 120000) },
     );
     expect(texts(messages)).toEqual(["Opening the report."]);
     expect(sentOn(messagingDelivery)).toEqual([["run-1", { progress: true }]]);
@@ -1024,7 +1251,6 @@ describe("messages mode", () => {
     messages.map((message) =>
       message.blocks.map((block) => ("text" in block ? block.text : "")).join(""),
     );
-
   it("tells the model its working text is private and only message_user reaches the person", async () => {
     const chat = await runTurn("Done.", false);
     const messages = await runTurn("Done.", false, undefined, [], "fyi", messagesMode);
@@ -1032,7 +1258,6 @@ describe("messages mode", () => {
     expect(instructions(messages)).toContain(messagesModeReplyGuidance());
     expect(instructions(chat)).not.toContain(messagesModeReplyGuidance());
   });
-
   it("keeps text before and between steps on the steps, even on a long turn", async () => {
     const { finalizeRun, messages } = await runTurn(
       "All done.",
@@ -1040,13 +1265,12 @@ describe("messages mode", () => {
       ["Opening the report.", "Totals: March 4, April 7."],
       [],
       "fyi",
-      { ...messagesMode, startedAt: new Date(Date.now() - 120_000) },
+      { ...messagesMode, startedAt: new Date(Date.now() - 120000) },
     );
     expect(sentTexts(messages)).toEqual([]);
     expect(finalText(finalizeRun)).toBe("All done.");
     expect(stepNotes(finalizeRun)).toEqual(["Opening the report.", "Totals: March 4, April 7."]);
   });
-
   it("posts every message_user at once, on a fresh turn and past three", async () => {
     const updates = ["Starting.", "Found it.", "Checking totals.", "Almost there."];
     const { finalizeRun, messages } = await runTurn("", false, undefined, [], "fyi", {
@@ -1061,7 +1285,6 @@ describe("messages mode", () => {
     expect(sentTexts(messages)).toEqual(updates);
     expect(finalText(finalizeRun)).toBe("Here is the answer.");
   });
-
   it("does not post the same update twice in a row", async () => {
     const updates = ["Starting.", "Starting.", "Found it.", "Starting."];
     const { messages } = await runTurn("", false, undefined, [], "fyi", {
@@ -1074,7 +1297,6 @@ describe("messages mode", () => {
     });
     expect(sentTexts(messages)).toEqual(["Starting.", "Found it.", "Starting."]);
   });
-
   it("keeps text written before a repeated update out of the reply", async () => {
     const { finalizeRun, messages } = await runTurn("", false, undefined, [], "fyi", {
       ...messagesMode,
@@ -1090,7 +1312,6 @@ describe("messages mode", () => {
     expect(sentTexts(messages)).toEqual(["The total is 4."]);
     expect(finalText(finalizeRun)).toBe("");
   });
-
   it("shows the latest text as the reply when nothing follows the last step", async () => {
     const { finalizeRun } = await runTurn(
       "",
@@ -1103,7 +1324,6 @@ describe("messages mode", () => {
     expect(finalText(finalizeRun)).toBe("The draft is posted.");
     expect(stepNotes(finalizeRun)).toEqual(["Checking."]);
   });
-
   it("keeps text written before the person's message out of the reply", async () => {
     const { finalizeRun, messages } = await runTurn("", false, undefined, [], "fyi", {
       ...messagesMode,
@@ -1119,7 +1339,6 @@ describe("messages mode", () => {
     expect(finalText(finalizeRun)).toBe("Yes, the March total is 4.");
     expect(stepNotes(finalizeRun)).toEqual(["Totals look off."]);
   });
-
   it("adds no reply after a message_user that ends the turn", async () => {
     const { finalizeRun, messages } = await runTurn("", false, undefined, [], "fyi", {
       ...messagesMode,
@@ -1133,7 +1352,6 @@ describe("messages mode", () => {
     expect(sentTexts(messages)).toEqual(["The total is 4."]);
     expect(finalText(finalizeRun)).toBe("");
   });
-
   it("stays silent when the model chose silence", async () => {
     const { finalizeRun } = await runTurn("", false, ["Checking.", "NO_RESPONSE"], [], "fyi", {
       ...messagesMode,
@@ -1141,7 +1359,6 @@ describe("messages mode", () => {
     });
     expect(finalText(finalizeRun)).toBe("");
   });
-
   it.each(["routine", "reaction", "bot_message", "tickets"])(
     "leaves %s runs as they are",
     async (trigger) => {
@@ -1149,7 +1366,7 @@ describe("messages mode", () => {
         runTurn("", true, ["I will check that.", "The draft is posted."], [], "fyi", {
           trigger,
           replyMode,
-          startedAt: new Date(Date.now() - 120_000),
+          startedAt: new Date(Date.now() - 120000),
         });
       const chat = await turn("chat");
       const messages = await turn("messages");
@@ -1174,7 +1391,6 @@ describe("text written before a question", () => {
     { type: "tool", name: "ask_user", args: {}, executionId: "ask-1" },
     { type: "ask", text: "Which order?", actions: [{ id: "choice-1", label: "Art first" }] },
   ];
-
   it("posts a long answer whole, ahead of the question, on a fresh turn", async () => {
     const answer =
       `Here is the estimate. ${"Each level takes one session to build. ".repeat(15)}`.trim();
@@ -1199,7 +1415,6 @@ describe("text written before a question", () => {
     );
     expect(finalizeRun).not.toHaveBeenCalled();
   });
-
   it("brings back the notes held on earlier steps, in order", async () => {
     const { messages } = await runTurn("", false, undefined, [], "fyi", {
       runtimeEvents: [
@@ -1212,7 +1427,6 @@ describe("text written before a question", () => {
       "I looked at the level files.\n\nThree pyramids are left.",
     ]);
   });
-
   it("posts only the latest text in messages mode", async () => {
     const { messages } = await runTurn("", false, undefined, [], "fyi", {
       replyMode: "messages",
@@ -1224,14 +1438,12 @@ describe("text written before a question", () => {
     });
     expect(sentTexts(messages)).toEqual(["Three pyramids are left."]);
   });
-
   it("redacts the text like the reply", async () => {
     const { messages } = await runTurn("", false, undefined, ["fake-secret-value"], "fyi", {
       runtimeEvents: ask("The fake-secret-value is set."),
     });
     expect(sentTexts(messages)).toEqual(["The [redacted] is set."]);
   });
-
   it("posts nothing extra when the bot asks with no text before the question", async () => {
     const { messages, pauseRunForInput } = await runTurn("", false, "", [], "fyi", {
       runtimeEvents: [
@@ -1242,9 +1454,8 @@ describe("text written before a question", () => {
     expect(sentTexts(messages)).toEqual([]);
     expect(pauseRunForInput).toHaveBeenCalledOnce();
   });
-
   it("shows the content being decided on as plain text, redacted and capped", async () => {
-    const detail = `To: person@example.test\nThe token is fake-secret-value.\n${"body ".repeat(1_200)}`;
+    const detail = `To: person@example.test\nThe token is fake-secret-value.\n${"body ".repeat(1200)}`;
     const { pauseRunForInput } = await runTurn("", false, "", ["fake-secret-value"], "fyi", {
       runtimeEvents: [
         { type: "tool", name: "ask_user", args: {}, executionId: "ask-1" },
@@ -1260,16 +1471,20 @@ describe("text written before a question", () => {
       ],
     });
     expect(pauseRunForInput).toHaveBeenCalledOnce();
-    const blocks = (pauseRunForInput.mock.calls[0] as unknown as [{ blocks: MessageBlock[] }])[0]
-      .blocks;
+    const blocks = (
+      pauseRunForInput.mock.calls[0] as unknown as [
+        {
+          blocks: MessageBlock[];
+        },
+      ]
+    )[0].blocks;
     const ask = blocks.find((block) => block.kind === "ask");
     expect(ask).toMatchObject({ text: "Send this email?", detailFormat: "text" });
     if (ask?.kind !== "ask") throw new Error("expected ask block");
     expect(ask.detail).toContain("To: person@example.test");
     expect(ask.detail).toContain("The token is [redacted].");
-    expect(ask.detail?.length).toBeLessThanOrEqual(4_001);
+    expect(ask.detail?.length).toBeLessThanOrEqual(4001);
   });
-
   it("keeps a detail-less ask block exactly as it was", async () => {
     const { pauseRunForInput } = await runTurn("", false, "", [], "fyi", {
       runtimeEvents: [
@@ -1292,7 +1507,6 @@ describe("text written before a question", () => {
       }),
     );
   });
-
   describe("a first bot's opening question", () => {
     const opening = { kind: "ask", text: "Which order?" } as const;
     const offered = async (options: Parameters<typeof runTurn>[5]) => {
@@ -1305,32 +1519,32 @@ describe("text written before a question", () => {
           { type: "ask", text: "Which order?", actions: [{ id: "choice-1", label: "Art first" }] },
         ],
       });
-      const blocks = (pauseRunForInput.mock.calls[0] as unknown as [{ blocks: MessageBlock[] }])[0]
-        .blocks;
+      const blocks = (
+        pauseRunForInput.mock.calls[0] as unknown as [
+          {
+            blocks: MessageBlock[];
+          },
+        ]
+      )[0].blocks;
       const ask = blocks.find((block) => block.kind === "ask");
       expect(ask).toMatchObject(opening);
       return ask?.kind === "ask" ? ask.actions?.map((action) => action.id) : undefined;
     };
-
     it("also offers the agent import", async () => {
       expect(await offered({})).toEqual(["choice-1", AGENT_IMPORT_ASK_ACTION_ID]);
     });
-
     it("is not offered on any other bot", async () => {
       expect(await offered({ firstBot: false })).toEqual(["choice-1"]);
     });
-
     it("is not offered after the person has written", async () => {
       expect(await offered({ history: [{ id: "m1", seq: 1, role: "user", text: "Hi" }] })).toEqual([
         "choice-1",
       ]);
     });
-
     it("is not offered outside a new bot's introduction", async () => {
       expect(await offered({ trigger: "user" })).toEqual(["choice-1"]);
     });
   });
-
   it("posts the text on runs that may finish silently", async () => {
     const { messages, pauseRunForInput } = await runTurn("", false, undefined, [], "fyi", {
       trigger: "reaction",
@@ -1339,7 +1553,6 @@ describe("text written before a question", () => {
     expect(sentTexts(messages)).toEqual(["Three pyramids are left."]);
     expect(pauseRunForInput).toHaveBeenCalledOnce();
   });
-
   it("keeps the text out of chat on runs that hold narration back", async () => {
     const { messages, pauseRunForInput } = await runTurn("", true, undefined, [], "fyi", {
       runtimeEvents: ask("Three pyramids are left."),
@@ -1358,7 +1571,6 @@ describe("a message from the person while the bot works", () => {
     finalizeRun.mock.calls[0]![0].blocks.filter((block) => block.kind === "text")
       .map((block) => block.text)
       .join("");
-
   it("posts what came before it on its own and lets the next note answer at once", async () => {
     const { finalizeRun, messages } = await runTurn("", false, undefined, [], "fyi", {
       runtimeEvents: [
@@ -1377,7 +1589,6 @@ describe("a message from the person while the bot works", () => {
     expect(sentTexts(messages)).toEqual(["Found three suppliers so far.", "Yes, I'm still on it."]);
     expect(finalText(finalizeRun)).toBe("All four checked.");
   });
-
   it("posts a message_user answer to the person at once, even on a fresh turn", async () => {
     const answer = async (steered: boolean) =>
       (
@@ -1400,7 +1611,6 @@ describe("a message from the person while the bot works", () => {
     // Without the person's message the turn is too fresh for an interim message.
     expect(sentTexts(await answer(false))).toEqual([]);
   });
-
   it("keeps a plain answer with no step after it in the reply", async () => {
     const { messages, finalizeRun } = await runTurn("", false, undefined, [], "fyi", {
       runtimeEvents: [
@@ -1414,7 +1624,6 @@ describe("a message from the person while the bot works", () => {
     expect(sentTexts(messages)).toEqual([]);
     expect(finalText(finalizeRun)).toBe("Yes, still on it.\n\nAll four checked.");
   });
-
   it("keeps a long answer to the person in the reply, whole", async () => {
     const summary = `Full summary: ${"Supplier totals match the order. ".repeat(60)}`.trim();
     const { messages, finalizeRun } = await runTurn("", false, undefined, [], "fyi", {
@@ -1426,11 +1635,10 @@ describe("a message from the person while the bot works", () => {
         { type: "done", text: "" },
       ],
     });
-    expect(summary.length).toBeGreaterThan(1_900);
+    expect(summary.length).toBeGreaterThan(1900);
     expect(sentTexts(messages)).toEqual([]);
     expect(finalText(finalizeRun)).toBe(`${summary}\n\nThat's everything.`);
   });
-
   it("keeps the immediate answer for message_user when the bot writes something before it", async () => {
     const { messages } = await runTurn("", false, undefined, [], "fyi", {
       executeTools: true,
@@ -1449,7 +1657,6 @@ describe("a message from the person while the bot works", () => {
     });
     expect(sentTexts(messages)).toEqual(["Yes, still on it."]);
   });
-
   it("keeps a long answer to the person whole on the step that follows it", async () => {
     const summary = `Full summary: ${"Supplier totals match the order. ".repeat(20)}`.trim();
     const { messages, finalizeRun } = await runTurn("", false, undefined, [], "fyi", {
@@ -1468,7 +1675,6 @@ describe("a message from the person while the bot works", () => {
     expect(stepNotes(finalizeRun)).toEqual([`${summary}\n\nChecking one more file.`]);
     expect(finalText(finalizeRun)).toBe("Done.");
   });
-
   it("keeps an allowance granted by a mid-task message that lands during message_user", async () => {
     const gate = deferred();
     const statusWriting = deferred();
@@ -1477,7 +1683,17 @@ describe("a message from the person while the bot works", () => {
       // The status line for the text before message_user is held open, so the person's
       // message is handled while message_user is still running.
       appendGate: (event) => {
-        if (!holding || !(event.payload as { reset?: boolean } | undefined)?.reset) return;
+        if (
+          !holding ||
+          !(
+            event.payload as
+              | {
+                  reset?: boolean;
+                }
+              | undefined
+          )?.reset
+        )
+          return;
         statusWriting.resolve();
         return gate.promise;
       },
@@ -1499,7 +1715,6 @@ describe("a message from the person while the bot works", () => {
     // turn is still fresh, yet the message_user update is posted.
     expect(sentTexts(messages)).toEqual(["Working on it."]);
   });
-
   it("keeps messages from webhooks, external chats and other members on the normal budget", async () => {
     const steps = ["One.", "Two.", "Three.", "Four.", "Five."].flatMap((text, index) => [
       { type: "steered" as const, fromRunUser: false },
@@ -1507,12 +1722,11 @@ describe("a message from the person while the bot works", () => {
       { type: "tool" as const, name: "read_file", args: {}, executionId: `call-${index}` },
     ]);
     const { messages } = await runTurn("", false, undefined, [], "fyi", {
-      startedAt: new Date(Date.now() - 120_000),
+      startedAt: new Date(Date.now() - 120000),
       runtimeEvents: [...steps, { type: "text", text: "Done." }, { type: "done", text: "" }],
     });
     expect(sentTexts(messages)).toEqual(["One.", "Two.", "Three."]);
   });
-
   it("answers every message from the person, but restarts the budget at most once a minute", async () => {
     const { messages } = await runTurn("", false, undefined, [], "fyi", {
       runtimeEvents: [
@@ -1533,7 +1747,6 @@ describe("a message from the person while the bot works", () => {
     // with that answer; the unprompted note after it stays a working line on the fresh turn.
     expect(sentTexts(messages)).toEqual(["Reply one.", "Still checking.\n\nReply two."]);
   });
-
   it("posts what it wrote after one message on that message's allowance when another arrives", async () => {
     const { messages } = await runTurn("", false, undefined, [], "fyi", {
       runtimeEvents: [
@@ -1548,7 +1761,6 @@ describe("a message from the person while the bot works", () => {
     });
     expect(sentTexts(messages)).toEqual(["Reply one.", "Reply two."]);
   });
-
   it("keeps an answer it can't post yet in the reply when another message arrives", async () => {
     const { messages, finalizeRun } = await runTurn("", false, undefined, [], "fyi", {
       executeTools: true,
@@ -1571,7 +1783,6 @@ describe("a message from the person while the bot works", () => {
       "Here is the full answer to your first question.\n\nAnd the answer to the second.",
     );
   });
-
   it("keeps a long answer in the reply, whole, when another message arrives", async () => {
     const summary = `Full summary: ${"Supplier totals match the order. ".repeat(60)}`.trim();
     const { messages, finalizeRun } = await runTurn("", false, undefined, [], "fyi", {
@@ -1586,7 +1797,6 @@ describe("a message from the person while the bot works", () => {
     expect(sentTexts(messages)).toEqual([]);
     expect(finalText(finalizeRun)).toBe(`${summary}\n\nAnd the answer to the second.`);
   });
-
   it.each([
     ["the next message", { type: "steered" as const, fromRunUser: true }],
     [
@@ -1616,7 +1826,6 @@ describe("a message from the person while the bot works", () => {
       "abcxyz",
     );
   });
-
   it("answers a fourth message minutes apart without restarting the budget a fourth time", async () => {
     let clock = Date.now();
     const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
@@ -1626,10 +1835,10 @@ describe("a message from the person while the bot works", () => {
           const send = (message: string) =>
             request.executeTool!("message_user", { message }, message);
           for (const index of [1, 2, 3, 4]) {
-            clock += 120_000;
+            clock += 120000;
             yield { type: "steered", fromRunUser: true };
             await send(`Answer ${index}.`);
-            clock += 61_000;
+            clock += 61000;
             await send(`Update ${index}a.`);
             await send(`Update ${index}b.`);
           }
@@ -1651,7 +1860,6 @@ describe("a message from the person while the bot works", () => {
       now.mockRestore();
     }
   });
-
   it.each(["user", "messaging"])(
     "posts a message_user answer to each of four messages in one minute (%s)",
     async (trigger) => {
@@ -1679,14 +1887,13 @@ describe("a message from the person while the bot works", () => {
       expect(sentTexts(messages)).toEqual(["Answer 1.", "Answer 2.", "Answer 3.", "Answer 4."]);
     },
   );
-
   it("starts the interim-message budget again after it", async () => {
     const notes = ["One.", "Two.", "Three.", "Four."].flatMap((text, index) => [
       { type: "text" as const, text },
       { type: "tool" as const, name: "read_file", args: {}, executionId: `before-${index}` },
     ]);
     const { messages } = await runTurn("", false, undefined, [], "fyi", {
-      startedAt: new Date(Date.now() - 120_000),
+      startedAt: new Date(Date.now() - 120000),
       runtimeEvents: [
         ...notes,
         { type: "steered", fromRunUser: true },
@@ -1719,14 +1926,16 @@ describe("text from assistant messages with no tool call between them", () => {
       .map(([event]) => event)
       .filter((event) => event.type === "thread.progress")
       .map((event) => {
-        const payload = event.payload as { text?: string; delta?: string };
+        const payload = event.payload as {
+          text?: string;
+          delta?: string;
+        };
         return payload.text ?? payload.delta ?? "";
       })
       .join("");
     expect(saved).toBe("Done.\n\nThat's it.");
     expect(streamed).toBe("Done.\n\nThat's it.");
   });
-
   it("adds nothing when the next message already starts on a new line", async () => {
     const { finalizeRun } = await runTurn("", false, undefined, [], "fyi", {
       runtimeEvents: [
@@ -1757,7 +1966,6 @@ describe("streamed text the person reads as the reply", () => {
       .map(([event]) => event)
       .filter((event) => event.type === "thread.progress")
       .map((event) => event.payload as Record<string, unknown>);
-
   it("is marked as shown in chat mode, unlike status lines", async () => {
     const { append } = await runTurn("", false, undefined, [], "fyi", { runtimeEvents });
     const payloads = progress(append);
@@ -1771,7 +1979,6 @@ describe("streamed text the person reads as the reply", () => {
     expect(status.length).toBeGreaterThan(0);
     for (const payload of status) expect(payload).not.toHaveProperty("shown");
   });
-
   it("stays unmarked in messages mode, where working text is private", async () => {
     const { append } = await runTurn("", false, undefined, [], "fyi", {
       runtimeEvents,
@@ -1788,7 +1995,6 @@ describe("a stray NO_RESPONSE on runs that must reply", () => {
     finalizeRun.mock.calls[0]![0].blocks.filter((block) => block.kind === "text")
       .map((block) => block.text)
       .join("");
-
   it("drops the sentinel a late follow-up message adds after a user run's final answer", async () => {
     const { finalizeRun } = await runTurn("", false, undefined, [], "fyi", {
       runtimeEvents: [
@@ -1802,7 +2008,6 @@ describe("a stray NO_RESPONSE on runs that must reply", () => {
     expect(savedText(finalizeRun)).toBe("Saved the PDF: /tmp/report.pdf");
     expect(finalizeRun).toHaveBeenCalledWith(expect.objectContaining({ markUnread: true }));
   });
-
   it("drops repeated sentinels glued onto a user run's final answer", async () => {
     const { finalizeRun } = await runTurn("", false, undefined, [], "fyi", {
       runtimeEvents: [
@@ -1813,7 +2018,6 @@ describe("a stray NO_RESPONSE on runs that must reply", () => {
     });
     expect(savedText(finalizeRun)).toBe("The report is ready.");
   });
-
   it.each(["request", "question"] as const)(
     "tells the asker there is nothing new instead of relaying a bare sentinel (%s)",
     async (intent) => {
@@ -1831,7 +2035,6 @@ describe("a stray NO_RESPONSE on runs that must reply", () => {
       );
     },
   );
-
   it("returns a peer request's result without the sentinel", async () => {
     vi.mocked(returnBotMessageOutcome).mockClear();
     const { finalizeRun } = await runTurn("", true, undefined, [], "request", {
@@ -1852,7 +2055,6 @@ describe("a stray NO_RESPONSE on runs that must reply", () => {
       "result",
     );
   });
-
   it.each(["Set the reply token to NO_RESPONSE and restart.", "NO_RESPONSE_POLICY is configured."])(
     "keeps the sentinel when it is part of the reply: %s",
     async (reply) => {
@@ -1865,7 +2067,6 @@ describe("a stray NO_RESPONSE on runs that must reply", () => {
       expect(savedText(finalizeRun)).toBe(reply);
     },
   );
-
   it("leaves a sentinel-only user reply as it is today", async () => {
     const { finalizeRun } = await runTurn("", false, undefined, [], "fyi", {
       runtimeEvents: [
@@ -1889,7 +2090,7 @@ describe("helper settlement", () => {
     "persists stopped helpers on %s",
     async (exit) => {
       let now = Date.now();
-      const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 2_000));
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 2000));
       const result = await runTurn("", false, "", [], "fyi", {
         runtimeEvents: [
           helper,
@@ -1902,7 +2103,11 @@ describe("helper settlement", () => {
       const index = savedEvents.findIndex(
         (event) =>
           event.type === "thread.subagent" &&
-          (event.payload as { status: string }).status === "failed",
+          (
+            event.payload as {
+              status: string;
+            }
+          ).status === "failed",
       );
       expect(index).toBeGreaterThanOrEqual(0);
       expect(savedEvents[index]?.payload).toMatchObject({
@@ -1988,7 +2193,11 @@ describe("helper cleanup recovery", () => {
       result.savedEvents.filter(
         (event) =>
           event.type === "thread.subagent" &&
-          (event.payload as { status: string }).status === "failed",
+          (
+            event.payload as {
+              status: string;
+            }
+          ).status === "failed",
       ),
     ).toHaveLength(1);
   });
@@ -1999,7 +2208,6 @@ describe("a run that fails partway through its reply", () => {
     { type: "text", text: "Part one. " },
     { type: "text", text: "Part tw" },
   ];
-
   it("keeps the reply text the user saw as one message above the error", async () => {
     const { finalizeRun } = await runTurn("", false, "", [], "fyi", {
       runtimeEvents: cut,
@@ -2013,19 +2221,21 @@ describe("a run that fails partway through its reply", () => {
       }),
     );
   });
-
   it("keeps the text with secrets redacted", async () => {
     const { finalizeRun } = await runTurn("", false, "", ["canary-secret-4471"], "fyi", {
       runtimeEvents: [{ type: "text", text: "The key is canary-secret-4471 and the" }],
       runtimeFailure: true,
     });
-    const [input] = finalizeRun.mock.calls[0] as unknown as [{ partialReply: MessageBlock[] }];
+    const [input] = finalizeRun.mock.calls[0] as unknown as [
+      {
+        partialReply: MessageBlock[];
+      },
+    ];
     expect(JSON.stringify(input.partialReply)).not.toContain("canary-secret-4471");
     expect(input.partialReply).toEqual([
       expect.objectContaining({ kind: "text", text: expect.stringContaining("The key is") }),
     ]);
   });
-
   it.each(["routine", "bot_message"])(
     "keeps nothing on a %s run, which shows no reply live",
     async (trigger) => {
@@ -2039,7 +2249,6 @@ describe("a run that fails partway through its reply", () => {
       );
     },
   );
-
   it("keeps nothing when no reply text streamed", async () => {
     const { finalizeRun } = await runTurn("", false, "", [], "fyi", {
       runtimeEvents: [],
@@ -2049,7 +2258,6 @@ describe("a run that fails partway through its reply", () => {
       expect.not.objectContaining({ partialReply: expect.anything() }),
     );
   });
-
   it("shows no database text, server path or stack in the run error", async () => {
     const database = Object.assign(
       new Error(
@@ -2200,7 +2408,6 @@ describe("a group member the message named nobody for", () => {
     executionId: "call-1",
   };
   const done: AgentRuntimeEvent = { type: "done" };
-
   function turn(optional: boolean, runtimeEvents: AgentRuntimeEvent[], splitText = false) {
     return runTurn("", false, "", [], "request", {
       group: { optional },
@@ -2208,11 +2415,9 @@ describe("a group member the message named nobody for", () => {
       splitText,
     });
   }
-
   function guidance(result: Awaited<ReturnType<typeof runTurn>>) {
     return result.runtimeRun.mock.calls[0]![0].instructions;
   }
-
   it("is told to decide before using tools, and ends silently on NO_RESPONSE", async () => {
     const result = await turn(true, [text("NO_RESPONSE"), done]);
     expect(guidance(result)).toContain(GROUP_UNADDRESSED_REPLY_GUIDANCE);
@@ -2221,7 +2426,6 @@ describe("a group member the message named nobody for", () => {
     );
     expect(result.messages).toEqual([]);
   });
-
   it("keeps a possible silent ending out of the chat when a follow-up steers it", async () => {
     const result = await turn(true, [
       text("NO_RESPONSE"),
@@ -2231,7 +2435,6 @@ describe("a group member the message named nobody for", () => {
     ]);
     expect(result.messages).toEqual([]);
   });
-
   it("cannot hand off a message every member already received", async () => {
     const offered = async (optional: boolean) =>
       (
@@ -2240,21 +2443,18 @@ describe("a group member the message named nobody for", () => {
     expect(await offered(true)).not.toContain("handoff_to_bot");
     expect(await offered(false)).toContain("handoff_to_bot");
   });
-
   it("gets neither the guidance nor a silent ending when the message named it", async () => {
     const result = await turn(false, [text("NO_RESPONSE"), done]);
     expect(guidance(result)).not.toContain(GROUP_UNADDRESSED_REPLY_GUIDANCE);
     expect(result.finalizeRun.mock.calls[0]![0].blocks).not.toEqual([]);
     expect(result.finalizeRun).toHaveBeenCalledWith(expect.objectContaining({ markUnread: true }));
   });
-
   it("keeps the steps and unread mark when tools ran before NO_RESPONSE", async () => {
     const result = await turn(true, [tool, text("NO_RESPONSE"), done]);
     const [{ blocks, markUnread }] = result.finalizeRun.mock.calls[0]!;
     expect(blocks.map((block) => block.kind)).toEqual(["steps"]);
     expect(markUnread).toBe(true);
   });
-
   it("is not silent after it already posted a progress message", async () => {
     const result = await runTurn("", false, "", [], "request", {
       group: { optional: true },
@@ -2263,7 +2463,6 @@ describe("a group member the message named nobody for", () => {
     });
     expect(result.finalizeRun).toHaveBeenCalledWith(expect.objectContaining({ markUnread: true }));
   });
-
   it.each([".", "…", "\u200c", " \n", "\u200c."])(
     "ends silently on a reply of only placeholder characters: %j",
     async (placeholder) => {
@@ -2275,13 +2474,11 @@ describe("a group member the message named nobody for", () => {
       expect(result.savedEvents.filter((event) => event.type === "thread.progress")).toEqual([]);
     },
   );
-
   it.each(["—", "✓", "-", "?", "👍"])("keeps a reply of only %j", async (mark) => {
     const result = await turn(true, [text(mark), done]);
     expect(result.finalizeRun.mock.calls[0]![0].blocks).toEqual([{ kind: "text", text: mark }]);
     expect(result.finalizeRun).toHaveBeenCalledWith(expect.objectContaining({ markUnread: true }));
   });
-
   it("is not silent after an earlier message of its own run, such as an ask card", async () => {
     const result = await runTurn("", false, "", [], "request", {
       group: { optional: true },
@@ -2290,7 +2487,6 @@ describe("a group member the message named nobody for", () => {
     });
     expect(result.finalizeRun).toHaveBeenCalledWith(expect.objectContaining({ markUnread: true }));
   });
-
   it("keeps an emoji reply and a placeholder after tool work", async () => {
     const emoji = await turn(true, [text("👍"), done]);
     expect(emoji.finalizeRun.mock.calls[0]![0].blocks).toEqual([{ kind: "text", text: "👍" }]);
@@ -2300,26 +2496,22 @@ describe("a group member the message named nobody for", () => {
     );
     expect(worked.finalizeRun).toHaveBeenCalledWith(expect.objectContaining({ markUnread: true }));
   });
-
   it("still posts a placeholder when the message named the member", async () => {
     const result = await turn(false, [text("."), done]);
     expect(result.finalizeRun.mock.calls[0]![0].blocks).toEqual([{ kind: "text", text: "." }]);
   });
-
   it("ends an empty finish silently instead of posting a fallback", async () => {
     const result = await turn(true, [done]);
     expect(result.finalizeRun).toHaveBeenCalledWith(
       expect.objectContaining({ outcome: "completed", blocks: [], markUnread: false }),
     );
   });
-
   it("keeps the fallback for an empty finish when the message named it", async () => {
     const result = await turn(false, [done]);
     expect(result.finalizeRun).toHaveBeenCalledWith(
       expect.objectContaining({ blocks: [{ kind: "text", text: "done." }], markUnread: true }),
     );
   });
-
   it("still posts and marks unread a real reply", async () => {
     const result = await turn(true, [text("Here is the plan."), done]);
     expect(result.finalizeRun).toHaveBeenCalledWith(
@@ -2329,14 +2521,12 @@ describe("a group member the message named nobody for", () => {
       }),
     );
   });
-
   it("shows no live text while it could still turn out to be NO_RESPONSE", async () => {
     const result = await turn(true, [text("NO_RESPONSE"), done], true);
     const progress = result.savedEvents.filter((event) => event.type === "thread.progress");
     expect(JSON.stringify(progress)).not.toContain("NO_");
     expect(result.finalizeRun).toHaveBeenCalledWith(expect.objectContaining({ blocks: [] }));
   });
-
   it("holds the text back past an activity line too", async () => {
     const result = await turn(true, [
       text("NO_RESPONSE"),
@@ -2347,7 +2537,6 @@ describe("a group member the message named nobody for", () => {
     expect(JSON.stringify(progress)).toContain("Reading the page");
     expect(JSON.stringify(progress)).not.toContain("NO_RESPONSE");
   });
-
   it("streams a real reply live", async () => {
     const result = await turn(true, [text("Here is the plan."), done], true);
     const progress = result.savedEvents.filter((event) => event.type === "thread.progress");
@@ -2355,7 +2544,6 @@ describe("a group member the message named nobody for", () => {
       "Here is the plan.",
     );
   });
-
   it("no longer ends silently once a later message names it", async () => {
     const result = await runTurn("", false, "", [], "request", {
       group: { optional: true, namedWhileRunning: true },
@@ -2369,7 +2557,6 @@ describe("a group member the message named nobody for", () => {
 describe("completion pushes", () => {
   const completionPushes = () =>
     vi.mocked(notifyRun).mock.calls.filter(([, , message]) => message.kind === "completion");
-
   it("sends none for an agent-to-agent turn that leaves the chat read", async () => {
     vi.mocked(notifyRun).mockClear();
     const { finalizeRun } = await runTurn("Pinned.", true, "I will pin it.", [], "request", {
@@ -2378,7 +2565,6 @@ describe("completion pushes", () => {
     expect(finalizeRun).toHaveBeenCalledWith(expect.objectContaining({ markUnread: false }));
     expect(completionPushes()).toEqual([]);
   });
-
   it("sends one for the answer to a request the bot made for the user", async () => {
     vi.mocked(notifyRun).mockClear();
     await runTurn("Both bots are pinned.", true, "I will check.", [], "fyi", {
@@ -2387,7 +2573,6 @@ describe("completion pushes", () => {
     });
     expect(completionPushes()).toHaveLength(1);
   });
-
   it("sends one for a reply to the user", async () => {
     vi.mocked(notifyRun).mockClear();
     await runTurn("Done.", false, "I will check.", [], "fyi", { trigger: "user" });
@@ -2413,7 +2598,6 @@ describe("monitor-only group handoffs", () => {
       [],
     );
   });
-
   it.each(["NO_RESPONSE", "NO_RESPONSE hello"])(
     "holds runtime activity and %s until completion",
     async (text) => {
@@ -2436,7 +2620,6 @@ describe("monitor-only group handoffs", () => {
       );
     },
   );
-
   it("still delivers new findings from a handoff", async () => {
     const result = await runTurn(
       "The interview overlaps your dentist appointment.",

@@ -14,6 +14,10 @@ import {
 
 describe("bot avatar values", () => {
   it("parses hex, encoded shapes, and data images", () => {
+    expect(parseBotAvatarValue("companion:cloud")).toEqual({
+      kind: "companion",
+      companionId: "cloud",
+    });
     expect(parseBotAvatarValue("#8B5CF6")).toEqual({ kind: "color", color: "#8B5CF6" });
     expect(parseBotAvatarValue("#8B5CF6::shape_3")).toEqual({
       kind: "shape",
@@ -26,6 +30,14 @@ describe("bot avatar values", () => {
     });
   });
 
+  it("accepts only well-formed Echo looks with known styles, accessories and personalities", () => {
+    const value = "#328F52::taskilo_echo-3d-headphones-playful";
+    expect(BotAvatarValueSchema.parse(value)).toBe(value);
+    expect(isBotAvatarValue("#328F52::taskilo_echo-flat-script-friendly")).toBe(false);
+    expect(isBotAvatarValue(`${value}-extra`)).toBe(false);
+    expect(isBotAvatarValue("#328F52::taskilo_echo-flat-none-unrecognized")).toBe(false);
+  });
+
   it("does not treat remote URLs as images", () => {
     expect(parseBotAvatarValue("https://evil.example/track.png")).toEqual({
       kind: "other",
@@ -35,6 +47,9 @@ describe("bot avatar values", () => {
   });
 
   it("accepts persisted writes and rejects oversized or remote values", () => {
+    expect(isBotAvatarValue("companion:forti")).toBe(true);
+    expect(isBotAvatarValue("companion:kilo")).toBe(true);
+    expect(isBotAvatarValue("companion:unknown")).toBe(false);
     expect(isBotAvatarValue("#3EC5A8")).toBe(true);
     expect(isBotAvatarValue("#8B5CF6::shape_0")).toBe(true);
     expect(isBotAvatarValue("data:image/webp;base64,aGVsbG8=")).toBe(true);
@@ -47,6 +62,9 @@ describe("bot avatar values", () => {
     expect(UpdateBotInput.safeParse({ botId: "bot-1", color: "#8B5CF6::shape_2" }).success).toBe(
       true,
     );
+    expect(UpdateBotInput.safeParse({ botId: "bot-1", color: "companion:boxi" }).success).toBe(
+      true,
+    );
     expect(
       UpdateBotInput.safeParse({ botId: "bot-1", color: "https://evil.example/x.png" }).success,
     ).toBe(false);
@@ -56,24 +74,51 @@ describe("bot avatar values", () => {
 });
 
 describe("per-bot avatar sets", () => {
+  it("roundtrips a Taskilo type and color through bot creation and editing", () => {
+    const color = "#2A92FE::taskilo_badge";
+    expect(CreateBotInput.parse({ name: "Scout", color }).color).toBe(color);
+    expect(UpdateBotInput.parse({ botId: "bot-1", color }).color).toBe(color);
+    expect(parseBotAvatarValue(color)).toEqual({
+      kind: "taskilo",
+      type: "badge",
+      color: "#2A92FE",
+    });
+    expect(BotAvatarValueSchema.safeParse("#2A92FE::taskilo_unknown").success).toBe(false);
+  });
+
+  it("keeps the last numbered legacy shapes on their original Taskilo types", () => {
+    expect(parseBotAvatarValue("#2A92FE::shape_10", "rakazo")).toMatchObject({
+      kind: "taskilo",
+      type: "bookmark",
+    });
+    expect(parseBotAvatarValue("#2A92FE::shape_11", "rakazo")).toMatchObject({
+      kind: "taskilo",
+      type: "cap",
+    });
+  });
+
   it("keeps missing or unknown legacy metadata on the original renderer", () => {
     expect(resolveBotAvatarSet()).toBe("organic");
     expect(resolveBotAvatarSet(null)).toBe("organic");
     expect(resolveBotAvatarSet("future-set")).toBe("organic");
     expect(resolveBotAvatarSet("organic")).toBe("organic");
     expect(resolveBotAvatarSet("rakazo")).toBe("rakazo");
-    expect(DEFAULT_NEW_BOT_AVATAR_SET).toBe("organic");
+    expect(DEFAULT_NEW_BOT_AVATAR_SET).toBe("rakazo");
   });
-
   it("accepts an explicit set on create/update and rejects unrecognised writes", () => {
     for (const avatarSet of ["organic", "rakazo"] as const) {
       expect(CreateBotInput.parse({ name: "Scout", avatarSet }).avatarSet).toBe(avatarSet);
+      expect(
+        CreateBotInput.parse({ name: "Scout", chosenAvatarSet: avatarSet }).chosenAvatarSet,
+      ).toBe(avatarSet);
       expect(UpdateBotInput.parse({ botId: "bot-1", avatarSet }).avatarSet).toBe(avatarSet);
     }
     expect(CreateBotInput.safeParse({ name: "Scout", avatarSet: "other" }).success).toBe(false);
+    expect(CreateBotInput.safeParse({ name: "Scout", chosenAvatarSet: "other" }).success).toBe(
+      false,
+    );
     expect(UpdateBotInput.safeParse({ botId: "bot-1", avatarSet: "other" }).success).toBe(false);
   });
-
   it("accepts a reserved creation seed without changing old-client inputs", () => {
     const id = "c0123456789abcdef01234567";
     expect(CreateBotInput.parse({ name: "Scout", id }).id).toBe(id);
@@ -82,7 +127,6 @@ describe("per-bot avatar sets", () => {
       expect(CreateBotInput.safeParse({ name: "Scout", id: invalid }).success).toBe(false);
     }
   });
-
   it("roundtrips the set and untouched photo or shape through portable profiles", () => {
     const base = {
       version: 1,

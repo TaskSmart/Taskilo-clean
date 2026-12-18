@@ -10,7 +10,6 @@ import { McpSession } from "../mcp/mcp-transport.js";
 import { retireToReconnectMarker } from "../models/model-credential-refresh.js";
 import { InfisicalSecretStore } from "../providers/secret-store/infisical/infisical-secret-store.js";
 import { InMemoryJobQueue } from "../runs/wakeups/wakeup.js";
-import { findRunLogin } from "./bot-secrets.js";
 import { createRunSecretWriter } from "./run-secret.js";
 import { retrySecretCleanup, secretCleanupJobKey, withSecretWriteAhead } from "./secret-cleanup.js";
 import { fakeCleanupJobs } from "./secret-cleanup.test-support.js";
@@ -18,6 +17,7 @@ import { persistPreparedSecret, withSecretPersistence } from "./secret-persisten
 import { ComposedSecretStore } from "./secret-store-factory.js";
 import { infisicalFake } from "./secret-store-fake.js";
 import { EncryptedSecretStore } from "./secrets.js";
+import { findRunLogin } from "./vault/vault-login-fill.js";
 
 const context: AdapterContext = {
   operationId: "test",
@@ -26,9 +26,9 @@ const context: AdapterContext = {
   userId: "user",
   signal: new AbortController().signal,
 };
+
 type Row = {
   id: string;
-  kind?: string;
   ciphertext?: string;
   userId?: string;
   spaceId?: string;
@@ -40,14 +40,23 @@ type Row = {
   cardCiphertext?: string | null;
   requestCiphertext?: string | null;
   tokenCiphertext?: string | null;
+  kind?: string;
 };
-type Args = { where?: Record<string, unknown>; data?: Row; create?: Row; update?: Row };
+
+type Args = {
+  where?: Record<string, unknown>;
+  data?: Row;
+  create?: Row;
+  update?: Row;
+};
+
 type Hook = (input: {
   model: string;
   operation: string;
   args: Args;
   query: (args: Args) => Promise<unknown>;
 }) => Promise<unknown>;
+
 function database() {
   const tables = new Map<string, Row[]>([
     ["secret", []],
@@ -192,8 +201,15 @@ function database() {
         .map((row) => ({ ...row })) ?? []
     );
   };
+  client.$rowSecurityBypassKey = () => "fixture";
   client.$executeRaw = async () => 1;
-  client.$extends = (extension: { query: { $allModels: { $allOperations: Hook } } }) => {
+  client.$extends = (extension: {
+    query: {
+      $allModels: {
+        $allOperations: Hook;
+      };
+    };
+  }) => {
     const extended: Record<string, unknown> = {};
     for (const [table] of tables) {
       const delegate = client[table] as Record<string, (args: Args) => Promise<unknown>>;
@@ -215,6 +231,7 @@ function database() {
         ]),
       );
     }
+    extended.$rowSecurityBypassKey = client.$rowSecurityBypassKey;
     extended.$queryRaw = client.$queryRaw;
     extended.$executeRaw = client.$executeRaw;
     extended.$transaction = async (
@@ -394,7 +411,6 @@ describe("secret persistence cleanup with a queue", () => {
   }
   const dropped = (recordId: string, ref: string) => ({ kind: "secret_tables", recordId, ref });
   const secretFields = { id: "row", userId: "user", kind: "agent-environment" };
-
   it("records the backup in the transaction that drops a ref and retries a refused delete", async () => {
     const { fake, store, db, queue, prisma, worker } = await setup();
     const old = await store.put("old", context, { recordId: "row" });
@@ -409,7 +425,6 @@ describe("secret persistence cleanup with a queue", () => {
       });
       expect(fake.values.size).toBe(2);
       expect(queue.cleanups()).toEqual([{ ...dropped("row", old.ref), due: true }]);
-
       fake.offline = false;
       await queue.runQueued(worker);
       expect(fake.values.size).toBe(1);
@@ -418,7 +433,6 @@ describe("secret persistence cleanup with a queue", () => {
       await store.close();
     }
   });
-
   it("removes the backup with the entry, and records none for a write a row holds", async () => {
     const { fake, store, db, queue, prisma } = await setup();
     const record = await store.put("fake", context, { recordId: "row" });
@@ -434,7 +448,6 @@ describe("secret persistence cleanup with a queue", () => {
       await store.close();
     }
   });
-
   it("records one backup for a reference that several dropped rows share", async () => {
     const { fake, store, db, queue, prisma } = await setup();
     const shared = await store.put("shared", context, { recordId: "row" });
@@ -454,7 +467,6 @@ describe("secret persistence cleanup with a queue", () => {
       await store.close();
     }
   });
-
   it("records nothing for a change that leaves the reference in place", async () => {
     const { fake, store, db, queue, prisma } = await setup();
     const kept = await store.put("kept", context, { recordId: "row" });
@@ -468,7 +480,6 @@ describe("secret persistence cleanup with a queue", () => {
       await store.close();
     }
   });
-
   it("hands a write to the job when its rows cannot be read, cancelling no backup", async () => {
     const { fake, store, db, queue, prisma, worker } = await setup();
     const written = await store.put("written", context, { recordId: "row" });
@@ -478,7 +489,6 @@ describe("secret persistence cleanup with a queue", () => {
       await prisma.secret.create({ data: { ...secretFields, ciphertext: written.ref } });
       expect(queue.jobs.cancel).not.toHaveBeenCalled();
       expect(queue.cleanups()).toEqual([{ ...dropped("row", written.ref), due: true }]);
-
       await queue.runQueued(worker);
       expect(fake.values.size).toBe(1);
       await expect(store.load(written.ref, "row")).resolves.toBe("written");
@@ -486,7 +496,6 @@ describe("secret persistence cleanup with a queue", () => {
       await store.close();
     }
   });
-
   it("retries removing a write its transaction rolled back", async () => {
     const { fake, store, queue, prisma, worker } = await setup();
     const unsaved = await store.put("unsaved", context, { recordId: "row" });
@@ -500,7 +509,6 @@ describe("secret persistence cleanup with a queue", () => {
       ).rejects.toThrow("fake DB failure");
       expect(fake.values.size).toBe(1);
       expect(queue.cleanups()).toEqual([{ ...dropped("row", unsaved.ref), due: true }]);
-
       fake.offline = false;
       await queue.runQueued(worker);
       expect(fake.values.size).toBe(0);
@@ -508,7 +516,6 @@ describe("secret persistence cleanup with a queue", () => {
       await store.close();
     }
   });
-
   it("retries removing a prepared write that was never saved", async () => {
     const { fake, store, db, queue, prisma, worker } = await setup();
     const fail = () =>
@@ -521,7 +528,6 @@ describe("secret persistence cleanup with a queue", () => {
       // The plain client knows no queue: the same check, without the retry.
       await expect(persistPreparedSecret(db.prisma, store, unqueued, fail)).rejects.toThrow();
       expect(queue.queued.size).toBe(0);
-
       await expect(persistPreparedSecret(prisma, store, unqueued, fail)).rejects.toThrow();
       expect(queue.cleanups()).toEqual([{ ...dropped("row", unqueued.ref), due: true }]);
       fake.offline = false;
@@ -531,7 +537,6 @@ describe("secret persistence cleanup with a queue", () => {
       await store.close();
     }
   });
-
   it("leaves a ref another row holds to its backup, which spares it too", async () => {
     const { fake, store, db, queue, prisma, worker } = await setup();
     const shared = await store.put("shared", context, { recordId: "row" });
@@ -544,7 +549,6 @@ describe("secret persistence cleanup with a queue", () => {
       await queue.runQueued(worker);
       expect(remove).not.toHaveBeenCalled();
       expect(fake.values.size).toBe(1);
-
       await prisma.secret.deleteMany({ where: { id: "row" } });
       expect(fake.values.size).toBe(0);
       expect(queue.queued.size).toBe(0);
@@ -552,7 +556,6 @@ describe("secret persistence cleanup with a queue", () => {
       await store.close();
     }
   });
-
   it("removes the entries of installs, wallets and purchases that go with a deleted parent", async () => {
     const { fake, store, db, queue, prisma, worker } = await setup();
     const put = (value: string, recordId: string) =>
@@ -592,7 +595,6 @@ describe("secret persistence cleanup with a queue", () => {
       expect(fake.values.size).toBe(4);
       await queue.runQueued(worker);
       expect(fake.values.size).toBe(3);
-
       await prisma.space.deleteMany({ where: { id: "space" } });
       expect(queue.queued.size).toBe(0);
       expect([...fake.values.keys()]).toEqual([otherInstall.slice("infisical:v1:".length)]);
@@ -604,7 +606,6 @@ describe("secret persistence cleanup with a queue", () => {
       await store.close();
     }
   });
-
   it("leaves a Space's many purchase entries to the queue, recorded and locked in one statement each", async () => {
     const { fake, store, db, queue, prisma, worker } = await setup();
     const purchases = 30;
@@ -628,7 +629,13 @@ describe("secret persistence cleanup with a queue", () => {
     try {
       await prisma.space.deleteMany({ where: { id: "space" } });
       for (const [query] of locks.mock.calls)
-        expect((query as unknown as { values: unknown[] }).values.length).toBeLessThanOrEqual(1);
+        expect(
+          (
+            query as unknown as {
+              values: unknown[];
+            }
+          ).values.length,
+        ).toBeLessThanOrEqual(1);
       // Recorded as backups in the transaction, then brought forward in one call once it commits.
       const [recorded, brought] = queue.jobs.enqueueManyIn.mock.calls;
       expect(queue.jobs.enqueueManyIn).toHaveBeenCalledTimes(2);
@@ -639,14 +646,12 @@ describe("secret persistence cleanup with a queue", () => {
       const cleanups = queue.cleanups();
       expect(cleanups).toHaveLength(purchases * 2);
       expect(cleanups.every((cleanup) => cleanup.due)).toBe(true);
-
       await queue.runQueued(worker);
       expect(fake.values.size).toBe(0);
     } finally {
       await store.close();
     }
   });
-
   it("runs a large delete's cleanups on the in-memory queue only after the delete commits", async () => {
     const fake = infisicalFake();
     const store = new InfisicalSecretStore(fake.options);
@@ -684,7 +689,6 @@ describe("secret persistence cleanup with a queue", () => {
       await store.close();
     }
   });
-
   it("records the backup of another member's install that goes with a deleted bot", async () => {
     const { store, db, queue, prisma } = await setup();
     const theirs = await store
@@ -710,7 +714,6 @@ describe("secret persistence cleanup with a queue", () => {
       await store.close();
     }
   });
-
   it("removes the copy a retired model sign-in replaced, and the marker one that lost never saved", async () => {
     const { fake, store, db, queue, prisma, worker } = await setup();
     const signedIn = await store.put('{"kind":"api_key","key":"fake-key"}', context, {
@@ -732,7 +735,6 @@ describe("secret persistence cleanup with a queue", () => {
       const marker = db.tables.get("secret")![0]!.ciphertext!;
       expect([...fake.values.keys()]).toEqual([marker.slice("infisical:v1:".length)]);
       expect(queue.queued.size).toBe(0);
-
       // The sign-in is gone before this retirement commits, so its marker is never saved.
       db.tables.get("userModelCredential")!.length = 0;
       vi.spyOn(store, "delete").mockRejectedValueOnce(new Error("store unavailable"));
@@ -745,7 +747,6 @@ describe("secret persistence cleanup with a queue", () => {
       await store.close();
     }
   });
-
   it("never copies an inline reference, which is the sealed value, into a job", async () => {
     const store = new EncryptedSecretStore("fake-encryption-key");
     const db = database();
@@ -794,7 +795,6 @@ describe("secret store write-ahead", () => {
     return { fake, store, ahead, db, queue, prisma, worker };
   }
   const secretFields = { id: "row", userId: "user", kind: "agent-environment" };
-
   it("deletes an entry whose writer died before saving the row that holds it", async () => {
     const { fake, store, ahead, queue, worker } = await setup();
     try {
@@ -810,7 +810,6 @@ describe("secret store write-ahead", () => {
       await store.close();
     }
   });
-
   it("records the backup before the entry exists, and refuses the write without one", async () => {
     const { fake, store, ahead, queue } = await setup();
     try {
@@ -826,7 +825,6 @@ describe("secret store write-ahead", () => {
       await store.close();
     }
   });
-
   it("removes the backup in the transaction that saves the row, keeping the entry", async () => {
     const { store, ahead, db, queue, prisma, worker } = await setup();
     try {
@@ -845,7 +843,6 @@ describe("secret store write-ahead", () => {
       await store.close();
     }
   });
-
   it("finds a created row by the id it was given, to remove the backup", async () => {
     const { store, ahead, db, queue, prisma } = await setup();
     try {
@@ -868,7 +865,6 @@ describe("secret store write-ahead", () => {
       await store.close();
     }
   });
-
   it("keeps the backup of an upsert's unused branch, removing it with the entry", async () => {
     const { fake, store, ahead, db, queue, prisma } = await setup();
     try {
@@ -899,7 +895,6 @@ describe("secret store write-ahead", () => {
       await store.close();
     }
   });
-
   it("records a write's backup in the transaction it runs inside, and again on rollback", async () => {
     const { store, ahead, queue, prisma } = await setup();
     try {
@@ -919,7 +914,6 @@ describe("secret store write-ahead", () => {
       await store.close();
     }
   });
-
   it("keeps the entry when the backup runs after the row was saved", async () => {
     const { fake, store, ahead, db, queue, worker } = await setup();
     try {
@@ -933,7 +927,6 @@ describe("secret store write-ahead", () => {
       await store.close();
     }
   });
-
   it("writes as before while no queue exists yet", async () => {
     const fake = infisicalFake();
     const store = new InfisicalSecretStore(fake.options);
@@ -1058,7 +1051,6 @@ describe("MCP OAuth prepared persistence", () => {
       }
     },
   );
-
   it("keeps slow provider I/O outside the five-second transaction and cleans CAS losers and pre-create failures", async () => {
     const fake = infisicalFake();
     const store = new InfisicalSecretStore(fake.options);
@@ -1231,7 +1223,6 @@ describe("prepared run-secret writes", () => {
       }
     },
   );
-
   it("keeps a login sent with Save to Vault off for this run only, encrypted locally", async () => {
     const fake = infisicalFake();
     const store = new ComposedSecretStore(
@@ -1313,7 +1304,6 @@ describe("prepared run-secret writes", () => {
       await store.close();
     }
   });
-
   it("keeps a code for the run's user only, as its site and digits, until a newer one replaces it", async () => {
     const store = new EncryptedSecretStore("fake-key");
     const db = database();
@@ -1375,11 +1365,9 @@ describe("prepared run-secret writes", () => {
       expect(await answer("12")).toBe(false);
       expect(await answer("   ")).toBe(false);
       expect(codes()).toEqual([]);
-
       // A store for another site than the card's is refused too.
       expect(await answer("123456", "user", "https://other.example.test")).toBe(false);
       expect(codes()).toEqual([]);
-
       expect(await answer("123 456")).toBe(true);
       expect(codes()).toHaveLength(1);
       const [row] = codes();
@@ -1388,7 +1376,6 @@ describe("prepared run-secret writes", () => {
         origin,
         code: "123456",
       });
-
       expect(await answer("654321")).toBe(true);
       expect(codes()).toHaveLength(1);
       expect(JSON.parse(await store.load(codes()[0]!.ciphertext!, codes()[0]!.id)).code).toBe(
@@ -1401,7 +1388,6 @@ describe("prepared run-secret writes", () => {
       await store.close();
     }
   });
-
   it("does not encrypt a secret answer over the value limit", async () => {
     const store = new EncryptedSecretStore("fake-key");
     const put = vi.spyOn(store, "put");

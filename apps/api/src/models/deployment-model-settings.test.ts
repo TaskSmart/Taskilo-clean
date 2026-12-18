@@ -82,6 +82,17 @@ describe("the model an admin sets for everyone", () => {
     expect(secrets.put).not.toHaveBeenCalled();
   });
 
+  it("lets the deployment owner manage the shared model without an email allowlist", async () => {
+    const { deps } = setup();
+    const owner = { ...member, isDeploymentOwner: true };
+    const ownerDeps = { ...deps, env: { ...deps.env, adminEmails: [] } };
+    await updateDeploymentModelSettings(ownerDeps, owner, { ...choice, apiKey: "fake-owner-key" });
+    await expect(getDeploymentModelSettings(ownerDeps, owner)).resolves.toMatchObject({
+      ...choice,
+      keySaved: true,
+    });
+  });
+
   it("checks and seals the key, and never returns it", async () => {
     const { deps, secrets, modelConnectionCheck, row } = setup();
     const settings = await updateDeploymentModelSettings(deps, admin, {

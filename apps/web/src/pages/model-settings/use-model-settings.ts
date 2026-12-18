@@ -79,7 +79,12 @@ export function useModelSettings(onClose: () => void, scope: SettingsScope) {
   const credential = credentialId
     ? credentials.find((entry) => entry.id === credentialId)
     : undefined;
-  const form = useModelConnectionForm({ rpc, catalog, credential });
+  const form = useModelConnectionForm({
+    rpc,
+    catalog,
+    credential,
+    discoveryEnabled: Boolean(me && me.canManageModelCredentials !== false),
+  });
   const {
     accountId,
     apiKey,

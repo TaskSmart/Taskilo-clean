@@ -1,14 +1,27 @@
-import type { PageDetail, PageImages, PageState } from "@rakazo/contracts";
+import type { PageDetail, PageImages, PageState, PageSummary } from "@rakazo/contracts";
+
 import type { PageShown } from "@rakazo/core";
+
 import { isServerUnreachable, pageViewerDocument } from "@rakazo/core";
+
 import { bestEffort } from "@rakazo/logging/best-effort";
-import { rpc } from "../api/api";
-import { registerSessionDiskCache } from "../api/session";
+
+import { currentApiBase, rpc, selectedSpaceId } from "../api/api";
+
+import { currentSessionGeneration, registerSessionDiskCache } from "../api/session";
+
+const pageScope = () =>
+  JSON.stringify([currentApiBase(), selectedSpaceId(), currentSessionGeneration()]);
+
+const pageCacheKey = (pageId: string) => JSON.stringify([pageScope(), pageId]);
+
 import { getActiveUiLocale } from "../i18n/i18n";
+
 import { loadPageRuntime } from "./page-runtime";
 
 /** Pages draw at desktop width and shrink into the card, so a preview reads like the page. */
 const PAGE_PREVIEW_SCALE = 0.6;
+
 const PAGE_PREVIEW_ASPECT = 630 / 1200;
 
 /** The card's live preview: the page laid out at `frame` size, scaled from its top-left corner. */
@@ -23,14 +36,30 @@ export function pagePreviewLayout(cardWidth: number) {
 }
 
 type PageCardState =
-  | { status: "loading"; title: string }
-  | { status: "failed"; title: string }
-  | { status: "deleted"; title: string }
-  | { status: "ready"; title: string; detail: PageDetail };
+  | {
+      status: "loading";
+      title: string;
+    }
+  | {
+      status: "failed";
+      title: string;
+    }
+  | {
+      status: "deleted";
+      title: string;
+    }
+  | {
+      status: "ready";
+      title: string;
+      detail: PageDetail;
+    };
 
 /** What a page block in the chat shows: the page's current title; the card opens the latest. */
 export function pageCardState(
-  block: { version: number; title: string },
+  block: {
+    version: number;
+    title: string;
+  },
   detail: PageDetail | null | "failed" | "deleted",
 ): PageCardState {
   if (detail === "failed" || detail === "deleted") return { status: detail, title: block.title };
@@ -50,15 +79,25 @@ export function pageLoadProblem(error: unknown): "gone" | "offline" | "failed" {
 
 /** A card whose page is gone stays calm and opens nothing; any other failure may pass. */
 export function pageReadFailure(error: unknown): "deleted" | "failed" {
-  return (error as { code?: unknown } | null)?.code === "NOT_FOUND" ? "deleted" : "failed";
+  return (
+    error as {
+      code?: unknown;
+    } | null
+  )?.code === "NOT_FOUND"
+    ? "deleted"
+    : "failed";
 }
 
 /** How long after a tap on a page it may still copy or open a link, as a browser's activation. */
-const PAGE_ACTION_WINDOW_MS = 1_000;
+const PAGE_ACTION_WINDOW_MS = 1000;
+
 /** Points a finger may drift and still tap; further is a scroll or a drag. */
 const PAGE_TAP_SLOP = 10;
 
-type PageTouch = { pageX: number; pageY: number };
+type PageTouch = {
+  pageX: number;
+  pageY: number;
+};
 
 /**
  * Where a touch on a page started, while it can still end as a tap: past the slop it is a scroll
@@ -82,17 +121,30 @@ export function pageChat(page: Pick<PageDetail, "botId" | "groupId">) {
   return null;
 }
 
-type PageReply = { text: string; page: { id: string; title: string } };
-let pendingReply: (PageReply & { threadKey: string }) | null = null;
+type PageReply = {
+  text: string;
+  page: {
+    id: string;
+    title: string;
+  };
+};
+
+let pendingReply:
+  | (PageReply & {
+      threadKey: string;
+      scope: string;
+    })
+  | null = null;
 
 /** A reply tapped on a full-screen page waits for its chat's composer; the user still sends it. */
 export function offerPageReply(threadKey: string, reply: PageReply) {
-  pendingReply = { threadKey, ...reply };
+  pendingReply = { threadKey, scope: pageScope(), ...reply };
 }
 
 /** The reply waiting for this chat, with the page it is about, taken once. */
 export function takePageReply(threadKey: string | undefined): PageReply | null {
-  if (!threadKey || pendingReply?.threadKey !== threadKey) return null;
+  if (!threadKey || pendingReply?.threadKey !== threadKey || pendingReply.scope !== pageScope())
+    return null;
   const { text, page } = pendingReply;
   pendingReply = null;
   return { text, page };
@@ -107,12 +159,23 @@ export function pageMessage(data: string): unknown {
   }
 }
 
-const pageReads = new Map<string, { read: Promise<PageDetail>; at: number }>();
+const pageReads = new Map<
+  string,
+  {
+    read: Promise<PageDetail>;
+    at: number;
+  }
+>();
+
 // Another account or server never sees this one's pages.
-registerSessionDiskCache(() => pageReads.clear());
+registerSessionDiskCache(() => {
+  pageReads.clear();
+  pendingReply = null;
+});
 
 // Module-level beside the read cache it governs: cards in any thread and the page screen share it.
 let lastOnScreen = 0;
+
 const onScreenListeners = new Set<() => void>();
 
 /** When a chat last came back on screen; a page read before then is read again once. */
@@ -131,40 +194,52 @@ export const chatOnScreen = {
 /** The latest version: one read per page until a newer version is known or the chat refocuses. */
 export function getLatestPage(
   pageId: string,
-  options: { refresh?: boolean; atLeastVersion?: number; since?: number; link?: boolean } = {},
+  options: {
+    refresh?: boolean;
+    atLeastVersion?: number;
+    since?: number;
+    link?: boolean;
+  } = {},
 ): Promise<PageDetail> {
-  const cached = options.refresh ? undefined : pageReads.get(pageId);
+  const key = pageCacheKey(pageId);
+  const cached = options.refresh || options.link ? undefined : pageReads.get(key);
   if (cached && cached.at >= (options.since ?? lastOnScreen)) {
     const wanted = options.atLeastVersion ?? 0;
     return cached.read.then((page) =>
       page.currentVersion >= wanted ? page : getLatestPage(pageId, { refresh: true }),
     );
   }
-  const read = rpc("pages/get", options.link ? { pageId, link: true } : { pageId });
+  const read = rpc<PageDetail>("pages/get", options.link ? { pageId, link: true } : { pageId });
   const entry = { read, at: Date.now() };
-  pageReads.set(pageId, entry);
+  if (!options.link) pageReads.set(key, entry);
   read.catch(() => {
-    if (pageReads.get(pageId) === entry) pageReads.delete(pageId);
+    if (pageReads.get(key) === entry) pageReads.delete(key);
   });
   return read;
 }
 
 export function renamePage(pageId: string, title: string) {
-  return rpc("pages/rename", { pageId, title }).finally(() => pageReads.delete(pageId));
+  const key = pageCacheKey(pageId);
+  return rpc<PageSummary>("pages/rename", { pageId, title }).finally(() => pageReads.delete(key));
 }
 
 export function removePage(pageId: string) {
-  return rpc("pages/remove", { pageId })
+  const key = pageCacheKey(pageId);
+  return rpc<{
+    ok: true;
+  }>("pages/remove", { pageId })
     .catch((error: unknown) => {
       // NOT_FOUND: another device deleted it first, which is the outcome asked for.
       if (pageReadFailure(error) === "deleted") return { ok: true as const };
       throw error;
     })
-    .finally(() => pageReads.delete(pageId));
+    .finally(() => pageReads.delete(key));
 }
 
 const PAGE_IMAGE_READS_MAX = 96;
+
 const pageImageReads = new Map<string, Promise<string | undefined>>();
+
 registerSessionDiskCache(() => pageImageReads.clear());
 
 function readPageImage(pageId: string, version: number, imageId: string) {
@@ -194,7 +269,9 @@ async function readPageImages(pageId: string, version: number, images: PageImage
 
 export async function pageDocument(
   apiBase: string,
-  page: PageShown & { pageId: string },
+  page: PageShown & {
+    pageId: string;
+  },
   theme: "light" | "dark",
   errorTitle: string,
   options: {
@@ -203,6 +280,7 @@ export async function pageDocument(
     reviewAnchor?: string;
     reviewAnchorOccurrence?: number;
     state?: PageState;
+    sources?: Record<string, unknown>;
   } = {},
 ): Promise<string> {
   const [runtime, images] = await Promise.all([

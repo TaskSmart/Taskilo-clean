@@ -23,7 +23,9 @@ import {
   RemoteMcpSessionCache,
   readRemoteMcpResource,
 } from "../mcp/remote-mcp.js";
+
 import { localSchemaReference } from "../models/endpoints/openai-tool-parameters.js";
+
 import {
   CATALOG_EXECUTE,
   catalogEntries,
@@ -37,6 +39,7 @@ import {
   resolveCatalogCall,
   SELECTED_SCHEMA_MAX_BYTES,
 } from "../tools/lazy-tool-catalog.js";
+
 import {
   AuthSchema,
   applyCredential,
@@ -50,13 +53,17 @@ import {
   readBoundedText,
   requireCredential,
 } from "./connector-http.js";
+
 import {
   combineSignals,
   redactConnectorPayload,
   sanitizeConnectorError,
 } from "./connector-safety.js";
+
 import { checkConnectorSource } from "./connector-source.js";
+
 import { executeGraphqlOperation, GraphqlConfigSchema } from "./graphql-connectors.js";
+
 import {
   installDiscoveryFailed,
   isUnavailableInstallCall,
@@ -67,6 +74,7 @@ const ModelHeaderName = HeaderName.refine(
   (name) => !isSensitiveHeader(name),
   "Sensitive headers cannot be model-controlled",
 );
+
 const McpAuthSchema = z
   .object({
     type: z.enum(["none", "bearer", "header"]).default("none"),
@@ -74,18 +82,25 @@ const McpAuthSchema = z
   })
   .default({ type: "none" });
 
-/** Applies a preset named in an MCP install: its fixed URL and bearer auth, so clients send
+/** Applies a preset named in an MCP install: its fixed URL and authentication, so clients send
  * only the id. A sign-in preset is saved as an MCP server instead; older clients that still
  * send its id with a token install it here. Stored configs keep only fixed-URL preset ids; the rest store as custom. */
 export function applyMcpSourcePreset(
   source: string,
   config: Record<string, unknown>,
-): { source: string; config: Record<string, unknown> } {
+): {
+  source: string;
+  config: Record<string, unknown>;
+} {
   const preset = MCP_SOURCE_PRESETS.find((entry) => entry.id === config.preset);
   if (!preset) return { source, config: { ...config, preset: "custom" } };
   return {
     source: preset.url ?? source,
-    config: { ...config, preset: preset.url ? preset.id : "custom", auth: { type: "bearer" } },
+    config: {
+      ...config,
+      preset: preset.url ? preset.id : "custom",
+      auth: { type: preset.noAuthentication ? "none" : "bearer" },
+    },
   };
 }
 
@@ -100,9 +115,9 @@ const McpConfigSchema = z.object({
 const ApiOperationSchema = z.object({
   id: z.string().min(1).max(160),
   name: z.string().min(1).max(160).optional(),
-  description: z.string().max(2_000).optional(),
+  description: z.string().max(2000).optional(),
   method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
-  path: z.string().startsWith("/").max(2_048),
+  path: z.string().startsWith("/").max(2048),
   inputSchema: z.record(z.string(), z.unknown()).default({
     type: "object",
     properties: {},
@@ -127,6 +142,7 @@ const ApiConfigSchema = z.object({
 });
 
 type ApiOperation = z.infer<typeof ApiOperationSchema>;
+
 type InstalledRow = {
   id: string;
   kind: string;
@@ -137,6 +153,7 @@ type InstalledRow = {
 };
 
 export type RemoteConnectorDependencies = RemoteTransportDependencies;
+
 type RemoteRequestPolicy = RemoteConnectorDependencies & RemoteUrlPolicy;
 
 export class InstalledConnectorProvider implements ConnectorProvider {
@@ -151,6 +168,8 @@ export class InstalledConnectorProvider implements ConnectorProvider {
     private readonly allowPrivateEndpoint = false,
   ) {}
 
+  /** Decided per request from the install owner's current standing, so an install saved
+   * before an ownership change cannot keep reaching private endpoints. */
   /** Decided per request from the install owner's current standing, so an install saved
    * before an ownership change cannot keep reaching private endpoints. */
   private async remoteFor(_context: AdapterContext): Promise<RemoteRequestPolicy> {
@@ -211,7 +230,13 @@ export class InstalledConnectorProvider implements ConnectorProvider {
   async resolveCall(
     call: ConnectorCall,
     context: AdapterContext,
-  ): Promise<{ call: ConnectorCall; tool: ConnectorTool } | undefined> {
+  ): Promise<
+    | {
+        call: ConnectorCall;
+        tool: ConnectorTool;
+      }
+    | undefined
+  > {
     // Wrappers have no resourceId; real tools always do.
     if (call.route?.resourceId || call.route?.toolName !== CATALOG_EXECUTE) return undefined;
     return resolveCatalogCall(call, catalogEntries(await this.authorizedTools(context)));
@@ -262,11 +287,12 @@ export class InstalledConnectorProvider implements ConnectorProvider {
         return tools.map((tool) => ({
           ...tool,
           route: {
+            ...tool.route,
             connectorId: "installed",
             resourceId: install.id,
             toolName: tool.name,
-            catalogGroup,
             appResourceUri: tool.appResourceUri,
+            catalogGroup,
           },
         }));
       }
@@ -453,9 +479,12 @@ export async function verifyMcpInstall(input: {
   credential?: string;
   signal?: AbortSignal;
   remote?: RemoteConnectorDependencies;
-  /** Loopback / LAN endpoint escape: operator-configured instance flag. */
+  /** Loopback / LAN endpoint escape: deployment owner or instance flag. */
   allowPrivateEndpoint?: boolean;
-}): Promise<{ config: Record<string, unknown>; toolCount: number }> {
+}): Promise<{
+  config: Record<string, unknown>;
+  toolCount: number;
+}> {
   assertNoSensitiveQuery(input.source);
   const config = parseConnectorSetting(McpConfigSchema, input.config);
   requireCredential(config.auth, input.credential);
@@ -480,9 +509,13 @@ export async function prepareApiInstall(input: {
   credential?: string;
   signal?: AbortSignal;
   remote?: RemoteConnectorDependencies;
-  /** Loopback / LAN endpoint escape: operator-configured instance flag. */
+  /** Loopback / LAN endpoint escape: deployment owner or instance flag. */
   allowPrivateEndpoint?: boolean;
-}): Promise<{ source: string; config: Record<string, unknown>; operationCount: number }> {
+}): Promise<{
+  source: string;
+  config: Record<string, unknown>;
+  operationCount: number;
+}> {
   const auth = parseConnectorSetting(AuthSchema, input.config.auth);
   requireCredential(auth, input.credential);
   const headers = parseConnectorSetting(PublicHeadersSchema, input.config.headers);
@@ -534,18 +567,18 @@ async function loadOpenApiDocument(
   try {
     const response = await safeFetch(url, {
       headers,
-      signal: combineSignals(signal, AbortSignal.timeout(15_000)),
+      signal: combineSignals(signal, AbortSignal.timeout(15000)),
     });
     if (!response.ok) {
       cancelResponseBody(response);
       throw new ConnectionSetupError(`OpenAPI document returned HTTP ${response.status}`);
     }
     const size = Number(response.headers.get("content-length") ?? 0);
-    if (size > 2_000_000) {
+    if (size > 2000000) {
       cancelResponseBody(response);
       throw new ConnectionSetupError("OpenAPI document is too large");
     }
-    const { text, truncated } = await readBoundedText(response, 2_000_000);
+    const { text, truncated } = await readBoundedText(response, 2000000);
     if (truncated) throw new ConnectionSetupError("OpenAPI document is too large");
     return parseOpenApiText(text);
   } finally {
@@ -603,9 +636,11 @@ function isCircular(root: unknown): boolean {
 }
 
 const OPENAPI_SERVER_VARIABLE = /\{([^{}]+)\}/g;
-const MAX_OPENAPI_BASE_URL_LENGTH = 2_048;
+
+const MAX_OPENAPI_BASE_URL_LENGTH = 2048;
 
 const ABSOLUTE_URL = /^[a-z][a-z\d+.-]*:/i;
+
 const JSON_MEDIA_TYPE = /^application\/(?:[\w.+-]*\+)?json\b/i;
 
 /** The request body's media type: plain `application/json` first, then any JSON-like type. */
@@ -777,11 +812,13 @@ export function importOpenApiDocument(
 
 /** Longer same-document `$ref` chains resolve as unknown, like remote and cyclic refs. */
 const MAX_OPENAPI_REF_DEPTH = 8;
+
 /**
  * JSON bytes of one tool's schema past which further refs stay unresolved: well inside what
  * the tool catalog will load, and small enough that a full import stays a modest config.
  */
 const MAX_OPENAPI_INLINED_SIZE = SELECTED_SCHEMA_MAX_BYTES / 5;
+
 /** Keywords whose value is a schema or a list of schemas; all other values are literal data. */
 const OPENAPI_SUBSCHEMA_KEYWORDS = new Set([
   "additionalItems",
@@ -800,6 +837,7 @@ const OPENAPI_SUBSCHEMA_KEYWORDS = new Set([
   "unevaluatedItems",
   "unevaluatedProperties",
 ]);
+
 /** Keywords whose value maps names to schemas. */
 const OPENAPI_SUBSCHEMA_MAP_KEYWORDS = new Set([
   "$defs",
@@ -821,8 +859,19 @@ type OpenApiRefs = {
 function dereferenceOpenApi(document: Record<string, unknown>, value: unknown): unknown {
   const seen = new Set<string>();
   let current = value;
-  while (asRecord(current) && typeof (current as { $ref?: unknown }).$ref === "string") {
-    const ref = (current as { $ref: string }).$ref;
+  while (
+    asRecord(current) &&
+    typeof (
+      current as {
+        $ref?: unknown;
+      }
+    ).$ref === "string"
+  ) {
+    const ref = (
+      current as {
+        $ref: string;
+      }
+    ).$ref;
     if (seen.has(ref) || seen.size >= MAX_OPENAPI_REF_DEPTH) return undefined;
     seen.add(ref);
     current = localSchemaReference(document, ref);
@@ -834,8 +883,17 @@ function dereferenceOpenApi(document: Record<string, unknown>, value: unknown): 
 function openApiParameters(
   document: Record<string, unknown>,
   ...lists: unknown[]
-): Array<Record<string, unknown> & { name: string }> {
-  const merged = new Map<string, Record<string, unknown> & { name: string }>();
+): Array<
+  Record<string, unknown> & {
+    name: string;
+  }
+> {
+  const merged = new Map<
+    string,
+    Record<string, unknown> & {
+      name: string;
+    }
+  >();
   for (const list of lists) {
     if (!Array.isArray(list)) continue;
     for (const value of list) {
@@ -931,6 +989,7 @@ const OPENAPI_ANNOTATION_KEYWORDS = new Set([
   "title",
   "writeOnly",
 ]);
+
 const OPENAPI_LOWER_BOUNDS = new Set([
   "exclusiveMinimum",
   "minimum",
@@ -938,6 +997,7 @@ const OPENAPI_LOWER_BOUNDS = new Set([
   "minLength",
   "minProperties",
 ]);
+
 const OPENAPI_UPPER_BOUNDS = new Set([
   "exclusiveMaximum",
   "maximum",
@@ -945,6 +1005,7 @@ const OPENAPI_UPPER_BOUNDS = new Set([
   "maxLength",
   "maxProperties",
 ]);
+
 /** Keywords that decide which property names an object accepts. */
 const OPENAPI_OBJECT_SHAPE_KEYWORDS = new Set([
   "additionalProperties",
@@ -1147,9 +1208,9 @@ async function executeApiOperation(
       method: operation.method,
       headers,
       body,
-      signal: combineSignals(signal, AbortSignal.timeout(30_000)),
+      signal: combineSignals(signal, AbortSignal.timeout(30000)),
     });
-    const { text, truncated } = await readBoundedText(response, 1_000_000);
+    const { text, truncated } = await readBoundedText(response, 1000000);
     let data: unknown = text;
     try {
       data = text ? JSON.parse(text) : null;

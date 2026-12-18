@@ -4,37 +4,56 @@ import type {
   MediaGenerationProvider,
   MediaVideoJob,
 } from "@rakazo/adapter-kit";
+
 import { MediaGenerationError } from "@rakazo/adapter-kit";
+
 import type { MessageBlock } from "@rakazo/contracts";
+
 import { messageBlockForArtifact } from "@rakazo/core";
+
 import type { ExternalEffect, Prisma, PrismaClient } from "@rakazo/db";
+
 import { isUniqueViolation, readJsonColumn } from "@rakazo/db";
+
 import { z } from "zod";
+
 import { mediaPromptSchema, validateGeneratedMedia } from "./media-generation-provider.js";
+
 import type { MediaSourceRecord } from "./media-sources.js";
+
 import type { OwnKeyMediaSpend } from "./media-spend.js";
+
 import type { MediaCharge } from "./media-usage.js";
 
 export const MEDIA_JOB_KIND = "media_generation_job";
+
 export const MEDIA_UNAVAILABLE = "Media generation is unavailable.";
+
 export const VIDEO_JOB_UNAVAILABLE = "Video job is unavailable.";
+
 const FILE_EXTENSIONS: Record<GeneratedMedia["mimeType"], string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
   "image/webp": "webp",
   "video/mp4": "mp4",
 };
+
 const savedJob = z.object({
   provider: z.string(),
   jobId: z.string().optional(),
   artifactId: z.string().optional(),
 });
+
 const savedCharge = z.object({
   charge: z.object({ organizationId: z.string(), micros: z.number().int().positive() }).optional(),
 });
 
 /** A finished hosted generation's charge, committed with its stored output. */
-export type StoredMediaCharge = { organizationId: string; kind: string; amountMicros: number };
+export type StoredMediaCharge = {
+  organizationId: string;
+  kind: string;
+  amountMicros: number;
+};
 
 /** The price a generation saved when it was submitted; none where nothing is metered. */
 export function savedMediaCharge(effect: Pick<ExternalEffect, "id" | "request">) {
@@ -57,7 +76,13 @@ export async function generateMediaFromTool(options: {
   source: MediaSourceRecord;
   prisma: PrismaClient;
   context: AdapterContext;
-  run: { id: string; threadId: string; botId: string; userId: string; spaceId: string };
+  run: {
+    id: string;
+    threadId: string;
+    botId: string;
+    userId: string;
+    spaceId: string;
+  };
   /** Saved with a new job so background delivery skips a chat that was cleared since. */
   threadGeneration?: number;
   attach: (
@@ -65,16 +90,29 @@ export async function generateMediaFromTool(options: {
     name: string,
     job: {
       id: string;
-      result: { provider: string; jobId?: string };
+      result: {
+        provider: string;
+        jobId?: string;
+      };
       charge?: StoredMediaCharge;
       spend?: OwnKeyMediaSpend;
     },
-  ) => Promise<{ artifactId: string; block: MessageBlock }>;
+  ) => Promise<{
+    artifactId: string;
+    block: MessageBlock;
+  }>;
   publish: (block: MessageBlock, jobId: string, artifactId: string) => Promise<unknown>;
   /** Commits with a video's provider failure, so whatever follows it cannot be lost. */
   onSettled?: (tx: Prisma.TransactionClient, status: "failed") => Promise<void>;
   /** Prices a new submission, or refuses it; without one nothing is charged. */
-  price?: (kind: "image" | "video") => Promise<{ charge: MediaCharge | null } | { error: string }>;
+  price?: (kind: "image" | "video") => Promise<
+    | {
+        charge: MediaCharge | null;
+      }
+    | {
+        error: string;
+      }
+  >;
 }) {
   const { provider, prisma, context, run, args } = options;
   const video = options.name === "generate_video";
@@ -198,7 +236,7 @@ export async function generateMediaFromTool(options: {
           id: reservation.id,
           OR: [
             { status: "media_pending" },
-            { status: "media_polling", updatedAt: { lt: new Date(Date.now() - 5 * 60_000) } },
+            { status: "media_polling", updatedAt: { lt: new Date(Date.now() - 5 * 60000) } },
           ],
         },
         data: { status: "media_polling" },
@@ -212,7 +250,12 @@ export async function generateMediaFromTool(options: {
             };
       polling = true;
     }
-    let output: MediaVideoJob | { status: "completed"; output: GeneratedMedia };
+    let output:
+      | MediaVideoJob
+      | {
+          status: "completed";
+          output: GeneratedMedia;
+        };
     try {
       output = video
         ? saved.jobId
@@ -264,7 +307,10 @@ export async function generateMediaFromTool(options: {
       provider: provider.id,
       ...("id" in output ? { jobId: output.id } : {}),
     };
-    let attached: { artifactId: string; block: MessageBlock };
+    let attached: {
+      artifactId: string;
+      block: MessageBlock;
+    };
     try {
       validateGeneratedMedia(output.output, video ? "video" : "image");
       context.signal.throwIfAborted();

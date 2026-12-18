@@ -1,11 +1,17 @@
 import type { RealtimeFanout } from "@rakazo/adapter-kit";
+import { isRecord } from "@rakazo/core";
+
 import { DATABASE_KEEPALIVE } from "@rakazo/db";
+
 import { bestEffort } from "@rakazo/logging";
+
 import type { Notification } from "pg";
+
 import { Client } from "pg";
 
 const POSTGRES_CHANNEL = "rakazo_events";
-const MAX_NOTIFY_PAYLOAD_BYTES = 7_900;
+
+const MAX_NOTIFY_PAYLOAD_BYTES = 7900;
 
 type Subscriber = (payload: string) => void;
 
@@ -31,15 +37,25 @@ export interface PostgresRealtimeOptions {
 
 export class PostgresRealtimeFanout implements RealtimeFanout {
   private readonly subscribers = new Map<string, Set<Subscriber>>();
+
   private readonly clientFactory: () => RealtimeListenerClient;
+
   private readonly reconnectBaseMs: number;
+
   private readonly reconnectMaxMs: number;
+
   private readonly random: () => number;
+
   private client: RealtimeListenerClient | undefined;
+
   private connectingClient: RealtimeListenerClient | undefined;
+
   private connecting: Promise<void> | undefined;
+
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
   private reconnectAttempt = 0;
+
   private closed = false;
 
   constructor(private readonly options: PostgresRealtimeOptions) {
@@ -49,12 +65,11 @@ export class PostgresRealtimeFanout implements RealtimeFanout {
         new Client({
           connectionString: options.connectionString,
           application_name: "rakazo-realtime",
-          connectionTimeoutMillis: 5_000,
-          // An idle listener never writes, so without probes a failover leaves it deaf.
+          connectionTimeoutMillis: 5000,
           ...DATABASE_KEEPALIVE,
         }) as RealtimeListenerClient);
     this.reconnectBaseMs = options.reconnectBaseMs ?? 250;
-    this.reconnectMaxMs = options.reconnectMaxMs ?? 10_000;
+    this.reconnectMaxMs = options.reconnectMaxMs ?? 10000;
     this.random = options.random ?? Math.random;
   }
 
@@ -81,7 +96,6 @@ export class PostgresRealtimeFanout implements RealtimeFanout {
     topicSubscribers.add(onMessage);
     this.subscribers.set(topic, topicSubscribers);
     void this.ensureConnected().catch(() => undefined);
-
     let subscribed = true;
     return async () => {
       if (!subscribed) return;
@@ -145,7 +159,8 @@ export class PostgresRealtimeFanout implements RealtimeFanout {
   private handleNotification(notification: Notification): void {
     if (notification.channel !== POSTGRES_CHANNEL || !notification.payload) return;
     try {
-      const envelope = JSON.parse(notification.payload) as { topic?: unknown; payload?: unknown };
+      const envelope: unknown = JSON.parse(notification.payload);
+      if (!isRecord(envelope)) return;
       if (typeof envelope.topic !== "string" || typeof envelope.payload !== "string") return;
       const subscribers = this.subscribers.get(envelope.topic);
       if (!subscribers) return;
@@ -203,7 +218,6 @@ export class PostgresRealtimeFanout implements RealtimeFanout {
 export class InMemoryRealtimeFanout implements RealtimeFanout {
   private readonly subscribers = new Map<string, Set<Subscriber>>();
   private closed = false;
-
   describe() {
     return {
       id: "memory",
@@ -212,12 +226,10 @@ export class InMemoryRealtimeFanout implements RealtimeFanout {
       capabilities: { distributed: false, push: true },
     };
   }
-
   async publish(topic: string, payload: string): Promise<void> {
     if (this.closed) return;
     for (const subscriber of [...(this.subscribers.get(topic) ?? [])]) subscriber(payload);
   }
-
   async subscribe(topic: string, onMessage: Subscriber): Promise<() => Promise<void>> {
     if (this.closed) throw new Error("Realtime fanout is closed");
     const topicSubscribers = this.subscribers.get(topic) ?? new Set<Subscriber>();
@@ -232,7 +244,6 @@ export class InMemoryRealtimeFanout implements RealtimeFanout {
       if (current?.size === 0) this.subscribers.delete(topic);
     };
   }
-
   async close(): Promise<void> {
     this.closed = true;
     this.subscribers.clear();

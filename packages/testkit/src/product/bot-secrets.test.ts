@@ -101,7 +101,11 @@ describeIntegration("reusable credential lifecycle", () => {
         const seeded = await seedRun(`reusable-${requireApproval}`, "Save the API credential");
         // The owner allowed using and forgetting saved credentials, so only request_secret asks.
         await db.userActionApprovalRule.createMany({
-          data: ["secret_request", "forget_secret"].map((matchValue) => ({
+          data: [
+            "secret_request",
+            "forget_secret",
+            ...(requireApproval ? [] : ["request_secret"]),
+          ].map((matchValue) => ({
             userId: seeded.me.userId,
             effect: "always_allow",
             matchKind: "tool",
@@ -467,6 +471,7 @@ describeIntegration("reusable credential lifecycle", () => {
   it("lists a command variable as used once a run's shell command has it, not before", async () => {
     const title = "Executor vault-shell-use";
     const seeded = await seedRun("vault-shell-use", "Deploy");
+    await allowTool(seeded.cookie, "shell");
     const saved = await rpc<{ name: string }>(seeded.cookie, "vault/put", {
       destination: { origin: "", auth: { type: "command" } },
       value: "fake-deploy-token-1",
@@ -643,7 +648,13 @@ describeIntegration("reusable credential lifecycle", () => {
           title: "Bob",
           note: "",
           policy: "allow",
-          preview: { username: "bob" },
+          preview: {
+            username: "bob",
+            loginFields: [
+              { label: "Username", hidden: false },
+              { label: "Password", hidden: true },
+            ],
+          },
         }),
       ]),
     );
@@ -696,7 +707,7 @@ describeIntegration("reusable credential lifecycle", () => {
       expect.objectContaining({
         name: saved.name,
         alsoOn: ["https://www.also.example.test"],
-        preview: { otp: true },
+        preview: { otp: true, loginFields: [{ label: "Password", hidden: true }] },
       }),
     ]);
   });
@@ -925,12 +936,21 @@ describeIntegration("reusable credential lifecycle", () => {
           name: saved.name,
         }),
       );
-      expect(revealed).toEqual(change ? { fields, otp: change } : { fields });
+      expect(revealed).toEqual(
+        change
+          ? {
+              fields,
+              otp: change,
+              code: { value: expect.stringMatching(/^\d{6}$/), endsAt: expect.any(Number) },
+            }
+          : { fields },
+      );
     }
   });
 
   it("types three of a login's codes in a run, parallel fills included, then stops them for every run without changing when it was saved, until the owner saves it", async () => {
     const seeded = await seedRun("vault-codes-stop", "Sign in");
+    await allowTool(seeded.cookie, "request_secret");
     const secretStore = new EncryptedSecretStore(resolveEncryptionKey());
     const value = JSON.stringify({
       fields: [{ label: "Password", value: "fake-stop-pass", hidden: true }],
@@ -1067,6 +1087,7 @@ describeIntegration("reusable credential lifecycle", () => {
     try {
       calls = [requestLogin("site_login")];
       const seeded = await seedRun("site-login", "Sign in to the site");
+      await allowTool(seeded.cookie, "request_secret");
       await runAsSystem("background job run.continue", () =>
         handles.executor.continueRun(seeded.run.id, "test-worker"),
       );
@@ -1200,6 +1221,7 @@ describeIntegration("reusable credential lifecycle", () => {
     const runs = {} as Record<keyof typeof sites, { runId: string; botId: string; card: string }>;
     try {
       const seeded = await seedRun("login-replace", "Sign in");
+      await allowTool(seeded.cookie, "request_secret");
       const { userId, spaceId } = seeded.me;
       const fields = [
         { label: "Username", value: "fake-user", hidden: false },
@@ -1246,10 +1268,16 @@ describeIntegration("reusable credential lifecycle", () => {
         await runAsSystem("background job run.continue", () =>
           handles.executor.continueRun(runs[site].runId, "test-worker"),
         );
-        const message = await db.message.findFirstOrThrow({
-          where: { runId: runs[site].runId, role: "bot" },
-          orderBy: { seq: "desc" },
-        });
+        // Both bots use the same computer. A requeued run publishes its card
+        // after the preceding worker releases the lease.
+        const message = await vi.waitUntil(
+          () =>
+            db.message.findFirst({
+              where: { runId: runs[site].runId, role: "bot" },
+              orderBy: { seq: "desc" },
+            }),
+          { timeout: 15_000 },
+        );
         expect(message.blocks).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
@@ -1316,6 +1344,14 @@ describeIntegration("reusable credential lifecycle", () => {
       runtime.mockRestore();
     }
   });
+
+  async function allowTool(cookie: string, matchValue: string) {
+    await rpc(cookie, "approvalRules/set", {
+      effect: "always_allow",
+      matchKind: "tool",
+      matchValue,
+    });
+  }
 
   async function seedRun(
     label: string,

@@ -2,7 +2,10 @@ import type { BotSecretAuthType, BotSecretMetadata, ContactFields } from "../bot
 import {
   cardExpiry,
   commandVariableName,
+  encodeCardSecret,
+  encodeContactSecret,
   OneTimeCodeTarget,
+  parseCardExpiry,
   VAULT_ALSO_ON_LIMIT,
 } from "../bots/bot-secrets.js";
 
@@ -107,4 +110,48 @@ export function vaultItemSubtitle(
     case "variable":
       return `$${commandVariableName(item.name)}`;
   }
+}
+
+export const VAULT_CARD_FIELDS = ["number", "expiry", "cvc", "name", "billing"] as const;
+
+export const VAULT_CONTACT_FIELDS = [
+  "name",
+  "line1",
+  "line2",
+  "city",
+  "region",
+  "postalCode",
+  "country",
+  "phone",
+  "email",
+] as const;
+
+export type VaultStructuredForm = Record<string, string>;
+
+export function structuredVaultValue(type: "card" | "contact", form: VaultStructuredForm): string {
+  if (type === "contact")
+    return encodeContactSecret(
+      Object.fromEntries(VAULT_CONTACT_FIELDS.map((key) => [key, form[key]])) as ContactFields,
+    );
+  const expiry = parseCardExpiry(form.expiry ?? "");
+  if (!expiry) throw new Error("Check the expiry date");
+  return encodeCardSecret({
+    number: form.number ?? "",
+    ...expiry,
+    cvc: form.cvc,
+    name: form.name,
+    billing: form.billing || undefined,
+  });
+}
+
+/** Only used after identity confirmation; callers clear it with the reveal response. */
+export function vaultRevealFields(value: {
+  card: { number: string; expMonth: number; expYear: number; cvc?: string; name?: string };
+}) {
+  return [
+    { label: "Card number", value: value.card.number, hidden: true },
+    { label: "Expiry", value: cardExpiry(value.card), hidden: false },
+    ...(value.card.cvc ? [{ label: "Security code", value: value.card.cvc, hidden: true }] : []),
+    ...(value.card.name ? [{ label: "Name on card", value: value.card.name, hidden: false }] : []),
+  ];
 }

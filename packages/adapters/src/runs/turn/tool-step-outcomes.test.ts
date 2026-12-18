@@ -229,7 +229,7 @@ describe("tool step outcomes", () => {
       user: true,
       call_end: true,
       follow_up: true,
-      messaging: true,
+      messaging: false,
       routine: false,
       resume: false,
       reaction: false,
@@ -244,6 +244,7 @@ describe("tool step outcomes", () => {
       tickets: false,
       helper: false,
       helper_result: false,
+      background_helper: false,
     };
     expect(Object.keys(expected).sort()).toEqual([...RUN_TRIGGERS].sort());
     for (const trigger of RUN_TRIGGERS)
@@ -301,8 +302,7 @@ describe("tool step outcomes", () => {
     expect(kept.slice(0, 3).every((length) => length! >= TOOL_CALL_TEXT_MAX_CHARS)).toBe(true);
     expect(kept.at(-1)).toBeUndefined();
     expect(reply.toolStepCalls.get(`call-${calls - 1}`)).toEqual({ arguments: "{}" });
-    // Each kept result may add its short "characters not kept" marker to its share.
-    expect(reply.keptResultChars).toBeLessThanOrEqual(TOOL_REPLY_RESULTS_MAX_CHARS + 100);
+    expect(reply.keptResultChars).toBeLessThanOrEqual(TOOL_REPLY_RESULTS_MAX_CHARS);
   });
 
   it("starts a run as having read outside content when history replays a kept outside result", () => {

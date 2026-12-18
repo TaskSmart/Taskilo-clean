@@ -12,6 +12,8 @@ describeFast("pnpm test emulator pin", () => {
     expect(process.env.RAKAZO_LIVE_MODEL_CATALOG).toBe("off");
     expect(process.env.SANDBOX_PROVIDER).toBe("fake");
     expect(process.env.WAKEUP_DRIVER).toBe("memory");
+    expect(process.env.MEDIA_GENERATION_PROVIDER).toBe("disabled");
+    expect(process.env.MEDIA_GENERATION_API_KEY).toBeUndefined();
   });
 
   it("never enables billed media generation through inherited configuration", () => {

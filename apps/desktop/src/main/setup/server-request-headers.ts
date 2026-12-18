@@ -1,33 +1,43 @@
 import type { DesktopSetup } from "@rakazo/contracts";
+import { serverHeadersForOrigin } from "@rakazo/contracts";
 import type { Session } from "electron";
-import { serverHeadersFor } from "./setup-config.js";
 
-/** Call only for the selected app session with nonempty, validated headers. */
+/** One listener per app session; credentials belong only to the selected app contents. */
 export function installServerHeaders(
-  value: Session,
+  session: Pick<Session, "webRequest">,
   setup: () => DesktopSetup | null,
   appContentsId: () => number | undefined,
-) {
-  const names = Object.keys(setup()?.headers ?? {}).map((name) => name.toLowerCase());
-  if (names.length === 0) return;
-  value.webRequest.onBeforeSendHeaders((details, callback) => {
+): void {
+  const configuredNames = new Set<string>();
+  session.webRequest.onBeforeSendHeaders({ urls: ["<all_urls>"] }, (details, callback) => {
+    const current = setup();
+    for (const name of Object.keys(current?.headers ?? {})) configuredNames.add(name.toLowerCase());
+    const extra = current
+      ? serverHeadersForOrigin(details.url, current.serverUrl, current.headers ?? {})
+      : {};
     const requestHeaders = { ...details.requestHeaders };
-    const extra = serverHeadersFor(details.url, setup());
-    const nativeRequest =
-      (details.webContentsId === -1 || details.webContentsId === undefined) && !details.frame;
-    // Redirects can inherit custom headers. Strip them before checking the new destination.
+    // Also strip names used by a previous selection and inherited redirect headers.
     for (const name of Object.keys(requestHeaders)) {
-      if (names.includes(name.toLowerCase()) && !(nativeRequest && Object.keys(extra).length > 0))
+      const nativeForward =
+        (details.webContentsId === -1 || details.webContentsId === undefined) && !details.frame;
+      const configured = Object.entries(extra).find(
+        ([key]) => key.toLowerCase() === name.toLowerCase(),
+      );
+      if (
+        configuredNames.has(name.toLowerCase()) &&
+        !(nativeForward && configured?.[1] === requestHeaders[name])
+      )
         delete requestHeaders[name];
     }
-    const appRequest = details.webContentsId === appContentsId() && appContentsId() !== undefined;
-    const initiator = details.frame?.url;
-    const trustedInitiator = !initiator || !/^(devtools|chrome-extension):/i.test(initiator);
-    callback({
-      requestHeaders: {
-        ...requestHeaders,
-        ...(appRequest && trustedInitiator ? extra : {}),
-      },
-    });
+    let trusted = details.resourceType === "mainFrame";
+    try {
+      trusted ||= Boolean(
+        current && new URL(details.frame?.url ?? "").origin === new URL(current.serverUrl).origin,
+      );
+    } catch {
+      /* No trusted app frame. */
+    }
+    if (details.webContentsId === appContentsId() && trusted) Object.assign(requestHeaders, extra);
+    callback({ requestHeaders });
   });
 }

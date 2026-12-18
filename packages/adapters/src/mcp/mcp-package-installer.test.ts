@@ -96,7 +96,7 @@ describe("defaultMcpPackagesRoot", () => {
       );
       expect(defaultMcpPackagesRoot({ DATA_DIR: data })).toBe(join(data, "mcp-packages"));
       expect(defaultMcpPackagesRoot({ DATA_DIR: join(data, "missing") })).toBe(
-        join(tmpdir(), "rakazo-mcp-packages"),
+        join(tmpdir(), "taskilo-mcp-packages"),
       );
     } finally {
       await rm(data, { recursive: true, force: true });

@@ -5,6 +5,7 @@ import type { PrismaClient } from "@rakazo/db";
 import { comparePreferenceOrder, newestModelCredentialOrder } from "@rakazo/db";
 import { modelCredentialDto } from "./model-connect.js";
 import { modelProviderAllowed, modelProviderAllowlist } from "./model-provider-allowlist.js";
+import { modelProviderDefinition } from "./model-provider-registry.js";
 import { resolveMemberMainModel } from "./model-roles.js";
 import { parseModelSecret } from "./model-secret.js";
 
@@ -85,9 +86,15 @@ export async function listModelCredentials(
           ...(preference ? { preferenceRank: preferenceRanks.get(preference.credentialId) } : {}),
         };
       };
-      const unreadable = runnable ? null : dto();
+      const unreadable = () => {
+        if (runnable) return null;
+        const saved = dto();
+        return modelProviderDefinition(saved.provider)?.signIn
+          ? { ...saved, reconnectRequired: true }
+          : saved;
+      };
       const ciphertext = ciphertextById.get(row.secretId);
-      if (!ciphertext) return unreadable;
+      if (!ciphertext) return unreadable();
       let plaintext: string;
       try {
         plaintext = await deps.secretStore.load(ciphertext, row.secretId);
@@ -95,7 +102,7 @@ export async function listModelCredentials(
         parseModelSecret(plaintext);
       } catch (error) {
         if (error instanceof SecretStoreUnavailableError) throw error;
-        return unreadable;
+        return unreadable();
       }
       return dto(plaintext);
     }),

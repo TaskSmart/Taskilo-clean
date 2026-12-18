@@ -24,12 +24,15 @@ const settingsScreens = new Set([
   "messaging",
   "language",
   "mcp-server",
+  "mcp-servers",
+  "plugin-marketplace",
   "memory",
   "memory-note",
   "model-settings",
   "models",
   "organization",
   "organization-members",
+  "organizations",
   "plugin",
   "profile",
   "signup-survey",
@@ -56,7 +59,12 @@ export function registerSettingsSheet(close: () => void): () => void {
 type SheetNavigation = {
   canGoBack(): boolean;
   goBack(): void;
-  dispatch(action: { type: "REPLACE"; payload: { name: string } }): void;
+  dispatch(action: {
+    type: "REPLACE";
+    payload: {
+      name: string;
+    };
+  }): void;
 };
 
 /** The sheet's close action: back to the screen it opened over. As the app's first screen (a cold
@@ -69,17 +77,22 @@ export function settingsSheetCloser(sheet: SheetNavigation): () => void {
   };
 }
 
+/** Closes the settings sheet if one is open. */
 export function closeSettingsSheet() {
   closeSheet?.();
 }
 
 /** Opens a root route after dismissing settings, matching navigation from archived chats. */
-export function openFromSettingsSheet(router: { push(href: Href): void }, href: Href): void {
+export function openFromSettingsSheet(
+  router: {
+    push(href: Href): void;
+  },
+  href: Href,
+): void {
   closeSettingsSheet();
   router.push(href);
 }
 
-/** The screen a link (`rakazo:///models`, `rakazo://models` or `/models`) opens. */
 export function linkScreen(link: string): string {
   return (
     link
@@ -89,9 +102,10 @@ export function linkScreen(link: string): string {
   );
 }
 
-/** Whether a link opens a settings page. */
+/** Whether a link (`rakazo:///models`, `rakazo://models` or `/models`) opens a settings page. */
 export function isSettingsLink(link: string): boolean {
-  return settingsScreens.has(linkScreen(link));
+  const screen = linkScreen(link);
+  return settingsScreens.has(screen);
 }
 
 /** The Settings return marker belongs to navigation inside this app. */
@@ -99,13 +113,11 @@ export function stripSettingsReturn(path: string): string {
   const queryStart = path.indexOf("?");
   const hashStart = path.indexOf("#");
   if (queryStart < 0 || (hashStart >= 0 && hashStart < queryStart)) return path;
-
   const query = new URLSearchParams(
     path.slice(queryStart + 1, hashStart < 0 ? undefined : hashStart),
   );
   if (!query.has("fromSettings")) return path;
   query.delete("fromSettings");
-
   const search = query.toString();
   const hash = hashStart < 0 ? "" : path.slice(hashStart);
   return `${path.slice(0, queryStart)}${search ? `?${search}` : ""}${hash}`;

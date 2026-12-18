@@ -69,7 +69,11 @@ export function MediaModelSettings({
         <ol className="divide-y divide-border rounded-xl border border-border">
           <li className="flex min-h-[52px] items-center gap-2.5 py-2 ps-3 pe-2">
             <RoleModelPicker
-              trigger={rolePickerTrigger(shown?.label ?? " ", shown?.connectionLabel)}
+              trigger={rolePickerTrigger(
+                shown?.label ?? " ",
+                shown?.connectionLabel,
+                shown && { ...shown, modelLabel: shown.label },
+              )}
               label={t`Change ${titles[role]}`}
               options={view.options.map(pickerOption)}
               current={

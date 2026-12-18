@@ -33,6 +33,60 @@ const passkeys = {
 };
 
 describe("mobile app config", () => {
+  it("rejects the Taskilo staging API for a production profile", () => {
+    vi.stubEnv("EXPO_PUBLIC_API_URL", "https://staging.taskilo.ai");
+
+    expect(() => appConfig(context(config))).toThrow("must point to production");
+  });
+
+  it("uses the Taskilo staging API for a staging store build", () => {
+    vi.stubEnv("EAS_BUILD_PROFILE", "staging-testflight");
+    vi.stubEnv("EXPO_PUBLIC_API_URL", "https://staging.taskilo.ai");
+
+    expect(appConfig(context(config)).ios?.associatedDomains).toEqual([
+      "webcredentials:staging.taskilo.ai",
+    ]);
+  });
+
+  it.each(["staging-device", "staging-pairing"])(
+    "isolates %s from installed apps and their update channel",
+    (profile) => {
+      vi.stubEnv("EAS_BUILD_PROFILE", profile);
+      vi.stubEnv("EXPO_PUBLIC_API_URL", "https://staging.taskilo.ai");
+      vi.stubEnv("RAKAZO_IOS_BUNDLE_ID", "com.example.app");
+      vi.stubEnv("RAKAZO_EXPO_PROJECT_ID", "configured-project");
+      const build = appConfig(
+        context({ ...config, updates: { url: "https://example.org/release" } }),
+      );
+      expect(build).toMatchObject({
+        scheme: "taskilo-staging",
+        ios: { bundleIdentifier: "com.example.app.stagingcheck" },
+        android: { package: "com.example.app.stagingcheck" },
+        extra: {
+          iosAppGroup: "group.com.example.app.stagingcheck",
+          eas: { projectId: "configured-project" },
+        },
+        updates: { enabled: false },
+      });
+      expect(build.updates?.url).toBeUndefined();
+    },
+  );
+
+  it("keeps a local staging build detached from the upstream project", () => {
+    vi.stubEnv("EAS_BUILD_PROFILE", "staging-device");
+    vi.stubEnv("EXPO_PUBLIC_API_URL", "https://staging.taskilo.ai");
+    const build = appConfig(context({ ...config, extra: { eas: { projectId: "upstream" } } }));
+    expect(build.extra?.eas?.projectId).toBeUndefined();
+    expect(build.updates).toEqual({ enabled: false });
+  });
+
+  it("rejects a production API for a staging store build", () => {
+    vi.stubEnv("EAS_BUILD_PROFILE", "staging-play");
+    vi.stubEnv("EXPO_PUBLIC_API_URL", "https://app.taskilo.ai");
+
+    expect(() => appConfig(context(config))).toThrow("must point to Taskilo staging");
+  });
+
   it("loads the Firebase file path while preserving the existing config", () => {
     vi.stubEnv("GOOGLE_SERVICES_JSON", "/build/google-services.json");
 

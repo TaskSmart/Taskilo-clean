@@ -3,7 +3,7 @@ import type { BotSecretDestination } from "@rakazo/contracts";
 import { commandVariableName, commandVariableProblem } from "@rakazo/contracts";
 import { mapConcurrent } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
-import { isCommandCredential } from "../bot-secret-destination.js";
+import { isCommandCredential, percentEncoded } from "../bot-secret-destination.js";
 import type { BotSecretScope, VaultItemUse } from "./vault-access.js";
 import {
   hiddenFromBot,
@@ -67,8 +67,10 @@ function commandEnvironment(
   const env: Record<string, string> = {};
   const from = new Map<string, VaultItemUse>();
   for (const { item, variable, value } of variables) {
-    if (value === undefined) unsetVariables?.add(variable);
-    else if (value && !value.includes("\0")) {
+    // A value that cannot survive transport must still be redacted, never exported.
+    if (!value || value.includes("\0") || percentEncoded(value) === undefined)
+      unsetVariables?.add(variable);
+    else {
       env[variable] = value;
       from.set(variable, item);
     }

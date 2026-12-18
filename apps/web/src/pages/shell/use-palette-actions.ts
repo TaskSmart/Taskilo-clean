@@ -13,8 +13,8 @@ import {
   Sun,
   Users,
 } from "lucide-react";
-import { computersAreUnavailable } from "../../lib/computers/computer-sandbox";
 import { desktopBridge } from "../../lib/platform/desktop";
+import { useDesktopPhoneAccess } from "../../lib/platform/use-desktop-phone-access";
 import type { AppearancePreference } from "../../lib/preferences/ui-appearance";
 import { getUiAppearancePreference, setUiAppearance } from "../../lib/preferences/ui-appearance";
 import { useSettingsNavItems } from "../settings/settings-nav";
@@ -24,7 +24,6 @@ import type { SettingsSection, ShellOverlay } from "./shell-overlay-url";
 /** What the command menu offers: create, connect, settings sections, and appearance. */
 export function usePaletteActions({
   me,
-  messagingEnabled,
   onNewBot,
   onNewGroup,
   onNewSpace,
@@ -33,7 +32,6 @@ export function usePaletteActions({
   openSettings,
 }: {
   me: Me | null | undefined;
-  messagingEnabled: boolean;
   onNewBot: () => void;
   onNewGroup: () => void;
   onNewSpace: () => void;
@@ -42,11 +40,10 @@ export function usePaletteActions({
   openSettings: (section: SettingsSection) => void;
 }): CommandPaletteAction[] {
   const { t } = useLingui();
+  const { phoneAccess } = useDesktopPhoneAccess();
   const settingsNavItems = useSettingsNavItems({
-    messaging: messagingEnabled,
+    phone: Boolean(phoneAccess),
     wallet: Boolean(me?.paymentWalletProvider),
-    computer: me?.computerSettingsEnabled === true && computersAreUnavailable(me?.sandboxProvider),
-    billing: me?.billingEnabled === true,
     updates: Boolean(desktopBridge()?.update),
     labs: Boolean(me?.labsAvailable.length),
   });

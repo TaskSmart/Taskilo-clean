@@ -1590,7 +1590,14 @@ describe("BoatSandboxProvider", () => {
         snapshotCompletedAt: snapshotAt.toISOString(),
         stopRequestedAt: snapshotAt.toISOString(),
       });
-      expect(JSON.stringify(events)).not.toContain("private");
+      const serialized = JSON.stringify(events);
+      for (const sensitive of [
+        "private sandbox name",
+        "private command output",
+        "private stop error",
+      ]) {
+        expect(serialized).not.toContain(sensitive);
+      }
       expect(api.state(computer.id)).toBe("ready");
       expect(api.creates).toHaveLength(1);
     });
@@ -3018,6 +3025,17 @@ describe("BoatSandboxProvider", () => {
     const seen: Array<{ command: string; input: string }> = [];
     api.withInput = (script, input) => {
       seen.push({ command: script, input });
+      if (JSON.parse(input).command === "snapshot")
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            protectedLoginFields: true,
+            url: "https://example.com/",
+            title: "Example",
+            tree: "",
+            elements: [],
+          }),
+        };
       return {
         stdout: JSON.stringify({
           ok: true,
@@ -3046,6 +3064,10 @@ describe("BoatSandboxProvider", () => {
 
     // The saved login reaches the helper on stdin, never in a command Boat logs.
     expect(seen).toEqual([
+      {
+        command: expect.stringMatching(/rakazo-page-browser snapshot/),
+        input: `${JSON.stringify({ command: "snapshot" })}\n`,
+      },
       {
         command: desktopWorkCommand(
           "bot-a",

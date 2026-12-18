@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import type { BotSecretMetadata, VaultRevealed } from "@rakazo/contracts";
+import { deferred } from "@rakazo/core/test-async";
 import type { ReactNode } from "react";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -145,5 +146,55 @@ describe("VaultItemDetail Copy buttons", () => {
     );
 
     expect(copyDescriptions()).toEqual(["Full name", "Address", "Phone", "Email"]);
+  });
+});
+
+describe("protected vault reveals", () => {
+  const login = () => item({ name: "login", auth: { type: "login" } });
+  const shown = { fields: [{ label: "Password", value: "fake-private-value", hidden: true }] };
+  async function show() {
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="vault-item-show"]')!.click();
+    });
+  }
+  it("removes revealed values when the page is hidden", async () => {
+    await renderItem(login(), async () => shown);
+    await show();
+    expect(container.textContent).toContain("fake-private-value");
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(container.textContent).not.toContain("fake-private-value");
+  });
+  it("does not reveal a pending response after the page is hidden", async () => {
+    const pending = deferred<VaultRevealed | null>();
+    await renderItem(login(), () => pending.promise);
+    await show();
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      pending.resolve(shown);
+    });
+    expect(container.textContent).not.toContain("fake-private-value");
+  });
+  it("removes an expired authenticator code while keeping the revealed fields", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(59_000);
+    try {
+      await renderItem(login(), async () => ({
+        ...shown,
+        code: { value: "287082", endsAt: 60_000 },
+      }));
+      await show();
+      expect(container.textContent).toContain("287082");
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(container.textContent).not.toContain("287082");
+      expect(container.textContent).toContain("fake-private-value");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

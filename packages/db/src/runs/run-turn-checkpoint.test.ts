@@ -8,7 +8,7 @@ import {
   saveRunTurnCheckpoint,
 } from "./run-turn-checkpoint.js";
 
-const run = { id: "fixture-run", spaceId: "fixture-space" };
+const run = { id: "fixture-run", spaceId: "fixture-space", userId: "fixture-user" };
 const key: DataKey = {
   id: "fixture-key",
   spaceId: run.spaceId,
@@ -21,6 +21,7 @@ function fixture() {
     stored = stored ? update.result : create.result;
     return {};
   });
+  const legacy = vi.fn(async (): Promise<{ turnCheckpoint: string | null } | null> => null);
   const locked = vi.fn(async () => ({ count: 1 }));
   const client = {
     $contentEncryption: () => ({
@@ -28,6 +29,7 @@ function fixture() {
     }),
     $transaction: async (action: (tx: unknown) => Promise<unknown>) => action(client),
     run: {
+      findUnique: legacy,
       updateMany: locked,
       updateManyAndReturn: vi.fn(async () => [{ id: run.id }]),
       findMany: vi.fn(async () => []),
@@ -35,7 +37,7 @@ function fixture() {
     message: { findMany: vi.fn(async () => []) },
     externalEffect: {
       upsert,
-      findMany: async () => (stored ? [{ result: stored }] : []),
+      findMany: vi.fn(async () => (stored !== undefined ? [{ result: stored }] : [])),
       deleteMany: vi.fn(async () => {
         stored = undefined;
         return { count: 1 };
@@ -45,10 +47,67 @@ function fixture() {
     task: { updateMany: vi.fn() },
     secret: { deleteMany: vi.fn(async () => ({ count: 0 })) },
   };
-  return { client: client as unknown as PrismaClient, upsert, locked, stored: () => stored };
+  return {
+    client: client as unknown as PrismaClient,
+    upsert,
+    locked,
+    legacy,
+    stored: () => stored,
+  };
 }
 
 describe("encrypted run turn checkpoint", () => {
+  it("resumes a legacy checkpoint only through an active run in the requested Space", async () => {
+    const state = fixture();
+    state.legacy.mockResolvedValue({ turnCheckpoint: "legacy-turn" });
+    expect(await loadRunTurnCheckpoint(state.client, run)).toBe("legacy-turn");
+    expect(state.legacy).toHaveBeenCalledWith({
+      where: {
+        id: run.id,
+        spaceId: run.spaceId,
+        status: { in: ["queued", "leased", "running", "waiting_input", "waiting_takeover"] },
+      },
+      select: { turnCheckpoint: true },
+    });
+  });
+  it("never revives a legacy turn behind a current checkpoint tombstone", async () => {
+    const state = fixture();
+    state.legacy.mockResolvedValue({ turnCheckpoint: "legacy-turn" });
+    vi.mocked(state.client.externalEffect.findMany).mockResolvedValue([
+      { result: null, request: {} },
+    ] as never);
+    expect(await loadRunTurnCheckpoint(state.client, run)).toBeUndefined();
+    expect(state.legacy).not.toHaveBeenCalled();
+  });
+  it("clears the legacy checkpoint under the same lease fence as its replacement", async () => {
+    const state = fixture();
+    await saveRunTurnCheckpoint(state.client, run, "fixture-worker", 1, "replacement");
+    expect(state.locked).toHaveBeenCalledWith({
+      where: {
+        id: run.id,
+        spaceId: run.spaceId,
+        status: "running",
+        leaseOwner: "fixture-worker",
+        leaseFence: 1,
+      },
+      data: { leaseFence: 1, turnCheckpoint: null },
+    });
+  });
+  it("bounds UTF-8 bytes before encrypting or writing a checkpoint", async () => {
+    const state = fixture();
+    await expect(
+      saveRunTurnCheckpoint(
+        state.client,
+        run,
+        "fixture-worker",
+        1,
+        "é".repeat(16 * 1024 * 1024 + 1),
+      ),
+    ).rejects.toThrow("size limit");
+    expect(state.locked).not.toHaveBeenCalled();
+    expect(state.upsert).not.toHaveBeenCalled();
+  });
+
   it("stores only the latest encrypted payload outside client events", async () => {
     const state = fixture();
     await saveRunTurnCheckpoint(

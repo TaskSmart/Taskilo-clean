@@ -8,7 +8,13 @@ import {
   wallClock,
   zonedDateTime,
 } from "@rakazo/core";
-import { IsolationError, LISTED_ARTIFACT, Prisma, parseComputerMode } from "@rakazo/db";
+import {
+  IsolationError,
+  LISTED_ARTIFACT,
+  Prisma,
+  parseComputerMode,
+  routinesOpenTo,
+} from "@rakazo/db";
 import { requireIdentityConfirmation } from "../auth/identity-confirmation.js";
 import {
   createOwnedArtifact,
@@ -580,9 +586,9 @@ export function contentRoutes(ctx: RouterContext) {
           deps.prisma.memoryDocument.findMany({
             where: { botId: input.botId, spaceId: context.actor.spaceId },
           }),
-          deps.prisma.routine.findMany({
-            where: { botId: input.botId, spaceId: context.actor.spaceId },
-          }),
+          deps.prisma.routine
+            .findMany({ where: { botId: input.botId, spaceId: context.actor.spaceId } })
+            .then((rows) => routinesOpenTo(deps.prisma, context.actor, rows)),
           (async () => {
             const exported: ExportManifest["files"] = [];
             const directory = resolveBotWorkspacePath(computerMode, bot.id, "");

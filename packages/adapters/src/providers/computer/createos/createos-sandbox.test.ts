@@ -5,7 +5,12 @@ import path from "node:path";
 import type * as TimersPromises from "node:timers/promises";
 import { promisify } from "node:util";
 import type { ComputerRef, PortableFile, ProcessEvent } from "@rakazo/adapter-kit";
-import { SandboxUnavailableError } from "@rakazo/adapter-kit";
+import {
+  SandboxProviderAccountError,
+  SandboxRateLimitError,
+  SandboxUnavailableError,
+  SandboxUnresponsiveError,
+} from "@rakazo/adapter-kit";
 import {
   browserProfilePathForScreen,
   DEFAULT_DESKTOP_ENV,
@@ -274,7 +279,16 @@ describe("CreateOSSandboxProvider", () => {
   describe.each(["transitional status", "transient error"] as const)(
     "when settling exhausts its polls with %s",
     (failure) => {
+      async function settleFailure(work: Promise<unknown>) {
+        const result = rejection(work);
+        await vi.runAllTimersAsync();
+        return result;
+      }
+      afterEach(() => {
+        vi.useRealTimers();
+      });
       function stalledProvider(initialStatus?: SandboxStatus) {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
         let polls = 0;
         const calls: string[] = [];
         const fetchImpl = (async (input: URL | RequestInfo, init?: RequestInit) => {
@@ -312,7 +326,7 @@ describe("CreateOSSandboxProvider", () => {
 
       it("reports unavailable and abandons a newly created sandbox", async () => {
         const stalled = stalledProvider();
-        const error = await rejection(
+        const error = await settleFailure(
           stalled.worker.provision({ botId: "bot-a", homePath: "/unused" }, context),
         );
 
@@ -324,7 +338,7 @@ describe("CreateOSSandboxProvider", () => {
 
       it("reports unavailable without replacing a sandbox whose resume stalls", async () => {
         const stalled = stalledProvider("paused");
-        const error = await rejection(
+        const error = await settleFailure(
           stalled.worker.provision(
             { botId: "bot-a", homePath: "/unused", providerRef: "sbx-1", providerKind: "createos" },
             context,
@@ -340,7 +354,7 @@ describe("CreateOSSandboxProvider", () => {
 
       it("reports unavailable when a pause conflict never settles", async () => {
         const stalled = stalledProvider();
-        const error = await rejection(stalled.worker.stop(computer, context));
+        const error = await settleFailure(stalled.worker.stop(computer, context));
 
         expectUnavailable(error);
         expect(stalled.polls()).toBe(120);
@@ -820,6 +834,20 @@ describe("CreateOSSandboxProvider", () => {
     await provider(fixture).keepAlive(computer);
     expect(fixture.execs.some((exec) => exec.command.includes(" 'true'"))).toBe(true);
     expect(fixture.calls.some((call) => call.startsWith("GET /v1/sandboxes/"))).toBe(false);
+  });
+
+  it.each([
+    [429, SandboxRateLimitError],
+    [503, SandboxUnresponsiveError],
+    [401, SandboxProviderAccountError],
+  ] as const)("classifies heartbeat HTTP %s without resending", async (status, errorType) => {
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ message: "synthetic private provider detail" }), { status }),
+    );
+    const target = new CreateOSSandboxProvider({ apiKey: "test-key", fetch: fetchImpl });
+    await expect(target.keepAlive(computer)).rejects.toBeInstanceOf(errorType);
+    expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
   it("rejects a screen URL outside the CreateOS host allowlist", async () => {

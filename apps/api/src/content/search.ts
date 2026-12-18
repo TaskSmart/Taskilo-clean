@@ -8,20 +8,24 @@ import {
   matchesSearchQuery,
   snippetAroundMatch,
 } from "@rakazo/core";
+
 import type { PrismaClient } from "@rakazo/db";
+
 import {
   contentEncryptionOf,
   INDEXED_MESSAGE,
   LISTED_ARTIFACT,
   Prisma,
+  routinesOpenTo,
   storedMessageBlocks,
   UNINDEXED_MESSAGE,
 } from "@rakazo/db";
 
 const SEARCH_LIMIT = 25;
+
 /** Cap name matches so content hits (messages/files/links/routines) keep most of the budget. */
 const CONVERSATION_HIT_LIMIT = 5;
-/** Recent encrypted messages scanned when no query term is long enough to be indexed. */
+
 const UNINDEXED_SCAN_LIMIT = 200;
 
 /**
@@ -111,14 +115,17 @@ async function* messagePages(
     }
     return;
   }
-
   // Limit both predicates independently, then deduplicate the selected IDs.
   // A match can be outside the prefix window and inside the pair window.
   signal?.throwIfAborted();
   const budget = match.limit * match.pages;
   const window = (predicate: Prisma.Sql) => Prisma.sql`
     (SELECT m.id, m."createdAt" ${scope.from} AND ${predicate} ${order} LIMIT ${budget})`;
-  const candidates = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+  const candidates = await prisma.$queryRaw<
+    Array<{
+      id: string;
+    }>
+  >(Prisma.sql`
     SELECT id FROM (${window(match.sql)} UNION ${window(match.pairs)}) candidates
     ORDER BY "createdAt" DESC, id DESC`);
   for (let offset = 0; offset < candidates.length; offset += match.limit) {
@@ -135,16 +142,32 @@ async function* messagePages(
 async function findArtifactMessages(
   prisma: PrismaClient,
   actor: Actor,
-  artifacts: Array<{ id: string; targetId: string }>,
+  artifacts: Array<{
+    id: string;
+    targetId: string;
+  }>,
   target: "bot" | "group",
-): Promise<Map<string, { id: string; seq: number }>> {
+): Promise<
+  Map<
+    string,
+    {
+      id: string;
+      seq: number;
+    }
+  >
+> {
   if (artifacts.length === 0) return new Map();
   const targetColumn = target === "bot" ? Prisma.sql`t."botId"` : Prisma.sql`t."groupId"`;
   const candidates = Prisma.join(
     artifacts.map(({ id, targetId }) => Prisma.sql`(${id}, ${targetId})`),
   );
-  const rows = await prisma.$queryRaw<Array<{ artifactId: string; id: string; seq: number }>>(
-    Prisma.sql`
+  const rows = await prisma.$queryRaw<
+    Array<{
+      artifactId: string;
+      id: string;
+      seq: number;
+    }>
+  >(Prisma.sql`
       SELECT candidate."artifactId", message.id, message.seq
       FROM (VALUES ${candidates}) AS candidate("artifactId", "targetId")
       CROSS JOIN LATERAL (
@@ -157,8 +180,7 @@ async function findArtifactMessages(
         ORDER BY m."createdAt" DESC
         LIMIT 1
       ) message
-    `,
-  );
+    `);
   return new Map(rows.map(({ artifactId, id, seq }) => [artifactId, { id, seq }]));
 }
 
@@ -174,11 +196,9 @@ export async function querySpaceSearch(
   // `matchesSearchQuery` does in memory: a `%` or `_` would otherwise widen
   // the match, and a `\` would swallow the character after it.
   const likeQuery = escapeSearchWildcards(query);
-
   const conversationHits: SearchHit[] = [];
   const contentHits: SearchHit[] = [];
   const seen = new Set<string>();
-
   function pushInto(bucket: SearchHit[], hit: SearchHit, limit: number) {
     const key = [
       hit.kind,
@@ -193,7 +213,6 @@ export async function querySpaceSearch(
     seen.add(key);
     bucket.push(hit);
   }
-
   signal?.throwIfAborted();
   const bots = await prisma.bot.findMany({
     where: {
@@ -219,13 +238,15 @@ export async function querySpaceSearch(
       CONVERSATION_HIT_LIMIT * 2,
     );
   }
-
   // Only groups that can actually be opened: not archived, and still holding
   // enough active-member bots (archiving bots can empty a group below the
   // minimum — those land on the Archived list instead of opening).
   signal?.throwIfAborted();
-  const openableGroups = await prisma.$queryRaw<Array<{ id: string }>>(
-    Prisma.sql`
+  const openableGroups = await prisma.$queryRaw<
+    Array<{
+      id: string;
+    }>
+  >(Prisma.sql`
       SELECT g.id FROM chat_groups g
       WHERE g."spaceId" = ${actor.spaceId}
         AND g."archivedAt" IS NULL
@@ -234,8 +255,7 @@ export async function querySpaceSearch(
           INNER JOIN bots gb ON gb.id = gm."botId"
           WHERE gm."groupId" = g.id AND gb."archivedAt" IS NULL
         ) >= ${GROUP_MEMBER_MIN}
-    `,
-  );
+    `);
   const openableGroupIds = openableGroups.map(({ id }) => id);
   const groups = await prisma.chatGroup.findMany({
     where: {
@@ -258,10 +278,8 @@ export async function querySpaceSearch(
       CONVERSATION_HIT_LIMIT * 2,
     );
   }
-
   const contentBudget = Math.max(0, SEARCH_LIMIT - conversationHits.length);
   const full = () => contentHits.length >= contentBudget;
-
   signal?.throwIfAborted();
   const artifacts = await prisma.artifact.findMany({
     where: {
@@ -302,9 +320,7 @@ export async function querySpaceSearch(
       contentBudget,
     );
   }
-
   if (full()) return [...conversationHits, ...contentHits];
-
   signal?.throwIfAborted();
   const groupArtifacts = await prisma.artifact.findMany({
     where: {
@@ -343,9 +359,7 @@ export async function querySpaceSearch(
       contentBudget,
     );
   }
-
   if (full()) return [...conversationHits, ...contentHits];
-
   signal?.throwIfAborted();
   const routines = await prisma.routine.findMany({
     where: {
@@ -359,7 +373,7 @@ export async function querySpaceSearch(
     include: { bot: { select: { name: true } } },
     take: SEARCH_LIMIT,
   });
-  for (const routine of routines) {
+  for (const routine of await routinesOpenTo(prisma, actor, routines)) {
     pushInto(
       contentHits,
       {
@@ -373,9 +387,7 @@ export async function querySpaceSearch(
       contentBudget,
     );
   }
-
   if (full()) return [...conversationHits, ...contentHits];
-
   signal?.throwIfAborted();
   const match = await messageMatch(prisma, actor.spaceId, query);
   const scopes: MessageScope[] = [
@@ -415,7 +427,6 @@ export async function querySpaceSearch(
       if (full()) return [...conversationHits, ...contentHits];
     }
   }
-
   return [...conversationHits, ...contentHits].slice(0, SEARCH_LIMIT);
 }
 

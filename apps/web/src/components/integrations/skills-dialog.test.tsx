@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { CapabilityInstall, PluginMarketplaceCatalog } from "@rakazo/contracts";
-import { deferred } from "@rakazo/core/test-async";
+import { deferred, flush } from "@rakazo/core/test-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ComponentProps, ReactNode } from "react";
 import { act } from "react";
@@ -264,6 +264,17 @@ function browse() {
 const installedLoadError = "Could not load installed skill packs.";
 
 describe("SkillsDialog installed packs", () => {
+  it("lists an enabled skill pack when its saved count is unavailable", async () => {
+    api.catalog.mockResolvedValue(catalog);
+    api.installs.mockResolvedValue([{ ...install, config: { parts: ["skills"] } }]);
+    await render();
+    await act(flush);
+
+    const row = container.querySelector('[data-testid="plugin-skill-set"]');
+    expect(row?.textContent).toContain("Notes");
+    expect(row?.textContent).not.toContain("0 skills");
+  });
+
   it("retries the first installed pack read without touching the healthy catalogue", async () => {
     const retry = deferred<CapabilityInstall[]>();
     api.catalog.mockResolvedValue(catalog);

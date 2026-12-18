@@ -96,7 +96,9 @@ export const threadsRpc = {
         }),
       )
       .output(z.object({ ok: z.literal(true), runIds: z.array(Id).optional() })),
-    stop: oc.input(threadTarget).output(z.object({ ok: z.literal(true) })),
+    stop: oc
+      .input(threadTarget.extend({ helperMessageId: Id.optional() }))
+      .output(z.object({ ok: z.literal(true) })),
     /** Runs a failed reply again from the message that started it. */
     retry: oc.input(threadTarget.safeExtend({ runId: Id })).output(z.object({ runId: Id })),
     // Its own route, so a server without it refuses rather than stopping the whole chat.
@@ -207,9 +209,9 @@ export const threadsRpc = {
         }),
       )
       .output(z.object({ ok: z.literal(true) })),
-    /** `unreadAfterSeq`: the seq read up to before this call, null when nothing was unread. */
+    /** A visible chat sets `opened`. `unreadAfterSeq` is the previous read boundary, if unread. */
     markRead: oc
-      .input(threadTarget)
+      .input(threadTarget.safeExtend({ opened: z.boolean().optional() }))
       .output(z.object({ ok: z.literal(true), unreadAfterSeq: z.number().int().nullable() })),
     /** With `messageId`, the chat reads as unread from that message: the next open puts New above it. */
     markUnread: oc
@@ -221,6 +223,7 @@ export const threadsRpc = {
       .output(z.object({ ok: z.literal(true) })),
   },
   notifications: {
+    foreground: oc.output(z.boolean()),
     /**
      * Run alerts for the signed-in user's chats in this space, live while connected. `roster`
      * says `spaces.list` may have changed, `computerUpdates` that `computer.updates` may have,
@@ -235,6 +238,8 @@ export const threadsRpc = {
             "alert",
             "roster",
             ...SpaceChangeKind.options,
+            "adminAccess",
+            "adminPresence",
             "organizations",
             "heartbeat",
           ]),

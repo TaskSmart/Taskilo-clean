@@ -75,7 +75,10 @@ test("homepage screenshots", async ({ page }, testInfo) => {
   await page
     .locator('.product-demo[data-product-demo-ready="true"]')
     .waitFor({ state: "attached" });
-  await page.locator(".product-demo__computer-shot").first().click();
+  await page
+    .locator(".product-demo__panel")
+    .getByRole("button", { name: "Take control of computer", exact: true })
+    .click();
   await page.locator(".product-demo__takeover").waitFor({ state: "visible" });
   await captureScreenshot(page, testInfo, "04-marketing-demo-computer");
   await page.keyboard.press("Escape");

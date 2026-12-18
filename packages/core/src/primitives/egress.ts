@@ -96,3 +96,14 @@ function httpUrl(input: string): URL | undefined {
   }
   return url.protocol === "http:" || url.protocol === "https:" ? url : undefined;
 }
+
+/** Rule editors accept a hostname, never a URL carrying credentials, a path or a query. */
+export function normalizeSiteRule(input: string): string | undefined {
+  const value = input.trim();
+  if (!value || /[\s/\\?#@%*]/u.test(value)) return undefined;
+  if (value.startsWith("[") ? !value.endsWith("]") : value.includes(":")) return undefined;
+  const url = httpUrl(`https://${value}`);
+  if (!url || url.port || url.username || url.password || url.host !== url.hostname)
+    return undefined;
+  return hostSite(url.hostname);
+}

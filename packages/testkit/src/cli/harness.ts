@@ -1,4 +1,5 @@
 import { execSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { globSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -104,6 +105,7 @@ async function main() {
     process.env.COMPOSIO_API_KEY = "";
     process.env.BETTER_AUTH_SECRET = "test-secret-test-secret-32chars!";
     process.env.ENCRYPTION_KEY = "test-encryption-key-test-encryption-key";
+    process.env.MEETING_SIGNING_KEY = randomBytes(32).toString("hex");
     process.env.SANDBOX_SUPERVISOR_TOKEN = "test-supervisor-token-test-32chars";
     process.env.SCREEN_PROXY_SECRET = "test-screen-proxy-secret-test-32chars";
     process.env.BETTER_AUTH_URL = webOrigin;
@@ -269,10 +271,14 @@ async function main() {
           },
         );
       } catch (error) {
-        const failedRuns = await handles.prisma.run.findMany({
-          where: { status: "failed" },
-          select: { id: true, error: true },
-        });
+        const failedRuns = await runAsSystem(
+          "Diagnose failed runs in the disposable E2E database",
+          () =>
+            handles.prisma.run.findMany({
+              where: { status: "failed" },
+              select: { id: true, error: true },
+            }),
+        );
         if (failedRuns.length) console.error("Failed agent runs:", failedRuns);
         throw error;
       }

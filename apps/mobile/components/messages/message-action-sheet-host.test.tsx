@@ -11,6 +11,28 @@ import { isComposeViewAvailable } from "../../lib/native/compose-available";
 import AndroidMessageActionSheetHost from "./message-action-sheet-compose";
 import { MessageActionSheetHost } from "./message-action-sheet-host";
 
+const scopes = vi.hoisted(() => ({
+  server: new Set<() => void>(),
+  space: new Set<() => void>(),
+  session: new Set<() => void>(),
+}));
+vi.mock("../../lib/api/api", () => ({
+  subscribeApiBase: (listener: () => void) => {
+    scopes.server.add(listener);
+    return () => scopes.server.delete(listener);
+  },
+  subscribeSpaceSelection: (listener: () => void) => {
+    scopes.space.add(listener);
+    return () => scopes.space.delete(listener);
+  },
+}));
+vi.mock("../../lib/api/session", () => ({
+  subscribeSessionGeneration: (listener: () => void) => {
+    scopes.session.add(listener);
+    return () => scopes.session.delete(listener);
+  },
+}));
+
 const native = vi.hoisted(() => ({
   hide: vi.fn(async () => {}),
   host: vi.fn(),
@@ -227,3 +249,27 @@ it("does not render the Compose host when a required native view is missing", as
   expect(native.host).not.toHaveBeenCalled();
   expect(native.sheet).not.toHaveBeenCalled();
 });
+
+it.each(["server", "space", "session"] as const)(
+  "cancels the visible sheet on %s change",
+  async (scope) => {
+    await act(async () => {
+      root.render(<MessageActionSheetHost />);
+    });
+    const onPress = vi.fn();
+    act(() =>
+      presentMessageActionSheet({
+        actions: [{ text: "Reply", onPress }],
+        cancel: "Cancel",
+        more: "More",
+        colorScheme: "light",
+      }),
+    );
+    expect(container.textContent).toContain("Reply");
+    act(() => {
+      for (const invalidate of scopes[scope]) invalidate();
+    });
+    expect(container.textContent).toBe("");
+    expect(onPress).not.toHaveBeenCalled();
+  },
+);

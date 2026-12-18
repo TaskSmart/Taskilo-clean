@@ -1,0 +1,32 @@
+---
+import SiteFrame from "../../components/SiteFrame.astro";
+import { INTEGRATIONS, integrationPath } from "../../integrations";
+---
+<SiteFrame title="Taskilo integrations" description="Explore the apps and actions available to your Taskilo bots.">
+  <h1>Taskilo integrations</h1>
+  <p>Explore the apps your bots can work with. Connect an app from Taskilo to review its permissions and choose which bot can use it.</p>
+  <p>Building a connector or skill? <a href="/plugins/submit/">Submit a plugin</a>.</p>
+  {INTEGRATIONS.length === 0 ? <p>Browse available integrations in the Taskilo app.</p> : <>
+    <label for="integration-search">Find an app</label>
+    <input id="integration-search" type="search" placeholder="Search apps and actions" />
+    <p data-no-results hidden>No integrations found.</p>
+    <ul class="integration-grid">{INTEGRATIONS.map(item => <li data-integration data-search={`${item.name} ${item.description} ${item.categories.join(" ")} ${item.actions.map(action => action.name).join(" ")}`.toLocaleLowerCase("en")}>
+      <h2><a href={integrationPath(item.slug)}>{item.name}</a></h2>
+      <p>{item.description}</p><small>{item.actions.length} actions · {item.categories.join(", ")}</small>
+    </li>)}</ul>
+  </>}
+</SiteFrame>
+<script>
+  const search = document.querySelector<HTMLInputElement>("#integration-search");
+  search?.addEventListener("input", () => {
+    const query = search.value.trim().toLocaleLowerCase("en"); let count = 0;
+    for (const item of document.querySelectorAll<HTMLElement>("[data-integration]")) { item.hidden = !item.dataset.search?.includes(query); if (!item.hidden) count++; }
+    const empty = document.querySelector<HTMLElement>("[data-no-results]"); if (empty) empty.hidden = count > 0;
+  });
+</script>
+<style>
+  input { width: 100%; max-width: 36rem; padding: .8rem; border: 1px solid currentColor; border-radius: .5rem; background: transparent; color: inherit; font: inherit; }
+  .integration-grid { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1rem; }
+  .integration-grid li { padding: 1rem; border: 1px solid var(--border, #8885); border-radius: .8rem; overflow-wrap: anywhere; }
+  [hidden] { display: none !important; }
+</style>

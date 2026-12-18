@@ -1,6 +1,6 @@
 import type { Locator, Page, Route, TestInfo } from "@playwright/test";
-import { expect, test } from "@playwright/test";
-import { signupRequiresEmailVerification } from "@rakazo/core";
+import { expect } from "@playwright/test";
+import type { ModelCredential } from "@rakazo/contracts";
 
 export function isRealSandboxProvider(provider = process.env.SANDBOX_PROVIDER) {
   return (
@@ -14,7 +14,7 @@ export function isRealSandboxProvider(provider = process.env.SANDBOX_PROVIDER) {
 }
 
 export function realSandboxTimeout(real: number, emulated: number) {
-  if (process.env.SANDBOX_PROVIDER === "boat") return Math.max(real, 300_000);
+  if (process.env.SANDBOX_PROVIDER === "boat") return Math.max(real, 300000);
   return isRealSandboxProvider() ? real : emulated;
 }
 
@@ -26,21 +26,41 @@ export function activeBotId(page: Page) {
 
 export async function rpc<T>(page: Page, procedure: string, body: unknown): Promise<T> {
   const response = await page.request.post(`/rpc/${procedure}`, { data: { json: body } });
-  const parsed = (await response.json()) as { json?: T; error?: { message?: string } };
+  const parsed = (await response.json()) as {
+    json?: T;
+    error?: {
+      message?: string;
+    };
+  };
   if (!response.ok() || parsed.error) {
     throw new Error(`${procedure} ${response.status()}: ${parsed.error?.message ?? "failed"}`);
   }
   return parsed.json as T;
 }
 
+export async function configureApprovalChecker(page: Page) {
+  const connection = await rpc<ModelCredential>(page, "models/connect", {
+    provider: "openai-compatible",
+    label: "Local models",
+    baseUrl: "http://127.0.0.1:19/v1",
+    modelId: "alpha",
+    enabledModelIds: ["alpha", "beta"],
+  });
+  await rpc(page, "models/setRole", {
+    scope: "account",
+    role: "approval",
+    primary: { provider: "openai-compatible", modelId: "alpha", credentialId: connection.id },
+  });
+}
+
 export async function completeOnboarding(page: Page, testInfo?: TestInfo) {
-  await page.waitForURL(/\/(onboarding|app)/, { timeout: 20_000 });
+  await page.waitForURL(/\/(onboarding|app)/, { timeout: 20000 });
   // Optional Server integrations step (needsSetup). Skip when shown, then the
-  // first bot is created automatically — land in Chief's chat with no form.
+  // first bot is created automatically — land in Steve's chat with no form.
   const integrations = page.getByRole("heading", { name: "Server integrations", exact: true });
-  const chief = page.getByText("Chief").first();
-  await integrations.or(chief).waitFor({ timeout: 20_000 });
-  if ((await chief.isVisible().catch(() => false)) && page.url().includes("/app")) {
+  const steve = page.getByText("Steve").first();
+  await integrations.or(steve).waitFor({ timeout: 20000 });
+  if ((await steve.isVisible().catch(() => false)) && page.url().includes("/app")) {
     if (testInfo) {
       await captureScreenshot(page, testInfo, "03-create-first-bot");
       await captureScreenshot(page, testInfo, "06-onboarding-complete");
@@ -51,37 +71,12 @@ export async function completeOnboarding(page: Page, testInfo?: TestInfo) {
     if (testInfo) await captureScreenshot(page, testInfo, "02-connect-apps");
     await page.getByRole("button", { name: "Skip", exact: true }).click();
   }
-  await page.waitForURL(/\/app\//, { timeout: 20_000 });
-  await expect(page.getByText("Chief").first()).toBeVisible();
+  await page.waitForURL(/\/app\//, { timeout: 20000 });
+  await expect(page.getByText("Steve").first()).toBeVisible();
   if (testInfo) {
     await captureScreenshot(page, testInfo, "03-create-first-bot");
     await captureScreenshot(page, testInfo, "06-onboarding-complete");
   }
-}
-
-/**
- * Creates the account through the auth API, as the sign-up form does, and opens
- * the page the form would land on. Passing testInfo goes through the form to
- * capture it; tests of the form itself use signupThroughForm.
- */
-export async function signup(
-  page: Page,
-  email: string,
-  password: string,
-  name: string,
-  testInfo?: TestInfo,
-) {
-  if (testInfo) return signupThroughForm(page, email, password, name, testInfo);
-  const baseURL = test.info().project.use.baseURL;
-  if (!baseURL) throw new Error("signup needs a baseURL");
-  const response = await page.request.post("/api/auth/sign-up/email", {
-    data: { email, password, name },
-    // Better Auth checks the origin of credential requests that carry cookies.
-    headers: { origin: new URL(baseURL).origin },
-  });
-  if (!response.ok()) throw new Error(`sign-up ${response.status()}: ${await response.text()}`);
-  const verify = signupRequiresEmailVerification(await response.json());
-  await page.goto(verify ? "/sign-up?verify=email" : "/onboarding");
 }
 
 /** Opens the email form when the server offers a provider chooser first. */
@@ -106,9 +101,12 @@ export async function signupThroughForm(
   if (testInfo) await captureScreenshot(page, testInfo, "01-sign-up");
   await page.getByPlaceholder("Your name").fill(name);
   await page.getByPlaceholder("Your email address").fill(email);
-  await page.getByPlaceholder("Password").fill(password);
+  await page.getByPlaceholder("Password", { exact: true }).fill(password);
+  await page.getByLabel("Confirm password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
 }
+
+export const signup = signupThroughForm;
 
 /**
  * Waits for the server's copy of a sent message. The chat shows a text send at once with a
@@ -144,12 +142,12 @@ export async function openBotPanel(page: Page) {
       // The pill closes whatever else the sidebar shows, such as a restored routine editor.
       if ((await pill.getAttribute("aria-expanded")) === "true") {
         await pill.click();
-        await expect(pill).toHaveAttribute("aria-expanded", "false", { timeout: 2_000 });
+        await expect(pill).toHaveAttribute("aria-expanded", "false", { timeout: 2000 });
       }
       await pill.click();
     }
-    await expect(profile).toBeVisible({ timeout: 2_000 });
-  }).toPass({ timeout: 20_000 });
+    await expect(profile).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 20000 });
 }
 
 /** Opens the bot panel and unfolds its Settings (model, switches, instructions, memory). */
@@ -226,9 +224,14 @@ export async function openNewSpace(page: Page) {
   await page.getByTestId("create-new-space").click();
 }
 
+/** Open the create form from the + picker, submit, and wait for the new chat. */
 export async function createBotFromPicker(
   page: Page,
-  { name = "New Bot" }: { name?: string } = {},
+  {
+    name = "New Bot",
+  }: {
+    name?: string;
+  } = {},
 ) {
   await openNewBot(page);
   const dialog = page.getByTestId("create-bot-dialog");
@@ -299,7 +302,11 @@ export async function openModelConnection(
     slot = "main",
     role = "main",
     search = provider,
-  }: { slot?: "main" | "fallback"; role?: "main" | "approval"; search?: string } = {},
+  }: {
+    slot?: "main" | "fallback";
+    role?: "main" | "approval";
+    search?: string;
+  } = {},
 ) {
   const section = page.getByTestId(`model-role-${role}`);
   await (slot === "main"
@@ -334,7 +341,13 @@ export async function pickReopenedModel(page: Page, model?: string) {
 export async function manageModelConnection(
   page: Page,
   provider: string,
-  { role = "main", row = 1 }: { role?: "main" | "approval"; row?: number } = {},
+  {
+    role = "main",
+    row = 1,
+  }: {
+    role?: "main" | "approval";
+    row?: number;
+  } = {},
 ) {
   await page
     .getByTestId(`model-role-${role}`)
@@ -350,12 +363,18 @@ export async function manageModelConnection(
   return connection;
 }
 
+/** Create a named bot via RPC for test setup (skips the + picker). */
 export async function createNamedBot(
   page: Page,
   name: string,
-  options: { computerMode?: "team" | "dedicated" } = {},
+  options: {
+    computerMode?: "team" | "dedicated";
+  } = {},
 ) {
-  const bot = await rpc<{ id: string; name: string }>(page, "bots/create", {
+  const bot = await rpc<{
+    id: string;
+    name: string;
+  }>(page, "bots/create", {
     name,
     title: "",
     description: "",
@@ -371,7 +390,14 @@ export async function createNamedBot(
  * Picks an option from one of the app's dropdowns, matched by its visible name. The menu opens
  * at the page body, so options are looked up on the page rather than inside the trigger.
  */
-export async function chooseOption(trigger: Locator, option: string | { index: number }) {
+export async function chooseOption(
+  trigger: Locator,
+  option:
+    | string
+    | {
+        index: number;
+      },
+) {
   await trigger.click();
   const options = trigger.page().getByRole("option");
   await (typeof option === "string"
@@ -402,10 +428,16 @@ export async function clickAndWaitForRpc(page: Page, button: Locator, path: stri
 /** Presents a deployment default the offline E2E server cannot run, as host credentials would. */
 export async function presentMainDeploymentDefault(page: Page, provider: string, modelId: string) {
   await page.route("**/rpc/models/role", async (route) => {
-    const { json } = route.request().postDataJSON() as { json: { role: string } };
+    const { json } = route.request().postDataJSON() as {
+      json: {
+        role: string;
+      };
+    };
     if (json.role !== "main") return route.continue();
     const response = await route.fetch();
-    const body = (await response.json()) as { json: Record<string, unknown> };
+    const body = (await response.json()) as {
+      json: Record<string, unknown>;
+    };
     body.json.deploymentPrimary = { provider, modelId };
     await route.fulfill({ response, json: body });
   });
@@ -413,7 +445,9 @@ export async function presentMainDeploymentDefault(page: Page, provider: string,
 
 export async function makeAdmin(route: Route, path: "me" | "bootstrap") {
   const response = await route.fetch();
-  const body = (await response.json()) as { json?: Record<string, unknown> };
+  const body = (await response.json()) as {
+    json?: Record<string, unknown>;
+  };
   const me = path === "me" ? body.json : (body.json?.me as Record<string, unknown> | undefined);
   if (me) me.isAdmin = true;
   await route.fulfill({ response, json: body });

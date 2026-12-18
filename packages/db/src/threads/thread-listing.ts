@@ -1,6 +1,5 @@
 import {
   ACTIVE_RUN_STATUSES,
-  BACKGROUND_HELPER_TRIGGER,
   BACKGROUND_RUN_TRIGGERS,
   isDeliveryMessage,
   plainTextFromMarkdown,
@@ -10,7 +9,7 @@ import { Prisma } from "../database/client.js";
 
 export const activeRunStatuses = [...ACTIVE_RUN_STATUSES];
 const userVisibleBotRunTriggers = ["bot_message", ...BACKGROUND_RUN_TRIGGERS];
-const statusHiddenRunTriggers: string[] = [...BACKGROUND_RUN_TRIGGERS, BACKGROUND_HELPER_TRIGGER];
+const statusHiddenRunTriggers: string[] = [...BACKGROUND_RUN_TRIGGERS];
 
 /**
  * Active conversational/foreground runs for a bot's sidebar status. Background

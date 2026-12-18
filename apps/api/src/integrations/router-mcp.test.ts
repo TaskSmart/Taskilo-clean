@@ -92,6 +92,8 @@ describe("MCP prepared credential updates", () => {
       ],
     ]);
     const prisma = {
+      $rowSecurityBypassKey: () => "fixture",
+
       space: { findUnique: async () => null },
       mcpServer: {
         findMany: vi.fn(async () => []),
@@ -228,6 +230,8 @@ describe("MCP pre-registered OAuth client", () => {
       };
     }
     const prisma = {
+      $rowSecurityBypassKey: () => "fixture",
+
       space: { findUnique: async () => null },
       mcpServer: {
         findMany: vi.fn(async () => []),
@@ -382,7 +386,7 @@ describe("MCP pre-registered OAuth client", () => {
   });
 
   it("drops a malformed credential when the URL changes", async () => {
-    const { client, server, secrets } = harness();
+    const { client, material, secrets } = harness();
     const remote = {
       transport: "streamable_http" as const,
       slug: "tracker",
@@ -400,7 +404,7 @@ describe("MCP pre-registered OAuth client", () => {
     });
 
     expect(updated.hasSecret).toBe(false);
-    expect(server()?.secretId).toBeNull();
+    expect(material()).toEqual({ oauthGeneration: 1 });
   });
 
   it("refuses to move a server while its credential cannot be loaded", async () => {
@@ -689,7 +693,14 @@ describe("MCP pre-registered OAuth client", () => {
           }),
         ).rejects.toMatchObject({
           code: "BAD_REQUEST",
-          message: expect.stringMatching(/GOOGLE_CREDENTIALS_PATH.*both/),
+          cause: expect.objectContaining({
+            issues: expect.arrayContaining([
+              expect.objectContaining({
+                path: ["files", "GOOGLE_CREDENTIALS_PATH"],
+                message: "A credential file and environment variable cannot share a name.",
+              }),
+            ]),
+          }),
         });
         expect(secrets.put).not.toHaveBeenCalled();
       });
@@ -767,10 +778,10 @@ describe("MCP pre-registered OAuth client", () => {
 
           expect(updated.fileKeys).toEqual([]);
           expect(server()?.files).toEqual({});
-          expect(material()).toEqual({ args: stdio.args });
+          expect(material()).toEqual({ args: stdio.args, oauthGeneration: 1 });
         });
 
-        it("drops the secret when the credential is cleared from a server without arguments", async () => {
+        it("retains only the revocation generation when credentials and arguments are cleared", async () => {
           const { client, material, server } = harness(true, storedWithFile);
 
           await client.mcp.servers.update({
@@ -784,8 +795,8 @@ describe("MCP pre-registered OAuth client", () => {
             },
           });
 
-          expect(server()?.secretId).toBeNull();
-          expect(material).toThrow();
+          expect(server()?.hasArgs).toBe(false);
+          expect(material()).toEqual({ oauthGeneration: 1 });
         });
       });
     });
@@ -966,6 +977,8 @@ describe("MCP loopback endpoints", () => {
       updatedAt: new Date(0),
     }));
     const prisma = {
+      $rowSecurityBypassKey: () => "fixture",
+
       space: { findUnique: async () => null },
       mcpServer: {
         findMany: vi.fn(async () => []),

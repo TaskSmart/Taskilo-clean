@@ -18,7 +18,14 @@ test("the chat header floats over the transcript", async ({ page }, testInfo) =>
   for (let item = 1; item <= 8; item++) {
     const text = `Question ${item}: what is the status of launch item ${item}? The draft is reviewed and the checklist is complete.`;
     await composer.fill(text);
+    const sent = page.waitForResponse(
+      (response) =>
+        /^\/rpc\/threads\/send(?:WithRoutines)?$/.test(new URL(response.url()).pathname) &&
+        response.request().method() === "POST" &&
+        response.request().postData()?.includes(text) === true,
+    );
     await composer.press("Enter");
+    expect((await sent).ok()).toBe(true);
     await expect(transcript.getByText(text, { exact: true })).toBeVisible();
   }
 

@@ -1,0 +1,91 @@
+---
+import type { HomeCopy } from "../i18n/home";
+
+type Props = {
+  heading: string;
+  motion: HomeCopy["hero"]["headingMotion"];
+};
+
+const { heading, motion } = Astro.props;
+const graphemes = new Intl.Segmenter(Astro.currentLocale, { granularity: "grapheme" });
+---
+
+<h1>
+  <span class="sr-only">{heading}</span>
+  <span aria-hidden="true">
+    {motion.prefix}
+    <span class="hero-heading__endings">
+      {motion.endings.map((ending, phraseIndex) => {
+        let position = 0;
+        return (
+          <span class="hero-heading__ending" style={`--phrase: ${phraseIndex}`}>
+            {ending.split(" ").map((word, wordIndex) => (
+              <>{wordIndex > 0 ? " " : ""}<span class="hero-heading__word">
+                {Array.from(graphemes.segment(word), ({ segment: letter }) => (
+                  <span class="hero-heading__letter" style={`--letter: ${position++}`}>{letter}</span>
+                ))}
+              </span></>
+            ))}
+          </span>
+        );
+      })}
+    </span>
+  </span>
+</h1>
+
+<style>
+  .hero-heading__endings {
+    --phrase-time: 3.2s;
+    --cycle-time: calc(9 * var(--phrase-time));
+    display: grid;
+    color: var(--site-accent);
+  }
+
+  .hero-heading__ending {
+    grid-area: 1 / 1;
+    min-inline-size: 0;
+    visibility: hidden;
+  }
+
+  .hero-heading__ending:first-child {
+    visibility: visible;
+  }
+
+  .hero-heading__word {
+    max-inline-size: 100%;
+  }
+
+  .hero-heading__word,
+  .hero-heading__letter {
+    display: inline-block;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .hero-heading__ending {
+      visibility: visible;
+    }
+
+    .hero-heading__letter {
+      animation: hero-letter var(--cycle-time) cubic-bezier(0.2, 0.9, 0.25, 1) infinite;
+      animation-delay: calc(-1s - var(--cycle-time) + var(--phrase) * var(--phrase-time) + var(--letter) * 10ms);
+    }
+  }
+
+  @keyframes hero-letter {
+    0% {
+      transform: translateY(0.42em);
+      opacity: 0;
+    }
+
+    /* Enter, hold, and leave within the first of the nine phrase slots. */
+    1.8%, 8.3% {
+      transform: translateY(0);
+      opacity: 1;
+    }
+
+    9.7%, 100% {
+      transform: translateY(-0.32em);
+      opacity: 0;
+    }
+  }
+</style>

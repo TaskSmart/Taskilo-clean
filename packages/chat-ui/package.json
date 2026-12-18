@@ -9,7 +9,9 @@
     "./model-discovery": "./src/use-compatible-model-discovery.ts",
     "./native": "./src/markdown.native.tsx",
     "./page-state": "./src/page-state.ts",
-    "./web": "./src/markdown.web.tsx"
+    "./web": "./src/markdown.web.tsx",
+    "./local-agent": "./src/local-agent.ts",
+    "./local-agent-http": "./src/local-agent-http.ts"
   },
   "scripts": {
     "check": "tsrs --noEmit -p tsconfig.json",
@@ -20,12 +22,14 @@
     "@rakazo/core": "workspace:*",
     "@rakazo/ui-tokens": "workspace:*",
     "@rakazo/ui-web": "workspace:*",
+    "katex": "0.18.2",
     "linkify-it": "5.0.2",
     "mermaid": "11.17.2",
     "prism-react-renderer": "2.4.1",
     "react-markdown": "10.1.0",
     "remark-breaks": "4.0.0",
     "remark-gfm": "4.0.1",
+    "remark-math": "6.0.0",
     "remark-parse": "11.0.0",
     "unified": "11.0.5"
   },

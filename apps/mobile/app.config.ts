@@ -1,19 +1,31 @@
 import type { ConfigContext, ExpoConfig } from "expo/config";
 
-const RELEASE_PROFILES = new Set(["production", "android-apk", "diagnostic"]);
+const PRODUCTION_PROFILES = new Set(["production", "managed-production", "android-apk"]);
+const STAGING_PROFILES = new Set([
+  "managed-preview",
+  "managed-apk",
+  "staging-device",
+  "staging-pairing",
+  "staging-simulator",
+  "staging-testflight",
+  "staging-play",
+]);
+
 const BUNDLE_ID = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+
 const APPLE_TEAM_ID = /^[A-Z0-9]{10}$/;
+
 const EXPO_PROJECT_ID = /^[A-Za-z0-9-]+$/;
 
 export default ({ config }: ConfigContext): ExpoConfig => {
-  if (RELEASE_PROFILES.has(process.env.EAS_BUILD_PROFILE ?? "")) {
+  const profile = process.env.EAS_BUILD_PROFILE ?? "";
+  const production = PRODUCTION_PROFILES.has(profile);
+  const staging = STAGING_PROFILES.has(profile);
+  if (production || staging) {
     const apiUrl = process.env.EXPO_PUBLIC_API_URL;
     if (!apiUrl) {
-      throw new Error(
-        "EXPO_PUBLIC_API_URL must be set in the EAS production environment before building a release.",
-      );
+      throw new Error("EXPO_PUBLIC_API_URL must be set before building a release.");
     }
-
     let parsed: URL;
     try {
       parsed = new URL(apiUrl);
@@ -21,15 +33,45 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       throw new Error("EXPO_PUBLIC_API_URL must be a valid URL.");
     }
     if (parsed.protocol !== "https:") {
-      throw new Error("EXPO_PUBLIC_API_URL must use HTTPS for production builds.");
+      throw new Error("EXPO_PUBLIC_API_URL must use HTTPS for release builds.");
+    }
+    if (production && parsed.hostname === "staging.taskilo.ai") {
+      throw new Error("EXPO_PUBLIC_API_URL must point to production for this build profile.");
+    }
+    if (staging && parsed.origin !== "https://staging.taskilo.ai") {
+      throw new Error("EXPO_PUBLIC_API_URL must point to Taskilo staging for this build profile.");
     }
   }
-
+  const isolated = profile === "staging-device" || profile === "staging-pairing";
   let result = config as ExpoConfig;
-
+  if (isolated) {
+    if (!result.ios?.bundleIdentifier || !result.android?.package) {
+      throw new Error("Both app identifiers are required for isolated staging builds.");
+    }
+    result = {
+      ...result,
+      name: "Taskilo Staging",
+      scheme: "taskilo-staging",
+      updates: { enabled: false },
+      android: { ...result.android, package: `${result.android.package}.stagingcheck` },
+    };
+  }
+  const mapsKey = env("RAKAZO_ANDROID_MAPS_API_KEY");
+  if (mapsKey) {
+    result = {
+      ...result,
+      android: {
+        ...result.android,
+        config: { ...result.android?.config, googleMaps: { apiKey: mapsKey } },
+      },
+      extra: { ...result.extra, coachNativeMap: true },
+    };
+  }
   // Self-signed iOS builds use their own bundle id and team. Config plugins derive extension ids
   // from ios.bundleIdentifier, and EAS appExtensions and the share extension's app group follow.
-  const ownBundleId = env("RAKAZO_IOS_BUNDLE_ID");
+  const ownBundleId = isolated
+    ? `${config.ios?.bundleIdentifier}.stagingcheck`
+    : env("RAKAZO_IOS_BUNDLE_ID");
   if (ownBundleId && !BUNDLE_ID.test(ownBundleId)) {
     throw new Error("RAKAZO_IOS_BUNDLE_ID must be a reverse-DNS bundle identifier.");
   }
@@ -42,7 +84,6 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     throw new Error("RAKAZO_EXPO_PROJECT_ID must be an Expo project ID.");
   }
   const ownOwner = env("RAKAZO_EXPO_OWNER");
-
   const prevBundleId = result.ios?.bundleIdentifier;
   const movedOffUpstreamBundle = Boolean(ownBundleId && ownBundleId !== prevBundleId);
   if (ownBundleId || ownTeamId) {
@@ -78,7 +119,6 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         : {}),
     };
   }
-
   // Push tokens and OTA updates belong to an Expo project. Upstream's project has no APNs key for
   // a self-signed bundle id and serves upstream's JS, so either move them onto the build's own
   // project or detach them when building under a different bundle id without an Expo project.
@@ -88,7 +128,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       ...withoutOwner,
       ...(ownOwner ? { owner: ownOwner } : {}),
       extra: { ...result.extra, eas: { ...result.extra?.eas, projectId: ownProjectId } },
-      updates: { ...result.updates, url: `https://u.expo.dev/${ownProjectId}` },
+      updates: isolated
+        ? result.updates
+        : { ...result.updates, url: `https://u.expo.dev/${ownProjectId}` },
     };
   } else {
     if (movedOffUpstreamBundle) {
@@ -98,7 +140,6 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       result = { ...result, owner: ownOwner };
     }
   }
-
   const rpId = passkeyRpId(process.env.EXPO_PUBLIC_API_URL);
   if (rpId) {
     // Native passkeys only work for domains the binary is associated with, so the app reads the
@@ -118,12 +159,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       extra: { ...result.extra, passkeyRpIds: [rpId] },
     };
   }
-
-  const googleServicesFile = process.env.GOOGLE_SERVICES_JSON;
+  const googleServicesFile = isolated ? undefined : process.env.GOOGLE_SERVICES_JSON;
   if (googleServicesFile) {
     result = { ...result, android: { ...result.android, googleServicesFile } };
   }
-
   // Native crash handling autolinks; upload build hooks are optional and require credentials.
   if (process.env.SENTRY_AUTH_TOKEN) {
     result = {

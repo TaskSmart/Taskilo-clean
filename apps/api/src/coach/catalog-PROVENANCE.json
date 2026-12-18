@@ -1,0 +1,27 @@
+{
+  "source": "https://github.com/hasaneyldrm/exercises-dataset",
+  "revision": "7455efae41b330c265e7cd4b78dfa848e7ce5ebd",
+  "sourcePath": "data/exercises.json",
+  "sourceSha256": "656634224b8977b99a6d765470ee123260d4979715eaa4e7c0b7c8bb0d79f93d",
+  "fields": [
+    "id",
+    "name",
+    "equipment",
+    "target",
+    "body_part",
+    "secondary_muscles",
+    "instructions.en"
+  ],
+  "excluded": [
+    "images",
+    "videos",
+    "image",
+    "gif_url",
+    "media_id",
+    "attribution",
+    "all openGym-authored text"
+  ],
+  "license": "MIT text/data only; see LICENSE",
+  "language": "en",
+  "count": 1324
+}

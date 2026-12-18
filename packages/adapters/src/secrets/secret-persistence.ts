@@ -1,9 +1,15 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+
 import type { JobPublisher, SecretStore } from "@rakazo/adapter-kit";
+
 import type { PrismaClient } from "@rakazo/db";
+
 import { Prisma, runAsSystemInTransaction } from "@rakazo/db";
+
 import { bestEffort } from "@rakazo/logging";
+
 import type { SecretCleanup, SecretCleanupDeps } from "./secret-cleanup.js";
+
 import {
   attemptSecretCleanup,
   cleanUpUnsavedSecret,
@@ -20,8 +26,15 @@ import {
   secretWriteTransaction,
 } from "./secret-cleanup.js";
 
-type Candidate = { id: string; ciphertext: string };
-type Written = Candidate & { rowId?: string };
+type Candidate = {
+  id: string;
+  ciphertext: string;
+};
+
+type Written = Candidate & {
+  rowId?: string;
+};
+
 /**
  * `recorded` holds the cleanups whose backup job this transaction wrote, by reference, and
  * `queued` the references whose job is brought forward once it commits, instead of a direct
@@ -34,10 +47,14 @@ type Cleanup = {
   queued: Set<string>;
   client?: Prisma.TransactionClient;
 };
+
 type Jobs = SecretCleanupDeps["jobs"] & Pick<JobPublisher, "enqueueManyIn">;
+
 /** The queue that retries a failed delete, once the process has built it. */
 export type SecretCleanupJobs = () => Jobs | undefined;
+
 const cleanupJobs = new WeakMap<object, SecretCleanupJobs>();
+
 /** More remote references than this in one drop are left to the queue rather than the caller. */
 const DIRECT_CLEANUPS = 20;
 
@@ -111,7 +128,10 @@ async function deleteUnreferenced(
 
 // Prepared writes exist before the transaction starts. Defer its cleanup until
 // the writer has adopted the committed ref (notably a live OAuth session).
-const preparedWrite = new AsyncLocalStorage<{ cleanup: Array<() => Promise<void>> }>();
+const preparedWrite = new AsyncLocalStorage<{
+  cleanup: Array<() => Promise<void>>;
+}>();
+
 export async function persistPreparedSecret<T>(
   prisma: SecretCleanupDeps["prisma"],
   store: SecretCleanupDeps["secrets"],
@@ -137,13 +157,16 @@ type Mutation = {
   create?: Record<string, unknown>;
   update?: Record<string, unknown>;
 };
+
 const secretTables = {
   Secret: "secrets",
   BotSecret: "bot_secrets",
   VaultCredential: "vault_credentials",
   IntegrationProviderConfig: "integration_provider_configs",
 };
+
 const parentTables = { User: "user", Space: "spaces", Bot: "bots", Organization: "organization" };
+
 /** Tables whose rows go with a deleted parent and hold a reference of their own kind. */
 const cascadedTables = {
   MessagingInstallation: "messaging_installations",
@@ -200,7 +223,11 @@ export function withSecretPersistence(
       for (const cleanup of remote) state.queued.add(cleanup.ref);
     for (const cleanup of dropped) if (!state.queued.has(cleanup.ref)) state.old.push(cleanup);
   }
-  async function lockedRows<Row extends { id: string } = Candidate>(
+  async function lockedRows<
+    Row extends {
+      id: string;
+    } = Candidate,
+  >(
     state: Cleanup,
     model: string,
     where?: Record<string, unknown>,
@@ -211,7 +238,9 @@ export function withSecretPersistence(
     const delegate = Reflect.get(client, delegateName);
     const rows = (await Reflect.apply(delegate.findMany, delegate, [
       { where, select: { id: true } },
-    ])) as Array<{ id: string }>;
+    ])) as Array<{
+      id: string;
+    }>;
     if (!rows.length) return [];
     const table =
       secretTables[model as keyof typeof secretTables] ??
@@ -285,7 +314,9 @@ export function withSecretPersistence(
   async function cascadedCleanups(
     state: Cleanup,
     model: string,
-    parents: Array<{ id: string }>,
+    parents: Array<{
+      id: string;
+    }>,
   ): Promise<SecretCleanup[]> {
     let filter: Record<string, unknown> = {
       [model === "User" ? "userId" : model === "Space" ? "spaceId" : "botId"]: {
@@ -314,12 +345,11 @@ export function withSecretPersistence(
       })),
     );
     if (model === "User") {
-      const wallets = await lockedRows<Candidate & { userId: string }>(
-        state,
-        "PaymentWallet",
-        filter,
-        'id, "userId", ciphertext',
-      );
+      const wallets = await lockedRows<
+        Candidate & {
+          userId: string;
+        }
+      >(state, "PaymentWallet", filter, 'id, "userId", ciphertext');
       cleanups.push(
         wallets.map((row) => ({
           kind: "payment_wallet" as const,
@@ -372,7 +402,11 @@ export function withSecretPersistence(
     const written = await prepare(state, model, operation, input);
     const result = await run();
     // A create names its row only in what it returns.
-    const id = (result as { id?: unknown } | null)?.id;
+    const id = (
+      result as {
+        id?: unknown;
+      } | null
+    )?.id;
     if (typeof id === "string") for (const write of written) write.rowId ??= id;
     await saved(state, model, written);
     return result;

@@ -3,8 +3,11 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { ChatMarkdown } from "@rakazo/chat-ui/web";
 import type { Artifact, Bot } from "@rakazo/contracts";
 import { artifactPreviewKind } from "@rakazo/contracts";
+
 import { artifactTypeLabel } from "@rakazo/core";
+
 import { writeSaved } from "@rakazo/core/query";
+
 import {
   BotAvatar,
   Button,
@@ -27,7 +30,9 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from "@rakazo/ui-web";
+
 import { skipToken, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+
 import {
   Check,
   ChevronLeft,
@@ -45,38 +50,62 @@ import {
   SearchX,
   Trash2,
 } from "lucide-react";
+
 import type { ReactNode } from "react";
+
 import { useEffect, useMemo, useRef, useState } from "react";
+
 import { Link, useNavigate, useParams } from "react-router-dom";
+
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+
 import { IconTooltip } from "../../components/IconTooltip";
+
 import { VideoPreview } from "../../components/messages/ArtifactFileCard";
+
 import { PdfViewer } from "../../components/messages/PdfViewer";
+
 import { SandboxedHtmlViewer } from "../../components/messages/SandboxedHtmlViewer";
 import { Notice } from "../../components/Notice";
 import { WindowChrome } from "../../components/WindowChrome";
+
 import { takeInitialBootstrap } from "../../lib/bootstrap";
+
 import { useCopyText } from "../../lib/copy-text";
+
 import { formatRelativeTime } from "../../lib/locale/relative-time";
+
 import { decodeArtifactBase64, downloadArtifactBytes } from "../../lib/pages/artifact-open";
+
 import { selectFilePreviewContents } from "../../lib/pages/file-preview-selection";
+
 import { useObjectUrl } from "../../lib/pages/use-object-url";
+
 import { desktopBridge } from "../../lib/platform/desktop";
+
 import { createStoredPreference } from "../../lib/preferences/stored-preference";
+
 import { useSave, useSpaceQueries } from "../../lib/query/query";
+
 import { errorText } from "../../lib/query/user-error";
+
 import { useRedrawAtMidnight } from "../shell/chat/use-redraw-at-midnight";
 
 type ViewMode = "grid" | "list";
+
 type DateFilter = "all" | "today" | "week" | "month";
+
 const viewModePreference = createStoredPreference<ViewMode>({
   key: "rakazo:artifacts-view-mode",
   parse: (raw) => (raw === "list" ? "list" : "grid"),
   serialize: (mode) => mode,
 });
+
 const LIST_PAGE_SIZE = 60;
 
-type ArtifactSummary = Artifact & { versionCount: number };
+type ArtifactSummary = Artifact & {
+  versionCount: number;
+};
 
 const NO_BOTS: Bot[] = [];
 
@@ -85,8 +114,12 @@ const MONDAY_FIRST_LOCALES = new Set(["de", "es", "fr", "nl", "pl", "ru", "tr", 
 
 function firstDayOfWeek(locale: string): number {
   const regional = new Intl.Locale(locale || "en") as Intl.Locale & {
-    getWeekInfo?: () => { firstDay: number };
-    weekInfo?: { firstDay: number };
+    getWeekInfo?: () => {
+      firstDay: number;
+    };
+    weekInfo?: {
+      firstDay: number;
+    };
   };
   const firstDay = (regional.getWeekInfo?.() ?? regional.weekInfo)?.firstDay;
   // Intl uses 7 for Sunday; Date.getDay() uses 0.
@@ -117,7 +150,9 @@ function matchesCalendarDateFilter(
 }
 
 export function ArtifactsPage() {
-  const { artifactId } = useParams<{ artifactId?: string }>();
+  const { artifactId } = useParams<{
+    artifactId?: string;
+  }>();
   const navigate = useNavigate();
   const today = useRedrawAtMidnight();
   const { t } = useLingui();
@@ -128,7 +163,6 @@ export function ArtifactsPage() {
   const [madeByBots, setMadeByBots] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<ArtifactSummary | null>(null);
-
   const queries = useSpaceQueries();
   const queryClient = useQueryClient();
   // The space's bootstrap is where the shell keeps what it last loaded, bots included.
@@ -162,18 +196,14 @@ export function ArtifactsPage() {
     listing.data && listing.isRefetchError
       ? errorText(listing.error, t`Could not load artifacts.`)
       : null;
-
   function loadMore() {
     // A failed page keeps what is shown so Load more can be retried.
     if (nextCursor && !listing.isFetchingNextPage) void listing.fetchNextPage();
   }
-
   useEffect(() => {
     setMaximized(false);
   }, [artifactId]);
-
   const botsById = useMemo(() => new Map(bots.map((bot) => [bot.id, bot])), [bots]);
-
   const { i18n } = useLingui();
   const locale = i18n.locale;
   const filteredItems = useMemo(() => {
@@ -191,14 +221,11 @@ export function ArtifactsPage() {
     });
     // `today` is listed so the midnight tick invalidates cached date filters.
   }, [items, searchQuery, dateFilter, today, locale]);
-
   const clientFilterActive = searchQuery.trim().length > 0 || dateFilter !== "all";
   const autoFetchedCursorRef = useRef<string | null>(null);
-
   useEffect(() => {
     autoFetchedCursorRef.current = null;
   }, [searchQuery, dateFilter, activeBotId, madeByBots]);
-
   // Search and date filters only see loaded pages, so keep paging until something matches.
   useEffect(() => {
     if (!clientFilterActive || !nextCursor || loadingMore || items === null) return;
@@ -207,7 +234,6 @@ export function ArtifactsPage() {
     autoFetchedCursorRef.current = nextCursor;
     void loadMore();
   }, [clientFilterActive, nextCursor, loadingMore, items, filteredItems]);
-
   const remove = useSave({
     save: async (artifact: ArtifactSummary, rpc) => {
       await rpc.artifacts.remove({ artifactId: artifact.id });
@@ -227,19 +253,16 @@ export function ArtifactsPage() {
       setPendingDelete(null);
     },
   });
-
   const serverFilterActive = activeBotId !== null || madeByBots;
   const filtersActive = serverFilterActive || clientFilterActive;
   // Nothing to narrow down yet, so the page stays a clean empty state.
   const showFilters = serverFilterActive || (items !== null && (items.length > 0 || !!nextCursor));
-
   function clearFilters() {
     setSearchQuery("");
     setDateFilter("all");
     setActiveBotId(null);
     setMadeByBots(false);
   }
-
   const emptyState = (
     <EmptyArtifacts
       filtered={filtersActive}
@@ -249,7 +272,6 @@ export function ArtifactsPage() {
       onLoadMore={loadMore}
     />
   );
-
   return (
     <div className="flex h-full min-w-0 flex-col bg-background text-foreground/90">
       <header className="app-drag flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3">
@@ -576,15 +598,12 @@ function SearchToggle({
   const { t } = useLingui();
   const [open, setOpen] = useState(query.length > 0);
   const inputRef = useRef<HTMLInputElement>(null);
-
   useEffect(() => {
     if (open) inputRef.current?.focus();
   }, [open]);
-
   useEffect(() => {
     if (!query && document.activeElement !== inputRef.current) setOpen(false);
   }, [query]);
-
   if (!open && !query) {
     return (
       <IconTooltip label={t`Search`}>
@@ -931,9 +950,18 @@ function PreviewPane({
     [artifactQuery.data],
   );
   const state:
-    | { status: "loading" }
-    | { status: "ready"; artifact: Artifact; bytes: Uint8Array }
-    | { status: "error"; message: string } =
+    | {
+        status: "loading";
+      }
+    | {
+        status: "ready";
+        artifact: Artifact;
+        bytes: Uint8Array;
+      }
+    | {
+        status: "error";
+        message: string;
+      } =
     artifactQuery.data && bytes
       ? { status: "ready", artifact: artifactQuery.data, bytes }
       : artifactQuery.error
@@ -942,7 +970,6 @@ function PreviewPane({
             message: errorText(artifactQuery.error, t`Could not load this artifact.`),
           }
         : { status: "loading" };
-
   return (
     <section
       aria-label={state.status === "ready" ? state.artifact.name : t`Preview`}

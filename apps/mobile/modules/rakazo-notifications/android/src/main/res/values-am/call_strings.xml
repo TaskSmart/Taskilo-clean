@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="rakazo_call_channel">በሂደት ላይ ያለ ጥሪ</string>
+  <string name="rakazo_call_title">የTaskilo ጥሪ</string>
+  <string name="rakazo_call_text">ማይክሮፎኑ ክፍት ነው</string>
+  <string name="rakazo_call_answer">መልስ</string>
+  <string name="rakazo_call_decline">እምቢ በል</string>
+</resources>

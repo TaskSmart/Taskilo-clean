@@ -7,13 +7,33 @@ export type DemoCardLine<Text extends string = string> = {
 };
 
 export type DemoMessage<Text extends string = string> =
-  | { type: "time"; text: Text }
-  | { type: "meta"; text: Text }
-  | { type: "user"; text: Text }
-  | { type: "bot"; text: Text }
-  | { type: "typing" }
-  | { type: "computer"; text: Text }
-  | { type: "card"; lines: DemoCardLine<Text>[] };
+  | {
+      type: "time";
+      text: Text;
+    }
+  | {
+      type: "meta";
+      text: Text;
+    }
+  | {
+      type: "user";
+      text: Text;
+    }
+  | {
+      type: "bot";
+      text: Text;
+    }
+  | {
+      type: "typing";
+    }
+  | {
+      type: "computer";
+      text: Text;
+    }
+  | {
+      type: "card";
+      lines: DemoCardLine<Text>[];
+    };
 
 export type DemoRoutine<Text extends string = string> = {
   name: Text;
@@ -310,5 +330,56 @@ export const DEMO_BOTS: DemoBot<DemoTextKey>[] = [
       },
     ],
     reply: "i will reproduce it and attach the steps to the issue.",
+  },
+];
+
+export const DEMO_ROSTER: RosterBot[] = [
+  {
+    name: "Sales Outbound",
+    color: "#F5A03C",
+    slug: "taskilo/sales-outbound",
+    desc: "Researches accounts overnight, scores intent, drafts in your voice, leaves a review list.",
+  },
+  {
+    name: "Inbox Manager",
+    color: "#6A6BF5",
+    slug: "taskilo/inbox-manager",
+    desc: "Archives the noise, replies to routine threads, parks drafts that need your read.",
+  },
+  {
+    name: "Talent Scout",
+    color: "#3B82F6",
+    slug: "taskilo/talent-scout",
+    desc: "Reads every applicant, shortlists against your bar, writes the intro emails.",
+  },
+  {
+    name: "Expense Manager",
+    color: "#F2622A",
+    slug: "taskilo/expense-manager",
+    desc: "Matches receipts to charges, files the report, asks before guessing.",
+  },
+  {
+    name: "Coding Agent",
+    color: "#5B6EE1",
+    slug: "taskilo/coding-agent",
+    desc: "Interviews you about the repo and the change, then works on your machine and checks back before going further.",
+  },
+  {
+    name: "Account Manager",
+    color: "#9B5CF6",
+    slug: "taskilo/account-manager",
+    desc: "Keeps renewal context, answers known questions, escalates the rest.",
+  },
+  {
+    name: "Paid Media",
+    color: "#3EC5A8",
+    slug: "taskilo/paid-media",
+    desc: "Watches spend daily, pauses what is not converting, reports what changed.",
+  },
+  {
+    name: "Chief of Staff",
+    color: "#8B93A8",
+    slug: "taskilo/chief-of-staff",
+    desc: "Runs the week: briefings, bookings, and handoffs between your other bots.",
   },
 ];

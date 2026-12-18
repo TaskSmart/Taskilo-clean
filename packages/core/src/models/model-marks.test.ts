@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import { modelMark } from "./model-marks.js";
 
 describe("modelMark", () => {
+  it("recognizes the maker from a local model tag", () => {
+    const qwen = modelMark({ provider: "qwen" });
+    expect(qwen).toBeDefined();
+    expect(modelMark({ provider: "openai-compatible", modelId: "qwen3:4b" })).toBe(qwen);
+  });
+
   it("names the maker from the id prefix, then the catalog label, then the provider", () => {
     const claude = modelMark({ provider: "anthropic" });
     expect(claude).toBeDefined();

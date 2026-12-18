@@ -239,6 +239,96 @@ export const LOGO_AVATAR_MOTION_TRACKS = {
 } as const satisfies Record<string, Track>;
 const BLINK_STARTS_THREE = [4100, 11500, 20000] as const;
 const BLINK_STARTS_FOUR = [3200, 8900, 14200, 21100] as const;
+type TaskiloPose = readonly [offset: number, displacement: number, tiltDegrees: number];
+
+const TASKILO_BODY_TRACKS: Partial<Record<LogoAvatarActivity, readonly TaskiloPose[]>> = {
+  idle: [
+    [0, 0, 0],
+    [0.42, -2.6, -3],
+    [0.73, -0.5, 1.5],
+    [1, 0, 0],
+  ],
+  working: [
+    [0, 0, 0],
+    [0.2, 2.6, 4],
+    [0.46, -6.5, -6],
+    [0.68, -2.2, 2.5],
+    [0.82, 1.7, 1],
+    [1, 0, 0],
+  ],
+  thinking: [
+    [0, 0, 0],
+    [0.23, -5.8, -8],
+    [0.53, -4.4, 5],
+    [0.72, 1.9, 2],
+    [1, 0, 0],
+  ],
+  reading: [
+    [0, 0, 0],
+    [0.19, 3.8, 4],
+    [0.34, 2.4, 2],
+    [0.49, 4.2, -4],
+    [0.65, 2.4, -2],
+    [0.81, 4.2, 3],
+    [1, 0, 0],
+  ],
+  writing: [
+    [0, 0, 0],
+    [0.2, 2.9, -2.5],
+    [0.43, 0, 1.5],
+    [0.63, 2, -2],
+    [0.83, 0.5, 0.5],
+    [1, 0, 0],
+  ],
+  computer: [
+    [0, 0, 0],
+    [0.18, 4.2, -4],
+    [0.38, 1.4, -2],
+    [0.55, -3.2, 5],
+    [0.81, 2.4, 2],
+    [1, 0, 0],
+  ],
+};
+export const TASKILO_AVATAR_BLINK_MS = 4800;
+const TASKILO_BLINK = [
+  [0, 1],
+  [0.17, 1],
+  [0.183, 0.08],
+  [0.191, 0.08],
+  [0.21, 1],
+  [1, 1],
+] as const;
+const TASKILO_READ_GAZE = [
+  [0, -1.5],
+  [0.38, 1.5],
+  [0.49, -1.5],
+  [0.87, 1.5],
+  [1, -1.5],
+] as const;
+export const TASKILO_REPLY_BEAT_MS = 360;
+export const TASKILO_REPLY_MOUTH = [
+  [0, 0.16],
+  [0.23, 1],
+  [0.48, 0.28],
+  [0.68, 0.75],
+  [1, 0.16],
+] as const;
+export const TASKILO_COMPLETION_JUMP = [
+  [0, 0],
+  [0.16, 2],
+  [0.45, -7],
+  [0.76, 1.6],
+  [1, 0],
+] as const;
+
+export const TASKILO_REPLY_BODY = [
+  [0, 0],
+  [0.1, 3.5],
+  [0.31, -7],
+  [0.56, -1.8],
+  [0.68, 0],
+  [1, 0],
+] as const;
 
 /** Cubic-bezier inversion matches native CSS timing, with no overshoot. */
 function ease(value: number, x1 = 0.45, x2 = 0.25): number {
@@ -273,6 +363,103 @@ function sample(track: Track, progress: number, blink = false): number {
 function phase(elapsed: number, delay: number, period: number): number {
   "worklet";
   return ((((elapsed - delay) % period) + period) % period) / period;
+}
+
+export function taskiloAvatarBodyMotion(
+  activity: LogoAvatarActivity,
+  size: number,
+  traits: LogoAvatarTraits,
+) {
+  const track = TASKILO_BODY_TRACKS[activity];
+  if (!track || (activity === "idle" && size < 64)) return undefined;
+  const period = activity === "idle" ? 4800 : traits.periods[activity];
+  const delay = -Math.round(period * traits.phase * 1000) / 1000;
+  return { track, period, delay, side: traits.side };
+}
+
+export function taskiloAvatarBodyMatrix(
+  displacement: number,
+  tiltDegrees: number,
+  side: number,
+): [number, number, number, number, number, number] {
+  "worklet";
+  const scaleX = 1 + displacement * 0.007;
+  const scaleY = 1 - displacement * 0.006;
+  const angle = (tiltDegrees * side * Math.PI) / 180;
+  const cosine = Math.cos(angle);
+  const sine = Math.sin(angle);
+  const a = scaleX * cosine;
+  const b = scaleX * sine;
+  const c = -scaleY * sine;
+  const d = scaleY * cosine;
+  return [
+    a,
+    b,
+    c,
+    d,
+    50 * (1 - a) - 66 * c - 0.5 * displacement * side,
+    66 * (1 - d) - 50 * b + displacement,
+  ];
+}
+
+export function taskiloAvatarBodyFrame(
+  motion: ReturnType<typeof taskiloAvatarBodyMotion>,
+  elapsedMs: number,
+): ReturnType<typeof taskiloAvatarBodyMatrix> {
+  "worklet";
+  if (!motion) return [1, 0, 0, 1, 0, 0];
+  const { track, period, delay, side } = motion;
+  const progress = phase(elapsedMs, delay, period);
+  for (let index = 1; index < track.length; index++) {
+    const [start, startY, startTilt] = track[index - 1]!;
+    const [end, endY, endTilt] = track[index]!;
+    if (progress > end) continue;
+    const amount = ease((progress - start) / (end - start));
+    return taskiloAvatarBodyMatrix(
+      startY + (endY - startY) * amount,
+      startTilt + (endTilt - startTilt) * amount,
+      side,
+    );
+  }
+  return [1, 0, 0, 1, 0, 0];
+}
+
+export function taskiloAvatarFaceFrame(
+  activity: LogoAvatarActivity,
+  traits: LogoAvatarTraits,
+  elapsedMs: number,
+  reduced: boolean,
+) {
+  "worklet";
+  if (reduced || activity === "error") return { blink: 1, gaze: 0 };
+  const blinkPhase = phase(elapsedMs, traits.blinkDelayMs, TASKILO_AVATAR_BLINK_MS);
+  const period = traits.periods[activity];
+  const delay = -Math.round(period * traits.phase * 1000) / 1000;
+  return {
+    blink: sample(TASKILO_BLINK, blinkPhase, true),
+    gaze: activity === "reading" ? sample(TASKILO_READ_GAZE, phase(elapsedMs, delay, period)) : 0,
+  };
+}
+
+export function taskiloReplyMouth(elapsedMs: number): number {
+  "worklet";
+  const progress = Math.max(0, Math.min(1, elapsedMs / TASKILO_REPLY_BEAT_MS));
+  return sample(TASKILO_REPLY_MOUTH, progress);
+}
+
+export function taskiloReplyBodyMatrix(
+  lift: number,
+): [number, number, number, number, number, number] {
+  "worklet";
+  const scaleX = 1 + 0.006 * lift;
+  const scaleY = 1 - 0.004 * lift;
+  return [scaleX, 0, 0, scaleY, 50 * (1 - scaleX), lift + 50 * (1 - scaleY)];
+}
+
+export function taskiloReplyBodyLift(elapsedMs: number, completed = false): number {
+  "worklet";
+  const progress = Math.max(0, Math.min(1, elapsedMs / TASKILO_REPLY_BEAT_MS));
+  return sample(completed ? TASKILO_COMPLETION_JUMP : TASKILO_REPLY_BODY, progress);
 }
 
 /**

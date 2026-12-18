@@ -1,5 +1,7 @@
 import type { ModelBackupChoice, ModelCatalogEntry, ModelCredential } from "./model-connections.js";
+
 import { OPENAI_COMPATIBLE_PROVIDER_ID } from "./model-connections.js";
+
 import { canonicalPiProviderId } from "./model-provider.js";
 
 export type ConnectedBackupOption = ModelBackupChoice & {

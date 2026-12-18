@@ -17,7 +17,7 @@ if (
   (scenario === "hang-version" && args[0] === "--version") ||
   (scenario === "hang-auth" && args[0] === "auth")
 ) {
-  writeFileSync(recordPath, JSON.stringify({ args }));
+  writeFileSync(recordPath, JSON.stringify({ args, pid: process.pid }));
   setTimeout(() => writeFileSync(`${recordPath}.survived`, ""), 1_000);
   setInterval(() => {}, 1_000);
 } else if (args[0] === "--version") {
@@ -115,6 +115,7 @@ async function chat() {
     recordPath,
     JSON.stringify({
       args,
+      pid: process.pid,
       env: process.env,
       cwd: process.cwd(),
       cwdEntries: readdirSync(process.cwd()),
@@ -197,6 +198,8 @@ async function chat() {
       });
       break;
     }
+    case "malformed-tool":
+    case "array-tool":
     case "unoffered-tool":
     case "wrong-prefix":
     case "bare-tool":
@@ -222,12 +225,23 @@ async function chat() {
       stream({
         type: "content_block_delta",
         index: 0,
-        delta: { type: "input_json_delta", partial_json: '{"city":' },
+        delta: {
+          type: "input_json_delta",
+          partial_json: scenario === "array-tool" ? "[" : '{"city":',
+        },
       });
       stream({
         type: "content_block_delta",
         index: 0,
-        delta: { type: "input_json_delta", partial_json: '"Taipei"}' },
+        delta: {
+          type: "input_json_delta",
+          partial_json:
+            scenario === "malformed-tool"
+              ? '"private-test-value"'
+              : scenario === "array-tool"
+                ? '"Taipei"]'
+                : '"Taipei"}',
+        },
       });
       if (scenario !== "incomplete-tool") stream({ type: "content_block_stop", index: 0 });
       stream({

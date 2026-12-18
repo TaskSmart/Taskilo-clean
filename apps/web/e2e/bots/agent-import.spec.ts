@@ -1,16 +1,145 @@
+import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import type { Bot, MemoryDocument, Routine } from "@rakazo/contracts";
+import { createDb } from "@rakazo/db";
+import { strToU8, zipSync } from "fflate";
+
 import {
   activeBotId,
   captureScreenshot,
   clickAndWaitForRpc,
   completeOnboarding,
+  openNewBot,
   rpc,
   signup,
 } from "../helpers/helpers";
+
+const url = process.env.TASKILO_AGENT_IMPORT_TEST_DATABASE_URL;
+
+if (url && !new URL(url).pathname.startsWith("/taskilo_agent_import_"))
+  throw new Error("Agent import acceptance requires a disposable import database");
+
+test.skip(
+  !url || process.env.TASKILO_AGENT_IMPORT_ACCEPTANCE !== "1",
+  "Requires disposable import setup",
+);
+
+for (const variant of ["desktop", "narrow-dark"] as const) {
+  test.describe(variant, () => {
+    test.use(
+      variant === "narrow-dark"
+        ? { viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: "dark" }
+        : {},
+    );
+    test("reviews a backup and creates a bot with paused setup", async ({ page }, testInfo) => {
+      await signup(
+        page,
+        `import-browser-${randomUUID()}@example.test`,
+        "password12",
+        "Import fixture",
+      );
+      await completeOnboarding(page);
+      if (variant === "narrow-dark")
+        await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+      await openNewBot(page);
+      await page.getByRole("button", { name: "Import a bot", exact: true }).click();
+      const archive = zipSync({
+        ".hermes/SOUL.md": strToU8("Use short, clear answers.\n"),
+        ".hermes/memories/MEMORY.md": strToU8("Remember the acceptance project.\n"),
+        ".hermes/cron/jobs.json": strToU8(
+          JSON.stringify({
+            jobs: [
+              {
+                id: "daily",
+                name: "Daily acceptance",
+                prompt: "Review the project",
+                schedule: { kind: "cron", expr: "0 9 * * *" },
+              },
+            ],
+          }),
+        ),
+      });
+      await page.getByTestId("agent-import-archive").setInputFiles({
+        name: "backup.zip",
+        mimeType: "application/zip",
+        buffer: Buffer.from(archive),
+      });
+      await expect(page.getByTestId("agent-import-preview")).toBeVisible();
+      await page.getByLabel("Name", { exact: true }).fill("Imported acceptance");
+      await expect(
+        page.getByTestId("agent-import-instructions").getByRole("checkbox"),
+      ).toBeChecked();
+      await expect(page.getByTestId("agent-import-memory").getByRole("checkbox")).toBeChecked();
+      await page.getByTestId("agent-import-routines").getByRole("checkbox").check();
+      await captureScreenshot(page, testInfo, `import-${variant}-review`);
+      await page.getByRole("button", { name: "Create", exact: true }).click();
+      await expect(page.getByTestId("agent-import")).not.toBeVisible();
+      await expect(page.getByText("Finish setting up", { exact: true })).toBeVisible();
+      await expect(page.getByText("Daily acceptance", { exact: true }).first()).toBeVisible();
+      const botId = new URL(page.url()).pathname.split("/").at(-1)!;
+      const db = createDb(url!);
+      try {
+        const bot = await db.prisma.bot.findUniqueOrThrow({ where: { id: botId } });
+        expect(bot.name).toBe("Imported acceptance");
+        expect(await db.prisma.routine.findFirstOrThrow({ where: { botId } })).toMatchObject({
+          active: false,
+          nextRunAt: null,
+        });
+        expect(await db.prisma.run.count({ where: { botId } })).toBe(0);
+      } finally {
+        await db.prisma.$disconnect();
+        await db.pool.end();
+      }
+      await captureScreenshot(page, testInfo, `import-${variant}-created`);
+    });
+    test("reviews a template and reopens its existing bot", async ({ page }, testInfo) => {
+      await signup(
+        page,
+        `template-browser-${randomUUID()}@example.test`,
+        "password12",
+        "Template fixture",
+      );
+      await completeOnboarding(page);
+      async function browse() {
+        if (variant === "narrow-dark")
+          await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+        await openNewBot(page);
+        await page.getByRole("button", { name: "Bot templates", exact: true }).click();
+        await page.getByTestId("template-morning-briefing").click();
+        await expect(page.getByTestId("bot-template-preview")).toBeVisible();
+      }
+      await browse();
+      await expect(
+        page.getByText("Routines start paused. You choose which apps to connect.", { exact: true }),
+      ).toBeVisible();
+      await captureScreenshot(page, testInfo, `template-${variant}-review`);
+      await page.getByRole("button", { name: "Create bot", exact: true }).click();
+      await expect(page.getByTestId("bot-templates")).not.toBeVisible();
+      await expect(page.getByText("Finish setting up", { exact: true })).toBeVisible();
+      const made = page.url();
+      const botId = new URL(made).pathname.split("/").at(-1)!;
+      const db = createDb(url!);
+      try {
+        expect(await db.prisma.routine.findFirstOrThrow({ where: { botId } })).toMatchObject({
+          active: false,
+          nextRunAt: null,
+        });
+        expect(await db.prisma.run.count({ where: { botId } })).toBe(0);
+      } finally {
+        await db.prisma.$disconnect();
+        await db.pool.end();
+      }
+      await browse();
+      await page.getByRole("button", { name: "Open bot", exact: true }).click();
+      await expect(page.getByTestId("bot-templates")).not.toBeVisible();
+      expect(page.url()).toBe(made);
+      await captureScreenshot(page, testInfo, `template-${variant}-created`);
+    });
+  });
+}
 
 const skill = (name: string, description: string) =>
   `---\nname: ${name}\ndescription: ${description}\n---\n\nSteps.\n`;
@@ -121,7 +250,6 @@ test("imports an OpenClaw folder and another assistant's document as new bots", 
   await completeOnboarding(page);
   await page.goto("/app");
   await page.waitForURL(/\/app\/[^/]+$/);
-
   // The create menu offers it beside New bot, as Settings does.
   await page.getByTestId("create-menu-trigger").click();
   await page.getByTestId("bot-create-picker").getByTestId("create-import-agent").click();
@@ -129,7 +257,6 @@ test("imports an OpenClaw folder and another assistant's document as new bots", 
   await expect(importPanel.getByTestId("agent-import-choose")).toBeVisible();
   await importPanel.getByRole("button", { name: "Close", exact: true }).click();
   await expect(importPanel).toHaveCount(0);
-
   const panel = await openImport(page);
   // One step at a time: only where the agent comes from, with no Back on the first step.
   await expect(panel.getByRole("button")).toHaveCount(5);
@@ -137,7 +264,6 @@ test("imports an OpenClaw folder and another assistant's document as new bots", 
     await expect(origin(panel, name)).toBeVisible();
   }
   await captureScreenshot(page, testInfo, "agent-import-choose");
-
   await origin(panel, "Another assistant").click();
   const another = panel.getByTestId("agent-import-another");
   await expect(another.getByRole("button")).toHaveCount(3);
@@ -157,7 +283,6 @@ test("imports an OpenClaw folder and another assistant's document as new bots", 
     "Choose backup",
   ]);
   await captureScreenshot(page, testInfo, "agent-import-files");
-
   const home = testInfo.outputPath("openclaw-home");
   writeFolder(home, homeFiles);
   const homeRequest = page.waitForRequest((request) =>
@@ -165,7 +290,15 @@ test("imports an OpenClaw folder and another assistant's document as new bots", 
   );
   await panel.getByTestId("agent-import-folder").setInputFiles(home);
   const homeBody = (await homeRequest).postData() ?? "";
-  const sent = (JSON.parse(homeBody) as { json: { files: { path: string }[] } }).json;
+  const sent = (
+    JSON.parse(homeBody) as {
+      json: {
+        files: {
+          path: string;
+        }[];
+      };
+    }
+  ).json;
   expect(sent.files.map((file) => file.path).sort()).toEqual([
     "openclaw-home/openclaw.json",
     "openclaw-home/skills/inbox-triage/SKILL.md",
@@ -231,7 +364,13 @@ test("imports an OpenClaw folder and another assistant's document as new bots", 
   const optedBody = (await optedRequest).postData() ?? "";
   const opted = (
     JSON.parse(optedBody) as {
-      json: { includeSecrets: boolean; files: { path: string; content: string }[] };
+      json: {
+        includeSecrets: boolean;
+        files: {
+          path: string;
+          content: string;
+        }[];
+      };
     }
   ).json;
   expect(opted.includeSecrets).toBe(true);
@@ -264,7 +403,6 @@ test("imports an OpenClaw folder and another assistant's document as new bots", 
   await expect(skills.getByRole("checkbox", { name: "inbox-triage" })).toBeChecked();
   await expect(skills.getByRole("checkbox", { name: "cleanup" })).toBeChecked();
   await panel.getByRole("button", { name: "Back", exact: true }).click();
-
   const workspace = testInfo.outputPath("workspace");
   writeFolder(workspace, workspaceFiles);
   await panel.getByTestId("agent-import-folder").setInputFiles(workspace);
@@ -299,7 +437,6 @@ test("imports an OpenClaw folder and another assistant's document as new bots", 
   // IDENTITY.md names and describes the bot; it is not part of its instructions.
   await expect(preview.getByRole("textbox", { name: "Name" })).toHaveValue("Pebble");
   await captureScreenshot(page, testInfo, "agent-import-preview");
-
   const memorySection = preview.getByTestId("agent-import-memory");
   const memoryTitle = memorySection.getByRole("button", { name: "MEMORY.md", exact: true });
   await expect(memoryTitle).toHaveAttribute("aria-expanded", "false");
@@ -309,7 +446,6 @@ test("imports an OpenClaw folder and another assistant's document as new bots", 
     "The garden project starts in spring.",
   );
   await captureScreenshot(page, testInfo, "agent-import-preview-expanded");
-
   await preview.getByRole("checkbox", { name: "USER.md", exact: true }).click();
   await expect(preview.getByRole("checkbox", { name: "USER.md", exact: true })).not.toBeChecked();
   await preview.getByRole("checkbox", { name: "weekly-review", exact: true }).click();
@@ -326,7 +462,11 @@ test("imports an OpenClaw folder and another assistant's document as new bots", 
     "# Persona\n\nCalm and direct.\n\n# Working instructions\n\nCheck the calendar before suggesting a time.",
   );
   expect(pebble.description).toBe("calm and practical");
-  const pebbleSkills = await rpc<{ name: string }[]>(page, "agentSkills/list", {});
+  const pebbleSkills = await rpc<
+    {
+      name: string;
+    }[]
+  >(page, "agentSkills/list", {});
   expect(pebbleSkills.some((item) => item.name === "weekly-review")).toBe(false);
   const pebbleMemory = await rpc<MemoryDocument[]>(page, "memory/list", { botId: pebbleId });
   expect(pebbleMemory.map((doc) => [doc.path, doc.content])).toEqual([
@@ -334,7 +474,6 @@ test("imports an OpenClaw folder and another assistant's document as new bots", 
   ]);
   const spaceMemory = await rpc<MemoryDocument[]>(page, "memory/list", { scope: "user" });
   expect(spaceMemory.some((doc) => doc.content.includes("Prefers metric units."))).toBe(false);
-
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const second = await openImport(page);
   await origin(second, "Another assistant").click();
@@ -364,7 +503,11 @@ test("imports an OpenClaw folder and another assistant's document as new bots", 
   expect((await rpc<Bot>(page, "bots/get", { botId: atlasId })).instructions).toBe("Be concise.");
   const atlasMemory = await rpc<MemoryDocument[]>(page, "memory/list", { botId: atlasId });
   expect(atlasMemory.map((doc) => doc.path).sort()).toEqual(["MEMORY.md", "about-me.md"]);
-  const library = await rpc<{ name: string }[]>(page, "agentSkills/list", {});
+  const library = await rpc<
+    {
+      name: string;
+    }[]
+  >(page, "agentSkills/list", {});
   expect(library.map((item) => item.name)).toEqual(expect.arrayContaining(["trip-planner"]));
 });
 
@@ -414,7 +557,6 @@ test("imports a Grok Bot export as a new bot", async ({ page }, testInfo) => {
   await completeOnboarding(page);
   await page.goto("/app");
   await page.waitForURL(/\/app\/[^/]+$/);
-
   const panel = await openImport(page);
   await origin(panel, "Grok Bot").click();
   const grok = panel.getByTestId("agent-import-grok");
@@ -429,7 +571,6 @@ test("imports a Grok Bot export as a new bot", async ({ page }, testInfo) => {
     grok.getByRole("button", { name: "Review Bramble" }),
     "bots/importPreview",
   );
-
   const preview = panel.getByTestId("agent-import-preview");
   await expect(preview.getByRole("textbox", { name: "Name" })).toHaveValue("Bramble");
   await expandRow(preview, "agent-import-memory");
@@ -448,7 +589,6 @@ test("imports a Grok Bot export as a new bot", async ({ page }, testInfo) => {
   await expect(routinesSection).toContainText("Point its source at the new webhook");
   await expect(routinesSection).toContainText("Needs an email address");
   await captureScreenshot(page, testInfo, "agent-import-grok-preview");
-
   await clickAndWaitForRpc(
     page,
     panel.getByRole("button", { name: "Create", exact: true }),
@@ -462,7 +602,11 @@ test("imports a Grok Bot export as a new bot", async ({ page }, testInfo) => {
   // This server has no Slack, so that routine is handed over, with the app to connect again.
   await expect(page.getByText("The import could not set these up:").first()).toBeVisible();
   await expect(page.getByText("A connected app. Connect it again.").first()).toBeVisible();
-  const skills = await rpc<{ name: string }[]>(page, "agentSkills/list", {});
+  const skills = await rpc<
+    {
+      name: string;
+    }[]
+  >(page, "agentSkills/list", {});
   expect(skills.map((item) => item.name)).toContain("weekly-account-health");
   const routines = await rpc<Routine[]>(page, "routines/list", { botId });
   const byName = (name: string) => routines.find((item) => item.name === name);
@@ -484,7 +628,6 @@ test("imports every Bot in a Grok Bot export at once", async ({ page }) => {
   await completeOnboarding(page);
   await page.goto("/app");
   await page.waitForURL(/\/app\/[^/]+$/);
-
   const panel = await openImport(page);
   await origin(panel, "Grok Bot").click();
   const grok = panel.getByTestId("agent-import-grok");

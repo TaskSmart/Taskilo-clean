@@ -15,13 +15,15 @@ import { DownloadError } from "./mac-runtime.js";
 import type { NativeStackDeps, SpawnProcess } from "./native-stack.js";
 import {
   choosePort,
-  DATABASE_CONTAINER,
   NATIVE_PORTS_FILE,
   NativeStackController,
+  nativeDatabaseContainer,
   POSTGRES_IMAGE,
   postgresAnswers,
   restartDelay,
 } from "./native-stack.js";
+
+const DATABASE_CONTAINER = nativeDatabaseContainer("cd".repeat(32));
 
 const TEMPLATE = `POSTGRES_USER=rakazo
 POSTGRES_PASSWORD=
@@ -570,7 +572,7 @@ describe("NativeStackController", () => {
     });
     const state = await controller.start();
     expect(state.message).toBe(
-      "Your Rakazo data is in a different computer runtime. Quit the one running, then retry.",
+      "Your Taskilo data is in a different computer runtime. Quit the one running, then retry.",
     );
     expect(other.commands().filter((command) => /create/.test(command))).toEqual([]);
 
@@ -603,7 +605,7 @@ describe("NativeStackController", () => {
     expect(resolved).toEqual([true]);
     expect(state.phase).toBe("failed");
     expect(state.message).toBe(
-      "Your Rakazo data is in a different computer runtime. Quit the one running, then retry.",
+      "Your Taskilo data is in a different computer runtime. Quit the one running, then retry.",
     );
     expect(commands()).not.toContain("create --name");
   });
@@ -656,7 +658,7 @@ describe("NativeStackController", () => {
     const state = await controller.start();
     order.push("start failed");
     expect(state.message).toBe(
-      "Downloading Rakazo failed. Check the internet connection, then retry.",
+      "Downloading Taskilo failed. Check the internet connection, then retry.",
     );
     expect(order).toEqual(["runtime stopped", "start failed"]);
   });
@@ -744,7 +746,7 @@ describe("NativeStackController", () => {
     const state = await controller.start();
     expect(state.phase).toBe("failed");
     expect(state.message).toBe(
-      "Rakazo services did not start. Check the output below, then retry.",
+      "Taskilo services did not start. Check the output below, then retry.",
     );
     expect(controller.hasProcesses()).toBe(false);
   });
@@ -761,7 +763,7 @@ describe("NativeStackController", () => {
     const state = await controller.start();
     expect(state.phase).toBe("failed");
     expect(state.message).toBe(
-      "Rakazo services did not start. Check the output below, then retry.",
+      "Taskilo services did not start. Check the output below, then retry.",
     );
     expect(state.output).toContain("postgres exited");
     expect(controller.hasProcesses()).toBe(false);
@@ -780,7 +782,7 @@ describe("NativeStackController", () => {
     const state = await controller.start();
     expect(state.phase).toBe("failed");
     expect(state.message).toBe(
-      "Downloading Rakazo failed. Check the internet connection, then retry.",
+      "Downloading Taskilo failed. Check the internet connection, then retry.",
     );
     expect(state.output).toContain("Pulling the database image exited with code 1");
     expect(children).toEqual([]);
@@ -816,7 +818,7 @@ describe("NativeStackController", () => {
     const state = await new NativeStackController(deps).start();
     expect(state.phase).toBe("failed");
     expect(state.message).toBe(
-      "Rakazo services did not start. Check the output below, then retry.",
+      "Taskilo services did not start. Check the output below, then retry.",
     );
     expect(state.output).toContain("Postgres did not answer on 127.0.0.1:40000: read ECONNRESET");
     expect(runs.some((call) => call.args[0]?.endsWith("migrate-database.js"))).toBe(false);
@@ -843,10 +845,49 @@ describe("NativeStackController", () => {
       `import ${CLI} ${DATABASE_CONTAINER} rakazo rakazo`,
       "migrate",
     ]);
-    expect(runs.find((call) => call.args.includes("psql"))?.args).not.toContain("-h");
+    const reset = runs.find((call) => call.args.includes("psql"));
+    expect(reset?.args).toEqual(expect.arrayContaining(["PGPASSWORD", "-h", "127.0.0.1"]));
+    expect(reset?.env.PGPASSWORD).toBe("cd".repeat(16));
     await controller.stop();
     await controller.start();
     expect(order.filter((entry) => entry.startsWith("import"))).toHaveLength(1);
+    await controller.stop();
+  });
+
+  it("imports into its own VM when a different installation uses the legacy database name", async () => {
+    await mkdir(stackDir, { recursive: true });
+    await writeFile(path.join(stackDir, NATIVE_PORTS_FILE), JSON.stringify({ postgres: 41000 }));
+    await writeFile(path.join(stackDir, ".docker-imported"), "");
+    const imported = vi.fn<NonNullable<NativeStackDeps["importFromDocker"]>>();
+    const { deps, runs } = harness({ importFromDocker: imported });
+    const controller = new NativeStackController({
+      ...deps,
+      run: async (binary, args, options) => {
+        if (args.join(" ") === "inspect rakazo-postgres") {
+          return {
+            code: 0,
+            stderr: "",
+            stdout: JSON.stringify([
+              {
+                configuration: {
+                  initProcess: { environment: ["POSTGRES_PASSWORD=another-installation"] },
+                  publishedPorts: [{ containerPort: 5432, hostPort: 41000 }],
+                },
+                status: { state: "running" },
+              },
+            ]),
+          };
+        }
+        return deps.run(binary, args, options);
+      },
+    });
+    expect((await controller.start()).phase).toBe("ready");
+    expect(imported).toHaveBeenCalledWith(
+      expect.objectContaining({ container: DATABASE_CONTAINER }),
+    );
+    expect(runs.find((call) => call.args.includes("psql"))?.args).toContain(DATABASE_CONTAINER);
+    expect(runs.some((call) => call.args.includes("rakazo-postgres"))).toBe(false);
+    expect(runs.find((call) => call.args[0] === "create")?.args).toContain("127.0.0.1:40000:5432");
     await controller.stop();
   });
 

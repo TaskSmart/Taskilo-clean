@@ -1,3 +1,7 @@
+import { computerResourceLimits, isUnlimited } from "./computer-resources.js";
+
+export { computerResourceLimits, parseMemoryBytes, parseNanoCpus } from "./computer-resources.js";
+
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import path from "node:path";
@@ -6,10 +10,15 @@ import {
   MAX_DESKTOP_DISPLAY,
   screenPorts,
 } from "@rakazo/core/node/desktop-runtime";
+
 import type Docker from "dockerode";
+
 import type { ComputerGpu } from "./computer-gpu.js";
+
 import { BROWSER_GPU_ENV, computerGpuHostConfig } from "./computer-gpu.js";
+
 import type { ComputerLocale } from "./computer-locale.js";
+
 import { computerLocaleEnv } from "./computer-locale.js";
 
 /**
@@ -70,12 +79,17 @@ export function isRegistryQualifiedImage(image: string): boolean {
 }
 
 export const COMPUTER_UID = 1000;
+
 export const COMPUTER_GID = 1000;
+
 export const COMPUTER_USER = `${COMPUTER_UID}:${COMPUTER_GID}`;
 
 export { screenPorts };
+
 export const COMPUTER_CONTROL_PORT = 7070;
+
 export const SCREEN_HOST = process.env.SANDBOX_SCREEN_HOST ?? "127.0.0.1";
+
 export type ScreenNetworkMode = "published" | "internal" | "isolated";
 
 export function resolveTeamScreenLimit(value = process.env.SANDBOX_TEAM_SCREEN_LIMIT): number {
@@ -102,106 +116,22 @@ export function resolveSpaceComputerLimit(
   return limit;
 }
 
-/**
- * Resource ceilings for a bot computer, which runs untrusted page content: one
- * runaway page must not starve the host or sibling bots. Set any of these to
- * "0", "none" or "unlimited" to opt out.
- */
-const DEFAULT_COMPUTER_MEMORY = "2g";
-const DEFAULT_COMPUTER_CPUS = "2";
-const DEFAULT_COMPUTER_PIDS_LIMIT = "2048";
-/** The daemon refuses HostConfig.Memory below this at container creation. */
-const MIN_DOCKER_MEMORY_BYTES = 6 * 1024 ** 2;
-
-const MEMORY_UNITS: Record<string, number> = {
-  b: 1,
-  k: 1024,
-  m: 1024 ** 2,
-  g: 1024 ** 3,
-};
-
-function isUnlimited(raw: string): boolean {
-  const value = raw.trim().toLowerCase();
-  return value === "0" || value === "unlimited" || value === "none";
-}
-
-/** Bytes from a docker-style size string ("2g", "1536m", "1073741824"). */
-export function parseMemoryBytes(name: string, raw: string): number {
-  if (isUnlimited(raw)) return 0;
-  const match = /^(\d+(?:\.\d+)?)\s*([bkmg])?b?$/i.exec(raw.trim());
-  if (!match) {
-    throw new Error(`${name} must be a size like "2g", "1536m" or a byte count, received "${raw}"`);
-  }
-  const scale = MEMORY_UNITS[(match[2] ?? "b").toLowerCase()] ?? 1;
-  const bytes = Math.floor(Number(match[1]) * scale);
-  if (!Number.isSafeInteger(bytes) || bytes <= 0) {
-    throw new Error(`${name} must resolve to a positive byte count, received "${raw}"`);
-  }
-  // The daemon rejects a limit under 6 MiB at container creation. Catching it here turns a
-  // per-bot 500 at the first `POST /computers` into a startup failure that names the variable.
-  if (bytes < MIN_DOCKER_MEMORY_BYTES) {
-    throw new Error(`${name} must be at least 6m, Docker's minimum, received "${raw}"`);
-  }
-  return bytes;
-}
-
-/** Docker NanoCpus (1e9 per core) from a CPU count like "1.5". */
-export function parseNanoCpus(name: string, raw: string): number {
-  if (isUnlimited(raw)) return 0;
-  const value = Number(raw.trim());
-  // Tiny positives floor to 0 nanocpus (Docker reads as unlimited). Huge values leave the
-  // safe-integer range or become Infinity. Validate the converted number either way.
-  const nanoCpus = Math.floor(value * 1e9);
-  if (!Number.isSafeInteger(nanoCpus) || nanoCpus <= 0) {
-    throw new Error(`${name} must be a positive number of CPUs, received "${raw}"`);
-  }
-  return nanoCpus;
-}
-
-function parsePidsLimit(name: string, raw: string): number {
-  if (isUnlimited(raw)) return 0;
-  const value = Number(raw.trim());
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new Error(`${name} must be a positive integer, received "${raw}"`);
-  }
-  return value;
-}
-
-/** An unset variable and one present but blank both mean "use the default". */
-function envOrDefault(name: string, fallback: string): string {
-  const raw = process.env[name];
-  return raw === undefined || raw.trim() === "" ? fallback : raw;
-}
-
-export function computerResourceLimits() {
-  const memoryBytes = parseMemoryBytes(
-    "RAKAZO_COMPUTER_MEMORY",
-    envOrDefault("RAKAZO_COMPUTER_MEMORY", DEFAULT_COMPUTER_MEMORY),
-  );
-  const nanoCpus = parseNanoCpus(
-    "RAKAZO_COMPUTER_CPUS",
-    envOrDefault("RAKAZO_COMPUTER_CPUS", DEFAULT_COMPUTER_CPUS),
-  );
-  const pidsLimit = parsePidsLimit(
-    "RAKAZO_COMPUTER_PIDS_LIMIT",
-    envOrDefault("RAKAZO_COMPUTER_PIDS_LIMIT", DEFAULT_COMPUTER_PIDS_LIMIT),
-  );
-  return {
-    // Memory and MemorySwap are set together: leaving MemorySwap unset lets the
-    // container swap to twice Memory, so the ceiling would not hold.
-    Memory: memoryBytes,
-    MemorySwap: memoryBytes,
-    NanoCpus: nanoCpus,
-    PidsLimit: pidsLimit,
-  };
-}
-
 export function resolveScreenNetworkMode(value: string | undefined): ScreenNetworkMode {
   if (!value || value === "published") return "published";
   if (value === "internal" || value === "isolated") return value;
   throw new Error(`Unsupported SANDBOX_SCREEN_NETWORK value: ${value}`);
 }
 
+/**
+ * Egress policy for per-bot computer networks. `open` is today's behaviour: full
+ * outbound access, including the host's bridge addresses, the LAN, and link-local
+ * cloud metadata endpoints. `restricted` keeps public internet egress but lets the
+ * operator drop everything else with one host-side iptables rule set — the
+ * supervisor gives each computer network a deterministic bridge interface name so
+ * the rules match by interface (`-i rakazo-c+`) instead of ephemeral subnets.
+ * Enforcement lives on the Docker host (infra/compose/restrict-computer-egress.sh);
+ * the flag only marks the networks. Supervisor capabilities stay unchanged.
+ */
 /**
  * Egress policy for per-bot computer networks. `open` gives full outbound access,
  * including the host's bridge addresses, the LAN, and link-local cloud metadata
@@ -217,6 +147,7 @@ export function resolveScreenNetworkMode(value: string | undefined): ScreenNetwo
  * open.
  */
 export type ComputerEgressMode = "open" | "restricted";
+
 export type ComputerEgressSetting = ComputerEgressMode | "auto";
 
 export function resolveComputerEgressMode(
@@ -255,8 +186,10 @@ export function computerDnsMatches(current: string[] | null | undefined, desired
 
 /** The computer environment variable rakazo-browser reads for --proxy-pac-url. */
 export const BROWSER_PROXY_PAC_ENV = "RAKAZO_BROWSER_PROXY_PAC_URL";
+
 // Chromium takes the PAC script as one argument; a data: URL holds the whole script.
 const MAX_BROWSER_PROXY_PAC_URL_LENGTH = 64 * 1024;
+
 const BROWSER_PROXY_PAC_PROTOCOLS: Record<string, true> = {
   "http:": true,
   "https:": true,
@@ -344,7 +277,9 @@ export interface ComputerMount {
 
 /** Container paths a mount may sit under: outside the home and every system directory. */
 const MOUNT_TARGET_ROOTS = ["/mnt", "/media", "/srv"];
+
 const MOUNT_OPTIONS = new Set(["ro", "rw", "rslave"]);
+
 /**
  * Host paths no computer may see, nor any directory holding one: the Docker socket and runtime
  * state, kernel interfaces, host configuration and Docker's own storage.
@@ -363,7 +298,8 @@ export const DENIED_MOUNT_SOURCES = [
 
 // normalize keeps a trailing slash; Docker reports mounts without one.
 function cleanMountPath(value: string) {
-  return path.posix.normalize(value).replace(/(.)\/+$/, "$1");
+  const normalized = path.posix.normalize(value);
+  return normalized.length > 1 && normalized.endsWith("/") ? normalized.slice(0, -1) : normalized;
 }
 
 function pathsOverlap(a: string, b: string) {
@@ -539,6 +475,7 @@ export function isIpv6NetworkUnavailable(error: unknown): boolean {
   return /ipv6|ip6tables/i.test(String(error));
 }
 
+/** docker.createNetwork payload for a bot's computer network. */
 /**
  * IPv6 for computer networks, open egress only: Docker 27+ allocates each network
  * its own ULA /64 when no subnet is given and, with ip6tables on by default,
@@ -581,10 +518,11 @@ export function screenPeerNetworkConnectOptions(
     version && (Number(version[1]) > 1 || (Number(version[1]) === 1 && Number(version[2]) >= 48)),
   );
   if (!supportsGatewayPriority) return { Container: containerId };
-
   // @types/dockerode 4.0.1 predates the API field; the server accepts the
   // endpoint setting as part of the standard Engine API payload.
-  const endpointConfig: Docker.EndpointSettings & { GwPriority: number } = { GwPriority: -1 };
+  const endpointConfig: Docker.EndpointSettings & {
+    GwPriority: number;
+  } = { GwPriority: -1 };
   return { Container: containerId, EndpointConfig: endpointConfig };
 }
 
@@ -595,7 +533,13 @@ export function hostComputerUser(uid = process.getuid?.(), gid = process.getgid?
 
 export function computerPortBindings(publishControlPort = false) {
   const ExposedPorts: Record<string, object> = {};
-  const PortBindings: Record<string, Array<{ HostIp: string; HostPort: string }>> = {};
+  const PortBindings: Record<
+    string,
+    Array<{
+      HostIp: string;
+      HostPort: string;
+    }>
+  > = {};
   const port = `${screenPorts(0).viewPort}/tcp`;
   ExposedPorts[port] = {};
   PortBindings[port] = [{ HostIp: "127.0.0.1", HostPort: "0" }];
@@ -612,7 +556,13 @@ export function computerHomeStorage(
   serviceHomePath: string,
   dataDir: string,
   info: Docker.ContainerInspectInfo | undefined,
-): { homePath: string; homeVolume?: { name: string; subpath: string } } {
+): {
+  homePath: string;
+  homeVolume?: {
+    name: string;
+    subpath: string;
+  };
+} {
   const relative = path.relative(dataDir, serviceHomePath);
   if (
     !relative ||
@@ -639,7 +589,10 @@ export function assertVolumeSubpathSupport(apiVersion: string) {
 
 export function homeVolumeMatches(
   mounts: Docker.ContainerInspectInfo["HostConfig"]["Mounts"],
-  volume: { name: string; subpath: string },
+  volume: {
+    name: string;
+    subpath: string;
+  },
 ) {
   return (
     mounts?.some(
@@ -655,22 +608,40 @@ export function homeVolumeMatches(
 
 export interface ComputerCreateInput {
   name: string;
+
   image: string;
+
   botId: string;
+
   spaceId: string;
+
   homePath: string;
-  homeVolume?: { name: string; subpath: string };
+
+  homeVolume?: {
+    name: string;
+    subpath: string;
+  };
+
   user?: string;
+
   controlToken?: string;
+
   networkMode?: string;
+
   publishControlPort?: boolean;
+
   dns?: string[];
+
   mounts?: ComputerMount[];
+
   gpu?: ComputerGpu;
+
   /** Docker's GPU device count, where -1 means all (see resolveComputerComputeGpus). */
   computeGpus?: number;
+
   /** PAC URL for the bot browser (see resolveComputerBrowserProxyPacUrl). */
   browserProxyPacUrl?: string;
+
   locale?: ComputerLocale;
 }
 
@@ -683,9 +654,16 @@ interface PointerInput {
 }
 
 export type SandboxInput =
-  | { kind: "key"; key: string; modifiers?: string[] }
+  | {
+      kind: "key";
+      key: string;
+      modifiers?: string[];
+    }
   | PointerInput
-  | { kind: "clipboard"; text: string };
+  | {
+      kind: "clipboard";
+      text: string;
+    };
 
 export function containerCreateOptions(input: ComputerCreateInput) {
   const ports = computerPortBindings(input.publishControlPort);
@@ -773,6 +751,7 @@ export function computerNetworkNameFor(botId: string) {
   return `rakazo-computer-${sanitizeIdentifier(botId).slice(0, 32)}-${hash}`;
 }
 
+/** Current and prior network names used by this PR, for delete cleanup. */
 /** Current and prior network names, for delete cleanup. */
 export function computerNetworkNamesForCleanup(botId: string) {
   const safe = sanitizeIdentifier(botId);
@@ -817,11 +796,25 @@ export function screenUrlWithToken(screenUrl: string, token: string) {
 export function resolveScreenPublishTarget(input: {
   screenNetwork: ScreenNetworkMode;
   networkMode: string | null | undefined;
-  networks: Record<string, { IPAddress?: string } | undefined> | null | undefined;
+  networks:
+    | Record<
+        string,
+        | {
+            IPAddress?: string;
+          }
+        | undefined
+      >
+    | null
+    | undefined;
   hostPort: string | undefined;
   containerPort: string;
   screenHost?: string;
-}): { host: string; port: string } | undefined {
+}):
+  | {
+      host: string;
+      port: string;
+    }
+  | undefined {
   if (input.screenNetwork === "internal" || input.screenNetwork === "isolated") {
     const address = input.networkMode ? input.networks?.[input.networkMode]?.IPAddress : undefined;
     if (address) return { host: address, port: input.containerPort };
@@ -832,7 +825,15 @@ export function resolveScreenPublishTarget(input: {
 }
 
 type ControlPortBindings =
-  | Record<string, Array<{ HostIp?: string; HostPort?: string }> | null | undefined>
+  | Record<
+      string,
+      | Array<{
+          HostIp?: string;
+          HostPort?: string;
+        }>
+      | null
+      | undefined
+    >
   | null
   | undefined;
 
@@ -878,10 +879,24 @@ export function controlPortPublicationMatches(
 export function resolveComputerControlEndpoint(input: {
   token: string | undefined;
   networkMode: string | null | undefined;
-  networks: Record<string, { IPAddress?: string } | undefined> | null | undefined;
+  networks:
+    | Record<
+        string,
+        | {
+            IPAddress?: string;
+          }
+        | undefined
+      >
+    | null
+    | undefined;
   publishedHostPort?: string;
   requirePublishedHostPort?: boolean;
-}): { url: string; token: string } | undefined {
+}):
+  | {
+      url: string;
+      token: string;
+    }
+  | undefined {
   if (!input.token) return undefined;
   if (validHostPort(input.publishedHostPort)) {
     return {

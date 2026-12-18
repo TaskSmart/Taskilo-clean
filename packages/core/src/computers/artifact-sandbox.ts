@@ -58,6 +58,8 @@ export function pageViewerDocument(input: {
   /** The reader's app language, for the kit's own words when the page does not set `lang`. */
   lang?: string;
   state?: PageState;
+  /** Values read for this reader that fill the sources the page declares. */
+  sources?: Record<string, unknown>;
   images?: Record<string, string>;
 }): string {
   const boot = JSON.stringify({
@@ -70,6 +72,7 @@ export function pageViewerDocument(input: {
     reviewAnchor: input.review ? input.reviewAnchor : undefined,
     reviewAnchorOccurrence: input.review ? input.reviewAnchorOccurrence : undefined,
     state: input.state,
+    sources: input.sources,
   }).replace(/</g, "\\u003c");
   const inset =
     input.bottomInset !== undefined && Number.isFinite(input.bottomInset) && input.bottomInset > 0

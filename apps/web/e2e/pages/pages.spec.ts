@@ -1,6 +1,18 @@
+import { randomUUID } from "node:crypto";
+
 import type { Page, Route } from "@playwright/test";
+
 import { expect, test } from "@playwright/test";
 import type { PageComment, PageDetail } from "@rakazo/contracts";
+import {
+  asSystem,
+  createDb,
+  createThreadMessage,
+  LocalKeyProvider,
+  masterKeysFromEnv,
+} from "@rakazo/db";
+import { checkPageSource } from "@rakazo/page-kit/validate";
+
 import {
   activeBotId,
   captureScreenshot,
@@ -10,6 +22,187 @@ import {
   rpc,
   signup,
 } from "../helpers/helpers";
+
+// The suite writes fixtures only into an explicitly dedicated local acceptance database.
+const url = process.env.TASKILO_PAGES_TEST_DATABASE_URL;
+
+if (url && !new URL(url).pathname.startsWith("/taskilo_settings_pages_"))
+  throw new Error("Pages acceptance requires a dedicated test database");
+
+test.skip(
+  !url || process.env.TASKILO_PAGES_ACCEPTANCE !== "1",
+  "Requires disposable Pages acceptance setup",
+);
+
+for (const variant of ["desktop", "narrow-dark"] as const) {
+  test.describe(variant, () => {
+    test.setTimeout(60000);
+    test.use(
+      variant === "narrow-dark"
+        ? { viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: "dark" }
+        : {},
+    );
+    test("Pages render, reply, rename and share with revocable public links", async ({
+      page,
+      browser,
+    }, testInfo) => {
+      const email = `pages-browser-${randomUUID()}@example.test`;
+      await signup(page, email, "password12", "Pages fixture");
+      await completeOnboarding(page);
+      const chatPath = new URL(page.url()).pathname;
+      const botId = chatPath.split("/").at(-1)!;
+      const db = createDb(url!, {
+        keyProvider: new LocalKeyProvider(
+          masterKeysFromEnv({ ENCRYPTION_KEY: "disposable-acceptance-encryption" }),
+        ),
+        encryptContent: true,
+      });
+      let pageId: string;
+      try {
+        const fixture = asSystem(db.prisma, "Pages browser fixture");
+        const user = await fixture.user.findUniqueOrThrow({ where: { email } });
+        const bot = await fixture.bot.findUniqueOrThrow({ where: { id: botId } });
+        const thread = await fixture.thread.findUniqueOrThrow({ where: { botId } });
+        const source = `export default function App() { return <Page title="Quarterly plan"><Text>Page acceptance content</Text><ReplyButton label="Review plan" reply="Please review this plan" /><LinkButton label="Open reference" href="https://reference.example.test/" /><CopyButton label="Copy summary" text="Plan summary" /></Page>; }`;
+        const compiled = checkPageSource(source);
+        if (!compiled.ok) throw new Error(compiled.errors.join("\n"));
+        const title = "Quarterly plan";
+        const saved = await fixture.page.create({
+          data: {
+            spaceId: bot.spaceId,
+            userId: user.id,
+            botId,
+            title,
+          },
+          select: { id: true },
+        });
+        const version = await fixture.pageVersion.create({
+          data: { pageId: saved.id, version: 1, title, source, code: compiled.code },
+          select: { version: true },
+        });
+        expect(version).toEqual({ version: 1 });
+        pageId = saved.id;
+        await createThreadMessage(fixture, {
+          threadId: thread.id,
+          botId,
+          role: "bot",
+          blocks: [{ kind: "text", text: `[Open plan](page:${pageId})` }],
+        });
+      } finally {
+        await db.prisma.$disconnect();
+        await db.pool.end();
+      }
+      await page.reload();
+      await page.getByRole("button", { name: "Open plan", exact: true }).click();
+      const view = page.getByTestId("page-view");
+      await expect(view).toBeVisible();
+      const content = view.frameLocator("iframe").frameLocator("iframe");
+      await expect(content.getByText("Page acceptance content")).toBeVisible();
+      // The isolated document can neither read the app session nor contact a network origin.
+      const frame = page.frames().find((frame) => frame.url() === "about:srcdoc");
+      expect(
+        await frame!.evaluate(() => {
+          try {
+            void parent.document.cookie;
+            return true;
+          } catch {
+            return false;
+          }
+        }),
+      ).toBe(false);
+      expect(
+        await frame!.evaluate(async () => {
+          try {
+            await fetch("https://network.example.test/");
+            return true;
+          } catch {
+            return false;
+          }
+        }),
+      ).toBe(false);
+      await content.getByRole("button", { name: "Review plan" }).click();
+      const composer = view.locator("textarea");
+      await expect(composer).toHaveValue(/Please review this plan/);
+      await expect(composer).toHaveValue("Please review this plan");
+      await expect(view.getByRole("button", { name: "Cancel reply" })).toBeVisible();
+      await content.getByRole("link", { name: "Open reference" }).click();
+      await expect(page.getByRole("alertdialog")).toBeVisible();
+      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      await view.getByRole("button", { name: /Quarterly plan/ }).click();
+      await view.getByRole("textbox", { name: "Page title" }).fill("Reviewed plan");
+      await view.getByRole("textbox", { name: "Page title" }).press("Enter");
+      await expect
+        .poll(
+          async () =>
+            (
+              await rpc<{
+                title: string;
+              }>(page, "pages/get", { pageId })
+            ).title,
+        )
+        .toBe("Reviewed plan");
+      await view.getByRole("button", { name: "Share", exact: true }).click();
+      await page.getByRole("radio", { name: /Anyone with the link/ }).click();
+      await expect
+        .poll(
+          async () =>
+            (
+              await rpc<{
+                shareUrl: string | null;
+              }>(page, "pages/get", { pageId, link: true })
+            ).shareUrl,
+        )
+        .not.toBeNull();
+      const shared = await rpc<{
+        shareUrl: string;
+      }>(page, "pages/get", { pageId, link: true });
+      const anonymous = await browser.newContext();
+      const publicPage = await anonymous.newPage();
+      try {
+        await publicPage.goto(shared.shareUrl);
+        await expect(
+          publicPage.getByRole("heading", { name: "Reviewed plan", exact: true }),
+        ).toBeAttached();
+        const publicContent = publicPage.frameLocator("iframe").frameLocator("iframe");
+        await expect(publicContent.getByText("Page acceptance content")).toBeVisible();
+        await expect(publicContent.getByRole("button", { name: "Review plan" })).toBeDisabled();
+        await captureScreenshot(page, testInfo, `pages-${variant}-shared`);
+        await page.getByRole("radio", { name: /Only you/ }).click();
+        await expect
+          .poll(
+            async () =>
+              (
+                await rpc<{
+                  visibility: string;
+                }>(page, "pages/get", { pageId })
+              ).visibility,
+          )
+          .toBe("private");
+        await publicPage.reload();
+        await expect(
+          publicPage.getByRole("heading", { name: "This page isn't available" }),
+        ).toBeVisible();
+      } finally {
+        await anonymous.close();
+      }
+      await page.keyboard.press("Escape");
+      await view.getByRole("button", { name: "Close page" }).click();
+      await expect(page.locator("textarea")).toHaveValue(/Please review this plan/);
+      await page.goto("/app/pages");
+      await expect(page.getByRole("heading", { name: "Pages", exact: true })).toBeVisible();
+      await page
+        .getByRole("button", { name: /Reviewed plan/ })
+        .first()
+        .click();
+      const libraryContent = page
+        .getByTestId("page-view")
+        .frameLocator("iframe")
+        .frameLocator("iframe");
+      await expect(libraryContent.getByRole("button", { name: "Review plan" })).toBeDisabled();
+      await rpc(page, "pages/remove", { pageId });
+    });
+  });
+}
 
 function dashboard(churn: string) {
   return `const data = { signups: [42, 51, 47, 63, 58, 71, 66], labels: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] };
@@ -82,7 +275,7 @@ test("a week calendar keeps its days aligned in a desktop two-column page", asyn
   export default CalendarPage;`;
   await send(page, `call save_page with ${JSON.stringify({ title, source })}\nthen say Done.`);
   const card = page.getByTestId("page-card");
-  await expect(card).toHaveCount(1, { timeout: 30_000 });
+  await expect(card).toHaveCount(1, { timeout: 30000 });
   await card.getByRole("button", { name: `Open ${title}` }).click();
   const frame = pageFrame(page, title);
   await expect(frame.getByText("Sunday event")).toBeAttached();
@@ -166,7 +359,7 @@ test("a reader's ticks and notes stay on the page after it reopens", async ({ pa
   export default Trip;`;
   await send(page, `call save_page with ${JSON.stringify({ title, source })}\nthen say Done.`);
   const card = page.getByTestId("page-card");
-  await expect(card).toHaveCount(1, { timeout: 30_000 });
+  await expect(card).toHaveCount(1, { timeout: 30000 });
   await card.getByRole("button", { name: `Open ${title}` }).click();
   const pageId = new URL(page.url()).searchParams.get("page")!;
   let frame = pageFrame(page, title);
@@ -175,7 +368,6 @@ test("a reader's ticks and notes stay on the page after it reopens", async ({ pa
   await expect
     .poll(async () => (await rpc<PageDetail>(page, "pages/get", { pageId })).readerState)
     .toEqual({ documents: { "Boarding pass on phone": true }, notes: "Adapter for EU plugs" });
-
   await page.reload();
   frame = pageFrame(page, title);
   await expect(frame.getByRole("checkbox", { name: "Boarding pass on phone" })).toBeChecked();
@@ -204,7 +396,7 @@ test("a day calendar fits a phone-width page while a week calendar scrolls", asy
   export default CalendarPage;`;
   await send(page, `call save_page with ${JSON.stringify({ title, source })}\nthen say Done.`);
   const card = page.getByTestId("page-card");
-  await expect(card).toHaveCount(1, { timeout: 30_000 });
+  await expect(card).toHaveCount(1, { timeout: 30000 });
   await card.getByRole("button", { name: `Open ${title}` }).click();
   const frame = pageFrame(page, title);
   await expect(frame.locator(".rk-cal-timed")).toHaveCount(3);
@@ -237,7 +429,6 @@ test("a long Page scrolls in its chat card and opens from the preview", async ({
   await page.setViewportSize({ width: 1280, height: 860 });
   await signup(page, `pages-scroll-${Date.now()}@rakazo.test`, "password12", "Page Reader");
   await completeOnboarding(page);
-
   const title = "Garden plans";
   const source = `export default function GardenPlans() {
     return <Page title="Garden plans" summary="A planting plan for the community garden.">
@@ -250,19 +441,17 @@ test("a long Page scrolls in its chat card and opens from the preview", async ({
     </Page>;
   }`;
   await send(page, `call save_page with ${JSON.stringify({ title, source })}\nthen say Done.`);
-
   const card = page.getByTestId("page-card").filter({ hasText: title });
   const preview = card.getByRole("region", { name: `Preview of ${title}` });
   const fade = card.getByTestId("page-card-preview-fade");
   const lastLine = pageFrame(page, title).getByText("Water the seedlings each morning.");
-  await expect(preview).toBeVisible({ timeout: 30_000 });
+  await expect(preview).toBeVisible({ timeout: 30000 });
   await expect(lastLine).toBeAttached();
   await expect(lastLine).not.toBeInViewport();
   const viewportHeight = await lastLine.evaluate(() => window.innerHeight);
   expect(viewportHeight).toBeLessThan(
     await preview.evaluate((element) => element.clientHeight * 2),
   );
-
   await page.mouse.move(0, 0);
   const transparentScrollbar = "rgba(0, 0, 0, 0) rgba(0, 0, 0, 0)";
   await expect(preview).toHaveCSS("scrollbar-color", transparentScrollbar);
@@ -270,11 +459,9 @@ test("a long Page scrolls in its chat card and opens from the preview", async ({
   await expect(fade).toHaveCSS("height", "100px");
   const previewWidth = await preview.evaluate((element) => element.clientWidth);
   await captureScreenshot(page, testInfo, "page-chat-card-idle");
-
   await preview.hover();
   await expect(preview).not.toHaveCSS("scrollbar-color", transparentScrollbar);
   expect(await preview.evaluate((element) => element.clientWidth)).toBe(previewWidth);
-
   const scrollTop = () => preview.evaluate((element) => element.scrollTop);
   await card.getByRole("button", { name: `Open ${title}` }).focus();
   await page.keyboard.press("Shift+Tab");
@@ -283,15 +470,13 @@ test("a long Page scrolls in its chat card and opens from the preview", async ({
   await expect.poll(scrollTop).toBeGreaterThan(0);
   await page.keyboard.press("Home");
   await expect.poll(scrollTop).toBe(0);
-
-  await page.mouse.wheel(0, 2_000);
+  await page.mouse.wheel(0, 2000);
   await expect(lastLine).toBeInViewport({ ratio: 0.95 });
   await expect(fade).toBeHidden();
   expect(await lastLine.evaluate(() => window.innerHeight)).toBe(viewportHeight);
   const view = page.getByTestId("page-view");
   await expect(view).toBeHidden();
   await captureScreenshot(page, testInfo, "page-chat-card-scrolled");
-
   await page.mouse.wheel(0, -100);
   await expect(fade).toBeVisible();
   await preview.click();
@@ -306,7 +491,6 @@ test("a Page preview grows when an absolute item overflows the document body", a
   await page.setViewportSize({ width: 1280, height: 860 });
   await signup(page, `pages-overflow-${Date.now()}@rakazo.test`, "password12", "Page Reader");
   await completeOnboarding(page);
-
   const title = "Planting notes";
   const source = `export default function PlantingNotes() {
     const [expanded, setExpanded] = useState(false);
@@ -320,17 +504,15 @@ test("a Page preview grows when an absolute item overflows the document body", a
     </Page>;
   }`;
   await send(page, `call save_page with ${JSON.stringify({ title, source })}\nthen say Done.`);
-
   const card = page.getByTestId("page-card").filter({ hasText: title });
   const preview = card.getByTestId("page-card-preview");
   const frame = pageFrame(page, title);
   const note = frame.getByText("Leave room for the beans to climb.");
-  await expect(note).toBeInViewport({ ratio: 0.95, timeout: 30_000 });
+  await expect(note).toBeInViewport({ ratio: 0.95, timeout: 30000 });
   const bodyHeight = () => note.evaluate(() => document.body.scrollHeight);
   const initialBodyHeight = await bodyHeight();
   const overflow = () => preview.evaluate((element) => element.scrollHeight - element.clientHeight);
   expect(await overflow()).toBeLessThanOrEqual(1);
-
   const openButton = card.getByRole("button", { name: `Open ${title}` });
   const view = page.getByTestId("page-view");
   // The short card's open button covers the preview. Click inside that visible area.
@@ -345,14 +527,13 @@ test("a Page preview grows when an absolute item overflows the document body", a
   await expect(view).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(view).toBeHidden();
-
   // Trigger the page component's own update inside the otherwise inert preview.
   await frame.locator("button").filter({ hasText: "Move notes" }).dispatchEvent("click");
   await expect(note).not.toBeInViewport();
   expect(await bodyHeight()).toBe(initialBodyHeight);
   await expect.poll(overflow).toBeGreaterThan(500);
   await preview.hover();
-  await page.mouse.wheel(0, 2_000);
+  await page.mouse.wheel(0, 2000);
   await expect(note).toBeInViewport({ ratio: 0.95 });
   await expect(card.getByTestId("page-card-preview-fade")).toBeHidden();
 });
@@ -365,7 +546,6 @@ test("wheel scrolling within a Page preview keeps the chat following new message
   await signup(page, `pages-follow-${stamp}@rakazo.test`, "password12", "Page Reader");
   await completeOnboarding(page);
   const botId = await activeBotId(page);
-
   const title = "Garden checklist";
   const source = `export default function Checklist() {
     return <Page title="Garden checklist">
@@ -377,7 +557,6 @@ test("wheel scrolling within a Page preview keeps the chat following new message
     `call save_page with ${JSON.stringify({ title, source })}\nthen say Checklist ready.`,
   );
   await expect(page.getByText("Checklist ready.", { exact: true }).last()).toBeVisible();
-
   const transcript = page.getByTestId("transcript");
   const preview = page.getByRole("region", { name: `Preview of ${title}` });
   const gapToEnd = () =>
@@ -396,7 +575,6 @@ test("wheel scrolling within a Page preview keeps the chat following new message
   await expect.poll(previewTop).toBeLessThan(innerTop);
   expect(await previewTop()).toBeGreaterThan(0);
   expect(await chatTop()).toBe(initialChatTop);
-
   // A send outside this tab exercises follow mode without the composer's own-send snap.
   const note = `Fresh garden notes ${stamp}`;
   await rpc(page, "threads/send", {
@@ -406,7 +584,6 @@ test("wheel scrolling within a Page preview keeps the chat following new message
   });
   await expect(page.getByTestId("message-user-bubble").filter({ hasText: note })).toBeInViewport();
   await expect.poll(gapToEnd).toBeLessThan(2);
-
   await preview.hover();
   await preview.press("Home");
   await expect.poll(previewTop).toBe(0);
@@ -433,7 +610,7 @@ test("shared page contents jump below the header and copy fallback", async ({
   }`;
   await send(page, `call save_page with ${JSON.stringify({ title, source })}\nthen say Done.`);
   const card = page.getByTestId("page-card");
-  await expect(card).toHaveCount(1, { timeout: 30_000 });
+  await expect(card).toHaveCount(1, { timeout: 30000 });
   await card.getByRole("button", { name: `Open ${title}` }).click();
   await page.getByTestId("page-view").getByRole("button", { name: "Share" }).click();
   const share = page.getByTestId("page-share");
@@ -522,7 +699,9 @@ test("a page shows the pictures kept with it to its owner and on its shared link
     draw.fill();
     return canvas.toDataURL("image/png").split(",")[1]!;
   });
-  const file = await rpc<{ id: string }>(page, "artifacts/create", {
+  const file = await rpc<{
+    id: string;
+  }>(page, "artifacts/create", {
     botId: activeBotId(page),
     name: "harbour.png",
     mimeType: "image/png",
@@ -543,13 +722,12 @@ test("a page shows the pictures kept with it to its owner and on its shared link
     `call save_page with ${JSON.stringify({ title, source, images: { harbour: file.id } })}\nthen say Done.`,
   );
   const card = page.getByTestId("page-card");
-  await expect(card).toHaveCount(1, { timeout: 30_000 });
+  await expect(card).toHaveCount(1, { timeout: 30000 });
   await card.getByRole("button", { name: `Open ${title}` }).click();
   const picture = pageFrame(page, title).getByRole("img", { name: "The harbour at dusk" });
   await expect(picture).toHaveAttribute("src", /^data:image\/webp;base64,/);
   await expect(pageFrame(page, title).getByRole("img", { name: "Quay Hotel" })).toBeVisible();
   await captureScreenshot(page, testInfo, "page-pictures");
-
   await page.getByTestId("page-view").getByRole("button", { name: "Share" }).click();
   const share = page.getByTestId("page-share");
   await share.getByRole("radio", { name: /Anyone with the link/ }).click();
@@ -574,21 +752,19 @@ test("a bot's page shows in its reply, opens full screen, is shared by link and 
   await page.setViewportSize({ width: 1280, height: 860 });
   await signup(page, `pages-${Date.now()}@rakazo.test`, "password12", "Page Owner");
   await completeOnboarding(page);
-
   const title = "Test dashboard (example data)";
   await send(
     page,
     `call save_page with ${JSON.stringify({ title, source: dashboard("2.1%") })}\nthen say I made a ${title} with made-up example data.`,
   );
   const card = page.getByTestId("page-card");
-  await expect(card).toHaveCount(1, { timeout: 30_000 });
+  await expect(card).toHaveCount(1, { timeout: 30000 });
   await expect(card).toContainText(title);
   await expect(card).toContainText("Page");
   // The card sits under the reply that introduces it.
   await expect(page.getByTestId("message-bot-bubble").last()).toContainText(`I made a ${title}`);
   await expect(pageFrame(page, title).getByText("$12,400")).toBeVisible();
   await captureScreenshot(page, testInfo, "page-chat-card");
-
   await card.getByRole("button", { name: `Open ${title}` }).click();
   const view = page.getByTestId("page-view");
   await expect(view).toBeVisible();
@@ -607,18 +783,28 @@ test("a bot's page shows in its reply, opens full screen, is shared by link and 
   await expect(view.getByRole("button", { name: "Download PDF" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(view.getByRole("button", { name: "Share" })).toBeFocused();
-
   // Download PDF opens the print dialog, and on paper only the page shows: no controls, no
   // composer, no chat behind it, and the page at its full height drawn light on a dark app.
   await page.evaluate(() => {
-    const counted = window as Window & { printed?: number };
+    const counted = window as Window & {
+      printed?: number;
+    };
     counted.printed = 0;
     window.print = () => {
       counted.printed = (counted.printed ?? 0) + 1;
     };
   });
   await view.getByRole("button", { name: "Download PDF" }).click();
-  expect(await page.evaluate(() => (window as Window & { printed?: number }).printed)).toBe(1);
+  expect(
+    await page.evaluate(
+      () =>
+        (
+          window as Window & {
+            printed?: number;
+          }
+        ).printed,
+    ),
+  ).toBe(1);
   await page.emulateMedia({ media: "print" });
   for (const name of ["Close page", title, "Download PDF", "Share"]) {
     await expect(view.getByRole("button", { name })).toBeHidden();
@@ -641,7 +827,6 @@ test("a bot's page shows in its reply, opens full screen, is shared by link and 
     .toBeGreaterThanOrEqual(pageHeight);
   await captureScreenshot(page, testInfo, "page-print");
   await page.emulateMedia({ media: null });
-
   // A reply button on the page fills the chat's composer; the user still sends it.
   const userBubbles = page.getByTestId("message-user-bubble");
   const sentBefore = await userBubbles.count();
@@ -650,7 +835,6 @@ test("a bot's page shows in its reply, opens full screen, is shared by link and 
   await expect(composer).toHaveValue("Why did churn change this week?");
   await expect(userBubbles).toHaveCount(sentBefore);
   await composer.fill("");
-
   // Copying works where the page's own frame has no clipboard (Safari, phone WebViews): the
   // app copies for it and the button says so.
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -665,7 +849,6 @@ test("a bot's page shows in its reply, opens full screen, is shared by link and 
   // The switch itself takes the click, not only its label.
   await pageFrame(page, title).getByRole("switch").click();
   await expect(pageFrame(page, title).getByRole("switch", { name: "Targets shown" })).toBeChecked();
-
   // Links in the page ask first, as links in chat do, then open in a new tab through the app.
   await pageFrame(page, title).getByRole("link", { name: "https://example.com/metrics" }).click();
   const leave = page.getByRole("alertdialog", { name: "Open external link?" });
@@ -676,12 +859,10 @@ test("a bot's page shows in its reply, opens full screen, is shared by link and 
   ]);
   expect(popup.url()).toBe("https://example.com/metrics");
   await popup.close();
-
   await view.getByRole("button", { name: title }).click();
   await view.getByRole("textbox", { name: "Page title" }).fill("Signups dashboard");
   await view.getByRole("textbox", { name: "Page title" }).press("Enter");
   await expect(view.getByRole("button", { name: "Signups dashboard" })).toBeVisible();
-
   await view.getByRole("button", { name: "Share" }).click();
   const share = page.getByTestId("page-share");
   await expect(share.getByText("Share “Signups dashboard”")).toBeVisible();
@@ -698,7 +879,9 @@ test("a bot's page shows in its reply, opens full screen, is shared by link and 
   expect(new URL(shareUrl).pathname).toMatch(/^\/p\/signups-dashboard-[A-Za-z0-9_-]{43}$/);
   // Copy link works without the Clipboard API, as on a server reached over plain http.
   await page.evaluate(() => {
-    const scope = window as unknown as { realClipboard?: Clipboard };
+    const scope = window as unknown as {
+      realClipboard?: Clipboard;
+    };
     scope.realClipboard = navigator.clipboard;
     Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
     Object.defineProperty(window, "isSecureContext", { value: false, configurable: true });
@@ -709,7 +892,9 @@ test("a bot's page shows in its reply, opens full screen, is shared by link and 
   await captureScreenshot(page, testInfo, "page-share-copied");
   const restore = () =>
     page.evaluate(() => {
-      const scope = window as unknown as { realClipboard?: Clipboard };
+      const scope = window as unknown as {
+        realClipboard?: Clipboard;
+      };
       Object.defineProperty(navigator, "clipboard", {
         value: scope.realClipboard,
         configurable: true,
@@ -735,7 +920,6 @@ test("a bot's page shows in its reply, opens full screen, is shared by link and 
   await page.keyboard.press("Escape");
   await expect(share).toBeHidden();
   await expect(view).toBeVisible();
-
   // Signed out, the link opens the page and nothing else.
   const visitor = await browser.newContext({ colorScheme: "dark" });
   const outside = await visitor.newPage();
@@ -764,7 +948,9 @@ test("a bot's page shows in its reply, opens full screen, is shared by link and 
   expect(await outside.evaluate(() => navigator.clipboard.readText())).toBe("MRR $12,400");
   // The viewer's own Copy link works over plain http too.
   await outside.evaluate(() => {
-    const scope = window as unknown as { realClipboard?: Clipboard };
+    const scope = window as unknown as {
+      realClipboard?: Clipboard;
+    };
     scope.realClipboard = navigator.clipboard;
     Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
   });
@@ -772,7 +958,11 @@ test("a bot's page shows in its reply, opens full screen, is shared by link and 
   await expect(outside.getByRole("button", { name: "Copied" })).toBeVisible();
   expect(
     await outside.evaluate(() =>
-      (window as unknown as { realClipboard: Clipboard }).realClipboard.readText(),
+      (
+        window as unknown as {
+          realClipboard: Clipboard;
+        }
+      ).realClipboard.readText(),
     ),
   ).toBe(shareUrl);
   // The page's code failing to download is not a blank page: the visitor can try again.
@@ -784,7 +974,6 @@ test("a bot's page shows in its reply, opens full screen, is shared by link and 
   await outside.unroute("**/api/v1/assets/page-runtime.js");
   await outside.getByRole("button", { name: "Try again" }).click();
   await expect(pageFrame(outside, "Signups dashboard").getByText("$12,400")).toBeVisible();
-
   // The docked composer talks to the same chat, naming the page.
   await send(page, "make the churn tile red");
   await page.keyboard.press("Escape");
@@ -797,7 +986,13 @@ test("a bot's page shows in its reply, opens full screen, is shared by link and 
   ).toBeVisible();
   // It replies to the page's card, so the bot reads which page it is about by id.
   const history = await rpc<{
-    messages: Array<{ id: string; replyToMessageId?: string; blocks: Array<{ kind: string }> }>;
+    messages: Array<{
+      id: string;
+      replyToMessageId?: string;
+      blocks: Array<{
+        kind: string;
+      }>;
+    }>;
   }>(page, "threads/messages", { botId: activeBotId(page) });
   const asked = history.messages.find((message) =>
     message.blocks.some(
@@ -807,7 +1002,6 @@ test("a bot's page shows in its reply, opens full screen, is shared by link and 
   );
   const target = history.messages.find((message) => message.id === asked?.replyToMessageId);
   expect(target?.blocks).toContainEqual({ kind: "page", pageId, version: 1, title });
-
   await send(
     page,
     `call save_page with ${JSON.stringify({ pageId, title: "Signups dashboard", source: dashboard("1.9%") })}\nthen say Updated [Signups dashboard](page:${pageId}) with the new churn figure.`,
@@ -817,18 +1011,17 @@ test("a bot's page shows in its reply, opens full screen, is shared by link and 
   await expect(
     page.getByTestId("transcript").getByText("Update shared page “Signups dashboard”?"),
   ).toBeVisible({
-    timeout: 30_000,
+    timeout: 30000,
   });
   await captureScreenshot(page, testInfo, "page-shared-update-approval");
   await page.getByRole("button", { name: "Allow once", exact: true }).click();
-  await expect(card).toHaveCount(2, { timeout: 30_000 });
+  await expect(card).toHaveCount(2, { timeout: 30000 });
   await expect(card.first()).toContainText("Updated below");
   await expect(card.last()).not.toContainText("Updated below");
   // Previews draw once their card scrolls near view.
   await card.last().scrollIntoViewIfNeeded();
   await expect(pageFrame(page, "Signups dashboard").getByText("1.9%")).toBeVisible();
   await captureScreenshot(page, testInfo, "page-updated-below");
-
   // The reply names the page as a chip that opens it.
   const chip = page.getByTestId("message-bot-bubble").last().getByRole("button", {
     name: "Signups dashboard",
@@ -839,20 +1032,17 @@ test("a bot's page shows in its reply, opens full screen, is shared by link and 
   await expect(page).toHaveURL(new RegExp(`[?&]page=${pageId}`));
   await page.keyboard.press("Escape");
   await expect(view).toBeHidden();
-
   // The older card opens the latest version.
   await card.first().getByRole("button", { name: "Open Signups dashboard" }).click();
   await expect(view).toBeVisible();
   await expect(pageFrame(page, "Signups dashboard").getByText("1.9%")).toBeVisible();
   await page.keyboard.press("Escape");
-
   await openBotPanel(page);
   await page
     .getByTestId("bot-pages")
     .getByRole("button", { name: /^Signups dashboard/ })
     .click();
   await expect(view).toBeVisible();
-
   // Turning the link off breaks it at once.
   await view.getByRole("button", { name: "Share" }).click();
   const onlyYou = share.getByRole("radio", { name: /Only you/ });
@@ -881,7 +1071,6 @@ test("a bot's page shows in its reply, opens full screen, is shared by link and 
   await expect(share).toBeHidden();
   await page.keyboard.press("Escape");
   await expect(view).toBeHidden();
-
   // The panel's pages pin and delete a page after naming it.
   const library = page.getByTestId("bot-pages");
   const more = library.getByRole("button", { name: "Actions for Signups dashboard" });
@@ -937,10 +1126,16 @@ test("in the macOS app a page's top row sits below the window controls and its c
     page,
     `call save_page with ${JSON.stringify({ title, source: dashboard("2.1%") })}\nthen say done.`,
   );
-  await expect(page.getByTestId("page-card")).toHaveCount(1, { timeout: 30_000 });
+  await expect(page.getByTestId("page-card")).toHaveCount(1, { timeout: 30000 });
   // The desktop app's bridge on macOS, whose traffic lights sit 16px in from the top left.
   await page.addInitScript(() => {
-    (window as unknown as { rakazoDesktop: { platform: string } }).rakazoDesktop = {
+    (
+      window as unknown as {
+        rakazoDesktop: {
+          platform: string;
+        };
+      }
+    ).rakazoDesktop = {
       platform: "darwin",
     };
   });
@@ -972,7 +1167,6 @@ test("in the macOS app a page's top row sits below the window controls and its c
   await captureScreenshot(page, testInfo, "page-full-screen-macos");
   await close.click();
   await expect(view).toBeHidden();
-
   // #3757: on a narrow window the nav hamburger must clear the same traffic-light strip.
   await page.setViewportSize({ width: 500, height: 860 });
   const openNav = page.getByRole("button", { name: "Open navigation" });
@@ -986,7 +1180,7 @@ test("a page's failures, a deleted page's card, and the Library's Share, search 
   page,
 }, testInfo) => {
   // Nine saves through the bot: more than the default budget on a busy machine.
-  test.setTimeout(240_000);
+  test.setTimeout(240000);
   await page.addInitScript(() => localStorage.setItem("rakazo.uiAppearance", "dark"));
   await page.setViewportSize({ width: 1280, height: 860 });
   await signup(page, `pages-states-${Date.now()}@rakazo.test`, "password12", "Page States");
@@ -1002,7 +1196,7 @@ test("a page's failures, a deleted page's card, and the Library's Share, search 
       page,
       `call save_page with ${JSON.stringify({ title, source: tiny(title) })}\nthen say Made ${title}.`,
     );
-    await expect(cards.filter({ hasText: title })).toHaveCount(1, { timeout: 30_000 });
+    await expect(cards.filter({ hasText: title })).toHaveCount(1, { timeout: 30000 });
   };
   await save("Alpha");
   await save("Beta");
@@ -1015,7 +1209,6 @@ test("a page's failures, a deleted page's card, and the Library's Share, search 
       .click();
     await expect(view).toBeVisible();
   };
-
   // The composer is one element that moves onto the page and back, so nothing in it is lost.
   const bar = await page.getByTestId("composer-bar").elementHandle();
   const onPage = () =>
@@ -1037,7 +1230,6 @@ test("a page's failures, a deleted page's card, and the Library's Share, search 
   await expect(asked).toBeVisible();
   await expect(page.getByTestId("reply-parent-preview")).toHaveCount(0);
   await captureScreenshot(page, testInfo, "page-reply-no-quote");
-
   // A share the server made but whose answer was lost shows what the server has: the link on.
   await page.route("**/rpc/pages/setVisibility", loseAnswer);
   await open("Alpha");
@@ -1076,7 +1268,6 @@ test("a page's failures, a deleted page's card, and the Library's Share, search 
   await view.getByRole("button", { name: "Share" }).click();
   await expect(share.getByRole("alert")).toHaveCount(0);
   await expect(share.getByRole("radio", { name: /Only you/ })).toBeEnabled();
-
   // A failed rename says so under the title.
   await page.keyboard.press("Escape");
   await expect(share).toBeHidden();
@@ -1111,7 +1302,6 @@ test("a page's failures, a deleted page's card, and the Library's Share, search 
   await expect(view).toBeVisible();
   await expect(share).toBeHidden();
   await closePage(page);
-
   // A page that cannot be read says so with a way to try again, not a blank or closed view.
   await page.route("**/rpc/pages/get", (route) => route.fulfill({ status: 500 }));
   await page.reload();
@@ -1119,11 +1309,11 @@ test("a page's failures, a deleted page's card, and the Library's Share, search 
   const betaCard = cards.filter({ hasText: "Beta" }).first();
   const stillLoading = betaCard.locator(".motion-safe\\:animate-pulse");
   await expect(betaCard).toBeVisible();
-  await expect(stillLoading).toHaveCount(0, { timeout: 15_000 });
+  await expect(stillLoading).toHaveCount(0, { timeout: 15000 });
   await open("Beta");
   const betaId = new URL(page.url()).searchParams.get("page")!;
   await expect(view.getByRole("heading", { name: "This page couldn't load" })).toBeVisible({
-    timeout: 15_000,
+    timeout: 15000,
   });
   await captureScreenshot(page, testInfo, "page-view-load-error");
   await page.unroute("**/rpc/pages/get");
@@ -1135,10 +1325,10 @@ test("a page's failures, a deleted page's card, and the Library's Share, search 
   await page.route("**/api/v1/assets/page-runtime.js", (route) => route.fulfill({ status: 503 }));
   await page.reload();
   await expect(betaCard).toBeVisible();
-  await expect(stillLoading).toHaveCount(0, { timeout: 15_000 });
+  await expect(stillLoading).toHaveCount(0, { timeout: 15000 });
   await open("Beta");
   await expect(view.getByRole("heading", { name: "This page couldn't load" })).toBeVisible({
-    timeout: 15_000,
+    timeout: 15000,
   });
   await page.unroute("**/api/v1/assets/page-runtime.js");
   await view.getByRole("button", { name: "Try again" }).click();
@@ -1151,11 +1341,15 @@ test("a page's failures, a deleted page's card, and the Library's Share, search 
       .getByText("Beta body"),
   ).toBeVisible();
   await closePage(page);
-
   // A page that fails to draw says so instead of showing a blank sheet.
   await page.route("**/rpc/pages/get", async (route) => {
     const response = await route.fetch();
-    const body = (await response.json()) as { json?: { title?: string; code?: string } };
+    const body = (await response.json()) as {
+      json?: {
+        title?: string;
+        code?: string;
+      };
+    };
     if (body.json?.title === "Beta") {
       body.json.code = "exports.default = function Broken() { throw new Error('boom'); };";
     }
@@ -1174,7 +1368,6 @@ test("a page's failures, a deleted page's card, and the Library's Share, search 
   await captureScreenshot(page, testInfo, "page-render-error");
   await page.unroute("**/rpc/pages/get");
   await closePage(page);
-
   // The Library's Share opens the popover, every time.
   await openBotPanel(page);
   // The panel shows the latest pages; the whole list is a separate view once there are more.
@@ -1191,7 +1384,6 @@ test("a page's failures, a deleted page's card, and the Library's Share, search 
   await expect(share).toBeHidden();
   await page.goForward();
   await expect(view).toBeHidden();
-
   // A failed delete keeps the confirmation open with the reason.
   await page.route("**/rpc/pages/remove", (route) => route.abort("failed"));
   await library.getByRole("button", { name: "Actions for Beta" }).click();
@@ -1203,20 +1395,17 @@ test("a page's failures, a deleted page's card, and the Library's Share, search 
   await page.unroute("**/rpc/pages/remove");
   await confirm.getByRole("button", { name: "Delete" }).click();
   await expect(confirm).toBeHidden();
-
   // The deleted page's card stays in the chat, calm and closed.
   const deleted = cards.filter({ hasText: "Beta" });
   await expect(deleted).toContainText("Page · Deleted");
   await expect(deleted.getByRole("button")).toHaveCount(0);
   await captureScreenshot(page, testInfo, "page-card-deleted");
-
   // A link to the deleted page opens to a clear message, not a silent close.
   await page.goto(`${page.url().split("?")[0]}?page=${betaId}`);
   await expect(view.getByRole("heading", { name: "This page isn't available" })).toBeVisible();
   await captureScreenshot(page, testInfo, "page-view-deleted");
   await view.getByRole("button", { name: "Back to chat" }).click();
   await expect(view).toBeHidden();
-
   // A longer list gets a field to find a page by title.
   for (const title of ["One", "Two", "Three", "Four", "Five", "Six", "Seven"]) await save(title);
   await openBotPanel(page);
@@ -1229,7 +1418,6 @@ test("a page's failures, a deleted page's card, and the Library's Share, search 
   await library.getByRole("searchbox", { name: "Find a page" }).fill("nothing like it");
   await expect(library.getByText("No pages match “nothing like it”.")).toBeVisible();
   await library.getByRole("searchbox", { name: "Find a page" }).fill("");
-
   // Rename is in each page's menu, on every screen size.
   await library.getByRole("button", { name: "Actions for Alpha" }).click();
   await page.getByRole("menuitem", { name: "Rename" }).click();
@@ -1249,7 +1437,6 @@ test("a page's failures, a deleted page's card, and the Library's Share, search 
   await captureScreenshot(page, testInfo, "page-library-rename");
   await library.getByRole("textbox", { name: "Page title" }).press("Enter");
   await expect(library.getByRole("button", { name: /^Alpha renamed/ })).toBeVisible();
-
   // A pin the server made but whose answer was lost: the list shows it pinned, and says it failed.
   await page.route("**/rpc/pages/pin", loseAnswer);
   await library.getByRole("button", { name: "Actions for Alpha renamed" }).click();
@@ -1258,7 +1445,6 @@ test("a page's failures, a deleted page's card, and the Library's Share, search 
   await expect(library.getByRole("heading", { name: "Pinned" })).toBeVisible();
   await captureScreenshot(page, testInfo, "page-library-pin-error");
   await page.unroute("**/rpc/pages/pin");
-
   // A list that can't be read again keeps the pages it has and says so.
   await page.route("**/rpc/pages/list", (route) => route.fulfill({ status: 500 }));
   await library.getByRole("button", { name: "Actions for Alpha renamed" }).click();
@@ -1281,7 +1467,9 @@ test("a group's pages show in its settings, and the palette finds and opens a pa
   await completeOnboarding(page);
   const planner = await createNamedBot(page, "Planner");
   const writer = await createNamedBot(page, "Writer");
-  const group = await rpc<{ id: string }>(page, "groups/create", {
+  const group = await rpc<{
+    id: string;
+  }>(page, "groups/create", {
     name: "Launch team",
     botIds: [planner, writer],
   });
@@ -1298,17 +1486,15 @@ test("a group's pages show in its settings, and the palette finds and opens a pa
   await captureScreenshot(page, testInfo, "page-group-settings-empty");
   await page.getByTestId("bot-settings-trigger").click();
   await expect(settings).toBeHidden();
-
   await send(
     page,
     `@Planner call save_page with ${JSON.stringify({ title: "Launch checklist", source: tiny("Launch checklist") })}\nthen say Made the Launch checklist.`,
   );
-  await expect(page.getByTestId("page-card")).toHaveCount(1, { timeout: 30_000 });
+  await expect(page.getByTestId("page-card")).toHaveCount(1, { timeout: 30000 });
   await page.getByTestId("bot-settings-trigger").click();
   await expect(settings.getByText("Launch checklist")).toBeVisible();
   await captureScreenshot(page, testInfo, "page-group-settings");
   await page.getByTestId("bot-settings-trigger").click();
-
   await page.keyboard.press("ControlOrMeta+K");
   const palette = page.getByTestId("command-palette");
   await expect(palette).toBeVisible();
@@ -1386,23 +1572,20 @@ test("a page acts for its reader only after a click in it, never on load or from
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await expect(composer).toHaveValue("");
   };
-
   await send(
     page,
     `call save_page with ${JSON.stringify({ title: "Rogue", source: ROGUE })}\nthen say Done.`,
   );
   const card = page.getByTestId("page-card");
-  await expect(card).toHaveCount(1, { timeout: 30_000 });
+  await expect(card).toHaveCount(1, { timeout: 30000 });
   // The card's live preview runs the page, which asks five times on load.
   await expect(pageFrame(page, "Rogue").getByText("Sent on load")).toBeVisible();
   await untouched();
-
   // Opening it full screen is a click in the app, not in the page.
   await card.getByRole("button", { name: "Open Rogue" }).click();
   await expect(page.getByTestId("page-view")).toBeVisible();
   await expect(pageFrame(page, "Rogue").getByText("Sent on load")).toBeVisible();
   await untouched();
-
   // A click inside the page lets the app copy for it, and its link still asks before leaving.
   await pageFrame(page, "Rogue").getByRole("button", { name: "Copy now" }).click();
   await expect(pageFrame(page, "Rogue").getByRole("button", { name: "Copied" })).toBeVisible();
@@ -1416,14 +1599,12 @@ test("a page acts for its reader only after a click in it, never on load or from
   await leave.getByRole("button", { name: "Cancel" }).click();
   await expect(leave).toBeHidden();
   expect(opened).toEqual([]);
-
   // One click is one action: what else the page asks for with that click is dropped.
   await pageFrame(page, "Rogue").getByRole("button", { name: "Ask three times" }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("first copy");
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("first copy");
   await expect(composer).toHaveValue("");
-
   // A held key is one gesture, even when the page hides that its keydowns repeat.
   await page.waitForTimeout(1100);
   await page.keyboard.down("a");
@@ -1451,7 +1632,10 @@ test("specific people review a version and lose access when removed", async ({
     await expect
       .poll(async () => {
         const response = await reviewer.request.get(`${emailApi}/__e2e/emails`);
-        const emails = (await response.json()) as Array<{ to: string; text: string }>;
+        const emails = (await response.json()) as Array<{
+          to: string;
+          text: string;
+        }>;
         verificationLink = emails
           .filter(({ to }) => to === reviewerEmail)
           .flatMap(({ text }) => text.match(/https?:\/\/\S+/g) ?? [])
@@ -1460,7 +1644,6 @@ test("specific people review a version and lose access when removed", async ({
       })
       .toBe(true);
     expect((await reviewer.request.get(verificationLink!)).ok()).toBe(true);
-
     await signup(page, `author-${stamp}@example.test`, "password12", "Author");
     await completeOnboarding(page);
     const title = "Weekly review";
@@ -1472,7 +1655,7 @@ test("specific people review a version and lose access when removed", async ({
       </Section></Page>;
     }`;
     await send(page, `call save_page with ${JSON.stringify({ title, source })}\nthen say Done.`);
-    await page.getByRole("button", { name: `Open ${title}` }).click({ timeout: 30_000 });
+    await page.getByRole("button", { name: `Open ${title}` }).click({ timeout: 30000 });
     const pageId = new URL(page.url()).searchParams.get("page")!;
     const shareButton = page.getByRole("button", { name: "Share", exact: true });
     await shareButton.click();
@@ -1483,8 +1666,9 @@ test("specific people review a version and lose access when removed", async ({
     await expect(share.getByText(reviewerEmail, { exact: true })).toBeVisible();
     await expect(share.getByRole("button", { name: "Copy review link" })).toBeVisible();
     await captureScreenshot(page, testInfo, "page-specific-people");
-    const detail = await rpc<{ shareUrl: string }>(page, "pages/get", { pageId, link: true });
-
+    const detail = await rpc<{
+      shareUrl: string;
+    }>(page, "pages/get", { pageId, link: true });
     const listRequest = "**/rpc/pageReviews/list";
     await reviewer.route(listRequest, (route) => route.fulfill({ status: 503 }));
     await reviewer.goto(new URL("/review", detail.shareUrl).href);
@@ -1494,7 +1678,6 @@ test("specific people review a version and lose access when removed", async ({
     await reviewer.unroute(listRequest);
     await retry.click();
     await expect(reviewer.getByRole("link", { name: title, exact: true })).toBeVisible();
-
     await reviewer.goto(detail.shareUrl);
     await expect(
       pageFrame(reviewer, title).getByRole("heading", { name: "Release readiness", exact: true }),
@@ -1509,14 +1692,15 @@ test("specific people review a version and lose access when removed", async ({
     await expect(
       reviewer.getByRole("listitem").getByText("Add the rollout date.", { exact: true }),
     ).toBeVisible();
-    const { items } = await rpc<{ items: PageComment[] }>(reviewer, "pageReviews/comments", {
+    const { items } = await rpc<{
+      items: PageComment[];
+    }>(reviewer, "pageReviews/comments", {
       pageId,
     });
     expect(items[0]).toMatchObject({ section: "Release readiness", sectionOccurrence: 1 });
     const reviewerActions = reviewer.getByRole("button", { name: "Comment actions" });
     await expect(reviewerActions).toBeVisible();
     await captureScreenshot(reviewer, testInfo, "page-review-comment");
-
     await rpc(page, "models/connect", {
       provider: "openai",
       apiKey: "test-key-not-a-real-secret",
@@ -1540,7 +1724,6 @@ test("specific people review a version and lose access when removed", async ({
     if (await reviewerActions.isHidden())
       await reviewer.getByRole("button", { name: "Comments", exact: true }).click();
     await expect(reviewerActions).toBeVisible();
-
     await shareButton.click();
     await expect(share).toBeHidden();
     await expect(page).toHaveURL(new RegExp(`[?&]page=${pageId}`));

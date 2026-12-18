@@ -1,6 +1,6 @@
 /**
  * The page icon in a 33 x 41 box: a sheet with a folded top-right corner, two lines and four
- * rising bars, coloured by the `pageIcon*` tokens and `pageIconBars`.
+ * rising bars, drawn with the app's semantic palette.
  */
 export const PAGE_ICON = {
   width: 33,

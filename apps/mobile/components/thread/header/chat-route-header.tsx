@@ -9,7 +9,7 @@ import { NativeSymbol } from "../../native/native-symbol";
 import { trailingHeaderOptions } from "../../native/sheet-header";
 import type { ChatTitleParams } from "./chat-header-title";
 import { ChatHeaderTitle } from "./chat-header-title";
-import { openInvite, threadHeaderRight } from "./thread-header-right";
+import { openBotMeetings, openInvite, threadHeaderRight } from "./thread-header-right";
 
 /**
  * Whether the chat sits beside the chat list, whether that list is hidden, and whether a
@@ -44,6 +44,7 @@ export function chatRouteHeader(
       color,
       onGroupSettings: () =>
         router.push({ pathname: "/group-settings", params: { groupId: groupId ?? "" } }),
+      onMeetings: botId ? () => openBotMeetings(router, botId) : undefined,
       onInvite: canInvite && botId ? () => openInvite(router) : undefined,
     }),
     ...threadHeaderLeft({ split, inboxHidden, foldActive, color }),

@@ -1,0 +1,16 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'ai.taskilo.coachhealth'
+version = '0.1.0'
+
+android {
+  namespace 'ai.taskilo.coachhealth'
+}
+
+dependencies {
+  implementation 'androidx.activity:activity:1.11.0'
+  implementation 'androidx.health.connect:connect-client:1.1.0'
+}

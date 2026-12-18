@@ -86,3 +86,20 @@ describe("chatAppTakeoverText", () => {
     expect(chatAppTakeoverText({ kind: "computer", state: "Done", text: "x" })).toBeUndefined();
   });
 });
+
+it("keeps instruction changes and credential destinations out of chat details", () => {
+  expect(
+    chatAppAskText({
+      kind: "ask",
+      text: "Update instructions?",
+      detail: "Private instructions",
+      instructionUpdate: {
+        botId: "bot",
+        before: "Private before",
+        after: "Private after",
+        reason: "Change",
+      },
+      actions: [{ id: "allow", label: "Allow" }],
+    }),
+  ).toBe(`Update instructions?\n${CHAT_APP_ASK_NOTE}`);
+});

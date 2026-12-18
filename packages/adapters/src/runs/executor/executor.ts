@@ -34,7 +34,6 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
   const browser =
     executorDeps.browser ?? createBrowserProvider(undefined, { sandbox: executorDeps.sandbox });
   const resolveConnectedModel = resolveConnectedRunModel.bind(undefined, executorDeps);
-
   // Run-scoped connector state (installed MCP sessions) outlives one attempt
   // but not its run, so the session side owns the lifetime: the connector ends
   // it when this worker observes the run's end, and bounds the rest itself.
@@ -82,7 +81,6 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
       baseDeps,
     ),
     retryRoutineRun: retryRoutineRun.bind(undefined, baseDeps),
-
     async continueRun(runId: string, workerId: string, onRunStarted?: () => void) {
       const run = await findContinuableRun(baseDeps, endRunConnectorState, runId);
       if (!run) return;

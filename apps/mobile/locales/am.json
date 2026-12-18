@@ -1,0 +1,11 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "Taskilo ፎቶዎችን በቦት መልእክት ላይ እንዲያያይዙ ካሜራዎን ይጠቀማል።",
+    "NSPhotoLibraryUsageDescription": "Taskilo ምስሎችን በቦት መልእክት ላይ እንዲያያይዙ የፎቶ ማከማቻዎን ይጠቀማል።",
+    "NSPhotoLibraryAddUsageDescription": "Taskilo ያወረዷቸውን ፎቶዎችና ቪዲዮዎች በፎቶ ማከማቻዎ ውስጥ ያስቀምጣል።",
+    "NSLocalNetworkUsageDescription": "Taskilo በአካባቢ አውታረ መረብዎ ያለውን የራስዎን Taskilo አገልጋይ ያገናኛል።",
+    "NSMicrophoneUsageDescription": "Taskilo ከቦቶችዎ ጋር ለሚያደርጉት የድምፅ ጥሪ ማይክሮፎንዎን ይጠቀማል።",
+    "NSSpeechRecognitionUsageDescription": "Taskilo በድምፅ ጥሪ ወቅት ንግግርዎን ወደ ጽሑፍ መልእክት ይቀይራል።",
+    "NSFaceIDUsageDescription": "Taskilo Face ID እንዲጠቀም ይፍቀዱ።"
+  }
+}

@@ -9,6 +9,25 @@ import SkillScreen from "../../app/(settings)/skill";
 import { announceToScreenReader } from "../native/announce";
 import { queryClient } from "../query/query";
 
+vi.mock("expo-router/react-navigation", () => ({
+  usePreventRemove: (enabled: boolean, callback: typeof mocks.prevent) => {
+    mocks.prevent = enabled ? callback : undefined;
+  },
+  useIsFocused: () => mocks.focused,
+}));
+vi.mock("react-native-svg", () => ({
+  default: "svg",
+  Svg: "svg",
+  Path: "path",
+  G: "g",
+  Circle: "circle",
+  Rect: "rect",
+  Ellipse: "ellipse",
+  Defs: "defs",
+  LinearGradient: "linearGradient",
+  RadialGradient: "radialGradient",
+  Stop: "stop",
+}));
 vi.mock("../spaces/organizations", () => ({
   useOrganizations: () => ({}),
   activeOrganization: () => ({ role: mocks.organizationRole }),
@@ -24,6 +43,10 @@ vi.mock("../../components/settings/settings-group", () => ({
 vi.mock("../native/announce", () => ({ announceToScreenReader: vi.fn() }));
 
 const mocks = vi.hoisted(() => ({
+  focused: true,
+  generation: 1,
+  prevent: undefined as undefined | ((event: { data: { action: string } }) => void),
+  dispatch: vi.fn(),
   organizationRole: "member",
   params: {} as { id?: string },
   options: {} as { title?: string; headerRight?: () => ReactNode },
@@ -43,20 +66,28 @@ vi.mock("../native/native", () => ({
   useThemedStyles: (create: () => unknown) => create(),
 }));
 vi.mock("../api/api", () => ({
+  currentApiEndpointGeneration: () => 1,
+  currentSpaceSelectionGeneration: () => 1,
+  subscribeSpaceSelection: () => () => {},
+  subscribeApiBase: () => () => {},
   rpc: mocks.rpc,
   currentApiBase: () => "https://app.example.test",
   selectedSpaceId: () => "space-1",
   captureApiRequestContext: async (spaceId: string | null = "space-1") => ({
     apiBase: "https://app.example.test",
-    sessionGeneration: 1,
+    sessionGeneration: mocks.generation,
     headers: spaceId ? { "x-rakazo-space-id": spaceId } : {},
   }),
 }));
-vi.mock("../api/session", () => ({ currentSessionGeneration: () => 1 }));
+vi.mock("../api/session", () => ({
+  subscribeSessionGeneration: () => () => {},
+  currentSessionGeneration: () => mocks.generation,
+}));
 vi.mock("expo-router", () => ({
   useLocalSearchParams: () => mocks.params,
   useRouter: () => ({ back: mocks.back }),
   useNavigation: () => ({
+    dispatch: mocks.dispatch,
     setOptions: (next: typeof mocks.options) => Object.assign(mocks.options, next),
   }),
 }));
@@ -122,6 +153,8 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   queryClient.clear();
   mocks.params = {};
+  mocks.focused = true;
+  mocks.generation = 1;
   mocks.organizationRole = "member";
   mocks.options = {};
   container = document.createElement("div");
@@ -238,6 +271,7 @@ it("opens a saved skill, saves an edit from the header, and deletes after a nati
     Array<{ text: string; onPress?: () => void }>,
   ];
   expect(title).toBe("Delete weekly-review?");
+  expect(buttons[0]).toMatchObject({ style: "cancel" });
   await act(async () => buttons.find((b) => b.text === "Delete")?.onPress?.());
   expect(mocks.rpc).toHaveBeenCalledWith("agentSkills/remove", { skillId: own.id }, pinned);
   expect(mocks.back).toHaveBeenCalled();
@@ -245,9 +279,16 @@ it("opens a saved skill, saves an edit from the header, and deletes after a nati
 
 it("shows a built-in skill read-only, without Save or Delete", async () => {
   mocks.params = { id: "builtin-1" };
-  mocks.rpc.mockResolvedValue({ ...own, id: "builtin-1", source: "builtin", readOnly: true });
+  mocks.rpc.mockResolvedValue({
+    ...own,
+    id: "builtin-1",
+    source: "builtin",
+    readOnly: true,
+    content: "<script>steps</script>",
+  });
   await render();
   expect(editor().readOnly).toBe(true);
+  expect(editor().value).toBe("<script>steps</script>");
   expect(mocks.options.headerRight).toBeUndefined();
   expect(container.textContent).not.toContain("Delete");
 });
@@ -276,8 +317,12 @@ it("creates a new skill from the template and goes back", async () => {
   expect(mocks.options.title).toBe("New skill");
   expect(editor().value).toContain("name: my-skill");
   const { save, unmount } = headerSave();
-  await act(async () => save?.click());
+  await act(async () => {
+    save?.click();
+    save?.click();
+  });
   unmount();
+  expect(mocks.rpc.mock.calls.filter(([proc]) => proc === "agentSkills/create")).toHaveLength(1);
   expect(mocks.rpc).toHaveBeenCalledWith(
     "agentSkills/create",
     { content: expect.stringContaining("name: my-skill") },
@@ -466,4 +511,53 @@ it.each([
   await act(async () => root.render(null));
   await pending.finish();
   expect(mocks.back).not.toHaveBeenCalled();
+});
+
+it("keeps a draft until discard is confirmed for its own account", async () => {
+  await render();
+  await type("First draft");
+  const back = () => mocks.prevent!({ data: { action: "back" } });
+  back();
+  expect(editor().value).toBe("First draft");
+  const discard = mocks.alert.mock.lastCall![2][1].onPress;
+  mocks.generation++;
+  await render();
+  expect(editor().value).not.toContain("First draft");
+  await type("Second draft");
+  await act(async () => discard());
+  expect(mocks.dispatch).not.toHaveBeenCalled();
+  expect(editor().value).toBe("Second draft");
+  back();
+  await act(async () => mocks.alert.mock.lastCall![2][1].onPress());
+  expect(mocks.dispatch).toHaveBeenCalledExactlyOnceWith("back");
+});
+
+it("ignores a late skill read after blur and reads fresh content on return", async () => {
+  mocks.params = { id: own.id };
+  const delayed = deferred<typeof own>();
+  const fresh = deferred<typeof own>();
+  mocks.rpc.mockReturnValueOnce(delayed.promise).mockReturnValueOnce(fresh.promise);
+  await render();
+  mocks.focused = false;
+  await render();
+  await act(async () => delayed.resolve(own));
+  expect(editor()).toBeNull();
+  mocks.focused = true;
+  await render();
+  expect(editor()).toBeNull();
+  await act(async () => fresh.resolve({ ...own, content: "Fresh" }));
+  await settle();
+  expect(editor().value).toBe("Fresh");
+});
+
+it("rejects a stale delete confirmation after changing accounts", async () => {
+  mocks.params = { id: own.id };
+  mocks.rpc.mockResolvedValue(own);
+  await render();
+  await act(async () => button("Delete").click());
+  const confirm = mocks.alert.mock.lastCall![2][1].onPress;
+  mocks.generation++;
+  await render();
+  await act(async () => confirm());
+  expect(mocks.rpc.mock.calls.some(([proc]) => proc === "agentSkills/remove")).toBe(false);
 });

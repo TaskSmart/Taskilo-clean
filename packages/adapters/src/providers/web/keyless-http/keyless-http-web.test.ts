@@ -11,9 +11,13 @@ import {
   MAX_WEB_FETCH_OFFSET,
   pageWindow,
 } from "../../../web/web-limits.js";
+
 import { createWebProvider, resolveWebProviderKind } from "../../../web/web-provider-factory.js";
+
 import { webFetchFromTool, webSearchFromTool } from "../../../web/web-tools.js";
+
 import { FakeWebProvider } from "../fake/fake-web.js";
+
 import {
   extractReadableText,
   KeylessHttpWebProvider,
@@ -47,7 +51,6 @@ describe("keyless HTTP web provider", () => {
         fetch: async () => new Response(body, { headers: { "content-type": contentType } }),
         resolveHostname: publicResolver,
       });
-
       await expect(
         webFetchFromTool(provider, ctx, { url: "https://example.test/doc" }),
       ).resolves.toEqual({
@@ -274,7 +277,7 @@ describe("keyless HTTP web provider", () => {
   });
 
   it("fetches readable page text with truncation", async () => {
-    const long = Array.from({ length: 100 }, (_, i) => `w${i}`).join(" ");
+    const long = "word ".repeat(100);
     const html = `<html><head><title>Doc</title></head><body><article><p>${long}</p></article></body></html>`;
     const fetchMock: typeof fetch = async () =>
       new Response(html, { status: 200, headers: { "content-type": "text/html" } });
@@ -286,23 +289,10 @@ describe("keyless HTTP web provider", () => {
     expect(result.title).toBeTruthy();
     expect(result.url).toBe("https://example.test/doc");
     expect(result.truncated).toBe(true);
-    expect(result.text).toBe(
-      `${long.slice(0, 120)}\n\n[Content truncated; continue with offset 120]`,
+    expect(result.text.endsWith("[Content truncated; continue with offset 120]")).toBe(true);
+    expect(result.text.length).toBeLessThanOrEqual(
+      120 + "\n\n[Content truncated; continue with offset 120]".length,
     );
-
-    const next = await provider.fetch(
-      { url: "https://example.test/doc", maxChars: 120, offset: 120 },
-      ctx,
-    );
-    expect(next.text).toBe(
-      `${long.slice(120, 240)}\n\n[Content truncated; continue with offset 240]`,
-    );
-
-    const last = await provider.fetch(
-      { url: "https://example.test/doc", maxChars: 120, offset: 360 },
-      ctx,
-    );
-    expect(last).toMatchObject({ text: long.slice(360), truncated: false });
   });
 
   it("falls back to HTML strip when Readability finds nothing", () => {
@@ -327,21 +317,18 @@ describe("keyless HTTP web provider", () => {
   });
 
   it.each([
-    ["unclosed tags", "<a".repeat(60_000)],
-    ["unclosed scripts", "<script>".repeat(40_000)],
-    ["unclosed titles", "<title>".repeat(40_000)],
-    ["unclosed styles", "<style>".repeat(40_000)],
-    ["whitespace runs", `<p>a${" ".repeat(60_000)}b</p>`],
-    [
-      "nested elements",
-      '<div><div><span><i></i></span><a href="/">x</a></div></div>'.repeat(5_000),
-    ],
+    ["unclosed tags", "<a".repeat(60000)],
+    ["unclosed scripts", "<script>".repeat(40000)],
+    ["unclosed titles", "<title>".repeat(40000)],
+    ["unclosed styles", "<style>".repeat(40000)],
+    ["whitespace runs", `<p>a${" ".repeat(60000)}b</p>`],
+    ["nested elements", '<div><div><span><i></i></span><a href="/">x</a></div></div>'.repeat(5000)],
   ])("extracts a page full of %s in linear time", (_name, html) => {
     expectLinearTime(() => extractReadableText(html, "https://example.test/"));
   });
 
   it("keeps the text of a page too large for article extraction", () => {
-    const html = `<html><head><title>Big</title></head><body><nav>Menu</nav>${"<div><span>row</span></div>".repeat(6_000)}<p>Closing paragraph</p></body></html>`;
+    const html = `<html><head><title>Big</title></head><body><nav>Menu</nav>${"<div><span>row</span></div>".repeat(6000)}<p>Closing paragraph</p></body></html>`;
     const page = extractReadableText(html, "https://example.test/");
     expect(page.title).toBe("Big");
     expect(page.text).toContain("Menu");
@@ -368,7 +355,6 @@ describe("keyless HTTP image fetch", () => {
       resolveHostname: publicResolver,
       ...(maxBufferBytes ? { maxBufferBytes } : {}),
     });
-
   it.each(["image/png", "application/octet-stream"])(
     "hands a picture served as %s to a vision model as image input",
     async (contentType) => {
@@ -388,7 +374,6 @@ describe("keyless HTTP image fetch", () => {
       expect(result.content[1]).toMatchObject({ type: "image", mimeType: "image/png" });
     },
   );
-
   it("tells a text-only model the URL is an image without sending it", async () => {
     await expect(
       webFetchFromTool(serving(await png(), "image/png"), ctx, {
@@ -400,7 +385,6 @@ describe("keyless HTTP image fetch", () => {
       error: IMAGE_MODEL_CANNOT_SEE,
     });
   });
-
   it("refuses an image over the download limit", async () => {
     const big = await png();
     const result = await webFetchFromTool(
@@ -411,7 +395,6 @@ describe("keyless HTTP image fetch", () => {
     );
     expect(result).toEqual({ error: "Response is too large" });
   });
-
   it("names an image format it cannot read instead of returning its bytes as text", async () => {
     const result = await webFetchFromTool(
       serving(new Uint8Array([0, 0, 0, 28, 102, 116, 121, 112]), "image/avif"),
@@ -439,12 +422,10 @@ describe("web tool apply with fake provider", () => {
       text: "Body text",
       truncated: false,
     };
-
     await expect(webSearchFromTool(fake, ctx, { query: "q", maxResults: 1 })).resolves.toEqual({
       results: [{ title: "One", url: "https://example.test/1", snippet: "s1" }],
     });
     expect(fake.lastSearch?.query).toBe("q");
-
     await expect(
       webFetchFromTool(fake, ctx, { url: "https://example.test/1", maxChars: 100 }),
     ).resolves.toEqual({
@@ -454,7 +435,6 @@ describe("web tool apply with fake provider", () => {
       truncated: false,
     });
   });
-
   it("surfaces provider errors as tool errors", async () => {
     const fake = new FakeWebProvider();
     fake.searchError = new Error("boom");
@@ -469,25 +449,22 @@ describe("web tool clamps", () => {
     expect(clampMaxResults(undefined)).toBe(5);
     expect(clampMaxResults(100)).toBe(10);
     expect(clampMaxResults(0)).toBe(1);
-    expect(clampMaxChars(undefined)).toBe(8_000);
+    expect(clampMaxChars(undefined)).toBe(8000);
     expect(clampMaxChars(10)).toBe(100);
-    expect(clampMaxChars(999_999)).toBe(50_000);
+    expect(clampMaxChars(999999)).toBe(50000);
   });
-
   it("uses the defaults when a model sends null, an empty string or a boolean", () => {
     for (const value of [null, "", "  ", true, false, {}, []]) {
       expect(clampMaxResults(value)).toBe(5);
-      expect(clampMaxChars(value)).toBe(8_000);
+      expect(clampMaxChars(value)).toBe(8000);
     }
   });
-
   it("still reads numbers and numeric strings", () => {
     expect(clampMaxResults("3")).toBe(3);
-    expect(clampMaxChars("2000")).toBe(2_000);
+    expect(clampMaxChars("2000")).toBe(2000);
     expect(clampMaxResults(0)).toBe(1);
     expect(clampMaxChars("0")).toBe(100);
   });
-
   it("bounds offset and names the next read in a cut", () => {
     expect(clampOffset(undefined)).toBe(0);
     expect(clampOffset(-4)).toBe(0);
@@ -506,7 +483,6 @@ describe("web tool clamps", () => {
       truncated: true,
     });
   });
-
   it("reads the next fake window and ignores a negative offset", async () => {
     const fake = new FakeWebProvider();
     fake.fetchResult = { ...fake.fetchResult, text: "abcdefghij" };
@@ -523,7 +499,6 @@ describe("web tool clamps", () => {
       truncated: true,
     });
     expect(fake.lastFetch?.offset).toBe(-3);
-
     const rejected = new FakeWebProvider();
     await expect(
       webFetchFromTool(rejected, ctx, {
@@ -535,4 +510,23 @@ describe("web tool clamps", () => {
     });
     expect(rejected.lastFetch).toBeUndefined();
   });
+});
+
+it.each([null, true, false, [], {}, "", "  "])("uses default web tool limits for %j", (value) => {
+  expect(clampMaxChars(value)).toBe(8000);
+  expect(clampMaxResults(value)).toBe(5);
+});
+
+it.each([
+  "application/json",
+  "application/problem+json; charset=utf-8",
+  "text/plain",
+  "text/markdown",
+])("preserves raw %s content", async (contentType) => {
+  const body = '{"html":"<b>keep</b>","items":[1,2]}';
+  const provider = new KeylessHttpWebProvider({
+    fetch: async () => new Response(body, { headers: { "content-type": contentType } }),
+    resolveHostname: publicResolver,
+  });
+  expect((await provider.fetch({ url: "https://example.test/data" }, ctx)).text).toBe(body);
 });

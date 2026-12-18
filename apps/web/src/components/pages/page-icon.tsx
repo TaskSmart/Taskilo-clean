@@ -1,5 +1,3 @@
-import { pageTileBars } from "@rakazo/ui-tokens";
-
 /** The page tile shown in a page card's footer. */
 export function PageTileIcon() {
   return (
@@ -10,18 +8,18 @@ export function PageTileIcon() {
         width="32.5"
         height="40.5"
         rx="7"
-        fill="var(--page-tile)"
-        stroke="var(--page-tile-edge)"
+        fill="var(--card)"
+        stroke="var(--border)"
         strokeWidth="0.5"
       />
-      <rect x="4.5" y="4.5" width="23.5" height="3.5" rx="1.75" fill="var(--page-tile-line)" />
-      <rect x="4.5" y="11.5" width="10.5" height="3.5" rx="1.75" fill="var(--page-tile-line)" />
+      <rect x="4.5" y="4.5" width="23.5" height="3.5" rx="1.75" fill="var(--muted-foreground)" />
+      <rect x="4.5" y="11.5" width="10.5" height="3.5" rx="1.75" fill="var(--muted-foreground)" />
       {[
         [4.5, 28.5],
         [11, 28.5],
         [18, 24.5],
         [24.5, 18.5],
-      ].map(([x, y], i) => (
+      ].map(([x, y]) => (
         <rect
           key={x}
           x={x}
@@ -29,7 +27,7 @@ export function PageTileIcon() {
           width="3.5"
           height={36 - (y ?? 0)}
           rx="1.75"
-          fill={pageTileBars[i]}
+          fill="var(--foreground)"
         />
       ))}
     </svg>

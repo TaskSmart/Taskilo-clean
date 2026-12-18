@@ -10,25 +10,39 @@ import type {
   AutoReviewResult,
   CacheCapabilities,
 } from "@rakazo/adapter-kit";
+
 import type { AutoReviewJudgeDecision } from "@rakazo/core";
+
 import { redactSecrets } from "@rakazo/core";
+
 import { sitesInText } from "@rakazo/core/egress";
+
 import { z } from "zod";
+
 import { resolveDeploymentModel } from "../models/deployment-model.js";
+
 import { parseModelJson } from "../models/model-json.js";
+
 import { secretValuesToRedact } from "../models/model-secret.js";
+
 import { LOCAL_PROVIDER_ID } from "../runtime/pi/models/pi-local-provider.js";
+
 import { localModelIds } from "../runtime/pi/models/pi-local-provider-id.js";
+
 import {
   autoReviewInstructions,
   buildAutoReviewPrompt,
   truncateReviewText,
 } from "./auto-review.prompt.js";
+
 import { decisionModel, includedDecisionModel } from "./decision-models.js";
 
-const DEFAULT_TIMEOUT_MS = 10_000;
-const MAX_ARGS_CHARS = 8_000;
+const DEFAULT_TIMEOUT_MS = 10000;
+
+const MAX_ARGS_CHARS = 8000;
+
 const MAX_REASON_CHARS = 160;
+
 const SENSITIVE_REVIEW_ARG_KEY =
   /password|secret|token|api[_-]?key|authorization|cookie|credential/i;
 
@@ -49,14 +63,20 @@ export type AutoReviewJudgeResult = AutoReviewResult;
 export type AutoReviewProviderKind = "llm" | "jev" | "scripted";
 
 export const JEV_AUTO_REVIEW_PROVIDER = "jev";
+
 export const SCRIPTED_AUTO_REVIEW_PROVIDER = "scripted";
+
 export const DEFAULT_JEV_MODEL = "jev-latest";
+
+export function deploymentAutoReviewDefault(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.RAKAZO_AUTO_REVIEW === "1" || env.RAKAZO_AUTO_REVIEW === "true";
+}
 
 export function autoReviewTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.RAKAZO_AUTO_REVIEW_TIMEOUT_MS?.trim();
   if (!raw) return DEFAULT_TIMEOUT_MS;
   const value = Number(raw);
-  if (!Number.isFinite(value) || value < 200 || value > 30_000) return DEFAULT_TIMEOUT_MS;
+  if (!Number.isFinite(value) || value < 200 || value > 30000) return DEFAULT_TIMEOUT_MS;
   return Math.floor(value);
 }
 
@@ -116,23 +136,19 @@ export function resolveAutoReviewChecker(
   if (kind === "scripted") {
     return { provider: SCRIPTED_AUTO_REVIEW_PROVIDER, model: "scripted" };
   }
-
   const overrideProvider = env.RAKAZO_AUTO_REVIEW_PROVIDER?.trim();
   const overrideModel = env.RAKAZO_AUTO_REVIEW_MODEL?.trim();
   if (overrideProvider && overrideModel && !isVerifierKind(overrideProvider)) {
     return { provider: overrideProvider, model: overrideModel };
   }
-
   if (included && !overrideProvider && !overrideModel) {
     const model = includedDecisionModel(env);
     if (model) return { provider: model.provider, model: model.id };
   }
-
   const localIds = localModelIds(env);
   if (localIds[0]) {
     return { provider: LOCAL_PROVIDER_ID, model: localIds[0]! };
   }
-
   const deployment = resolveDeploymentModel(env);
   if (!deployment.model) return null;
   return { provider: deployment.provider, model: deployment.model };
@@ -190,7 +206,6 @@ export function isAutoReviewCheckerConfigured(input: {
   if (checker.provider === JEV_AUTO_REVIEW_PROVIDER) return Boolean(typesafeApiKey(env));
   if (checker.provider === SCRIPTED_AUTO_REVIEW_PROVIDER) return true;
   if (checker.provider === LOCAL_PROVIDER_ID) return localModelIds(env).length > 0;
-
   const decision = decisionModel(checker.provider, checker.model);
   if (decision?.deploymentApiKey(env)) return true;
   const deployment = resolveDeploymentModel(env);
@@ -253,24 +268,35 @@ function redactNestedReviewValue(value: unknown, secrets: string[]): unknown {
  * where it sends, plus every address named in the part left out, so a cut never hides where data
  * goes. The bound keeps the review fast and under the reviewer's argument limit.
  */
-export const MAX_REVIEW_COMMAND_CHARS = 6_000;
-const COMMAND_HEAD_CHARS = 4_200;
-const COMMAND_TAIL_CHARS = 1_600;
+export const MAX_REVIEW_COMMAND_CHARS = 6000;
+
+const COMMAND_HEAD_CHARS = 4200;
+
+const COMMAND_TAIL_CHARS = 1600;
+
 const MAX_LEFT_OUT_ADDRESSES = 20;
+
 /** Room for a cut command once serialized, under the reviewer's argument limit. */
-const MAX_REVIEWED_COMMAND_ARGS = 7_500;
+const MAX_REVIEWED_COMMAND_ARGS = 7500;
+
 /** Below this the cut stops shrinking; what is left asks as too long to review. */
 const MIN_SHOWN_COMMAND_CHARS = 400;
+
 const MAX_ADDRESS_CHARS = 200;
 
 /** Shell words split here; `=` too, so `--url=https://…` yields the URL and a query keeps its host. */
 const WORD_SEPARATORS = /[\s<>"'`|;&()=,]+/;
+
 const URL_WORD = /^[a-z][a-z0-9+.-]*:\/\//i;
+
 /** Mail, ssh, scp and git name a host after `@`. */
 const USER_AT_HOST_WORD = /^[^@]+@[^@]+$/;
+
 /** A whole word that is an IPv4 address, with an optional port and path; `10.0.0.1.sink.example` is a host. */
 const IPV4_WORD = /^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:\/\S*)?$/;
+
 const MAX_HOST_CHARS = 253;
+
 /**
  * An IPv6 address, bracketed or bare: eight hex groups, or fewer around one `::`. Clock times and
  * MAC addresses have neither shape.
@@ -446,15 +472,15 @@ function readStrictVerdict(text: string): z.infer<typeof AutoReviewVerdict> | un
 /** JSON.parse keeps the last of repeated keys; call only on text it has already accepted. */
 function hasRepeatedTopLevelKey(json: string): boolean {
   const keys = new Set<string>();
-  const colon = /\s*:/y;
   let depth = 0;
   for (let i = 0; i < json.length; i++) {
     const ch = json[i];
     if (ch === '"') {
       const start = i;
       for (i++; json[i] !== '"'; i++) if (json[i] === "\\") i++;
-      colon.lastIndex = i + 1;
-      if (depth === 1 && colon.test(json)) {
+      let next = i + 1;
+      while (next < json.length && /\s/.test(json[next]!)) next++;
+      if (depth === 1 && json[next] === ":") {
         const key: string = JSON.parse(json.slice(start, i + 1));
         if (keys.has(key)) return true;
         keys.add(key);
@@ -495,6 +521,7 @@ export async function runAutoReviewJudge(
           model: {
             provider: input.checker.provider,
             id: input.checker.model,
+            ...(input.checker.credentialId ? { connectionId: input.checker.credentialId } : {}),
             apiKey: input.oauth ? undefined : input.apiKey,
             accountId: input.accountId,
             gatewayId: input.gatewayId,
@@ -551,13 +578,7 @@ export async function runAutoReviewJudge(
         ? timeoutSignal.aborted
           ? `timed out after ${timeoutMs}ms`
           : "timed out (parent deadline)"
-        : `failed: ${truncateReviewText(
-            redactSecrets(
-              error instanceof Error ? `${error.name}: ${error.message}` : String(error),
-              secrets,
-            ),
-            200,
-          )}`;
+        : `failed: ${truncateReviewText(redactSecrets(error instanceof Error ? `${error.name}: ${error.message}` : String(error), secrets), 200)}`;
       // biome-ignore lint/suspicious/noConsole: Emit one sanitized checker diagnostic.
       console.warn(`[auto-review] checker ${redactSecrets(modelLabel, secrets)} ${detail}`);
       return {
@@ -566,7 +587,6 @@ export async function runAutoReviewJudge(
         reason: timedOut ? "Checker timed out." : "Checker failed.",
       };
     }
-
     if (failed || !text) {
       return { decision: "error", model: modelLabel, reason: "Checker returned no decision." };
     }
@@ -582,7 +602,14 @@ export async function runAutoReviewJudge(
 }
 
 export type LlmAutoReviewOptions = {
-  onUsage?: (event: Extract<AgentRuntimeEvent, { type: "usage" }>) => Promise<unknown>;
+  onUsage?: (
+    event: Extract<
+      AgentRuntimeEvent,
+      {
+        type: "usage";
+      }
+    >,
+  ) => Promise<unknown>;
   runtime: AgentRuntime;
   checker: AutoReviewChecker;
   apiKey?: string;
@@ -609,10 +636,10 @@ export type LlmAutoReviewOptions = {
   timeoutMs?: number;
 };
 
+/** Existing JSON-text LLM checker, behind the same Auto Review interface as Jev. */
 /** JSON-text LLM checker, behind the same Auto Review interface as Jev. */
 export class LlmAutoReviewProvider implements AutoReviewProvider {
   constructor(private readonly options: LlmAutoReviewOptions) {}
-
   describe(): AdapterDescriptor<AutoReviewCapabilities> {
     return {
       id: "llm",
@@ -621,7 +648,6 @@ export class LlmAutoReviewProvider implements AutoReviewProvider {
       capabilities: { offline: false, keyless: false },
     };
   }
-
   async review(request: AutoReviewRequest, context: AdapterContext): Promise<AutoReviewResult> {
     if (reviewArgsTooLong(request)) {
       return {

@@ -198,7 +198,7 @@ export function meetingVoiceReady(
         resolveVoiceTarget(deps, actor, { botId, signal }),
         loadDefaultVoiceCredential(deps, actor, undefined, signal, "transcribe"),
       ]);
-      if (!listener || !(await voiceProviderFor(deps, listener.cred.provider)).transcribe) {
+      if (!listener || !(await voiceProviderFor(deps, actor, listener.cred.provider)).transcribe) {
         return false;
       }
       if (!(speaker.deployment || listener.deployment)) return true;

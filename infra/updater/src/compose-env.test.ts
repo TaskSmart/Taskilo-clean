@@ -57,9 +57,7 @@ const NOT_PASSED: Record<string, string> = {
     "the Claude Code CLI runs only from a source checkout; the images do not include it",
   EMAIL_EMULATOR: "ignored when NODE_ENV=production",
   BILLING_EMULATOR: "ignored when NODE_ENV=production",
-  NODE_USE_ENV_PROXY:
-    "Node's own proxy switch, read to match it; Compose sends proxied traffic through HTTP_PROXY",
-  NODE_OPTIONS: "Node's own startup flags, read to match its proxy switch; never set by Compose",
+  NODE_OPTIONS: "never inherit arbitrary host runtime options or preloads in containers",
   NODE_TLS_REJECT_UNAUTHORIZED:
     "Node's own switch, read so a hostname CONNECT stays off while verification is disabled",
   AWS_KMS_PROFILE: "for maintainer laptops; servers use AWS_KMS_ACCESS_KEY_ID and its secret",
@@ -100,8 +98,15 @@ const NOT_PASSED: Record<string, string> = {
  * gets the owner database login, so neither process holds one that bypasses row-level security.
  */
 const DENIED = {
-  api: ["DATABASE_MIGRATION_URL"],
-  worker: ["BETTER_AUTH_SECRET", "DATABASE_MIGRATION_URL"],
+  api: ["DATABASE_MIGRATION_URL", "RAKAZO_UPDATER_TOKEN", "RAKAZO_UPDATER_URL"],
+  // Sandbox billing belongs to the API and its operator CLI.
+  worker: [
+    "BETTER_AUTH_SECRET",
+    "DATABASE_MIGRATION_URL",
+    "PAYPAL_SANDBOX_CLIENT_ID",
+    "PAYPAL_SANDBOX_CLIENT_SECRET",
+    "PAYPAL_SANDBOX_PLAN_ID",
+  ],
 } as const;
 
 /** Reads a source scan cannot see: names held in constants or read by third-party SDKs. */

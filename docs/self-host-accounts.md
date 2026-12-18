@@ -446,6 +446,9 @@ iOS, `sudo swcutil developer-mode -e true` on macOS, where the app must also liv
 # iOS and the macOS desktop app (dev.rakazo.desktop): <Apple Team ID>.<bundle id>, comma-separated.
 # Served as /.well-known/apple-app-site-association.
 PASSKEY_APPLE_APP_IDS=ABCDE12345.com.rakazo.app,ABCDE12345.dev.rakazo.desktop
+# Override the default ai.taskilo.app only for a separately signed Android application.
+# Set only fingerprints belonging to this application on this server.
+PASSKEY_ANDROID_PACKAGE=ai.taskilo.app
 # Android: SHA-256 fingerprints of the app signing certificates, comma-separated.
 # Served as /.well-known/assetlinks.json and accepted as passkey origins.
 PASSKEY_ANDROID_CERT_SHA256=AA:BB:...:FF

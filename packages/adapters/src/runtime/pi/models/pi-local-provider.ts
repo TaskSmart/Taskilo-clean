@@ -1,14 +1,17 @@
 import type { Model, MutableModels, Provider, ProviderStreams } from "@earendil-works/pi-ai";
 import { createProvider } from "@earendil-works/pi-ai";
+
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+
 import { normalizeOpenAiCompatibleBaseUrl } from "@rakazo/contracts";
 import type { Dispatcher } from "undici";
-import { Agent, EnvHttpProxyAgent } from "undici";
 import { pacerTokensPerMinute } from "../../../models/endpoints/token-pacer.js";
 import { declaredVisionModelIds, inputModalities } from "../../../models/model-modalities.js";
+import { createNodeFetchDispatcher } from "../../../network/proxy-dispatcher.js";
 import { fetchPairedWithDispatcher } from "../../../network/undici-fetch.js";
 import { MODEL_STREAM_AGENT_TIMEOUTS } from "../pi-runtime-limits.js";
 import { splitLeadingThinkBlock } from "../stream/pi-think-tags.js";
+
 import { LOCAL_PROVIDER_ID, localModelIds, localModelsApiKey } from "./pi-local-provider-id.js";
 
 /** Reasoning effort names for an OpenAI-style chat completions server that accepts them. */
@@ -36,8 +39,10 @@ export function localVisionModelIds(): ReadonlySet<string> {
 export const LOCAL_REASONING_MODELS_ENV = "RAKAZO_LOCAL_REASONING_MODELS";
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1";
-const DEFAULT_CONTEXT_WINDOW = 32_768;
-const DEFAULT_MAX_TOKENS = 4_096;
+
+const DEFAULT_CONTEXT_WINDOW = 32768;
+
+const DEFAULT_MAX_TOKENS = 4096;
 
 export function localBaseUrl(): string {
   const value = process.env.RAKAZO_LOCAL_MODELS_URL?.trim() || DEFAULT_BASE_URL;
@@ -58,6 +63,13 @@ export function localBaseUrl(): string {
   return normalizeOpenAiCompatibleBaseUrl(value);
 }
 
+/**
+ * A token count from the environment, or the default when unset.
+ *
+ * Token limits are only meaningful as finite positive integers, so anything
+ * else is a configuration mistake. Throwing beats `Number(x) || default`, which
+ * would accept a negative window and silently swallow a typo as the default.
+ */
 /** Throws instead of `Number(x) || default`, which would swallow a typo or accept a negative window. */
 function tokenLimit(name: string, fallback: number): number {
   const raw = process.env[name]?.trim();
@@ -93,17 +105,9 @@ function localModel(id: string): Model<"openai-completions"> {
 
 let localDispatcher: Dispatcher | undefined;
 
-/** Node's built-in fetch, which local servers used before, honors HTTP(S)_PROXY only when asked to. */
-function nodeFetchUsesEnvProxy(): boolean {
-  const flags = [...process.execArgv, ...(process.env.NODE_OPTIONS?.split(/\s+/) ?? [])];
-  return process.env.NODE_USE_ENV_PROXY === "1" || flags.includes("--use-env-proxy");
-}
-
-/** A queued local server can stay silent for minutes; the runtime's own timeouts bound it. */
+// The runtime enforces the stream deadlines, including time spent in a local server's queue.
 function localModelFetch(baseFetch?: typeof globalThis.fetch): typeof globalThis.fetch {
-  localDispatcher ??= nodeFetchUsesEnvProxy()
-    ? new EnvHttpProxyAgent(MODEL_STREAM_AGENT_TIMEOUTS)
-    : new Agent(MODEL_STREAM_AGENT_TIMEOUTS);
+  localDispatcher ??= createNodeFetchDispatcher(MODEL_STREAM_AGENT_TIMEOUTS);
   const dispatcher = localDispatcher;
   const transport = fetchPairedWithDispatcher(baseFetch);
   return (input, init) =>
@@ -124,10 +128,10 @@ function localApi(): ProviderStreams {
   };
 }
 
+/** The provider, or undefined when no local models are configured. */
 export function localProvider(): Provider | undefined {
   const ids = localModelIds();
   if (!ids.length) return undefined;
-  // Fail on a bad pacing limit with the other token limits, not on the first model call.
   pacerTokensPerMinute(LOCAL_PROVIDER_ID);
   return createProvider({
     id: LOCAL_PROVIDER_ID,
@@ -147,6 +151,7 @@ export function localProvider(): Provider | undefined {
   });
 }
 
+/** Register the local provider on a Models collection. No-op when unconfigured. */
 export function registerLocalProvider(models: MutableModels): MutableModels {
   const provider = localProvider();
   if (provider) models.setProvider(provider);

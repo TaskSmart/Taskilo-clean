@@ -176,7 +176,9 @@ async function stopStuckToolLoop(ctx: RunContext, toolName: string, refusal?: To
   flushPendingTools(reply);
   await saveLatestStepScreenshot(ctx);
   // Calls that had not finished when the loop was stopped never ran to the end.
-  reply.messageSegments = withReplyToolOutcomes(reply, "stopped");
+  reply.messageSegments = withReplyToolOutcomes(reply, "stopped").filter(
+    (block) => block.kind !== "coach_plan" && block.kind !== "coach_log",
+  );
   if (!(await renewRunLease(deps, runId, workerId, fence))) return;
   if (reply.messageSegments.length > 0) {
     await publishMessage(deps, run, "bot", redactBlocks(reply.messageSegments, ctx.secrets));

@@ -10,6 +10,28 @@ const catalog = [
 const me = { defaultProvider: "acme", defaultModel: "fast" };
 
 describe("botModelState", () => {
+  it("keeps named connections for the same model distinct even when one is the Space default", () => {
+    const connections = ["work", "personal"].map((id) => ({
+      ...credentials[0]!,
+      id,
+      label: id,
+      modelId: "fast",
+    }));
+    const state = botModelState({ credentials: connections, catalog, me, modelKey: "" });
+    const choice = state.choices.find(
+      (row) => row.modelId === "fast" && row.providerLabel === "acme (personal)",
+    );
+    expect(choice?.key).toBeDefined();
+    const key = state.savedModelKey(choice!.key);
+    expect(botModelPick(key)).toMatchObject({
+      modelProvider: "acme",
+      modelId: "fast",
+      modelCredentialId: "personal",
+    });
+    const next = botModelState({ credentials: [connections[1]!], catalog, me, modelKey: key });
+    expect(next.shownKey).toBe(key);
+    expect(next.choices.find((row) => row.key === key)?.providerLabel).toBe("acme (personal)");
+  });
   it("shows the Space default's model and thinking levels while the bot follows it", () => {
     const state = botModelState({
       credentials,

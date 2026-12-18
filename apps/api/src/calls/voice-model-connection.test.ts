@@ -85,6 +85,7 @@ describe("synthesizeVoice through a model connection", () => {
     },
   };
   const voicePrisma = {
+    voiceConnectionUsage: { create: vi.fn().mockResolvedValue({}) },
     spaceSettingOverride: { findUnique: vi.fn().mockResolvedValue(null) },
     userVoicePreference: { findFirst: vi.fn().mockResolvedValue(linkedPreference) },
   };

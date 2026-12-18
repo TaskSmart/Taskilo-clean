@@ -25,6 +25,7 @@ import {
 import { chatPreferencesSelect } from "@rakazo/db";
 import { isAdmin } from "../auth/admins.js";
 import { effectiveSandboxProvider } from "../computers/computer-provider-config.js";
+import { dashboardRole } from "../deployment/dashboard-access.js";
 import type { RouterDeps } from "../router.js";
 
 export { createAdapterContext as computerContext } from "@rakazo/adapter-kit";
@@ -41,6 +42,8 @@ export async function meDto(deps: RouterDeps, actor: Actor): Promise<Me> {
       where: { id: actor.userId },
       select: {
         email: true,
+        emailVerified: true,
+        deactivatedAt: true,
         name: true,
         timezone: true,
         locale: true,
@@ -55,6 +58,7 @@ export async function meDto(deps: RouterDeps, actor: Actor): Promise<Me> {
     isAdmin(deps, actor.userId),
     deps.meetings?.visible(actor),
   ]);
+  const role = await dashboardRole(deps, actor.userId, user);
   // Where the deployment runs computers once an admin's choice in Settings applies.
   const sandboxProvider = effectiveSandboxProvider(setup.settings, deps.env.sandboxProvider);
   const deploymentLabs = deps.env.deploymentLabs ?? [];
@@ -73,9 +77,15 @@ export async function meDto(deps: RouterDeps, actor: Actor): Promise<Me> {
     email: user.email,
     name: user.name,
     spaceId: actor.spaceId,
-    isDeploymentOwner: false,
+    isDeploymentOwner: actor.isDeploymentOwner,
+    canOpenAdminDashboard: role !== null,
+    dashboardRole: role ?? undefined,
+    canManageDashboardAdmins: role === "owner",
     isAdmin: admin,
     needsModel: setup.needsModel,
+    memoryEditingAvailable: true,
+    memoryPromptBudgetAvailable: true,
+    canManageModelCredentials: deps.env.userModelCredentialsEnabled !== false,
     defaultProvider: canonicalPiProviderId(setup.model?.provider ?? deps.env.defaultProvider),
     defaultModel: setup.model?.modelId ?? deps.env.defaultModel,
     // Set only while the active default is the deployment's own, running on host credentials.

@@ -9,10 +9,13 @@ import {
   HELPER_RESULT_TRIGGER,
   truncatePlainText,
 } from "@rakazo/core";
+
 import type { PrismaClient } from "@rakazo/db";
+
 import { Prisma } from "@rakazo/db";
 
 const RECENT_LIMIT = 20;
+
 // Background ticket work belongs on the board, not in the activity list. A background helper and
 // the turn passing on its result show in the chat, on the helper's card.
 const ACTIVITY_HIDDEN_TRIGGERS = [
@@ -20,11 +23,13 @@ const ACTIVITY_HIDDEN_TRIGGERS = [
   BACKGROUND_HELPER_TRIGGER,
   HELPER_RESULT_TRIGGER,
 ] as const;
+
 // The prompt of these runs is written by the product, not the user, so it is no preview.
 const SYSTEM_PROMPT_TRIGGERS: readonly string[] = [
   "created",
   "call_end",
 ] as const satisfies readonly RunTrigger[];
+
 const TERMINAL_STATUSES = ["completed", "failed", "cancelled"] as const;
 
 function promptSnippet(prompt: string, max = 120): string {
@@ -34,7 +39,11 @@ function promptSnippet(prompt: string, max = 120): string {
 }
 
 export function activityPreview(
-  input: { trigger: string; prompt: string; sourceBlocks?: unknown },
+  input: {
+    trigger: string;
+    prompt: string;
+    sourceBlocks?: unknown;
+  },
   max = 120,
 ): Pick<RunActivityRow, "promptSnippet" | "agentMessage"> {
   if (SYSTEM_PROMPT_TRIGGERS.includes(input.trigger))
@@ -68,8 +77,11 @@ export function activityPreview(
 export function activityNotificationsEnabled(
   groupId: string | null,
   notifyOnFinish: boolean,
+  snoozedUntil?: Date | null,
 ): boolean {
-  return groupId !== null || notifyOnFinish;
+  return (
+    !(snoozedUntil && snoozedUntil.getTime() > Date.now()) && (groupId !== null || notifyOnFinish)
+  );
 }
 
 export async function listSpaceRuns(
@@ -108,7 +120,6 @@ export async function listSpaceRuns(
         ? [{ updatedAt: "desc" }, { id: "desc" }]
         : [{ completedAt: "desc" }, { updatedAt: "desc" }, { id: "desc" }],
   });
-
   return rows.map((row) => ({
     runId: row.id,
     botId: row.botId,
@@ -137,7 +148,11 @@ async function latestFinishedRunPerChat(
   actor: Actor,
   statuses: RunStatus[],
 ): Promise<string[]> {
-  const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+  const rows = await prisma.$queryRaw<
+    Array<{
+      id: string;
+    }>
+  >`
     SELECT id FROM (
       SELECT DISTINCT ON (COALESCE('group:' || t."groupId", 'bot:' || r."botId")) r.id, r."completedAt", r."updatedAt"
       FROM runs r

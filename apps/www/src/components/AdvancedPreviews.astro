@@ -1,0 +1,527 @@
+---
+import anthropicLogo from "@rakazo/ui-web/assets/provider-logos/anthropic.svg?url";
+import claudeLogo from "@rakazo/ui-web/assets/provider-logos/claude-color.svg?url";
+import geminiLogo from "@rakazo/ui-web/assets/provider-logos/gemini-color.svg?url";
+import googleLogo from "@rakazo/ui-web/assets/provider-logos/google-color.svg?url";
+import githubLogo from "./brand-logos/github.svg?url";
+import gmailLogo from "./brand-logos/gmail.svg?url";
+import notionLogo from "./brand-logos/notion.svg?url";
+import slackLogo from "./brand-logos/slack.svg?url";
+import { LandingBotAvatar } from "./LandingBotAvatar";
+import gptLogo from "./provider-logos/chatgpt.svg?url";
+
+const models = [
+  { name: "Claude", logo: claudeLogo },
+  { name: "GPT", logo: gptLogo, mono: true },
+  { name: "Gemini", logo: geminiLogo },
+];
+const apps = [
+  { name: "Gmail", logo: gmailLogo },
+  { name: "Slack", logo: slackLogo },
+  { name: "GitHub", logo: githubLogo, mono: true },
+  { name: "Notion", logo: notionLogo, mono: true },
+];
+const chats = [
+  { bot: "inbox", name: "Inbox Manager", message: "Your reply is ready to review" },
+  { bot: "chief", name: "Chief of Staff", message: "Tomorrow’s briefing is ready" },
+  { bot: "sales", name: "Sales Outbound", message: "Two follow-ups need your review" },
+];
+const providers = [
+  { name: "Anthropic", logo: anthropicLogo, mono: true },
+  { name: "OpenAI", logo: gptLogo, mono: true },
+  { name: "Google", logo: googleLogo },
+];
+const voiceBars = [7, 13, 19, 11, 26, 16, 27, 12, 20, 14, 7];
+const callTranscript = ["“I drafted the reply.", "Want to review it?”"];
+const days = ["Mon", "Tue", "Wed", "Thu", "Fri"];
+---
+
+<section id="advanced" class="section advanced-previews" aria-labelledby="advanced-heading">
+  <div class="section-intro advanced-intro">
+    <h2 id="advanced-heading" class="section-heading">Make Taskilo work your way</h2>
+    <button type="button" class="preview-motion" data-preview-motion aria-label="Pause animations" title="Pause animations" hidden>
+      <svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor" aria-hidden="true">
+        <path class="pause-icon" d="M6 4h2.5v12H6zm5.5 0H14v12h-2.5z" />
+        <path class="play-icon" d="M7 4v12l9-6z" />
+      </svg>
+    </button>
+    <button type="button" class="preview-motion" data-preview-replay aria-label="Replay animations" title="Replay animations" hidden>
+      <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true">
+        <path d="M3 3v5h5M3.4 8a7 7 0 1 1 .4 5" />
+      </svg>
+    </button>
+  </div>
+  <div class="advanced-grid">
+    <article class="advanced-card">
+      <h3>Choose a model for each bot</h3>
+      <p>Give each bot a model that suits its work, from quick inbox triage to deeper research.</p>
+      <div class="advanced-scene model-scene" data-advanced-scene aria-hidden="true">
+        <div class="bot-name"><LandingBotAvatar botId="inbox" size={30} animated /><strong>Inbox Manager</strong></div>
+        <div class="model-picker">
+          <span class="model-selection"></span>
+          <ul class="model-list">
+            {models.map(({ name, logo, mono }) => (
+              <li class="model-option">
+                <img class:list={["preview-logo", { "preview-logo--mono": mono }]} src={logo} width="18" height="18" alt="" />
+                <span>{name}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </article>
+
+    <article class="advanced-card">
+      <h3>Connect the apps you use</h3>
+      <p>Give your bots access to the tools they need for the jobs you assign.</p>
+      <div class="advanced-scene app-scene" data-advanced-scene aria-hidden="true">
+        <div class="app-hub"><img src="/brand/taskilo-mark.svg" width="38" height="38" alt="" /><strong>Taskilo</strong></div>
+        <div class="app-link"></div>
+        <ul class="app-endpoints">
+          {apps.map(({ name, logo, mono }, index) => (
+            <li class="app-endpoint" style={`--step: ${index}`}>
+              <img class:list={["preview-logo", { "preview-logo--mono": mono }]} src={logo} width="18" height="18" alt="" />
+              <span class="app-label">{name}</span>
+              <span class="scene-check">✓</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </article>
+
+    <article class="advanced-card">
+      <h3>Find the chats that need you</h3>
+      <p>Pin a bot you use often and mark a conversation unread to come back to it.</p>
+      <div class="advanced-scene chat-scene" data-advanced-scene aria-hidden="true">
+        <ul>
+          {chats.map(({ bot, name, message }, index) => (
+            <li class:list={["chat-row", { "chat-pinned": index === 0, "chat-previous": index === 1 }]}>
+              <LandingBotAvatar botId={bot} size={27} animated={index === 0} />
+              <div><strong>{name}</strong><span>{message}</span></div>
+              {index === 0 && <span class="scene-chip pin-label">Pinned</span>}
+              {index === 2 && <span class="unread-dot"></span>}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </article>
+
+    <article class="advanced-card">
+      <h3>Talk through the next step</h3>
+      <p>Call a bot to discuss a task and decide what should happen next.</p>
+      <div class="advanced-scene call-scene" data-advanced-scene aria-hidden="true">
+        <div class="call-header">
+          <div class="bot-name"><LandingBotAvatar botId="chief" size={30} animated /><strong>Chief of Staff</strong></div>
+          <div class="call-wave">
+            {voiceBars.map((height, index) => <i style={`--height: ${height}px; --step: ${index}`}></i>)}
+          </div>
+        </div>
+        <div class="call-message">
+          {callTranscript.map((phrase, index) => <span style={`--step: ${index}`}>{phrase}{" "}</span>)}
+        </div>
+        <span class="scene-chip call-review">Ready for review</span>
+      </div>
+    </article>
+
+    <article class="advanced-card">
+      <h3>Bring your own API keys</h3>
+      <p>Connect your provider accounts in Settings to use their models in Taskilo.</p>
+      <div class="advanced-scene key-scene" data-advanced-scene aria-hidden="true">
+        <ul>
+          {providers.map(({ name, logo, mono }, index) => (
+            <li class="key-row" style={`--step: ${index}`}>
+              <div class="provider-name">
+                <img class:list={["preview-logo", { "preview-logo--mono": mono }]} src={logo} width="18" height="18" alt="" />
+                <strong>{name}</strong>
+              </div>
+              <span class="key-mask">••••••••</span><span class="scene-chip key-ready">Ready</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </article>
+
+    <article class="advanced-card">
+      <h3>Turn a request into a routine</h3>
+      <p>Ask in chat for a recurring task, or start a routine when an event happens.</p>
+      <div class="advanced-scene routine-scene" data-advanced-scene aria-hidden="true">
+        <div class="routine-request">“Summarize my inbox every weekday at 9.”</div>
+        <ul class="routine-days">
+          {days.map((day, index) => (
+            <li style={`--step: ${index}`}><span>{day}</span><strong class="routine-event">9:00</strong></li>
+          ))}
+        </ul>
+        <span class="scene-chip routine-ready">✓ Routine scheduled</span>
+      </div>
+    </article>
+  </div>
+</section>
+
+<script>
+  const section = document.querySelector("#advanced");
+  const motion = section?.querySelector<HTMLButtonElement>("[data-preview-motion]");
+  const replay = section?.querySelector<HTMLButtonElement>("[data-preview-replay]");
+  if (section && motion && replay && "IntersectionObserver" in window) {
+    const observer = new IntersectionObserver((entries) => {
+      for (const { target, intersectionRatio } of entries) {
+        // Start when the example is readable. Keep its place when it scrolls away.
+        if (intersectionRatio >= 0.65) target.setAttribute("data-in-view", "");
+        if (intersectionRatio < 0.1) target.removeAttribute("data-in-view");
+      }
+    }, { threshold: [0.1, 0.65] });
+    const scenes = section.querySelectorAll<HTMLElement>("[data-advanced-scene]");
+    for (const scene of scenes) observer.observe(scene);
+
+    const setPaused = (paused: boolean) => {
+      section.toggleAttribute("data-previews-paused", paused);
+      const label = paused ? "Play animations" : "Pause animations";
+      motion.setAttribute("aria-label", label);
+      motion.setAttribute("title", label);
+    };
+
+    motion.addEventListener("click", () => setPaused(!section.hasAttribute("data-previews-paused")));
+    replay.addEventListener("click", () => {
+      for (const scene of scenes) {
+        for (const animation of scene.getAnimations({ subtree: true })) {
+          if (animation instanceof CSSAnimation) animation.currentTime = 0;
+        }
+      }
+      setPaused(false);
+    });
+    section.setAttribute("data-preview-ready", "");
+    motion.hidden = false;
+    replay.hidden = false;
+  }
+</script>
+
+<style>
+  .advanced-intro { display: flex; align-items: start; gap: 12px; }
+  .preview-motion {
+    width: 36px;
+    height: 36px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--line-2);
+    border-radius: 50%;
+    background: var(--surface);
+    color: var(--muted-2);
+    cursor: pointer;
+  }
+  .preview-motion:hover { color: var(--ink); }
+  .preview-motion[hidden],
+  .play-icon,
+  [data-previews-paused] .pause-icon { display: none; }
+  [data-previews-paused] .play-icon { display: inline; }
+
+  .advanced-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    margin-top: 28px;
+  }
+
+  .advanced-card {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-card);
+    padding: clamp(18px, 3vw, 30px);
+    background: var(--surface);
+  }
+
+  :global(:root[data-theme="dark"]) .advanced-card { background: var(--panel-2); }
+
+  .advanced-card h3 {
+    margin: 0;
+    color: var(--ink);
+    font-size: clamp(1.15rem, 2vw, 1.45rem);
+    font-weight: 600;
+    letter-spacing: -0.025em;
+  }
+
+  .advanced-card p {
+    margin: 8px 0 20px;
+    color: var(--muted-2);
+    font-size: 0.9375rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+
+  .advanced-scene {
+    display: grid;
+    min-width: 0;
+    min-height: 174px;
+    align-content: center;
+    gap: 10px;
+    margin-top: auto;
+    padding: 14px clamp(12px, 2.5vw, 34px);
+    overflow: hidden;
+    border-radius: 14px;
+    border: 1px solid var(--line-2);
+    background: var(--surface-soft);
+    color: var(--ink);
+    font-size: 0.8125rem;
+  }
+
+  :global(:root[data-theme="dark"]) .advanced-scene { background: var(--panel); }
+
+  .advanced-scene ul { list-style: none; margin: 0; padding: 0; }
+  .bot-name { display: flex; gap: 9px; align-items: center; min-width: 0; }
+  .bot-name strong, .key-row strong { font-weight: 600; }
+  .scene-chip {
+    width: fit-content;
+    border-radius: 999px;
+    padding: 3px 8px;
+    background: var(--surface-soft);
+    color: var(--site-accent);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .preview-logo { display: block; flex: none; object-fit: contain; }
+  :global(:root[data-theme="dark"]) .preview-logo--mono { filter: invert(1); }
+
+  .model-picker {
+    --row-size: 30px;
+    --row-gap: 4px;
+    --row-step: calc(var(--row-size) + var(--row-gap));
+    position: relative;
+  }
+  .model-list { position: relative; display: grid; gap: var(--row-gap); }
+  .model-option {
+    display: flex;
+    height: var(--row-size);
+    gap: 10px;
+    align-items: center;
+    padding: 0 10px;
+  }
+  .model-selection {
+    position: absolute;
+    inset: 0 0 auto;
+    display: grid;
+    height: var(--row-size);
+    place-items: center end;
+    padding-inline-end: 10px;
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+    background: var(--surface);
+    translate: 0 var(--row-step);
+  }
+  .model-selection::after {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--site-accent);
+    content: "";
+  }
+
+  .app-scene {
+    grid-template-columns: auto minmax(16px, 1fr) minmax(0, 4fr);
+    align-items: center;
+    gap: 0;
+    container-type: inline-size;
+  }
+  .app-hub { display: grid; justify-items: center; gap: 3px; padding-inline: 10px; }
+  .app-hub strong { color: var(--site-accent); font-size: 0.75rem; }
+  .app-link {
+    position: relative;
+    height: 1px;
+    background: var(--line-2);
+    transform-origin: left;
+  }
+  .app-link::after {
+    position: absolute;
+    top: -2px;
+    left: 0;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--site-accent);
+    opacity: 0;
+    content: "";
+  }
+  .app-endpoints {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .app-endpoint {
+    --connect-delay: calc(650ms + var(--step) * 370ms);
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 3px 6px;
+    align-items: center;
+    padding: 6px 8px;
+    border: 1px solid var(--line-2);
+    border-radius: 7px;
+    background: var(--surface);
+    font-size: 0.75rem;
+  }
+  .app-label { grid-row: 2; grid-column: 1 / -1; }
+  .scene-check { justify-self: end; color: var(--site-accent); font-weight: 650; }
+
+  @container (min-width: 335px) {
+    .app-endpoint { grid-template-columns: auto minmax(0, 1fr) auto; padding-block: 8px; }
+    .app-label { grid-area: auto; }
+  }
+
+  .chat-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 9px;
+    min-height: 47px;
+    align-items: center;
+    border-radius: 8px;
+    padding: 3px 8px;
+  }
+  .chat-pinned { z-index: 1; background: var(--surface); }
+  .chat-row div { min-width: 0; }
+  .chat-row div > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-row div > span { color: var(--muted-2); font-size: 0.6875rem; }
+  .unread-dot { width: 7px; height: 7px; margin-inline: 5px; border-radius: 50%; background: var(--site-accent); }
+
+  .call-header { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .call-wave { display: flex; align-items: center; gap: 3px; height: 28px; color: var(--site-accent); }
+  .call-wave i { width: 3px; height: var(--height); border-radius: 9px; background: currentColor; }
+  .call-message, .routine-request {
+    width: fit-content;
+    border: 1px solid var(--line-2);
+    border-radius: 12px;
+    padding: 8px 11px;
+    background: var(--surface);
+  }
+
+  .key-scene ul { display: grid; gap: 6px; }
+  .key-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 8px;
+    align-items: center;
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+    padding: 6px 9px;
+    background: var(--surface);
+  }
+  .key-mask { color: var(--muted-2); letter-spacing: 0.025em; }
+  .provider-name { display: flex; gap: 8px; align-items: center; min-width: 0; }
+
+  .routine-days { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+  .routine-days li {
+    display: grid;
+    gap: 4px;
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+    text-align: center;
+    padding: 5px 2px;
+    background: var(--surface);
+    font-size: 0.75rem;
+    color: var(--muted-2);
+  }
+  .routine-event { border-radius: 5px; padding: 2px 0; background: var(--surface-soft); color: var(--site-accent); }
+
+  @media (prefers-reduced-motion: no-preference) {
+    [data-preview-ready] .advanced-scene {
+      --start: 0ms;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @media (min-width: 701px) {
+      [data-preview-ready] .advanced-card:nth-child(even) .advanced-scene { --start: 800ms; }
+    }
+
+    [data-preview-ready] .model-selection {
+      animation: switch-model 430ms var(--ease) calc(var(--start) + 690ms) both;
+    }
+    [data-preview-ready] .model-scene .bot-name { --nod: 1080ms; }
+    [data-preview-ready] .chat-pinned { --nod: 1420ms; }
+    [data-preview-ready] .call-scene .bot-name { --nod: 1680ms; }
+    [data-preview-ready] :is(.bot-name, .chat-pinned) > :global(svg) {
+      --face-cycle: 1.5s ease-in-out calc(var(--start) + var(--nod) - 300ms) both;
+      animation: preview-nod 520ms ease-in-out calc(var(--start) + var(--nod)) both;
+    }
+
+    [data-preview-ready] .app-link::after {
+      animation: connection-signal 480ms linear calc(var(--start) + 240ms) both;
+    }
+    [data-preview-ready] .app-endpoint {
+      animation: connect-app 260ms ease-out calc(var(--start) + var(--connect-delay)) both;
+    }
+    [data-preview-ready] .scene-check {
+      animation: item-appear 240ms ease-out calc(var(--start) + var(--connect-delay) + 110ms) both;
+    }
+
+    [data-preview-ready] .pin-label { animation: item-appear 300ms var(--ease) calc(var(--start) + 460ms) both; }
+    [data-preview-ready] .chat-pinned { animation: pin-chat 680ms ease-in-out calc(var(--start) + 730ms) both; }
+    [data-preview-ready] .chat-previous { animation: move-chat 580ms ease-in-out calc(var(--start) + 840ms) both; }
+    [data-preview-ready] .unread-dot { animation: item-appear 300ms var(--ease) calc(var(--start) + 2140ms) both; }
+
+    [data-preview-ready] .call-wave i {
+      animation: voice-phrase 1160ms ease-in-out calc(var(--start) + 200ms + var(--step) * 10ms) 2 both;
+    }
+    [data-preview-ready] .call-message { animation: item-appear 300ms var(--ease) calc(var(--start) + 280ms) both; }
+    [data-preview-ready] .call-message span {
+      animation: reveal-transcript 320ms ease-out calc(var(--start) + 330ms + var(--step) * 1160ms) both;
+    }
+    [data-preview-ready] .call-review { animation: item-appear 300ms var(--ease) calc(var(--start) + 2800ms) both; }
+
+    [data-preview-ready] .key-ready {
+      animation: item-appear 300ms var(--ease) calc(var(--start) + 600ms + var(--step) * 550ms) both;
+    }
+    [data-preview-ready] .routine-request { animation: item-appear 300ms var(--ease) calc(var(--start) + 80ms) both; }
+    [data-preview-ready] .routine-event {
+      animation: item-appear 290ms var(--ease) calc(var(--start) + 1s + var(--step) * 245ms) both;
+    }
+    [data-preview-ready] .routine-ready { animation: item-appear 300ms var(--ease) calc(var(--start) + 2680ms) both; }
+
+    #advanced .advanced-scene:not([data-in-view]) :global(*),
+    #advanced[data-previews-paused] .advanced-scene :global(*),
+    #advanced .advanced-scene:not([data-in-view]) .app-link::after,
+    #advanced[data-previews-paused] .advanced-scene .app-link::after {
+      animation-play-state: paused;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .preview-motion { display: none; }
+  }
+
+  @keyframes switch-model { from { translate: 0 0; } }
+  @keyframes preview-nod {
+    33% { transform: translateY(2px) rotate(7deg); }
+    66% { transform: translateY(-1px) rotate(-3deg); }
+  }
+  @keyframes connection-signal {
+    0% { left: 0; opacity: 0; }
+    10%, 85% { opacity: 1; }
+    100% { left: calc(100% - 5px); opacity: 0; }
+  }
+  @keyframes connect-app { from { opacity: 0.6; } }
+  @keyframes item-appear { from { opacity: 0; translate: 0 4px; } }
+  @keyframes pin-chat {
+    from { translate: 0 100%; }
+    22% { translate: 0 100%; scale: 1.02; }
+  }
+  @keyframes move-chat {
+    from { translate: 0 -100%; }
+    50% { translate: 0 -50%; opacity: 0.12; }
+  }
+  @keyframes voice-phrase {
+    0%, 100% { scale: 1 0.14; }
+    16%, 56% { scale: 1 1; }
+    32%, 70% { scale: 1 0.38; }
+    83% { scale: 1 0.78; }
+  }
+  @keyframes reveal-transcript { from { opacity: 0; } }
+
+  @media (max-width: 480px) {
+    .advanced-intro { flex-wrap: wrap; gap: 10px; }
+    .advanced-intro h2 { flex-basis: 100%; text-wrap: balance; }
+  }
+
+  @media (max-width: 700px) {
+    .advanced-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>

@@ -1,25 +1,37 @@
 import type { AppBootstrap, LabFeature, Me } from "@rakazo/contracts";
+
 import { ATTACHMENT_MAX_BYTES, attachmentMaxBytes, parseLabs } from "@rakazo/contracts";
+
 import { displayIdentityResult } from "@rakazo/core";
+
 import { identityLabels } from "@rakazo/i18n/identity-display";
+
 import { initialBootstrapTarget } from "./bootstrap-target";
+
 import { markOnce } from "./platform/performance";
+
 import { rpc, selectedSpaceId } from "./query/rpc";
 
 let labs: readonly LabFeature[] = [];
+
 let maxUploadSizeBytes = ATTACHMENT_MAX_BYTES;
+
 export function getMaxUploadSizeBytes() {
   return maxUploadSizeBytes;
 }
+
 const capabilityListeners = new Set<() => void>();
+
 export function getLabs() {
   return labs;
 }
+
 /** Applies a saved Labs list at once, so routes and menus follow without a reload. */
 export function setLabs(next: readonly LabFeature[]) {
   labs = next;
   for (const listener of capabilityListeners) listener();
 }
+
 export function subscribeLabs(listener: () => void) {
   capabilityListeners.add(listener);
   return () => {
@@ -41,6 +53,7 @@ const initialTarget = initialBootstrapTarget(
   window.location.pathname,
   Boolean(window.rakazoDesktop),
 );
+
 if (initialTarget) {
   const { botId, groupId } = initialTarget;
   const promise = requestBootstrap(botId, undefined, groupId);
@@ -50,6 +63,7 @@ if (initialTarget) {
   primedBootstrap = { botId, groupId, promise };
 }
 
+/** The speculative first-load bootstrap, left in place for the shell to take. */
 /** The speculative first-load bootstrap, left in place for the shell to take. */
 export function peekInitialBootstrap(): Promise<AppBootstrap> | undefined {
   // Only the speculative first load may be shared with the subscription gate.

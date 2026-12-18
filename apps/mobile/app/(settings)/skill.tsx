@@ -2,8 +2,9 @@ import { ph } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import { canShareWithOrganization } from "@rakazo/core";
 import { useQuery } from "@tanstack/react-query";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { useState } from "react";
+import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { useIsFocused, usePreventRemove } from "expo-router/react-navigation";
+import { useRef, useState, useSyncExternalStore } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -17,6 +18,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { NativeActionButton } from "../../components/native/native-action-button";
 import { SettingsGroup, SettingsSwitch } from "../../components/settings/settings-group";
 import { errorText } from "../../lib/api/user-error";
+import { mobileRequestOwner, subscribeMobileRequestOwner } from "../../lib/api-request-owner";
 import { mobileTokens } from "../../lib/appearance/appearance";
 import { useSideInsets } from "../../lib/layout/side-insets";
 import { announceToScreenReader } from "../../lib/native/announce";
@@ -36,8 +38,13 @@ Steps the agent should follow.
 /** One skill's SKILL.md: your own skills are edited here, built-in and plugin skills only read. */
 export default function SkillScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
+  const owner = useSyncExternalStore(
+    subscribeMobileRequestOwner,
+    mobileRequestOwner,
+    mobileRequestOwner,
+  );
   // A different skill in the same screen starts from its own content, never the previous one's.
-  return <SkillEditor key={id ?? ""} id={id} />;
+  return <SkillEditor key={`${owner}:${id ?? ""}`} id={id} />;
 }
 
 function SkillEditor({ id }: { id?: string }) {
@@ -50,7 +57,11 @@ function SkillEditor({ id }: { id?: string }) {
   const styles = useThemedStyles(createStyles);
   const { t } = useLingui();
   const skillRead = formRead(rpcQuery("agentSkills/get", { skillId: id ?? "" }));
-  const skillQuery = useQuery({ ...skillRead, enabled: Boolean(id) }, queryClient);
+  const focused = useIsFocused();
+  const skillQuery = useQuery(
+    { ...skillRead, subscribed: focused, enabled: Boolean(id) && focused },
+    queryClient,
+  );
   const skill = skillQuery.data ?? null;
   const loading = skillQuery.isFetching && !skill;
   const [edited, setDraft] = useState<string | null>(null);
@@ -58,6 +69,7 @@ function SkillEditor({ id }: { id?: string }) {
   const saveFailure = (failure: Error) => errorText(failure, t`Could not save skill`);
   const deleteFailure = (failure: Error) => errorText(failure, t`Could not delete skill`);
 
+  const leaving = useRef(false);
   const save = useSave({
     save: async (content: string, send) => {
       if (skill) return send("agentSkills/update", { skillId: skill.id, content });
@@ -68,18 +80,49 @@ function SkillEditor({ id }: { id?: string }) {
       return null;
     },
     onSaved: (saved) => {
-      if (saved) queryClient.setQueryData(skillRead.queryKey, saved);
-      else router.back();
+      if (saved) {
+        queryClient.setQueryData(skillRead.queryKey, saved);
+        setDraft(null);
+      } else {
+        leaving.current = true;
+        router.back();
+      }
     },
     onFailed: (failure) => announceToScreenReader(saveFailure(failure)),
   });
   const remove = useSave({
     save: (skillId: string, send) => send("agentSkills/remove", { skillId }),
-    onSaved: () => router.back(),
+    onSaved: () => {
+      leaving.current = true;
+      router.back();
+    },
     onFailed: (failure) => announceToScreenReader(deleteFailure(failure)),
     closesScreen: true,
   });
   const busy = save.pending || remove.pending;
+  const navigation = useNavigation();
+  const [discarding, setDiscarding] = useState(false);
+  const dirty = edited !== null && edited !== (skill?.content ?? NEW_SKILL_TEMPLATE);
+  usePreventRemove((busy || dirty) && !discarding, ({ data }) => {
+    if (leaving.current) {
+      navigation.dispatch(data.action);
+      return;
+    }
+    if (busy) return;
+    const owner = mobileRequestOwner();
+    Alert.alert(t`Discard changes?`, undefined, [
+      { text: t`Keep editing`, style: "cancel" },
+      {
+        text: t`Discard`,
+        style: "destructive",
+        onPress: () => {
+          if (owner !== mobileRequestOwner()) return;
+          setDiscarding(true);
+          navigation.dispatch(data.action);
+        },
+      },
+    ]);
+  });
   const error = save.error
     ? saveFailure(save.error)
     : remove.error
@@ -95,12 +138,14 @@ function SkillEditor({ id }: { id?: string }) {
 
   function confirmDelete() {
     if (!skill) return;
+    const owner = mobileRequestOwner();
     Alert.alert(t`Delete ${ph({ name: skill.name })}?`, undefined, [
       { text: t`Cancel`, style: "cancel" },
       {
         text: t`Delete`,
         style: "destructive",
         onPress: () => {
+          if (owner !== mobileRequestOwner()) return;
           save.reset();
           remove.run(skill.id);
         },
@@ -123,6 +168,7 @@ function SkillEditor({ id }: { id?: string }) {
         },
   });
 
+  if (!focused) return null;
   return (
     <SafeAreaView edges={["bottom"]} style={styles.screen}>
       <ScrollView

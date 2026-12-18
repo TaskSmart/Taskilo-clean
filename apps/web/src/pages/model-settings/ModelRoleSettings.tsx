@@ -210,7 +210,7 @@ export function ModelRoleSettings({
       billing: "",
     }),
     creditOfferingId: choice.creditOfferingId,
-    providerName: choice.creditOfferingId ? t`Rakazo credits` : choice.connectionName,
+    providerName: choice.creditOfferingId ? t`Taskilo credits` : choice.connectionName,
     ...(choice.credentialId ? { credentialId: choice.credentialId } : {}),
   }));
   // A pinned row runs on its connection; others on the provider's newest.
@@ -223,7 +223,7 @@ export function ModelRoleSettings({
       : [];
   const providerName = (choice: ModelRoleChoice) => {
     const named =
-      (choice.creditOfferingId ? t`Rakazo credits` : undefined) ||
+      (choice.creditOfferingId ? t`Taskilo credits` : undefined) ||
       (choice.credentialId &&
         options.find((option) => option.credentialId === choice.credentialId)?.providerName);
     if (named) return named;
@@ -347,6 +347,7 @@ export function ModelRoleSettings({
                 // Blank until loaded, so an unloaded role never reads as unconfigured.
                 !settings ? "\u00a0" : deployment ? modelLabel(deployment) : defaultLabel,
                 deploymentSource,
+                deployment && { ...deployment, modelLabel: modelLabel(deployment) },
               )}
               label={hideHeading ? defaultLabel : t`Change ${title}`}
               options={options}
@@ -421,13 +422,20 @@ export function ModelRoleSettings({
                 </>
               ) : null}
               <RoleModelPicker
-                trigger={rolePickerTrigger(name, providerName(choice))}
+                trigger={rolePickerTrigger(name, providerName(choice), {
+                  ...choice,
+                  modelLabel: name,
+                })}
                 label={t`Change ${name}`}
                 options={options}
                 current={choice}
                 defaultOption={
                   isPrimary && role !== "main" && deployment
-                    ? { label: modelLabel(deployment), included: settings?.deploymentIncluded }
+                    ? {
+                        label: modelLabel(deployment),
+                        included: settings?.deploymentIncluded,
+                        model: { ...deployment, modelLabel: modelLabel(deployment) },
+                      }
                     : undefined
                 }
                 providers={providers}

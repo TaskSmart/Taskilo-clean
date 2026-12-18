@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-
 import { ORPCError } from "@orpc/client";
 import type { AgentSkillCatalogEntry } from "@rakazo/contracts";
 import { deferred, flush } from "@rakazo/core/test-async";
@@ -10,8 +9,29 @@ import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), get: vi.fn() }));
+const scope = vi.hoisted(() => ({
+  user: "user-test",
+  session: "session-test",
+  space: "space-test",
+  generation: 0,
+}));
+
+const api = vi.hoisted(() => ({
+  list: vi.fn().mockResolvedValue([]),
+  create: vi.fn(),
+  get: vi.fn(),
+}));
 const organization = vi.hoisted(() => ({ id: "org-1", role: "member" }));
+
+vi.mock("../../lib/auth/auth", () => ({
+  authClient: {
+    useSession: () => ({
+      isPending: false,
+      data: { user: { id: scope.user }, session: { id: scope.session } },
+    }),
+  },
+}));
+
 const memoryApi = vi.hoisted(() => ({
   list: vi.fn(async () => []),
   remove: vi.fn(),
@@ -23,6 +43,7 @@ const memoryApi = vi.hoisted(() => ({
     omitted: [],
   })),
 }));
+
 // One space, so no "Available in" choice appears.
 vi.mock("../../components/integrations/space-availability", () => ({
   AvailabilityControl: () => null,
@@ -37,20 +58,28 @@ vi.mock("../../lib/query/rpc", () => {
     rpc: client,
     rpcForSpace: () => client,
     createSpaceRpc: () => client,
-    selectedSpaceId: () => null,
+    selectedSpaceId: () => scope.space,
+    currentSpaceSelectionGeneration: () => scope.generation,
+    subscribeSpaceSelection: () => () => {},
   };
 });
+
 vi.mock("../../lib/pages/artifact-open", () => ({ downloadArtifactBytes: vi.fn() }));
+
 vi.mock("@lingui/react/macro", () => {
   const t = (parts: TemplateStringsArray, ...values: unknown[]) => String.raw(parts, ...values);
   return { useLingui: () => ({ t }), Trans: ({ children }: { children: ReactNode }) => children };
 });
+
 vi.mock("@rakazo/ui-web", () => {
   const Container = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
-    Button: ({ variant: _variant, ...props }: ComponentProps<"button"> & { variant?: string }) => (
-      <button {...props} />
-    ),
+    Button: ({
+      variant: _variant,
+      ...props
+    }: ComponentProps<"button"> & {
+      variant?: string;
+    }) => <button {...props} />,
     SectionHeading: ({
       variant: _variant,
       ...props
@@ -80,6 +109,7 @@ vi.mock("@rakazo/ui-web", () => {
 });
 
 import { downloadArtifactBytes } from "../../lib/pages/artifact-open";
+
 import { spaceQueries } from "../../lib/query/query";
 
 vi.mock("../../lib/spaces/organizations", () => ({
@@ -92,6 +122,7 @@ vi.mock("../../lib/spaces/organizations", () => ({
 import { AgentSkills, KnowledgeSection } from "./KnowledgeSection";
 
 const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
 let queryClient = newClient();
 
 afterEach(() => {
@@ -155,6 +186,177 @@ it("disables skill rows while a completed save is refreshing the catalog", async
   }
 });
 
+it("labels the skills tab as shared and badges built-in and plugin skills", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const catalog: AgentSkillCatalogEntry[] = [
+    {
+      id: "builtin:interrogate",
+      name: "Interrogate",
+      description: "Review a change",
+      source: "builtin",
+      readOnly: true,
+    },
+    {
+      id: "plugin:mail",
+      name: "Triage mail",
+      description: "Sort the inbox",
+      source: "plugin",
+      readOnly: true,
+    },
+    {
+      id: "user-1",
+      name: "greeting",
+      description: "Greet politely",
+      source: "user",
+      readOnly: false,
+    },
+  ];
+  api.list.mockReset().mockResolvedValue([]);
+  api.get.mockReset();
+  api.list.mockResolvedValueOnce(catalog);
+  api.get.mockImplementation(async ({ skillId }: { skillId: string }) => {
+    const entry = catalog.find((skill) => skill.id === skillId);
+    if (!entry) throw new Error(`Missing skill: ${skillId}`);
+    return { ...entry, content: "Steps", createdAt: "", updatedAt: "" };
+  });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const button = (text: string) => {
+    const found = [...container.querySelectorAll("button")].find((entry) =>
+      entry.textContent?.includes(text),
+    );
+    if (!found) throw new Error(`Missing button: ${text}`);
+    return found;
+  };
+  try {
+    await show(root, <KnowledgeSection botId="bot-fixture" onSkillsChange={() => undefined} />);
+    expect(container.textContent).toContain("Shared skills");
+    expect(button("Interrogate").textContent).toContain("Built-in");
+    expect(button("Triage mail").textContent).toContain("Plugin");
+    expect(button("greeting").textContent).not.toContain("Built-in");
+    expect(button("greeting").textContent).not.toContain("Plugin");
+    await act(async () => button("Interrogate").click());
+    expect(container.querySelector("textarea")?.readOnly).toBe(true);
+    expect(container.textContent).toContain("Built-in");
+    expect(button("Close")).toBeTruthy();
+    expect(container.textContent).not.toContain("Delete");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+for (const change of ["Space", "session"] as const) {
+  it(`discards an open skill and late reads when the ${change} changes`, async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    scope.space = "space-a";
+    scope.generation = 0;
+    scope.session = "session-a";
+    const entry = {
+      id: "skill-old",
+      name: "Old skill",
+      description: "Old account",
+      source: "user" as const,
+      readOnly: false,
+    };
+    let resolveOld!: (
+      value: typeof entry & {
+        content: string;
+        createdAt: string;
+        updatedAt: string;
+      },
+    ) => void;
+    api.list.mockReset().mockResolvedValueOnce([entry]).mockResolvedValue([]);
+    const resolveOldGate = deferred<
+      typeof entry & {
+        content: string;
+        createdAt: string;
+        updatedAt: string;
+      }
+    >();
+    resolveOld = resolveOldGate.resolve;
+    api.get.mockReset().mockReturnValue(resolveOldGate.promise);
+    api.create.mockReset();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container),
+      changed = vi.fn();
+    const render = () =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <AgentSkills onSkillsChange={changed} />
+        </QueryClientProvider>,
+      );
+    try {
+      await act(async () => render());
+      const old = [...container.querySelectorAll("button")].find((button) =>
+        button.textContent?.includes("Old skill"),
+      )!;
+      await act(async () => old.click());
+      await act(async () => {
+        if (change === "Space") {
+          scope.space = "space-b";
+          scope.generation++;
+        } else scope.session = "session-b";
+        render();
+      });
+      await act(async () =>
+        resolveOld({ ...entry, content: "Private old draft", createdAt: "", updatedAt: "" }),
+      );
+      expect(container.textContent).not.toContain("Old skill");
+      expect(container.querySelector("textarea")).toBeNull();
+      expect(api.create).not.toHaveBeenCalled();
+      expect(changed).not.toHaveBeenCalled();
+      await act(async () => {
+        if (change === "Space") {
+          scope.space = "space-a";
+          scope.generation++;
+        } else scope.session = "session-a";
+        render();
+      });
+      expect(container.querySelector("textarea")).toBeNull();
+      expect(container.textContent).not.toContain("Old skill");
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+      scope.space = "space-test";
+      scope.generation = 0;
+      scope.session = "session-test";
+    }
+  });
+}
+
+it("serializes two save clicks before React updates the busy state", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  api.list.mockReset().mockResolvedValue([]);
+  let finish!: () => void;
+  const finishGate = deferred();
+  finish = finishGate.resolve;
+  api.create.mockReset().mockReturnValue(finishGate.promise);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const button = (text: string) =>
+    [...container.querySelectorAll("button")].find((entry) => entry.textContent === text)!;
+  try {
+    await show(root, <AgentSkills onSkillsChange={() => {}} />);
+    await act(async () => button("New skill").click());
+    await act(async () => {
+      button("Save").click();
+      button("Save").click();
+    });
+    expect(api.create).toHaveBeenCalledOnce();
+    await act(async () => finish());
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("submits the chosen shared scope after losing management permission", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   organization.role = "admin";
@@ -212,7 +414,7 @@ it("badges built-in skills and leaves plugin skills to their plugin", async () =
       readOnly: false,
     },
   ];
-  api.list.mockReset();
+  api.list.mockReset().mockResolvedValue([]);
   api.get.mockReset();
   api.list.mockResolvedValueOnce(catalog);
   api.get.mockImplementation(async ({ skillId }: { skillId: string }) => {
@@ -260,7 +462,7 @@ it("deletes a bot memory document after confirmation but never MEMORY.md", async
     revision: 1,
     updatedAt: "",
   });
-  api.list.mockReset();
+  api.list.mockReset().mockResolvedValue([]);
   api.list.mockResolvedValue([]);
   memoryApi.list.mockResolvedValueOnce([
     doc("memory-index", "MEMORY.md"),
@@ -467,11 +669,12 @@ it("opens skills from the composer's cached list and saves back into it", async 
     source: "user",
     readOnly: false,
   });
-  const sharedKey = spaceQueries(null, null).agentSkills.list.queryKey();
+  const sharedKey = spaceQueries(scope.user, scope.space).agentSkills.list.queryKey();
   queryClient.setQueryData(sharedKey, [entry("cached", "cached-skill")]);
   const resolveRead = deferred<AgentSkillCatalogEntry[]>();
   api.list
     .mockReset()
+    .mockResolvedValue([])
     .mockImplementationOnce(() => resolveRead.promise)
     .mockResolvedValueOnce([entry("cached", "cached-skill"), entry("new", "new-skill")]);
   api.create.mockReset().mockResolvedValue(entry("new", "new-skill"));
@@ -539,9 +742,7 @@ it("says how much memory no longer reaches the bot", async () => {
         },
       ],
     } as never);
-
     await show(root, <KnowledgeSection botId="fixture" />);
-
     expect(host.textContent).toContain("About 20 KB of memory no longer reaches the bot.");
   } finally {
     memoryApi.budget.mockReset().mockResolvedValue({
@@ -600,7 +801,6 @@ it("saves a memory document once, holds the editor meanwhile, then reads the lis
     expect(memory.host.querySelector("textarea")?.disabled).toBe(true);
     expect(memory.button("Cancel").disabled).toBe(true);
     expect(memory.button("notes/plan.md").disabled).toBe(true);
-
     const reads = [memoryApi.list.mock.calls.length, memoryApi.budget.mock.calls.length];
     const saved = { ...memory.doc, content: "Edited", revision: 2 };
     memoryApi.list.mockResolvedValue([saved] as never);
@@ -624,7 +824,6 @@ it("says when a memory document was not saved or removed, and offers the editor 
     expect(memory.host.textContent).toContain("Could not save");
     expect(memory.host.querySelector("textarea")?.disabled).toBe(false);
     expect(memory.host.querySelector("textarea")?.value).toBe("Edited");
-
     memoryApi.remove.mockRejectedValue(new Error("offline"));
     await act(async () => memory.button("Delete").click());
     await act(async () => memory.button("Confirm delete").click());

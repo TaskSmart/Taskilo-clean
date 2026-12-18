@@ -86,18 +86,21 @@ describe("model probe lifecycle", () => {
     expect(onSuccess).toHaveBeenCalledWith([]);
   });
 
-  it.each(["provider", "key", "URL"])("ignores a result after the %s changes", async () => {
-    const { controller, input, onChange, onSuccess, onError } = setup();
-    const pending = deferred<{ models: string[] }>();
-    const probe = controller.probe({ ...input, request: () => pending.promise });
-    controller.reset();
-    pending.resolve({ models: ["old-model"] });
-    await probe;
-    expect(onChange).toHaveBeenLastCalledWith(initialModelProbeState);
-    expect(onChange).toHaveBeenCalledTimes(2);
-    expect(onSuccess).not.toHaveBeenCalled();
-    expect(onError).not.toHaveBeenCalled();
-  });
+  it.each(["provider", "key", "URL", "headers"])(
+    "ignores a result after the %s changes",
+    async () => {
+      const { controller, input, onChange, onSuccess, onError } = setup();
+      const pending = deferred<{ models: string[] }>();
+      const probe = controller.probe({ ...input, request: () => pending.promise });
+      controller.reset();
+      pending.resolve({ models: ["old-model"] });
+      await probe;
+      expect(onChange).toHaveBeenLastCalledWith(initialModelProbeState);
+      expect(onChange).toHaveBeenCalledTimes(2);
+      expect(onSuccess).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+    },
+  );
 
   it("does not report errors or update state after unmount", async () => {
     const { controller, input, onChange, onError } = setup();
@@ -138,3 +141,17 @@ describe("model probe lifecycle", () => {
     expect(onError).toHaveBeenCalledWith(error);
   });
 });
+
+it.each<Record<string, string>>([{}, { "x-session": "fake-session-secret" }])(
+  "passes explicit header edits without dropping clear operations",
+  async (headers) => {
+    const { controller, input } = setup();
+    const request = vi.fn().mockResolvedValue({ models: [] });
+    await controller.probe({ ...input, headers, request });
+    expect(request).toHaveBeenCalledWith({
+      baseUrl: input.baseUrl.trim(),
+      apiKey: "fake-key",
+      headers,
+    });
+  },
+);

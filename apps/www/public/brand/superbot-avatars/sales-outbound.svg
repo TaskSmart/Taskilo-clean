@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- SuperBot onigiri avatar, copyright (c) 2026 David Ondrej. MIT, see LICENSE.txt.
+       Source https://github.com/davidondrej/superbot/blob/652e100fc3412239fd5a07ca7bb8566213c5b6fa/web/app.js -->
+  <g id="bot-body">
+    <path d="M24 9L41 38H7Z" fill="#e8702e" stroke="#e8702e" stroke-width="12" stroke-linejoin="round"/>
+    <rect x="14" y="24.5" width="20" height="11" rx="5.5" fill="#141414"/>
+  </g>
+  <g id="bot-eyes">
+    <rect x="18.225" y="27.3417" width="2.75" height="5.31667" rx="1.375" fill="#e8702e"/>
+    <rect x="27.025" y="27.3417" width="2.75" height="5.31667" rx="1.375" fill="#e8702e"/>
+  </g>
+</svg>

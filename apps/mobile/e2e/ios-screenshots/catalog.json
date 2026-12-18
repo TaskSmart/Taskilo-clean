@@ -48,6 +48,12 @@
     "screens": ["new-space", "new-bot", "new-group"]
   },
   {
+    "id": "coach",
+    "title": "Coach",
+    "flow": "flows/coach.yaml",
+    "screens": ["coach/index"]
+  },
+  {
     "id": "split-view",
     "title": "Split view",
     "flow": "flows/split-view.yaml",
@@ -76,7 +82,7 @@
       "group-settings",
       "computer",
       "language",
-      "app-icon",
+      "app-icon/index",
       "artifacts"
     ]
   },
@@ -153,7 +159,13 @@
     "id": "pages",
     "title": "Pages",
     "flow": "flows/pages.yaml",
-    "screens": ["page", "page-share", "page-review", "pages", "shared-pages"]
+    "screens": ["page", "page-share", "page-review", "pages", "shared-pages/index"]
+  },
+  {
+    "id": "management",
+    "title": "Account and bot tools",
+    "flow": "flows/management.yaml",
+    "screens": ["organizations", "credentials", "import-bot", "mcp-servers", "plugin-marketplace"]
   },
   {
     "id": "organizations",

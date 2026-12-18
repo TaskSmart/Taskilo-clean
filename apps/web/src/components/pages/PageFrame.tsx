@@ -42,7 +42,7 @@ export function PageFrame({
   onSections?: (sections: PageSectionAnchor[]) => void;
   onSaveState?: (values: PageState) => void;
 }) {
-  const { open, dialog } = useExternalLinkOpener();
+  const { open, dialog } = useExternalLinkOpener({ confirmEmail: true });
   const box = useRef<HTMLDivElement>(null);
   const [drawnAt, setDrawnAt] = useState<CSSProperties | undefined>(undefined);
   const usedGesture = useRef<string | null>(null);

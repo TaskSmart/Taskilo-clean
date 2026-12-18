@@ -31,6 +31,7 @@ export function isComputerAllowanceUsed(message: string | null | undefined): boo
 }
 
 export const RUN_TRIGGERS = [
+  "background_helper",
   "user",
   "routine",
   "resume",

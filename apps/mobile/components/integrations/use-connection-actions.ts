@@ -6,12 +6,13 @@ import {
   catalogItemAccounts,
   catalogItemKey,
   connectCatalogItem,
+  isCatalogConnectionPending,
 } from "@rakazo/core";
 import { bestEffort } from "@rakazo/logging/best-effort";
 import type { DataTag, QueryKey } from "@tanstack/react-query";
 import type { Dispatch, SetStateAction } from "react";
-import { useCallback, useRef } from "react";
-import { Alert, Linking } from "react-native";
+import { useCallback, useRef, useState } from "react";
+import { Linking } from "react-native";
 import { rpc } from "../../lib/api/api";
 import { errorText } from "../../lib/api/user-error";
 import { captureSessionScope } from "../../lib/api/verified-scope";
@@ -56,6 +57,7 @@ export function useConnectionActions({
   captureFocus: () => () => boolean;
 }) {
   const { t } = useLingui();
+  const [pendingSignIn, setPendingSignIn] = useState<{ id: string; name: string } | null>(null);
   const connectionAttempt = useRef<AbortController | null>(null);
   // Another app tapped while a connection is still waiting on the browser starts once that one
   // stops, if the screen still shows the Space and session it was tapped in.
@@ -112,7 +114,10 @@ export function useConnectionActions({
   function startNextConnect() {
     const next = nextConnect.current;
     nextConnect.current = null;
-    if (next?.isCurrent()) connect.run(next.input);
+    if (next?.isCurrent()) {
+      setPendingSignIn(null);
+      connect.run(next.input);
+    }
   }
 
   const connect = useSave({
@@ -140,7 +145,7 @@ export function useConnectionActions({
         if (result.status === "connected" && result.row) await updateAccount(result.row);
         const organizationConnectionId =
           target !== "me" && result.status === "connected" ? result.connectionId : undefined;
-        return { status: result.status, focused, organizationConnectionId };
+        return { result, focused, organizationConnectionId };
       } catch (reason) {
         if (controller.signal.aborted) throw new ConnectStopped();
         throw reason;
@@ -149,15 +154,10 @@ export function useConnectionActions({
       }
     },
     stale,
-    onSaved: ({ status, focused, organizationConnectionId }, { item, target }) => {
-      if (status === "connected") void notifyAppConnected(item, focused, organizationConnectionId);
-      if (status === "pending")
-        Alert.alert(
-          t`Connection pending`,
-          target === "me"
-            ? t`Finish connecting in the browser, then refresh this page.`
-            : t`Finish connecting in the browser. If the connection stays pending, select Reconnect.`,
-        );
+    onSaved: ({ result, focused, organizationConnectionId }, { item }) => {
+      if (result.status === "connected")
+        void notifyAppConnected(item, focused, organizationConnectionId);
+      else setPendingSignIn({ id: result.connectionId, name: item.name });
       startNextConnect();
     },
     onFailed: startNextConnect,
@@ -237,6 +237,7 @@ export function useConnectionActions({
 
   /** Forgets the account failures shown: one slot, as a retry, an opened app or a new action does. */
   function resetFailures() {
+    setPendingSignIn(null);
     connect.reset();
     revoke.reset();
     rename.reset();
@@ -275,6 +276,10 @@ export function useConnectionActions({
     resetFailures,
     pending: pending ?? null,
     failure,
+    signInNotice:
+      pendingSignIn && isCatalogConnectionPending(connections, pendingSignIn.id)
+        ? t`Finish signing in to ${pendingSignIn.name} in your browser.`
+        : null,
     mcpFailure: authorize.error ? errorText(authorize.error, t`Could not start MCP OAuth`) : null,
     resetMcpFailure: authorize.reset,
   };

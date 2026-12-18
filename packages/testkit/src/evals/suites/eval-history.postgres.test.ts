@@ -44,6 +44,7 @@ describe.skipIf(!databaseAvailable)("eval history accounting", () => {
         const result = await runTrial(
           {
             id: "cleared-history-fixture",
+            alwaysAllowTools: ["write_file"],
             purpose: "Keep the full trial budget after clearing the first conversation.",
             steps: [{ ask: "Save first turn." }, { clear: true }, { ask: "Save second turn." }],
             files: ["results/first.txt", "results/second.txt"],

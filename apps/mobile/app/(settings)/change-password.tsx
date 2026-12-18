@@ -1,7 +1,11 @@
 import { useLingui } from "@lingui/react/macro";
+
 import { MAX_PASSWORD_LENGTH, PASSWORD_RULES } from "@rakazo/core";
+
 import { useRouter } from "expo-router";
+
 import { useContext, useEffect, useRef, useState } from "react";
+
 import {
   KeyboardAvoidingView,
   Platform,
@@ -10,15 +14,22 @@ import {
   Text,
   TextInput,
 } from "react-native";
+
 import { SafeAreaView } from "react-native-safe-area-context";
+
 import { NativeActionButton } from "../../components/native/native-action-button";
 import { errorText } from "../../lib/api/user-error";
 import { mobileTokens } from "../../lib/appearance/appearance";
 import { changePassword } from "../../lib/auth/api-auth";
+
 import { CallKeyboardContext } from "../../lib/calls/call-keyboard-context";
+
 import { endCallBeforeSessionEnd } from "../../lib/calls/call-session";
+
 import { useSideInsets } from "../../lib/layout/side-insets";
+
 import { announceToScreenReader } from "../../lib/native/announce";
+
 import { native, useThemedStyles } from "../../lib/native/native";
 
 export default function ChangePassword() {
@@ -41,12 +52,10 @@ export default function ChangePassword() {
   }, []);
   const [error, setError] = useState<string | null>(null);
   const ready = !!currentPassword && !!newPassword && !!confirmation;
-
   function close() {
     if (router.canGoBack()) router.back();
     else router.replace("/profile");
   }
-
   async function save() {
     if (!ready || submitting.current) return;
     if (newPassword !== confirmation) {
@@ -77,7 +86,6 @@ export default function ChangePassword() {
       setPending(false);
     }
   }
-
   return (
     <SafeAreaView edges={["bottom"]} style={styles.screen}>
       <KeyboardAvoidingView

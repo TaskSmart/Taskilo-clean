@@ -9,9 +9,10 @@ import { currentApiBase } from "../../lib/api/api";
 import type { MobileArtifactTarget } from "../../lib/artifacts/artifact-open";
 import { textMobileArtifact } from "../../lib/artifacts/artifact-open";
 import { offerComposerText } from "../../lib/composer/composer-offer";
-import { useUiLocale } from "../../lib/i18n/i18n";
+import { composerOfferScope } from "../../lib/composer-offer-scope";
+import { useI18n } from "../../lib/i18n/i18n";
+import { pageActionAllowed, pageMessage, pageTapStart } from "../../lib/mcp-app-gesture";
 import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
-import { pageActionAllowed, pageMessage, pageTapStart } from "../../lib/pages/pages";
 import { SandboxedHtmlPreview } from "../media/sandboxed-html-preview";
 
 type AppBlock = Extract<MessageBlock, { kind: "app" }>;
@@ -38,7 +39,7 @@ function apiHost(): string[] {
 export function McpAppCard({ block, target }: { block: AppBlock; target: MobileArtifactTarget }) {
   const tokens = useMobileTokens();
   const theme = useResolvedAppearance();
-  const locale = useUiLocale();
+  const { locale } = useI18n();
   const openLink = useNativeLinkConfirm();
   const [html, setHtml] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -47,7 +48,8 @@ export function McpAppCard({ block, target }: { block: AppBlock; target: MobileA
   const tapStart = useRef<ReturnType<typeof pageTapStart>>(null);
   const tappedAt = useRef<number | null>(null);
   const answer = useRef<((message: object) => void) | null>(null);
-  const threadKey = "botId" in target ? target.botId : target.groupId;
+  const threadKey = composerOfferScope(target);
+  const mountedScope = useRef(threadKey);
 
   useEffect(() => {
     let active = true;
@@ -91,12 +93,13 @@ export function McpAppCard({ block, target }: { block: AppBlock; target: MobileA
         send: (message) => answer.current?.({ type: "rakazo-app:host", message }),
         // One tap, one action.
         allowAction: () => {
+          if (mountedScope.current !== composerOfferScope(target)) return false;
           if (!pageActionAllowed(tappedAt.current, Date.now())) return false;
           tappedAt.current = null;
           return true;
         },
         openLink,
-        offerMessage: (text) => offerComposerText(threadKey, text),
+        offerMessage: (text) => offerComposerText(mountedScope.current, text),
         onHeight: (next) => setHeight(Math.min(Math.max(Math.ceil(next), MIN_HEIGHT), MAX_HEIGHT)),
       }),
     // A new session only for a new document; theme changes reach it as context updates.
@@ -121,15 +124,18 @@ export function McpAppCard({ block, target }: { block: AppBlock; target: MobileA
         ]}
         onTouchStart={({ nativeEvent }) => {
           const { pageX, pageY, touches } = nativeEvent;
+          tappedAt.current = null;
           tapStart.current = touches.length === 1 ? { pageX, pageY } : null;
         }}
         onTouchMove={({ nativeEvent }) => {
           tapStart.current = pageTapStart(tapStart.current, nativeEvent);
         }}
         onTouchEnd={({ nativeEvent }) => {
-          if (pageTapStart(tapStart.current, nativeEvent)) tappedAt.current = Date.now();
+          tappedAt.current = pageTapStart(tapStart.current, nativeEvent) ? Date.now() : null;
+          tapStart.current = null;
         }}
         onTouchCancel={() => {
+          tappedAt.current = null;
           tapStart.current = null;
         }}
       >

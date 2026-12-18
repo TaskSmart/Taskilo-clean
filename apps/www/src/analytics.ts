@@ -15,6 +15,16 @@ if (posthogKey) {
       defaults: "2026-06-25",
       person_profiles: "identified_only",
     });
+
+    window.addEventListener("taskilo:analytics", (event) => {
+      if (!(event instanceof CustomEvent) || !event.detail || typeof event.detail !== "object")
+        return;
+      const detail = event.detail as {
+        event?: unknown;
+        properties?: Record<string, string | number | boolean>;
+      };
+      if (typeof detail.event === "string") posthog.capture(detail.event, detail.properties);
+    });
   });
 }
 

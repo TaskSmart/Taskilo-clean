@@ -1,14 +1,25 @@
 import { VoiceAccountError } from "@rakazo/adapter-kit";
+
 import * as adapters from "@rakazo/adapters";
+
 import { VoiceProviderRefusedError } from "@rakazo/adapters";
+
 import type { Actor } from "@rakazo/contracts";
+
 import type { PrismaClient } from "@rakazo/db";
+
 import * as db from "@rakazo/db";
+
 import { createLogger, createTestSink, installLogger } from "@rakazo/logging";
+
 import { Hono } from "hono";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
+
 import { isVoiceProviderFailure } from "../voice/http-errors.js";
+
 import type { VoiceDeps } from "./voice.js";
+
 import {
   disconnectVoiceCredential,
   MAX_SPEAK_REQUEST_BYTES,
@@ -36,12 +47,10 @@ describe("toVoiceStatus", () => {
       voiceId: "",
     });
   });
-
   it("is ready once a voice is chosen", () => {
     expect(toVoiceStatus({ provider: "cartesia", voiceId: "katie" }).ready).toBe(true);
     expect(toVoiceStatus({ provider: "cartesia", voiceId: "katie" }).transcribe).toBe(false);
   });
-
   it("is off when nothing is connected", () => {
     expect(toVoiceStatus(null)).toEqual({
       configured: false,
@@ -76,14 +85,12 @@ describe("voice HTTP routes", () => {
     expect(speak.status).toBe(401);
     expect(transcribe.status).toBe(401);
   });
-
   it.each(["/api/voice/speak", "/api/voice/transcribe"])(
     "rejects cookie requests to %s from an untrusted origin before authenticating",
     async (path) => {
       const authenticate = vi.fn(async () => actor);
       const app = new Hono();
       mountVoiceHttpRoutes(app, {} as VoiceDeps, authenticate, voiceOriginEnv);
-
       const rejected = await app.request(path, {
         method: "POST",
         headers: {
@@ -93,11 +100,9 @@ describe("voice HTTP routes", () => {
         },
         body: JSON.stringify({ text: "hello" }),
       });
-
       expect(rejected.status).toBe(403);
       await expect(rejected.json()).resolves.toEqual({ error: "Request origin is not allowed." });
       expect(authenticate).not.toHaveBeenCalled();
-
       const trusted = await app.request(path, {
         method: "POST",
         headers: {
@@ -117,13 +122,11 @@ describe("voice HTTP routes", () => {
         },
         body: JSON.stringify({}),
       });
-
       expect(trusted.status).not.toBe(403);
       expect(bearer.status).not.toBe(403);
       expect(authenticate).toHaveBeenCalledTimes(2);
     },
   );
-
   it.each([
     ["/api/voice/speak", MAX_SPEAK_REQUEST_BYTES],
     ["/api/voice/transcribe", MAX_TRANSCRIBE_REQUEST_BYTES],
@@ -139,7 +142,9 @@ describe("voice HTTP routes", () => {
         },
         body: new ReadableStream({ cancel }),
         duplex: "half",
-      } as RequestInit & { duplex: "half" });
+      } as RequestInit & {
+        duplex: "half";
+      });
       const app = new Hono();
       mountVoiceHttpRoutes(
         app,
@@ -147,15 +152,12 @@ describe("voice HTTP routes", () => {
         async () => ({ userId: "user", spaceId: "space" }) as Actor,
         voiceOriginEnv,
       );
-
       const response = await app.request(request);
-
       expect(response.status).toBe(413);
       await expect(response.json()).resolves.toEqual({ error: "Request body is too large." });
       expect(cancel).toHaveBeenCalledOnce();
     },
   );
-
   it("stops reading a streamed oversized speak body", async () => {
     const cancel = vi.fn(() => new Promise<void>(() => undefined));
     const request = new Request("http://localhost/api/voice/speak", {
@@ -168,7 +170,9 @@ describe("voice HTTP routes", () => {
         cancel,
       }),
       duplex: "half",
-    } as RequestInit & { duplex: "half" });
+    } as RequestInit & {
+      duplex: "half";
+    });
     const app = new Hono();
     mountVoiceHttpRoutes(
       app,
@@ -176,9 +180,7 @@ describe("voice HTTP routes", () => {
       async () => ({ userId: "user", spaceId: "space" }) as Actor,
       voiceOriginEnv,
     );
-
     const response = await app.request(request);
-
     expect(response.status).toBe(413);
     expect(cancel).toHaveBeenCalledOnce();
   });
@@ -194,15 +196,20 @@ const serializeAsOwner = (
 
 function makeDisconnectDeps(
   overrides: {
-    existing?: Array<{ id: string; secretId: string; userId: string; provider: string }>;
+    existing?: Array<{
+      id: string;
+      secretId: string;
+      userId: string;
+      provider: string;
+    }>;
     modelReferences?: number;
     voiceReferences?: number;
   } = {},
 ) {
   const rows = overrides.existing ?? [];
   const findMany = vi.fn().mockResolvedValue(rows);
-  const preferenceDeleteMany = vi.fn().mockResolvedValue({ count: rows.length });
   const accountPreferenceDeleteMany = vi.fn().mockResolvedValue({ count: rows.length });
+  const preferenceDeleteMany = vi.fn().mockResolvedValue({ count: rows.length });
   const credentialDeleteMany = vi.fn().mockResolvedValue({ count: rows.length });
   const modelCount = vi.fn().mockResolvedValue(overrides.modelReferences ?? 0);
   const voiceCount = vi.fn().mockResolvedValue(overrides.voiceReferences ?? 0);
@@ -213,8 +220,9 @@ function makeDisconnectDeps(
       deleteMany: credentialDeleteMany,
       count: voiceCount,
     },
-    spaceVoicePreference: { deleteMany: preferenceDeleteMany },
+    $queryRaw: vi.fn(async () => [{ locked: 1 }]),
     userVoicePreference: { deleteMany: accountPreferenceDeleteMany },
+    spaceVoicePreference: { deleteMany: preferenceDeleteMany },
     userModelCredential: { count: modelCount },
     secret: { deleteMany: secretDeleteMany },
     $transaction: vi.fn(),
@@ -253,13 +261,11 @@ describe("disconnectVoiceCredential", () => {
       credentialDeleteMany,
       secretDeleteMany,
     } = makeDisconnectDeps({ existing: [existing] });
-
     await expect(disconnectVoiceCredential(deps, actor, { provider: "scripted" })).resolves.toEqual(
       {
         ok: true,
       },
     );
-
     expect(findMany).toHaveBeenCalledWith({
       where: { userId: actor.userId, provider: "scripted" },
     });
@@ -275,7 +281,6 @@ describe("disconnectVoiceCredential", () => {
     });
     expect(secretDeleteMany).toHaveBeenCalledWith({ where: { id: "secret-1" } });
   });
-
   it("removes every actor credential for that provider", async () => {
     const { deps, preferenceDeleteMany, credentialDeleteMany, secretDeleteMany } =
       makeDisconnectDeps({
@@ -294,13 +299,11 @@ describe("disconnectVoiceCredential", () => {
           },
         ],
       });
-
     await expect(disconnectVoiceCredential(deps, actor, { provider: "scripted" })).resolves.toEqual(
       {
         ok: true,
       },
     );
-
     expect(preferenceDeleteMany).toHaveBeenCalledWith({
       where: { userId: actor.userId, credentialId: { in: ["cred-new", "cred-old"] } },
     });
@@ -310,7 +313,6 @@ describe("disconnectVoiceCredential", () => {
     expect(secretDeleteMany).toHaveBeenCalledWith({ where: { id: "secret-new" } });
     expect(secretDeleteMany).toHaveBeenCalledWith({ where: { id: "secret-old" } });
   });
-
   it("keeps a secret while another credential still references it", async () => {
     const { deps, credentialDeleteMany, secretDeleteMany } = makeDisconnectDeps({
       existing: [
@@ -323,25 +325,20 @@ describe("disconnectVoiceCredential", () => {
       ],
       voiceReferences: 1,
     });
-
     await expect(disconnectVoiceCredential(deps, actor, { provider: "scripted" })).resolves.toEqual(
       {
         ok: true,
       },
     );
-
     expect(credentialDeleteMany).toHaveBeenCalled();
     expect(secretDeleteMany).not.toHaveBeenCalled();
   });
-
   it("does not delete another actor's credential", async () => {
     const { deps, findMany, preferenceDeleteMany, credentialDeleteMany, secretDeleteMany } =
       makeDisconnectDeps();
-
     await expect(
       disconnectVoiceCredential(deps, { ...actor, userId: "intruder" }, { provider: "scripted" }),
     ).resolves.toEqual({ ok: true });
-
     expect(findMany).toHaveBeenCalledWith({
       where: { userId: "intruder", provider: "scripted" },
     });
@@ -349,16 +346,24 @@ describe("disconnectVoiceCredential", () => {
     expect(credentialDeleteMany).not.toHaveBeenCalled();
     expect(secretDeleteMany).not.toHaveBeenCalled();
   });
-
   it("rejects a blank provider before opening a transaction", async () => {
     const { deps, transaction } = makeDisconnectDeps();
-
     await expect(disconnectVoiceCredential(deps, actor, { provider: "   " })).rejects.toMatchObject(
       {
         code: "BAD_REQUEST",
       },
     );
     expect(transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("speechModelValue header safety", () => {
+  it("trims a Fish model id and treats blank as no override", () => {
+    expect(speechModelValue("  s1  ")).toBe("s1");
+    expect(speechModelValue(" ")).toBeNull();
+  });
+  it("rejects a model id that cannot be a Fish header", () => {
+    expect(() => speechModelValue("s1\ninjected")).toThrow("That speech model id is not valid.");
   });
 });
 
@@ -382,7 +387,6 @@ describe("speechModelValue", () => {
     expect(speechModelValue(" eleven_v4 ")).toBe("eleven_v4");
     expect(speechModelValue(" ")).toBeNull();
   });
-
   it("rejects a model id that cannot be a header or a JSON model id", () => {
     expect(() => speechModelValue("s1\ninjected")).toThrow("That speech model id is not valid.");
   });
@@ -390,14 +394,13 @@ describe("speechModelValue", () => {
 
 describe("prepareVoice", () => {
   const long = "The deploy finished and every check passed. ".repeat(20);
-
   afterEach(() => {
     vi.restoreAllMocks();
   });
-
   function depsWith(summarize?: ReturnType<typeof vi.fn>) {
     const prisma = {
       bot: { findFirst: vi.fn().mockResolvedValue({ voiceId: "voice-1" }) },
+      voiceConnectionUsage: { create: vi.fn().mockResolvedValue({}) },
       spaceSettingOverride: { findUnique: vi.fn().mockResolvedValue(null) },
       userVoicePreference: {
         findFirst: vi.fn().mockResolvedValue({
@@ -422,7 +425,6 @@ describe("prepareVoice", () => {
       speechSummary: summarize ? { summarize, minChars: 600 } : undefined,
     } as unknown as VoiceDeps;
   }
-
   it("reads a long bot reply as the bot model's summary", async () => {
     const summarize = vi.fn().mockResolvedValue("Deploy done. Next, the release notes.");
     const result = await prepareVoice(depsWith(summarize), actor, { text: long, botId: "bot-1" });
@@ -432,7 +434,6 @@ describe("prepareVoice", () => {
       utterances: ["Deploy done.", "Next, the release notes."],
     });
   });
-
   it.each([
     ["Chinese", "中".repeat(2400)],
     ["Japanese", "あ".repeat(2400)],
@@ -441,7 +442,6 @@ describe("prepareVoice", () => {
       .fn()
       .mockResolvedValue({ bytes: new Uint8Array([1]), mimeType: "audio/mpeg" });
     vi.spyOn(adapters, "createVoiceProvider").mockReturnValue({ synthesize } as never);
-
     for (const summarize of [undefined, vi.fn().mockResolvedValue(null)]) {
       const deps = depsWith(summarize);
       const result = await prepareVoice(deps, actor, { text, botId: "bot-1" });
@@ -449,7 +449,6 @@ describe("prepareVoice", () => {
       const app = new Hono();
       mountVoiceHttpRoutes(app, deps, async () => actor, voiceOriginEnv);
       synthesize.mockClear();
-
       for (const utterance of result.utterances) {
         const response = await app.request("/api/voice/speak", {
           method: "POST",
@@ -458,26 +457,21 @@ describe("prepareVoice", () => {
         });
         expect(response.status).toBe(200);
       }
-
       expect(result.utterances.length).toBeGreaterThan(1);
       expect(result.utterances.join("")).toBe(text);
       expect(synthesize.mock.calls.map(([request]) => request.text)).toEqual(result.utterances);
     }
   });
-
   it("reads short replies, and replies when summarizing fails or is not enabled, in full", async () => {
     const failing = vi.fn().mockResolvedValue(null);
     const short = await prepareVoice(depsWith(failing), actor, { text: "Done.", botId: "bot-1" });
     expect(short.utterances).toEqual(["Done."]);
     expect(failing).not.toHaveBeenCalled();
-
     const failed = await prepareVoice(depsWith(failing), actor, { text: long, botId: "bot-1" });
     expect(failed.utterances.join(" ")).toContain("every check passed");
-
     const unspeakable = vi.fn().mockResolvedValue("🎉");
     const empty = await prepareVoice(depsWith(unspeakable), actor, { text: long, botId: "bot-1" });
     expect(empty.utterances.join(" ")).toContain("every check passed");
-
     const off = await prepareVoice(depsWith(), actor, { text: long, botId: "bot-1" });
     expect(off.utterances.join(" ")).toContain("every check passed");
   });
@@ -494,7 +488,8 @@ describe("synthesizeVoice", () => {
       .mockResolvedValue({ bytes: new Uint8Array(), mimeType: "audio/mpeg" });
     vi.spyOn(adapters, "createVoiceProvider").mockReturnValue({ synthesize } as never);
     const prisma = {
-      spaceSettingOverride: { findUnique: vi.fn().mockResolvedValue(null) },
+      voiceConnectionUsage: { create: vi.fn().mockResolvedValue({}) },
+      spaceSettingOverride: { findUnique: vi.fn(async () => null) },
       userVoicePreference: {
         findFirst: vi.fn().mockResolvedValue({
           isDefault: true,
@@ -518,9 +513,7 @@ describe("synthesizeVoice", () => {
       prisma,
       secrets: { load: vi.fn().mockReturnValue("fish-key"), put: vi.fn() },
     } as unknown as VoiceDeps;
-
     await synthesizeVoice(deps, actor, { text: "Hello" });
-
     expect(synthesize).toHaveBeenCalledWith(
       expect.objectContaining({
         text: "Hello",
@@ -538,7 +531,8 @@ describe("synthesizeVoice", () => {
       .mockResolvedValue({ bytes: new Uint8Array(), mimeType: "audio/mpeg" });
     vi.spyOn(adapters, "createVoiceProvider").mockReturnValue({ synthesize } as never);
     const prisma = {
-      spaceSettingOverride: { findUnique: vi.fn().mockResolvedValue(null) },
+      voiceConnectionUsage: { create: vi.fn().mockResolvedValue({}) },
+      spaceSettingOverride: { findUnique: vi.fn(async () => null) },
       userVoicePreference: {
         findFirst: vi.fn().mockResolvedValue({
           isDefault: true,
@@ -562,9 +556,7 @@ describe("synthesizeVoice", () => {
       prisma,
       secrets: { load: vi.fn().mockReturnValue("fish-key"), put: vi.fn() },
     } as unknown as VoiceDeps;
-
     await synthesizeVoice(deps, actor, { text: "Hello" });
-
     expect(synthesize.mock.calls[0]?.[0]).toMatchObject({ model: undefined });
   });
 
@@ -587,6 +579,7 @@ describe("synthesizeVoice", () => {
       },
     });
     const prisma = {
+      voiceConnectionUsage: { create: vi.fn().mockResolvedValue({}) },
       spaceSettingOverride: { findUnique: vi.fn().mockResolvedValue({ setting: "voice" }) },
       userVoicePreference: { findFirst: vi.fn().mockResolvedValue(preference("account-voice")) },
       spaceVoicePreference: { findFirst: vi.fn().mockResolvedValue(preference("space-voice")) },
@@ -598,7 +591,6 @@ describe("synthesizeVoice", () => {
       prisma,
       secrets: { load: vi.fn().mockReturnValue("fish-key"), put: vi.fn() },
     } as unknown as VoiceDeps;
-
     await synthesizeVoice(deps, actor, { text: "Hello", scope: "account" });
     expect(synthesize.mock.calls[0]?.[0]).toMatchObject({ voiceId: "account-voice" });
     await synthesizeVoice(deps, actor, { text: "Hello" });
@@ -619,6 +611,7 @@ describe("synthesizeVoice", () => {
       );
     vi.spyOn(adapters, "createVoiceProvider").mockReturnValue({ synthesize } as never);
     const prisma = {
+      voiceConnectionUsage: { create: vi.fn().mockResolvedValue({}) },
       spaceSettingOverride: { findUnique: vi.fn().mockResolvedValue(null) },
       userVoicePreference: {
         findFirst: vi.fn().mockResolvedValue({
@@ -645,13 +638,11 @@ describe("synthesizeVoice", () => {
     } as unknown as VoiceDeps;
     const app = new Hono();
     mountVoiceHttpRoutes(app, deps, async () => actor, voiceOriginEnv);
-
     const response = await app.request("/api/voice/speak", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ text: "Hello" }),
     });
-
     expect(response.status).toBe(status);
     await expect(response.json()).resolves.toEqual({
       error: "Fish Audio says this account is out of credit.",
@@ -659,6 +650,96 @@ describe("synthesizeVoice", () => {
     });
     expect(sink.events.map((event) => event.level)).toEqual(["warn"]);
     installLogger(createLogger({ service: "rakazo-api", level: "off", sinks: [] }));
+  });
+});
+
+describe("prepareVoice spoken summaries", () => {
+  function setup() {
+    const bot = vi.fn().mockResolvedValue({ voiceId: null });
+    const preferences = vi.fn().mockResolvedValue({
+      isDefault: true,
+      voiceId: "voice",
+      speechModel: null,
+      credential: {
+        id: "voice-cred",
+        userId: actor.userId,
+        provider: "fish-audio",
+        secretId: "voice-secret",
+      },
+    });
+    const summarize = vi.fn().mockResolvedValue("Finished. Review the result.");
+    const deps = {
+      prisma: {
+        bot: { findFirst: bot },
+        spaceSettingOverride: { findUnique: vi.fn().mockResolvedValue(null) },
+        userVoicePreference: { findFirst: preferences },
+        secret: {
+          findFirst: vi.fn().mockResolvedValue({ id: "voice-secret", ciphertext: "cipher" }),
+        },
+      },
+      secrets: { load: vi.fn().mockResolvedValue("key") },
+      speechSummary: { minChars: 60, summarize },
+    } as unknown as VoiceDeps;
+    return { deps, summarize, bot, preferences };
+  }
+  const text =
+    "The requested work is now complete. Please review the detailed implementation and its validation results.";
+  it("summarizes an authorized, configured bot reply and forwards caller cancellation", async () => {
+    const { deps, summarize } = setup();
+    const signal = new AbortController().signal;
+    expect(await prepareVoice(deps, actor, { botId: "bot", text, signal })).toEqual({
+      ready: true,
+      utterances: ["Finished. Review the result."],
+    });
+    expect(summarize).toHaveBeenCalledExactlyOnceWith(actor, "bot", text, signal);
+  });
+  it.each(["disabled", "short", "no-bot"])("skips summaries when %s", async (mode) => {
+    const { deps, summarize } = setup();
+    if (mode === "disabled") deps.speechSummary = undefined;
+    const input = {
+      text: mode === "short" ? "Hello." : text,
+      botId: mode === "no-bot" ? undefined : "bot",
+    };
+    const result = await prepareVoice(deps, actor, input);
+    expect(result.ready).toBe(true);
+    expect(result.utterances.join(" ")).toBe(input.text);
+    expect(summarize).not.toHaveBeenCalled();
+  });
+  it.each([null, "", "   "])(
+    "falls back to full speech for absent or unspeakable summaries (%j)",
+    async (result) => {
+      const { deps, summarize } = setup();
+      summarize.mockResolvedValue(result);
+      expect((await prepareVoice(deps, actor, { text, botId: "bot" })).utterances.join(" ")).toBe(
+        text,
+      );
+    },
+  );
+  it("falls back to full speech on summarizer failure", async () => {
+    const { deps, summarize } = setup();
+    summarize.mockRejectedValue(new Error("provider unavailable"));
+    expect((await prepareVoice(deps, actor, { text, botId: "bot" })).utterances.join(" ")).toBe(
+      text,
+    );
+  });
+  it("does not call a model without a ready voice", async () => {
+    const { deps, summarize, preferences } = setup();
+    preferences.mockResolvedValue(null);
+    expect(await prepareVoice(deps, actor, { text, botId: "bot" })).toEqual({
+      ready: false,
+      utterances: [],
+    });
+    expect(summarize).not.toHaveBeenCalled();
+  });
+  it("rejects a bot outside the caller's account and Space before summarizing", async () => {
+    const { deps, summarize, bot } = setup();
+    bot.mockResolvedValue(null);
+    await expect(prepareVoice(deps, actor, { text, botId: "foreign-bot" })).rejects.toThrow();
+    expect(bot).toHaveBeenCalledWith({
+      where: { id: "foreign-bot", ...actor },
+      select: { voiceId: true },
+    });
+    expect(summarize).not.toHaveBeenCalled();
   });
 });
 
@@ -671,7 +752,6 @@ describe("voiceCredentialPlaintext", () => {
       "Enter an API key.",
     );
   });
-
   it("links a blank key to the model connection only where the provider allows it", () => {
     expect(voiceCredentialPlaintext({ provider: "xai", plaintext: "  " })).toBe(
       adapters.modelConnectionVoiceSecret(),
@@ -689,12 +769,10 @@ describe("voiceCredentialPlaintext", () => {
       "Enter an API key.",
     );
   });
-
   it("ignores any pasted key for a keyless provider", () => {
     expect(voiceCredentialPlaintext({ provider: "macos", plaintext: "" })).toBe("macos");
     expect(voiceCredentialPlaintext({ provider: "macos", plaintext: "sk-test-key" })).toBe("macos");
   });
-
   it("stores a self-hosted server's address, models, and vocabulary without a key", () => {
     const plaintext = voiceCredentialPlaintext({
       provider: "openai-compatible",
@@ -712,7 +790,6 @@ describe("voiceCredentialPlaintext", () => {
       sttModel: adapters.DEFAULT_COMPATIBLE_STT_MODEL,
     });
   });
-
   it("keeps the stored key when reconnecting to the same server with the key left blank", () => {
     const previousPlaintext = serializeAsOwner({
       baseUrl: "http://100.64.0.10:8810",
@@ -727,7 +804,6 @@ describe("voiceCredentialPlaintext", () => {
     });
     expect(JSON.parse(plaintext)).toMatchObject({ apiKey: "local-test-key" });
   });
-
   it("rejects a public server address as a bad request", () => {
     vi.stubEnv("RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC", "0");
     try {
@@ -751,7 +827,6 @@ describe("voiceCredentialServer", () => {
     apiKey: "local-test-key",
     ttsModel: "kokoro",
   });
-
   function deps(
     load: () => string,
     findFirst = vi.fn().mockResolvedValue({ id: "s", ciphertext: "c" }),
@@ -761,7 +836,6 @@ describe("voiceCredentialServer", () => {
       secrets: { load: vi.fn(load), put: vi.fn() },
     } as unknown as VoiceDeps;
   }
-
   it("shows the address and models but never the key", async () => {
     const server = await voiceCredentialServer(
       deps(() => plaintext),
@@ -784,7 +858,6 @@ describe("voiceCredentialServer", () => {
     expect(JSON.stringify(output)).not.toContain("local-test-key");
     expect(output).not.toHaveProperty("apiKey");
   });
-
   it("does not decrypt hosted keys and survives an unreadable or unreachable secret", async () => {
     const hosted = deps(() => "sk-test-key");
     expect(
@@ -816,7 +889,6 @@ describe("voiceChoicesChanged", () => {
   const otherServer = serializeAsOwner({
     baseUrl: "http://100.64.0.11:8880",
   });
-
   it("drops saved voices only when the server or speech model changes", () => {
     expect(voiceChoicesChanged(undefined, first)).toBe(false);
     expect(voiceChoicesChanged(first, sameWithKey)).toBe(false);
@@ -830,7 +902,6 @@ describe("persistVoiceCredential", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
-
   it.each([
     {
       change: "server",
@@ -901,14 +972,12 @@ describe("persistVoiceCredential", () => {
             put: vi.fn().mockResolvedValue({ id: "new-secret", ciphertext: "n" }),
           },
         } as unknown as VoiceDeps;
-
         const saved = await persistVoiceCredential(deps, actor, {
           provider: "openai-compatible",
           plaintext: "local-test-key",
           voiceId: "af_heart",
           ...next,
         });
-
         expect(saved.voiceId).toBe("bm_george");
         expect(JSON.stringify(saved)).not.toContain("local-test-key");
         expect(saved).not.toHaveProperty("apiKey");
@@ -996,15 +1065,17 @@ describe("transcribeInboundVoice", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
-
   const owner = { userId: "user-1", spaceId: "space-1" };
-
   function deps(
     provider: string,
-    overrides: { preference?: unknown | null; load?: () => string } = {},
+    overrides: {
+      preference?: unknown | null;
+      load?: () => string;
+    } = {},
   ) {
     return {
       prisma: {
+        voiceConnectionUsage: { create: vi.fn().mockResolvedValue({}) },
         spaceSettingOverride: { findUnique: vi.fn().mockResolvedValue(null) },
         userVoicePreference: {
           findFirst: vi.fn().mockResolvedValue(
@@ -1033,11 +1104,9 @@ describe("transcribeInboundVoice", () => {
       },
     } as unknown as VoiceDeps;
   }
-
   it("returns the transcript from the owner's default voice provider", async () => {
     const transcribe = vi.fn().mockResolvedValue({ text: "spoken words " });
     vi.spyOn(adapters, "createVoiceProvider").mockReturnValue({ transcribe } as never);
-
     await expect(
       transcribeInboundVoice(deps("openai"), owner, {
         audio: new Uint8Array([1, 2]),
@@ -1053,12 +1122,10 @@ describe("transcribeInboundVoice", () => {
       expect.objectContaining({ spaceId: "space-1", userId: "user-1" }),
     );
   });
-
   it("passes the caller's cancel signal to the provider", async () => {
     const transcribe = vi.fn().mockResolvedValue({ text: "spoken words" });
     vi.spyOn(adapters, "createVoiceProvider").mockReturnValue({ transcribe } as never);
     const controller = new AbortController();
-
     await transcribeInboundVoice(deps("openai"), owner, {
       audio: new Uint8Array([1, 2]),
       mimeType: "audio/ogg",
@@ -1069,10 +1136,8 @@ describe("transcribeInboundVoice", () => {
       expect.objectContaining({ signal: controller.signal }),
     );
   });
-
   it("returns null when the owner has no default voice credential", async () => {
     const create = vi.spyOn(adapters, "createVoiceProvider").mockReturnValue({} as never);
-
     await expect(
       transcribeInboundVoice(deps("openai", { preference: null }), owner, {
         audio: new Uint8Array([1]),
@@ -1081,10 +1146,8 @@ describe("transcribeInboundVoice", () => {
     ).resolves.toBeNull();
     expect(create).not.toHaveBeenCalled();
   });
-
   it("returns null when the provider does not transcribe", async () => {
     vi.spyOn(adapters, "createVoiceProvider").mockReturnValue({ synthesize: vi.fn() } as never);
-
     await expect(
       transcribeInboundVoice(deps("cartesia"), owner, {
         audio: new Uint8Array([1]),
@@ -1092,11 +1155,9 @@ describe("transcribeInboundVoice", () => {
       }),
     ).resolves.toBeNull();
   });
-
   it("skips oversize audio without calling the provider", async () => {
     const transcribe = vi.fn();
     vi.spyOn(adapters, "createVoiceProvider").mockReturnValue({ transcribe } as never);
-
     await expect(
       transcribeInboundVoice(deps("openai"), owner, {
         audio: new Uint8Array(adapters.MAX_TRANSCRIBE_BYTES + 1),

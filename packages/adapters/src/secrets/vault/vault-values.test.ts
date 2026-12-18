@@ -608,7 +608,8 @@ describe("moving vault values to the envelope keys", () => {
     expect(Object.fromEntries(db.reasons)).toEqual({
       [site.id]: "read: Error",
       [row(db, "visa").id]: "write: Error (KeyUnavailable)",
-      [row(db, "broken").id]: "read: Error",
+      // OpenSSL reports a bad decrypt code on some supported Node builds.
+      [row(db, "broken").id]: expect.stringMatching(/^read: Error(?: \(ERR_OSSL_BAD_DECRYPT\))?$/),
     });
     const reported = JSON.stringify([...db.reasons]);
     for (const secret of ["fake-password-1", site.ciphertext, keyMaterial])

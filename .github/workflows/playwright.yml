@@ -72,6 +72,11 @@ jobs:
         # Skip --with-deps: GitHub ubuntu-latest already has Chromium's OS libraries,
         # and apt-get against azure.archive.ubuntu.com can stall until the job timeout.
         run: pnpm --filter @rakazo/web exec playwright install chromium
+      - name: Install agent-browser
+        timeout-minutes: 2
+        run: |
+          infra/sandboxes/computer/install-agent-browser.sh "$RUNNER_TEMP/agent-browser"
+          echo "RAKAZO_AGENT_BROWSER=$RUNNER_TEMP/agent-browser/agent-browser" >> "$GITHUB_ENV"
       # Chinese, Japanese, and Korean pages render as boxes in screenshots without these fonts. The
       # .deb is cached so a hit needs no network; no assertion depends on the glyphs, so a failed
       # download only warns instead of failing the shard.

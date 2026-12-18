@@ -20,15 +20,25 @@ import {
   KeyboardEvents,
   KeyboardAvoidingView as SheetKeyboardAvoidingView,
 } from "react-native-keyboard-controller";
-import type { MobileBot, MobileBotSection } from "../../lib/api/mobile-types";
+import type { MobileBot } from "../../lib/api/api";
+import type { MobileBotSection } from "../../lib/api/mobile-types";
+
 import { errorText } from "../../lib/api/user-error";
+
 import { mobileTokens } from "../../lib/appearance/appearance";
+
 import { SNOOZE_LABELS } from "../../lib/inbox/inbox-swipe";
+
 import { confirmDeleteSection } from "../../lib/inbox/sections/confirm-delete-section";
+
 import { announceToScreenReader } from "../../lib/native/announce";
+
 import { native, useThemedStyles } from "../../lib/native/native";
+
 import { NativeActionButton } from "../native/native-action-button";
+
 import { NativeSheet, useNativeSheet } from "../native/native-sheet";
+
 import { NativeSymbol } from "../native/native-symbol";
 
 export type BotOrganizationUpdate = {
@@ -69,7 +79,6 @@ export function BotOrganizeModal({
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
   async function save(request: () => Promise<void>, fallback = t`Could not update chat`) {
     if (saving) return;
     setSaving(true);
@@ -84,20 +93,17 @@ export function BotOrganizeModal({
       setSaving(false);
     }
   }
-
   function startCreate() {
     setMode("create");
     setName("");
     setError(null);
   }
-
   function startRename() {
     if (!currentSection) return;
     setMode("rename");
     setName(currentSection.name);
     setError(null);
   }
-
   function confirmDelete() {
     if (!currentSection) return;
     confirmDeleteSection(
@@ -105,9 +111,7 @@ export function BotOrganizeModal({
       () => void save(() => onDeleteSection(currentSection.id), t`Could not delete section`),
     );
   }
-
   if (Sheet === undefined) return null;
-
   const content = (
     <View
       style={

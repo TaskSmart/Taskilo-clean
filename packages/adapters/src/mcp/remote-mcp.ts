@@ -1,3 +1,17 @@
+import {
+  ConnectorRedirectError,
+  RemoteMcpTransportError,
+  RemoteRequestSentError,
+  transportFailure,
+} from "./remote-transport-errors.js";
+
+export {
+  ConnectorRedirectError,
+  RemoteMcpTransportError,
+  RemoteRequestSentError,
+  TLS_CERTIFICATE_CODES,
+} from "./remote-transport-errors.js";
+
 import { lookup } from "node:dns/promises";
 import type { LookupFunction } from "node:net";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -8,7 +22,7 @@ import {
 import type { RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import type { ConnectorTool } from "@rakazo/adapter-kit";
+import type { ConnectorApp, ConnectorTool } from "@rakazo/adapter-kit";
 import {
   ConnectionSetupError,
   ipVersion,
@@ -32,39 +46,54 @@ import {
   egressRefused,
   withPinnedDnsLookup,
 } from "../network/network-address.js";
+
 import { createCheckedProxyDispatcher } from "../network/proxy-dispatcher.js";
+
 import { dispatcherFetch, fetchPairedWithDispatcher } from "../network/undici-fetch.js";
+
 import { composioMcpToolFields } from "../providers/integration/composio/composio-batch.js";
+
 import { credentialDigest } from "../secrets/credential-digest.js";
-import { mcpToolAppResourceUri, mcpToolVisibleToModel } from "./mcp-app.js";
+
+import { mcpToolAppResourceUri, mcpToolVisibleToModel, readMcpApp } from "./mcp-app.js";
+
 import type { McpCallAsker } from "./mcp-elicitation.js";
+
 import {
   callMcpToolAsking,
   MCP_ANSWER_ALLOWANCE_MS,
   McpElicitationRouter,
   newRemoteMcpClient,
 } from "./mcp-elicitation.js";
+
 import { limitMcpResponseBody } from "./mcp-response-limit.js";
+
 import { withoutDuplicatedStructuredText } from "./mcp-structured-text.js";
 
 const DEFAULT_MAX_MCP_TOOLS = 250;
+
 const DEFAULT_MAX_MCP_PAGES = 20;
-const MCP_TIMEOUT_MS = 30_000;
+
+const MCP_TIMEOUT_MS = 30000;
+
 /** How long a tool call may go without an answer or a progress report. Real calls (a
  * search across mail folders, a document export, a gateway running a program for up to
  * five minutes without reporting progress) take minutes; connecting and listing stay short. */
-export const MCP_TOOL_TIMEOUT_MS = 6 * 60_000;
+export const MCP_TOOL_TIMEOUT_MS = 6 * 60000;
+
 /** Progress restarts the wait, but never past this. The run's own cancellation still
  * ends a call at any time. */
-export const MCP_TOOL_MAX_TOTAL_MS = 15 * 60_000;
+export const MCP_TOOL_MAX_TOTAL_MS = 15 * 60000;
+
 /** The HTTP client's own waits (five minutes by default) sit past every MCP wait above, the
  * time a person may spend answering the server's questions included, so those decide when a call
  * ends and the client only catches a connection nobody closes. */
 export const MCP_HTTP_TIMEOUTS = {
-  headersTimeout: MCP_TOOL_MAX_TOTAL_MS + MCP_ANSWER_ALLOWANCE_MS + 60_000,
-  bodyTimeout: MCP_TOOL_MAX_TOTAL_MS + MCP_ANSWER_ALLOWANCE_MS + 60_000,
+  headersTimeout: MCP_TOOL_MAX_TOTAL_MS + MCP_ANSWER_ALLOWANCE_MS + 60000,
+  bodyTimeout: MCP_TOOL_MAX_TOTAL_MS + MCP_ANSWER_ALLOWANCE_MS + 60000,
 } as const;
-const MAX_RESULT_BYTES = 1_000_000;
+
+const MAX_RESULT_BYTES = 1000000;
 
 export type { ResolveHostname } from "../network/network-address.js";
 
@@ -80,50 +109,32 @@ export interface RemoteTransportDependencies {
 
 export interface RemoteMcpOptions extends RemoteTransportDependencies, RemoteUrlPolicy {
   endpoint: string;
+
   headers?: Record<string, string>;
+
   signal?: AbortSignal;
+
   /** Reuse one MCP session for every call that carries the same scope (one run
    * and one server) instead of opening a session per call. Requires `sessionPool`. */
   sessionScope?: string;
+
   /** Cache holding the reusable sessions. Scope-keyed, so sessions never leak
    * between runs, users, spaces or servers. */
   sessionPool?: RemoteMcpSessionCache;
+
   /** The run whose sessions these are: `sessionPool.endRun(runId)` closes them
    * when the run ends for good. A per-call `signal` only cancels its own call. */
   sessionRunId?: string;
+
   /** Let tool calls wait minutes (`MCP_TOOL_TIMEOUT_MS`, renewed by progress up to
    * `MCP_TOOL_MAX_TOTAL_MS`), for sources whose tools do long work. Otherwise 30 seconds. */
   longToolCalls?: boolean;
+
   /** Tell the server it may ask the person questions mid-call (form elicitation). */
   elicitation?: boolean;
+
   /** Who a call's questions go to; without an `ask` they are declined. */
   asker?: McpCallAsker;
-}
-
-/** A reusable Streamable HTTP session failed below the protocol: the guarded
- * fetch could not deliver the request. Unlike a server's own error, this says
- * nothing about whether the server ran the request. */
-export class RemoteMcpTransportError extends Error {
-  constructor(message: string, options: { cause?: unknown } = {}) {
-    super(message, options);
-    this.name = "RemoteMcpTransportError";
-  }
-}
-
-/** The guarded fetch failed once it may have sent the request, so its headers may have reached
- * the server. A refusal, or a failure that proves no connection was made, is a plain error. */
-export class RemoteRequestSentError extends Error {
-  constructor(message: string, options: { cause?: unknown } = {}) {
-    super(message, options);
-    this.name = "RemoteRequestSentError";
-  }
-}
-
-export class ConnectorRedirectError extends Error {
-  constructor() {
-    super("Connector redirects are not allowed");
-    this.name = "ConnectorRedirectError";
-  }
 }
 
 export interface SafeRemoteFetch {
@@ -174,7 +185,10 @@ function positiveIntegerOrDefault(value: string | undefined, fallback: number): 
 export async function listMcpTools(
   client: Client,
   options: RequestOptions,
-): Promise<{ tools: Tool[]; ttlMs?: number }> {
+): Promise<{
+  tools: Tool[];
+  ttlMs?: number;
+}> {
   const maxTools = positiveIntegerOrDefault(process.env.MCP_MAX_TOOLS, DEFAULT_MAX_MCP_TOOLS);
   const maxPages = positiveIntegerOrDefault(process.env.MCP_MAX_PAGES, DEFAULT_MAX_MCP_PAGES);
   const tools: Tool[] = [];
@@ -209,11 +223,48 @@ export async function callRemoteMcpTool(
   );
 }
 
+export async function callRemoteMcpToolWithApp(
+  options: RemoteMcpOptions,
+  toolName: string,
+  args: Record<string, unknown>,
+  app: {
+    server: string;
+    uri?: string;
+    secrets: readonly string[];
+  },
+): Promise<{
+  result: unknown;
+  app?: ConnectorApp;
+}> {
+  return withRemoteMcpClient(
+    options,
+    async (client, signal) => {
+      const result = limitRemoteMcpPayload(
+        await client.callTool({ name: toolName, arguments: args }, undefined, {
+          signal,
+          timeout: MCP_TIMEOUT_MS,
+        }),
+      );
+      const view = await readMcpApp(
+        app.server,
+        app.uri,
+        result,
+        (uri) => client.readResource({ uri }, { signal, timeout: MCP_APP_READ_TIMEOUT_MS }),
+        app.secrets,
+      );
+      return { result, ...(view ? { app: view } : {}) };
+    },
+    MCP_TIMEOUT_MS,
+  );
+}
+
 /** Read one resource through the same guarded transport and run-scoped session as calls. */
 export async function readRemoteMcpResource(
   options: RemoteMcpOptions,
   uri: string,
-): Promise<{ contents?: unknown }> {
+): Promise<{
+  contents?: unknown;
+}> {
   return withScopedMcpClient(options, (client, signal) =>
     // The call already answered; its app gets a shorter wait than a call.
     client.readResource({ uri }, { signal, timeout: MCP_APP_READ_TIMEOUT_MS }),
@@ -264,7 +315,9 @@ function withScopedMcpClient<T>(
 ): Promise<T> {
   if (options.sessionPool && options.sessionScope !== undefined) {
     return options.sessionPool.withSession(
-      options as RemoteMcpOptions & { sessionScope: string },
+      options as RemoteMcpOptions & {
+        sessionScope: string;
+      },
       run,
       deadlineMs,
     );
@@ -315,9 +368,10 @@ async function withRemoteMcpClient<T>(
 
 /** How long a run-scoped session survives its last call. Also the bound for a
  * run waiting for user input or takeover: past it, the next call reconnects. */
-export const DEFAULT_MCP_SESSION_IDLE_MS = 10 * 60_000;
+export const DEFAULT_MCP_SESSION_IDLE_MS = 10 * 60000;
+
 /** Best-effort bound on the terminating DELETE sent while closing a session. */
-const MCP_SESSION_CLOSE_MS = 5_000;
+const MCP_SESSION_CLOSE_MS = 5000;
 
 type ScopedMcpSession = {
   key: string;
@@ -347,15 +401,15 @@ export class RemoteMcpSessionCache {
    * response that may belong to a committed write. */
   private readonly retiring = new Set<ScopedMcpSession>();
   private reaper?: ReturnType<typeof setInterval>;
-
   constructor(
     /** 0 keeps sessions until `close()`. */
     private readonly idleMs: number = DEFAULT_MCP_SESSION_IDLE_MS,
     private readonly now: () => number = Date.now,
   ) {}
-
   async withSession<T>(
-    options: RemoteMcpOptions & { sessionScope: string },
+    options: RemoteMcpOptions & {
+      sessionScope: string;
+    },
     run: McpRun<T>,
     deadlineMs: number | null = MCP_TIMEOUT_MS,
   ): Promise<T> {
@@ -404,7 +458,6 @@ export class RemoteMcpSessionCache {
       }
     }
   }
-
   /** Close every session one run opened. The executor calls this when the run
    * ends for good on this worker; a run that ended elsewhere, was cancelled
    * while waiting or never resumed is bounded by the idle reaper instead. */
@@ -413,7 +466,6 @@ export class RemoteMcpSessionCache {
       if (session.runId === runId) void this.drop(session);
     }
   }
-
   /** Close every session; for shutdown. */
   async close(): Promise<void> {
     if (this.reaper) clearInterval(this.reaper);
@@ -426,7 +478,6 @@ export class RemoteMcpSessionCache {
       await Promise.allSettled(sessions.map((session) => closeMcpSession(session)));
     }
   }
-
   /** Close sessions unused for `idleMs`. Returns how many were closed. */
   async reapIdle(now = this.now()): Promise<number> {
     if (this.idleMs <= 0) return 0;
@@ -448,7 +499,6 @@ export class RemoteMcpSessionCache {
     }
     return closed;
   }
-
   private async sessionFor(key: string, options: RemoteMcpOptions): Promise<ScopedMcpSession> {
     const existing = this.sessions.get(key);
     if (existing && !existing.closed) {
@@ -473,7 +523,6 @@ export class RemoteMcpSessionCache {
     session.lastUsedAt = this.now();
     return session;
   }
-
   private async connectSession(key: string, options: RemoteMcpOptions): Promise<ScopedMcpSession> {
     const policy = { allowPrivateEndpoint: options.allowPrivateEndpoint };
     const endpoint = await assertSafeRemoteUrl(
@@ -536,7 +585,6 @@ export class RemoteMcpSessionCache {
     }
     return session;
   }
-
   /** Stop reusing a session at once, like `McpConnector.evict`: new calls open
    * a fresh session, but calls still in flight keep their responses — the last
    * of them closes this one (the terminating DELETE, then teardown). */
@@ -548,12 +596,11 @@ export class RemoteMcpSessionCache {
     }
     await closeMcpSession(session).catch(() => undefined);
   }
-
   private startReaper(): void {
     if (this.reaper || this.idleMs <= 0) return;
     this.reaper = setInterval(
       () => void this.reapIdle().catch(() => undefined),
-      Math.max(1_000, Math.min(this.idleMs / 2, 60_000)),
+      Math.max(1000, Math.min(this.idleMs / 2, 60000)),
     );
     this.reaper.unref?.();
   }
@@ -562,7 +609,11 @@ export class RemoteMcpSessionCache {
 /** Identity of a reusable session: the run-scope plus everything that decided
  * how the session was opened, so rotated credentials or a changed policy never
  * reuse a session opened as someone or somewhere else. */
-function remoteMcpSessionKey(options: RemoteMcpOptions & { sessionScope: string }): string {
+function remoteMcpSessionKey(
+  options: RemoteMcpOptions & {
+    sessionScope: string;
+  },
+): string {
   return JSON.stringify([
     options.sessionScope,
     options.endpoint,
@@ -603,7 +654,10 @@ async function inspectSafeRemoteUrl(
   value: string,
   resolve: ResolveHostname,
   policy: RemoteUrlPolicy = {},
-): Promise<{ url: URL; addresses: ResolvedAddress[] }> {
+): Promise<{
+  url: URL;
+  addresses: ResolvedAddress[];
+}> {
   let url: URL;
   try {
     url = new URL(value);
@@ -679,7 +733,10 @@ export function createSafeRemoteFetch(
   /** Called once the destination is checked, just before the request is sent; a throw stops it. */
   beforeSend?: () => void,
   /** The HTTP client's waits for headers and between body chunks; its defaults otherwise. */
-  responseTimeouts?: { headersTimeout: number; bodyTimeout: number },
+  responseTimeouts?: {
+    headersTimeout: number;
+    bodyTimeout: number;
+  },
 ): SafeRemoteFetch {
   const dispatcher = createCheckedProxyDispatcher(
     resolve,
@@ -703,7 +760,9 @@ export function createSafeRemoteFetch(
         ? await dispatcherFetch(url, {
             ...requestInit,
             dispatcher,
-          } as RequestInit & { dispatcher: Agent })
+          } as RequestInit & {
+            dispatcher: Agent;
+          })
         : await withPinnedDnsLookup(url.hostname, addresses, () =>
             baseFetch!(url, requestInitWithHost(url, requestInit)),
           );
@@ -742,6 +801,9 @@ function assertPrivateAddresses(addresses: ResolvedAddress[]): void {
 /** Same transport as `createSafeRemoteFetch`, inverted: the caller holds owner
  * authorization to reach its own network, so every resolved address must be
  * private (cloud metadata endpoints stay blocked) instead of public. */
+/** Same transport as `createSafeRemoteFetch`, inverted: the caller holds owner
+ * authorization to reach its own network, so every resolved address must be
+ * private (cloud metadata endpoints stay blocked) instead of public. */
 export function createPrivateNetworkFetch(
   baseFetch?: typeof globalThis.fetch,
   resolve: ResolveHostname = resolveHostname,
@@ -770,7 +832,9 @@ export function createPrivateNetworkFetch(
         ? await dispatcherFetch(url, {
             ...requestInit,
             dispatcher,
-          } as RequestInit & { dispatcher: Agent })
+          } as RequestInit & {
+            dispatcher: Agent;
+          })
         : await withPinnedDnsLookup(url.hostname, addresses, () =>
             baseFetch!(url, requestInitWithHost(url, requestInit)),
           );
@@ -786,82 +850,6 @@ export function createPrivateNetworkFetch(
   const result = privateFetch as SafeRemoteFetch;
   result.close = () => dispatcher.close();
   return result;
-}
-
-const MAX_CAUSE_DEPTH = 5;
-
-/** The server's certificate failed the client's own checks during the handshake. */
-export const TLS_CERTIFICATE_CODES: ReadonlySet<string> = new Set([
-  "CERT_HAS_EXPIRED",
-  "CERT_NOT_YET_VALID",
-  "CERT_REVOKED",
-  "CERT_UNTRUSTED",
-  "CERT_SIGNATURE_FAILURE",
-  "DEPTH_ZERO_SELF_SIGNED_CERT",
-  "SELF_SIGNED_CERT_IN_CHAIN",
-  "UNABLE_TO_GET_ISSUER_CERT",
-  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
-  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
-  "ERR_TLS_CERT_ALTNAME_INVALID",
-]);
-
-/**
- * Codes that prove no connection was made, whichever call failed: the name did not resolve, the
- * connection was not made in time, or the server's certificate failed the client's own checks
- * during the handshake, before the request is written. A TLS record error may come once the
- * session is up, so it isn't here.
- */
-const NEVER_CONNECTED_CODES = new Set([
-  "ENOTFOUND",
-  "EAI_AGAIN",
-  "EAI_FAIL",
-  "ENODATA",
-  "UND_ERR_CONNECT_TIMEOUT",
-  ...TLS_CERTIFICATE_CODES,
-]);
-
-/** Any socket error, but only from the connect call: once connected the same codes say nothing. */
-const CONNECT_SYSCALL = "connect";
-
-/** By code and failed call only, through `cause` and every address a dual-stack connect tried. */
-function neverConnected(error: unknown, depth = 0): boolean {
-  if (depth >= MAX_CAUSE_DEPTH || !(error instanceof Error)) return false;
-  if (error instanceof AggregateError)
-    return (
-      error.errors.length > 0 && error.errors.every((inner) => neverConnected(inner, depth + 1))
-    );
-  const { code, syscall } = error as { code?: unknown; syscall?: unknown };
-  if (code !== undefined)
-    return (
-      typeof code === "string" && (NEVER_CONNECTED_CODES.has(code) || syscall === CONNECT_SYSCALL)
-    );
-  return neverConnected(error.cause, depth + 1);
-}
-
-/** A failure that may have sent the request counts as sent, so a use is never missed. */
-function transportFailure(url: URL, error: unknown): Error {
-  const detail = transportFailureDetail(error);
-  const message = `Could not reach ${url.host}${detail ? `: ${detail}` : ""}`;
-  return neverConnected(error)
-    ? new Error(message, { cause: error })
-    : new RemoteRequestSentError(message, { cause: error });
-}
-
-/** undici reports refused ports, unreachable hosts, DNS misses and TLS errors
- * alike as `TypeError: fetch failed` and keeps the actionable reason in `cause`
- * (or in the per-address errors of a happy-eyeballs AggregateError). */
-function transportFailureDetail(error: unknown, depth = 0): string | undefined {
-  if (depth >= MAX_CAUSE_DEPTH || !(error instanceof Error)) return undefined;
-  if (error instanceof AggregateError) {
-    for (const inner of error.errors) {
-      const detail = transportFailureDetail(inner, depth + 1);
-      if (detail) return detail;
-    }
-  }
-  return (
-    transportFailureDetail(error.cause, depth + 1) ??
-    (error.message === "fetch failed" ? undefined : error.message)
-  );
 }
 
 export function createSafeLookup(
@@ -889,6 +877,7 @@ function assertSafeRemoteAddresses(
   assertAllowedAddresses(addresses, policy);
 }
 
+/** Loopback, RFC1918/ULA literals, Docker Desktop, and typical LAN DNS suffixes. */
 /** Reserved local names (localhost, .local, .internal, Docker Desktop) and non-public literals. */
 export function isPrivateRemoteMcpHostname(hostname: string): boolean {
   const normalized = normalizeHost(hostname);
@@ -957,8 +946,7 @@ export function limitRemoteMcpPayload(value: unknown): unknown {
   };
 }
 
-/** Whether the server rejected the request because it no longer knows the
- * session: the request never ran there, so a fresh session may replay it. */
+/** Retry only transport responses that say the MCP session no longer exists. */
 export function isMcpSessionGoneError(error: unknown): boolean {
   if (!(error instanceof StreamableHTTPError)) return false;
   return (

@@ -1,10 +1,17 @@
 import { useLingui } from "@lingui/react/macro";
+
 import type { ReactNode } from "react";
+
 import { useState } from "react";
+
 import { Alert, Modal, Platform, Pressable, Text, TextInput, View } from "react-native";
+
 import { lengthLimitMessage, promptText } from "../../lib/dialogs/text-prompt";
+
 import { native, useMobileTokens } from "../../lib/native/native";
+
 import { NativeActionButton } from "../native/native-action-button";
+
 import { NativeSymbol } from "../native/native-symbol";
 
 /**

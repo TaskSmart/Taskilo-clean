@@ -12,7 +12,7 @@ type Procedure = {
 }[keyof RpcClient & string];
 
 const READS: Record<ReadChangeKind, readonly Procedure[]> = {
-  deploymentModel: [],
+  deploymentModel: [["adminDashboard", "modelSettings"]],
   capabilities: [],
   integrations: [
     ["connections", "catalog"],
@@ -20,6 +20,9 @@ const READS: Record<ReadChangeKind, readonly Procedure[]> = {
     ["connections", "tools"],
   ],
   preferences: [
+    ["adminDashboard", "overview"],
+    ["adminDashboard", "signupPolicy"],
+    ["adminDashboard", "connectors"],
     ["approvalRules", "list"],
     ["approvalRules", "effective"],
     ["autoReview", "get"],
@@ -32,6 +35,21 @@ const READS: Record<ReadChangeKind, readonly Procedure[]> = {
   ],
   routines: [["routines", "list"]],
   nativeCalendar: [],
+  coach: [
+    ["coach", "reminders"],
+    ["coach", "entries"],
+    ["coach", "today"],
+    ["coach", "progress"],
+    ["coach", "activePlan"],
+    ["coach", "preferences"],
+    ["coach", "reviewPlan"],
+    ["coach", "reviewLog"],
+    ["coach", "status"],
+    ["coach", "foods"],
+    ["coach", "exerciseRecords"],
+    ["coach", "recipeShopping"],
+    ["coach", "pantryRecipes"],
+  ],
   meetingCalendar: [["meetingCalendar", "upcoming"]],
   meetings: [
     ["meetings", "list"],
@@ -52,13 +70,16 @@ const READS: Record<ReadChangeKind, readonly Procedure[]> = {
 export const isReadChangeKind = (kind: string): kind is ReadChangeKind =>
   Object.hasOwn(READS, kind);
 
+const COACH_WORKSTREAMS = new Set<unknown>(["training", "nutrition", "health"]);
+
 /** Reads again what the server says may have changed; only screens showing it refetch. */
 export function spaceChanged(kind: ReadChangeKind, client = queryClient): Promise<void> {
   const procedures = READS[kind].map((procedure) => procedure.join("."));
   const filters: QueryFilters = {
-    predicate: ({ queryKey: [path] }) => {
+    predicate: ({ queryKey: [path, key] }) => {
+      if (kind === "preferences" && key === "pairedPhones") return true;
       if (!Array.isArray(path)) return false;
-      if (kind === "deploymentModel") return path[2] === "me" || path[2] === "models";
+      if (kind === "deploymentModel" && (path[2] === "me" || path[2] === "models")) return true;
       if (
         kind === "preferences" &&
         (path[2] === "me" ||
@@ -70,6 +91,9 @@ export function spaceChanged(kind: ReadChangeKind, client = queryClient): Promis
           (procedure) => path.slice(-procedure.split("/").length).join("/") === procedure,
         );
       }
+      // Coach workstream reads sit one level deeper, as coach.<workstream>.<read>.
+      if (kind === "coach" && path.at(-3) === "coach" && COACH_WORKSTREAMS.has(path.at(-2)))
+        return true;
       return procedures.includes(path.slice(-2).join("."));
     },
   };

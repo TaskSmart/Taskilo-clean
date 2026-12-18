@@ -1,4 +1,5 @@
 import type { SecretStore } from "@rakazo/adapter-kit";
+import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
 import type { BotSecretDestination, LoginField } from "@rakazo/contracts";
 import {
   authenticatorKey,
@@ -103,7 +104,10 @@ export async function openForRedaction(
   try {
     return await openVaultValue(prisma, secretStore, row);
   } catch (error) {
-    if (ciphertextKeyId(row.ciphertext) !== undefined && !(error instanceof ContentDecryptionError))
+    if (
+      error instanceof SecretStoreUnavailableError ||
+      (ciphertextKeyId(row.ciphertext) !== undefined && !(error instanceof ContentDecryptionError))
+    )
       throw new VaultKeyUnavailableError(error);
     throw error;
   }

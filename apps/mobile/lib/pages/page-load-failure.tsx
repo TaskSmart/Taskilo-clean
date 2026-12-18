@@ -1,7 +1,11 @@
 import { useLingui } from "@lingui/react/macro";
+
 import { StyleSheet, Text, View } from "react-native";
+
 import { NativeActionButton } from "../../components/native/native-action-button";
+
 import { useMobileTokens } from "../native/native";
+
 import { pageLoadProblem } from "./pages";
 
 /**

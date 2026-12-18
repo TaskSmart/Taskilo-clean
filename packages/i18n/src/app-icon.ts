@@ -4,26 +4,26 @@ import type { AppIcon } from "@rakazo/contracts";
 export function appIconLabel(icon: AppIcon): string {
   switch (icon) {
     case "default":
-      return t`Original`;
+      return t`Taskilo`;
     case "sunglasses":
-      return t`Sunglasses`;
+      return t`Shades`;
     case "headphones":
       return t`Headphones`;
     case "beanie":
-      return t`Beanie`;
+      return t`Graduate`;
     case "cap":
       return t`Cap`;
     case "tie":
-      return t`Tie`;
+      return t`Glasses`;
     case "bow-tie":
-      return t`Bow tie`;
+      return t`Bow`;
     case "scarf":
-      return t`Scarf`;
+      return t`Cat ears`;
     case "flower":
-      return t`Flower`;
+      return t`Hearts`;
     case "sprout":
-      return t`Sprout`;
+      return t`Crown`;
     case "feet":
-      return t`Feet`;
+      return t`Headband`;
   }
 }

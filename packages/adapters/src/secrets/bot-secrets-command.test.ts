@@ -12,6 +12,7 @@ import { DesktopSandboxProvider } from "../providers/computer/desktop/desktop-sa
 import { computerTools } from "../runs/tools/run-tools-computer.js";
 import {
   forgetBotSecret,
+  generateBotSecret,
   listBotSecrets,
   loadCommandVariables,
   relabelVaultItem,
@@ -20,14 +21,19 @@ import {
   shellCommandEnvironment,
   storeBotSecret,
 } from "./bot-secrets.js";
+
 import { accountVault, fakeAuditLog, fakeDatabase } from "./bot-secrets.test-support.js";
+
 import { EncryptedSecretStore } from "./secrets.js";
+
 import { listVaultItemUses } from "./vault/vault-activity.js";
 
 afterEach(() => installAuditEventStore(undefined));
 
 const scope = { userId: "user-1", spaceId: "space-1" };
+
 const secretStore = new EncryptedSecretStore("test-only-encryption-key");
+
 const command = { type: "command" } as const;
 
 function save(
@@ -55,13 +61,12 @@ describe("storing a command variable", () => {
     expect(row!.ciphertext).not.toContain("fake-setup-key-1");
     expect(await secretStore.load(row!.ciphertext, row!.id)).toBe("fake-setup-key-1");
   });
-
   it("accepts any value up to 16384 characters and nothing longer", async () => {
     const db = fakeDatabase();
-    await expect(save(db, "big", "x".repeat(16_384))).resolves.toEqual(
+    await expect(save(db, "big", "x".repeat(16384))).resolves.toEqual(
       expect.objectContaining({ auth: command }),
     );
-    await expect(save(db, "bigger", "x".repeat(16_385))).rejects.toThrow(
+    await expect(save(db, "bigger", "x".repeat(16385))).rejects.toThrow(
       "Invalid credential length",
     );
     await expect(save(db, "empty", "")).rejects.toThrow("Invalid credential length");
@@ -72,7 +77,6 @@ describe("storing a command variable", () => {
       expect.objectContaining({ auth: command }),
     );
   });
-
   it("refuses a value an environment variable cannot carry", async () => {
     await expect(save(fakeDatabase(), "nul", "a\0b")).rejects.toThrow(
       "Credential cannot be used with this authentication method",
@@ -81,7 +85,6 @@ describe("storing a command variable", () => {
       "Credential cannot be used with this authentication method",
     );
   });
-
   it("refuses a reserved variable name with a clear message", async () => {
     const db = fakeDatabase();
     await expect(save(db, "ld_preload", "value")).rejects.toThrow(
@@ -90,13 +93,11 @@ describe("storing a command variable", () => {
     await expect(save(db, "path", "value")).rejects.toThrow(/\$PATH is reserved/);
     expect(db.rows()).toHaveLength(0);
   });
-
   it("refuses a site for a command variable", async () => {
     await expect(
       save(fakeDatabase(), "token", "value", { origin: "https://api.example.test" }),
     ).rejects.toThrow(/Invalid credential destination — origin/);
   });
-
   it("replaces the value but keeps the rule that a type change needs remove and re-add", async () => {
     const db = fakeDatabase();
     await save(db, "deploy-token", "first-value");
@@ -110,7 +111,6 @@ describe("storing a command variable", () => {
       }),
     ).rejects.toThrow("Remove the existing credential before changing its destination");
   });
-
   it("refuses a second name exported as the same variable", async () => {
     const db = fakeDatabase();
     await save(db, "setup-key", "value-1");
@@ -145,7 +145,6 @@ describe("command variables stay out of HTTP and page fills", () => {
       load.mockRestore();
     }
   });
-
   it("refuses browser_act fill_secret", async () => {
     const db = fakeDatabase();
     await save(db, "cli-token", "fake-cli-token-1");
@@ -175,18 +174,22 @@ describe("list_secrets", () => {
     const listed = await listBotSecrets(db.prisma, secretStore, scope);
     expect(listed).toEqual([
       expect.objectContaining({ name: "api", origin: "https://api.example.test" }),
-      { name: "netbird-setup-key", auth: command, variable: "NETBIRD_SETUP_KEY" },
+      {
+        name: "netbird-setup-key",
+        auth: command,
+        variable: "NETBIRD_SETUP_KEY",
+      },
     ]);
     expect(JSON.stringify(listed)).not.toContain("fake-setup-key-1");
   });
-
   it("reports an invalid stored command name separately from a reserved one", async () => {
     const db = fakeDatabase();
+    db.useOwnVault(scope.spaceId);
     const longName = "a".repeat(65);
     await db.prisma.vaultCredential.create({
       data: {
         id: "long-name",
-        ...accountVault,
+        ...scope,
         name: longName,
         origin: "",
         auth: command,
@@ -196,7 +199,7 @@ describe("list_secrets", () => {
     await db.prisma.vaultCredential.create({
       data: {
         id: "reserved-path",
-        ...accountVault,
+        ...scope,
         name: "path",
         origin: "",
         auth: command,
@@ -220,6 +223,10 @@ describe("list_secrets", () => {
 });
 
 describe("shell command environment", () => {
+  // Mirrors the executor's shell tool: run secrets start with the space variables, each command
+  // builds its environment through shellCommandEnvironment, and its output is redacted with them.
+  // Mirrors the executor's shell tool: each command builds its environment through
+  // shellCommandEnvironment, and its output is redacted with the values it registered.
   // Mirrors the executor's shell tool: each command builds its environment through
   // shellCommandEnvironment, and its output is redacted with the values it registered.
   function commandRunner(db: ReturnType<typeof fakeDatabase>) {
@@ -318,12 +325,14 @@ describe("shell command environment", () => {
 
   it("does not let one unencodable stored value abort the shell environment", async () => {
     const db = fakeDatabase();
+    db.useOwnVault(scope.spaceId);
     await save(db, "good-token", "fake-good-token");
     const bad = "pre\uD800post";
     await db.prisma.vaultCredential.create({
       data: {
         id: "stored-bad",
-        ...accountVault,
+        userId: scope.userId,
+        spaceId: scope.spaceId,
         name: "bad-token",
         origin: "",
         auth: command,
@@ -338,13 +347,15 @@ describe("shell command environment", () => {
       },
     };
     const redactions: string[] = [];
-    const { env } = await shellCommandEnvironment({
+    const { env, unsetEnv, used } = await shellCommandEnvironment({
       prisma: db.prisma,
       secretStore: store,
       scope,
       registerRedactions: (values) => redactions.push(...values),
     });
-    expect(env).toEqual({ BAD_TOKEN: bad, GOOD_TOKEN: "fake-good-token" });
+    expect(env).toEqual({ GOOD_TOKEN: "fake-good-token" });
+    expect(unsetEnv).toEqual(["BAD_TOKEN"]);
+    expect(used.map((item) => item.name)).toEqual(["good-token"]);
     expect(new Set(redactions)).toEqual(
       new Set([
         bad,
@@ -489,19 +500,33 @@ describe("shell command environment", () => {
     const db = fakeDatabase();
     const runCommand = commandRunner(db);
     expect((await runCommand()).env).toEqual({});
-
     await save(db, "later-token", "fake-later-token-1");
     const second = await runCommand();
     expect(second.env).toEqual({ LATER_TOKEN: "fake-later-token-1" });
     expect(second.output.stdout).not.toContain("fake-later-token-1");
-
     await save(db, "later-token", "fake-later-token-2");
     const third = await runCommand();
     expect(third.env).toEqual({ LATER_TOKEN: "fake-later-token-2" });
     expect(third.output.stdout).not.toContain("fake-later-token-2");
-
     await forgetBotSecret(db.prisma, scope, "later-token");
     expect((await runCommand()).env).toEqual({});
+  });
+
+  it("shares command variables between the member's bots but isolates other members", async () => {
+    const db = fakeDatabase();
+    await save(db, "cli-token", "fake-cli-token-1");
+    await save(db, "api", "fake-bearer-1", {
+      origin: "https://api.example.test",
+      auth: { type: "bearer" },
+    });
+    await save(db, "other-bot-token", "fake-other-1", {}, { ...scope, userId: "user-1" });
+    expect((await loadCommandVariables(db.prisma, secretStore, scope)).env).toEqual({
+      CLI_TOKEN: "fake-cli-token-1",
+      OTHER_BOT_TOKEN: "fake-other-1",
+    });
+    expect(
+      (await loadCommandVariables(db.prisma, secretStore, { ...scope, userId: "user-2" })).env,
+    ).toEqual({});
   });
 
   it("exports every command variable when a merged vault holds more than 100", async () => {
@@ -549,11 +574,144 @@ describe("shell command environment", () => {
   });
 });
 
+describe("generated bot credentials", () => {
+  it("encrypts a command value and returns only its name and variable", async () => {
+    const db = fakeDatabase();
+    const generated = await generateBotSecret({
+      prisma: db.prisma,
+      secretStore,
+      scope,
+      args: { name: "deployment-token", type: "command", rules: { length: 32 } },
+    });
+    const row = db.rows()[0]!;
+    const plaintext = await secretStore.load(row.ciphertext, row.id);
+    expect(plaintext).toHaveLength(32);
+    expect(row.ciphertext).not.toContain(plaintext);
+    expect(generated.result).toEqual({
+      saved: true,
+      name: "deployment-token",
+      auth: command,
+      variable: "DEPLOYMENT_TOKEN",
+    });
+    expect(JSON.stringify(generated.result)).not.toContain(plaintext);
+    expect(generated.redactions).toContain(plaintext);
+  });
+  it("saves a login and its command alias atomically with the same protected password", async () => {
+    const db = fakeDatabase();
+    const generated = await generateBotSecret({
+      prisma: db.prisma,
+      secretStore,
+      scope,
+      args: {
+        name: "example-login",
+        type: "login",
+        origin: "https://example.test",
+        username: "test-user",
+        command: true,
+      },
+    });
+    expect(generated.result).toHaveProperty("saved", true);
+    expect(db.rows()).toHaveLength(2);
+    const login = db.rows().find((row) => row.name === "example-login")!;
+    const alias = db.rows().find((row) => row.name === "example-login-password")!;
+    const plaintext = JSON.parse(await secretStore.load(login.ciphertext, login.id));
+    expect(plaintext.fields).toEqual([
+      { label: "Username", value: "test-user", hidden: false },
+      { label: "Password", value: expect.any(String), hidden: true },
+    ]);
+    const password = plaintext.fields.find(
+      (field: { label: string; value: string }) => field.label === "Password",
+    ).value;
+    expect(password).toHaveLength(20);
+    expect(await secretStore.load(alias.ciphertext, alias.id)).toBe(password);
+    expect(login.origin).toBe("https://example.test");
+    expect(JSON.stringify(generated.result)).not.toContain(password);
+    expect(generated.result).toMatchObject({
+      saved: true,
+      command: { variable: "EXAMPLE_LOGIN_PASSWORD" },
+    });
+    const originals = db.rows().map((row) => row.ciphertext);
+    const repeated = await generateBotSecret({
+      prisma: db.prisma,
+      secretStore,
+      scope,
+      args: {
+        name: "example-login",
+        type: "login",
+        origin: "https://example.test",
+        username: "test-user",
+        command: true,
+      },
+    });
+    expect(repeated.result).toHaveProperty("error");
+    expect(db.rows().map((row) => row.ciphertext)).toEqual(originals);
+  });
+  it.each([
+    { name: "path", type: "command" },
+    { name: "login", type: "login", origin: "https://example.test" },
+    { name: "login", type: "login", username: "user", origin: "http://public.example.test" },
+    { name: "key", type: "command", origin: "https://example.test" },
+    { name: "key", type: "command", command: true },
+    { name: "key", type: "command", rules: { length: 200 } },
+  ])("rejects invalid destinations before writing %j", async (args) => {
+    const db = fakeDatabase();
+    const generated = await generateBotSecret({ prisma: db.prisma, secretStore, scope, args });
+    expect(generated.result).toHaveProperty("error");
+    expect(db.rows()).toEqual([]);
+  });
+  it("does not replace a credential that appears between preparation and commit", async () => {
+    const db = fakeDatabase();
+    const original = {
+      id: "concurrent",
+      ...scope,
+      spaceId: null,
+      name: "new-key",
+      origin: "",
+      auth: command,
+      ciphertext: "existing-protected-value",
+    };
+    const raw = db.prisma.$queryRaw;
+    db.prisma.$queryRaw = vi.fn(async () => {
+      db.rows().push(original);
+      return [{ locked: 1 }];
+    }) as typeof raw;
+    const generated = await generateBotSecret({
+      prisma: db.prisma,
+      secretStore,
+      scope,
+      args: { name: "new-key", type: "command" },
+    });
+    expect(generated.result).toHaveProperty("error");
+    expect(db.prisma.vaultCredential.update).not.toHaveBeenCalled();
+  });
+  it("rolls back both records when saving the command alias fails", async () => {
+    const db = fakeDatabase();
+    vi.spyOn(db.prisma.vaultCredential, "create").mockRejectedValueOnce(
+      new Error("storage failure"),
+    );
+    const generated = await generateBotSecret({
+      prisma: db.prisma,
+      secretStore,
+      scope,
+      args: {
+        name: "new-login",
+        type: "login",
+        origin: "https://example.test",
+        username: "user",
+        command: true,
+      },
+    });
+    expect(generated.result).toHaveProperty("error");
+    expect(db.rows()).toEqual([]);
+  });
+});
+
 describe("a shell command's use of its variables", () => {
   const value = "fake-shell-token-1";
   const computer = { id: "c1", botId: "bot-1", kind: "fake", providerRef: "c1" };
-  type Sent = { env?: Record<string, string> };
-
+  type Sent = {
+    env?: Record<string, string>;
+  };
   /** The shell tool as a bot's run calls it, on a computer that runs the command and exits. */
   function shell(db: ReturnType<typeof fakeDatabase>, botId = "bot-1") {
     const execute = vi.fn(async function* (_: unknown, _sent: Sent): AsyncGenerator<ProcessEvent> {
@@ -603,7 +761,6 @@ describe("a shell command's use of its variables", () => {
       );
     return { ctx, execute, run, finished: () => finished };
   }
-
   it("records each variable a command was sent with, once per attempt, with no site", async () => {
     const db = fakeDatabase();
     await save(db, "deploy-token", value);
@@ -642,7 +799,6 @@ describe("a shell command's use of its variables", () => {
     expect(rows).toHaveLength(4);
     expect(JSON.stringify(rows)).not.toContain("fake-shell-token");
   });
-
   it("records nothing for a command the computer never got, or a redaction-only load", async () => {
     const db = fakeDatabase();
     await save(db, "deploy-token", value);
@@ -666,7 +822,6 @@ describe("a shell command's use of its variables", () => {
     expect(loaded.redactions).toContain(value);
     expect(rows).toEqual([]);
   });
-
   it("records a use once the command was sent, also when it fails or keeps running", async () => {
     const db = fakeDatabase();
     await save(db, "deploy-token", value);
@@ -678,7 +833,6 @@ describe("a shell command's use of its variables", () => {
     });
     await expect(failing.run()).rejects.toThrow("the connection to the computer was lost");
     expect(rows).toHaveLength(1);
-
     // A sign-in prompt is handed back while the command is still running.
     const running = shell(db);
     const exited = deferred();
@@ -694,7 +848,6 @@ describe("a shell command's use of its variables", () => {
     await running.finished();
     expect(rows).toHaveLength(2);
   });
-
   it("gives and records only the variables the bot may use", async () => {
     const db = fakeDatabase();
     await save(db, "deploy-token", value);
@@ -721,7 +874,6 @@ describe("a shell command's use of its variables", () => {
       recorded: ["deploy-token", "other-bots-token"],
     });
   });
-
   it("names a guest's account variable only in their own organization", async () => {
     const db = fakeDatabase();
     await save(db, "deploy-token", value);
@@ -749,7 +901,6 @@ describe("a shell command's use of its variables", () => {
     expect(rows[0]!.metadata).toEqual({ tool: "shell", scope: "space", kind: "command" });
     expect(JSON.stringify(rows)).not.toMatch(/space-token|fake-shell-token/);
   });
-
   it("runs the command all the same when the audit log can't be written", async () => {
     const db = fakeDatabase();
     await save(db, "deploy-token", value);

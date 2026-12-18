@@ -18,7 +18,7 @@ done
 case "$DOWNLOAD_BASE" in
   https://*) ;;
   *)
-    echo "Rakazo setup failed: RAKAZO_DOWNLOAD_BASE must use https." >&2
+    echo "Taskilo setup failed: RAKAZO_DOWNLOAD_BASE must use https." >&2
     exit 1
     ;;
 esac
@@ -75,7 +75,7 @@ cleanup() {
 trap cleanup EXIT
 
 fail() {
-  echo "Rakazo setup failed: $*" >&2
+  echo "Taskilo setup failed: $*" >&2
   exit 1
 }
 
@@ -363,8 +363,8 @@ egress_rules_unsupported() {
 }
 
 # Compose defaults computers to restricted egress, which only works once the host
-# rules are in place. Install them where possible; otherwise record open explicitly
-# so computers keep working, and say what that leaves reachable.
+# rules are in place. Install them where possible; keep computers disabled until enforcement
+# is available unless the operator deliberately selected another mode.
 configure_computer_egress() {
   local reason
   # Compose takes the shell value over .env, so either one is the operator's choice.
@@ -384,8 +384,8 @@ configure_computer_egress() {
     fi
     reason="the host firewall rules could not be installed"
   fi
-  printf '\nSANDBOX_COMPUTER_EGRESS=open\n' >>"$ENV_FILE"
-  echo "Warning: bot computers can reach this host, its LAN and cloud metadata ($reason)." >&2
+  printf '\nSANDBOX_COMPUTER_EGRESS=restricted\n' >>"$ENV_FILE"
+  echo "Warning: bot computers remain unavailable until restricted egress is installed ($reason)." >&2
   echo "See Restricted computer egress in docs/self-host-docker-computers.md." >&2
 }
 
@@ -422,7 +422,7 @@ validate_required_secrets
 warn_unpassed_settings
 
 if [[ "$prepare_only" == true ]]; then
-  echo "Rakazo files are ready. Edit .env, then run: bash install-images.sh"
+  echo "Taskilo files are ready. Edit .env, then run: bash install-images.sh"
   exit 0
 fi
 
@@ -456,4 +456,4 @@ else
 fi
 remove_replaced_images
 
-echo "Rakazo is starting at http://127.0.0.1:5173"
+echo "Taskilo is starting at http://127.0.0.1:5173"

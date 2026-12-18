@@ -1,4 +1,5 @@
 import { t } from "@lingui/core/macro";
+import { taskiloWebsiteOrigin } from "@rakazo/contracts";
 import { bestEffort } from "@rakazo/logging/best-effort";
 import * as SecureStore from "expo-secure-store";
 import { Alert } from "react-native";
@@ -7,9 +8,6 @@ import { usesCustomApiBase } from "../api/endpoint";
 import { openExternalUrl } from "../platform/open-url";
 
 const ASKED_KEY = "rakazo.self-hosted-support-asked";
-// Redirects on the website, so the payment pages can change without an app release.
-const SUPPORTER_URL = "https://rakazo.com/supporter";
-const PRIORITY_SUPPORT_URL = "https://rakazo.com/priority-support";
 
 let asked = false;
 
@@ -18,18 +16,13 @@ export function selfHosted(): boolean {
 }
 
 export function showSelfHostedSupport(): void {
-  Alert.alert(
-    t`Support Rakazo`,
-    t`Rakazo is free to self-host. If you'd like to support it, subscribers can email support@rakazo.com for help.`,
-    [
-      { text: t`Support for $25 / month`, onPress: () => void openExternalUrl(SUPPORTER_URL) },
-      {
-        text: t`Priority support for $100 / month`,
-        onPress: () => void openExternalUrl(PRIORITY_SUPPORT_URL),
-      },
-      { text: t`Not now`, style: "cancel" },
-    ],
-  );
+  Alert.alert(t`Taskilo support`, t`Get help with your Taskilo installation.`, [
+    { text: t`Not now`, style: "cancel" },
+    {
+      text: t`Open support`,
+      onPress: () => void openExternalUrl(`${taskiloWebsiteOrigin(currentApiBase())}/support/`),
+    },
+  ]);
 }
 
 /**

@@ -1,28 +1,43 @@
 import type { AdapterContext, ArtifactStore, JobPublisher } from "@rakazo/adapter-kit";
 import { mediaPollJob } from "@rakazo/adapter-kit";
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
-import { chargeMedia } from "@rakazo/db";
+import { chargeMedia, lockClaimableOrganizationSpaces, runAsSystem } from "@rakazo/db";
+
 import { getLogger } from "@rakazo/logging";
+
 import { persistMessageInTransaction } from "../runs/assembly/run-messages.js";
+
 import { wakeRun } from "../runs/wakeups/wake-run.js";
+
 import { mediaVideoWakePrompt } from "../runs/wakeups/wakes.prompt.js";
+
 import { attachWorkspaceFileToThread } from "../storage/thread-artifacts.js";
+
 import type { StoredMediaCharge } from "./media-generation-tools.js";
+
 import { generateMediaFromTool, MEDIA_JOB_KIND } from "./media-generation-tools.js";
+
 import type { MediaSourceDeps } from "./media-sources.js";
-import { mediaVideoProviderForSource, readMediaJobSource } from "./media-sources.js";
+
+import { mediaVideoProviderForSource, readMediaJobRequest } from "./media-sources.js";
+
 import type { OwnKeyMediaSpend } from "./media-spend.js";
+
 import { recordOwnKeyMediaSpend } from "./media-spend.js";
 
 /** A short video takes minutes; one still unfinished after this is reported as failed. */
-export const MEDIA_POLL_DEADLINE_MS = 60 * 60_000;
-/** A poll lock held this long belongs to a worker that died; a live poll finishes well within it. */
-const ABANDONED_POLL_LOCK_MS = 10 * 60_000;
+export const MEDIA_POLL_DEADLINE_MS = 60 * 60000;
+
 /** How long past the deadline provider errors are retried before the video is reported failed. */
-const ERROR_GRACE_MS = 15 * 60_000;
+const ABANDONED_POLL_LOCK_MS = 10 * 60000;
+
+const ERROR_GRACE_MS = 15 * 60000;
+
 /** Longer than the widest poll interval, so a job left this long lost its scheduled poll. */
-const STALLED_MS = 10 * 60_000;
+const STALLED_MS = 10 * 60000;
+
 const PENDING_STATUSES = ["media_pending", "media_polling"];
+
 /** Images share the job kind but finish within their turn; only videos are polled. */
 const VIDEO_JOB = { kind: MEDIA_JOB_KIND, request: { path: ["tool"], equals: "generate_video" } };
 
@@ -34,11 +49,17 @@ export interface MediaVideoDeps extends MediaSourceDeps {
   maxUploadSizeBytes?: number;
 }
 
-type MediaRun = { id: string; threadId: string; botId: string; userId: string; spaceId: string };
+type MediaRun = {
+  id: string;
+  threadId: string;
+  botId: string;
+  userId: string;
+  spaceId: string;
+};
 
 /** Poll soon after submission, then less often as the job ages. */
 export function nextMediaPollAt(createdAt: Date, now = Date.now()): Date {
-  const delay = Math.min(5 * 60_000, Math.max(10_000, (now - createdAt.getTime()) / 5));
+  const delay = Math.min(5 * 60000, Math.max(10000, (now - createdAt.getTime()) / 5));
   return new Date(now + delay);
 }
 
@@ -67,17 +88,23 @@ export function mediaDelivery(
     operationId: string;
     /** Background delivery outlives the turn that asked, even one that was stopped. */
     afterRun?: boolean;
+    threadGeneration?: number;
     /** Commits with the job's final state, so what follows it cannot be lost to a crash. */
     onSettled?: (tx: Prisma.TransactionClient, status: Settled) => Promise<void>;
   },
 ) {
   return {
     attach: (
-      output: { bytes: Uint8Array },
+      output: {
+        bytes: Uint8Array;
+      },
       fileName: string,
       job: {
         id: string;
-        result: { provider: string; jobId?: string };
+        result: {
+          provider: string;
+          jobId?: string;
+        };
         charge?: StoredMediaCharge;
         spend?: OwnKeyMediaSpend;
       },
@@ -98,6 +125,10 @@ export function mediaDelivery(
           filePath: fileName,
           bytes: output.bytes,
           operationId: options.operationId,
+          beforeAttach: async (tx) => {
+            if (!(await recipientRemains(tx, run, options.threadGeneration)))
+              throw new MediaRecipientGone();
+          },
           onAttached: async (tx, artifact) => {
             const checkpointed = await tx.externalEffect.updateMany({
               where: {
@@ -122,6 +153,8 @@ export function mediaDelivery(
       artifactId: string,
     ) => {
       const committed = await deps.prisma.$transaction(async (tx) => {
+        if (!(await recipientRemains(tx, run, options.threadGeneration)))
+          throw new MediaRecipientGone();
         // Commit completion with the message so a restarted poll cannot post twice, and a job
         // closed meanwhile is never posted.
         const claimed = await tx.externalEffect.updateMany({
@@ -145,9 +178,7 @@ export function mediaDelivery(
         return message;
       });
       if (committed)
-        await deps.events
-          .notify(run.threadId, committed.eventSeq, committed.firstResponseRunId)
-          .catch(() => undefined);
+        await deps.events.notify(run.threadId, committed.eventSeq).catch(() => undefined);
     },
     onSettled: options.onSettled,
   };
@@ -157,14 +188,30 @@ class MediaRecipientGone extends Error {}
 
 /**
  * Whether the chat that asked can still receive the video: its bot and owner remain and it was
- * not cleared since. In a transaction, the thread row is locked first, as clearing a chat does.
+ * not cleared since. Lifecycle locks precede the thread lock, as in recipient teardown.
  */
 async function recipientRemains(
   db: Prisma.TransactionClient,
   run: MediaRun,
   threadGeneration: number | undefined,
 ): Promise<boolean> {
-  const thread = await db.thread.updateMany({
+  const membership = await db.spaceMember.findFirst({
+    where: {
+      spaceId: run.spaceId,
+      userId: run.userId,
+      space: { organization: { members: { some: { userId: run.userId } } } },
+    },
+    select: { organizationId: true },
+  });
+  if (!membership) return false;
+  // Use the same organization/Spaces/thread order as lifecycle teardown.
+  const spaces = await lockClaimableOrganizationSpaces(db, membership.organizationId);
+  if (
+    spaces.some((space) => space.deletionClaimId?.startsWith("organization-deletion:")) ||
+    !spaces.some((space) => space.id === run.spaceId && !space.deletingAt && !space.deletionClaimId)
+  )
+    return false;
+  const locked = await db.thread.updateMany({
     where: {
       id: run.threadId,
       spaceId: run.spaceId,
@@ -172,25 +219,52 @@ async function recipientRemains(
     },
     data: { nextEventSeq: { increment: 0 } },
   });
-  if (!thread.count) return false;
-  const [member, bot] = await Promise.all([
-    db.spaceMember.findUnique({
-      where: { spaceId_userId: { spaceId: run.spaceId, userId: run.userId } },
+  if (!locked.count) return false;
+  const [owner, bot, thread, currentMembership] = await Promise.all([
+    db.user.findFirst({ where: { id: run.userId }, select: { id: true } }),
+    db.bot.findFirst({
+      where: { id: run.botId, spaceId: run.spaceId, userId: run.userId, archivedAt: null },
       select: { id: true },
     }),
-    db.bot.findFirst({
-      where: { id: run.botId, spaceId: run.spaceId, archivedAt: null },
+    db.thread.findFirst({
+      where: { id: run.threadId, spaceId: run.spaceId },
+      select: { groupId: true },
+    }),
+    db.spaceMember.findFirst({
+      where: {
+        spaceId: run.spaceId,
+        userId: run.userId,
+        space: { organization: { members: { some: { userId: run.userId } } } },
+      },
       select: { id: true },
     }),
   ]);
-  return Boolean(member && bot);
+  if (!owner || !bot || !thread || !currentMembership) return false;
+  if (
+    thread.groupId &&
+    !(await db.chatGroupMember.findFirst({
+      where: {
+        groupId: thread.groupId,
+        botId: run.botId,
+        group: { spaceId: run.spaceId, userId: run.userId, archivedAt: null },
+      },
+      select: { id: true },
+    }))
+  )
+    return false;
+  return true;
 }
 
 /**
  * Check one submitted video for the chat that asked for it. A finished video is posted and a
  * failed or expired one is marked failed; either way the bot gets one turn to follow up.
  */
-export async function pollMediaVideo(deps: MediaVideoDeps, payload: { jobId: string }) {
+export async function pollMediaVideo(
+  deps: MediaVideoDeps,
+  payload: {
+    jobId: string;
+  },
+) {
   const artifacts = deps.artifacts;
   if (!artifacts) return;
   const job = await deps.prisma.externalEffect.findFirst({
@@ -213,14 +287,14 @@ export async function pollMediaVideo(deps: MediaVideoDeps, payload: { jobId: str
   });
   if (!job) return;
   const { thread, ...run } = job.run;
-  const source = readMediaJobSource(job);
+  const request = readMediaJobRequest(job);
+  const source = request?.mediaSource;
   const provider = source && (await mediaVideoProviderForSource(deps, run.userId, source));
   // A hosted job waits for the deployment to offer video again; one whose connection is gone
   // or whose source is unreadable can never finish, so it is reported failed below.
   const lost = !provider?.capabilities.video;
   if (lost && source?.kind === "hosted") return;
-  const saved = (job.request as { threadGeneration?: unknown }).threadGeneration;
-  const threadGeneration = typeof saved === "number" ? saved : undefined;
+  const threadGeneration = request?.threadGeneration;
   const expired = Date.now() - job.createdAt.getTime() >= MEDIA_POLL_DEADLINE_MS;
   // Nobody is left to tell once the bot or its owner is gone or the chat was cleared. A job
   // saved before background delivery existed is closed quietly once overdue, so old chats stay
@@ -275,7 +349,7 @@ export async function pollMediaVideo(deps: MediaVideoDeps, payload: { jobId: str
     spaceId: run.spaceId,
     userId: run.userId,
     botId: run.botId,
-    signal: AbortSignal.timeout(5 * 60_000),
+    signal: AbortSignal.timeout(5 * 60000),
   };
   const result = await generateMediaFromTool({
     name: "generate_video",
@@ -363,18 +437,20 @@ export async function reconcileMediaVideos(
   const pageSize = 100;
   let after: string | undefined;
   for (;;) {
-    const page = await deps.prisma.externalEffect.findMany({
-      where: {
-        ...VIDEO_JOB,
-        ...madeBy,
-        status: { in: PENDING_STATUSES },
-        updatedAt: { lt: new Date(now - STALLED_MS) },
-      },
-      orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
-      take: pageSize,
-      ...(after ? { cursor: { id: after }, skip: 1 } : {}),
-      select: { id: true, createdAt: true },
-    });
+    const page = await runAsSystem("discover stalled submitted media jobs", () =>
+      deps.prisma.externalEffect.findMany({
+        where: {
+          ...VIDEO_JOB,
+          ...madeBy,
+          status: { in: PENDING_STATUSES },
+          updatedAt: { lt: new Date(now - STALLED_MS) },
+        },
+        orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
+        take: pageSize,
+        ...(after ? { cursor: { id: after }, skip: 1 } : {}),
+        select: { id: true, createdAt: true },
+      }),
+    );
     for (const job of page) {
       await deps.jobs
         .enqueue({

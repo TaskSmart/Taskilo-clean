@@ -6,11 +6,17 @@ import {
 } from "@earendil-works/pi-ai";
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import { describe, expect, it, vi } from "vitest";
+
 import { buildModelConnectPlaintext, modelCredentialDto } from "../../models/model-connect.js";
+
 import { defaultCatalogModelId, isCatalogModelChoice } from "../../models/model-selection.js";
+
 import { modelAcceptsImageInput } from "../../models/model-vision.js";
+
 import { listPiCatalog } from "./models/pi-models.js";
+
 import { resolveModelAuth } from "./models/pi-oauth.js";
+
 import { OPENAI_COMPATIBLE_PROVIDER_ID } from "./models/pi-openai-compatible-provider.js";
 import {
   acceptedReasoningEfforts,
@@ -49,7 +55,6 @@ describe("request model catalogs", () => {
       expect(entry?.thinkingLevels).toContain("max");
     }
   });
-
   it.each([undefined, false, true])(
     "sends a run to a private endpoint only when the request allows it (%s)",
     async (allowPrivateEndpoint) => {
@@ -79,7 +84,6 @@ describe("request model catalogs", () => {
       expect(fetchImpl).toHaveBeenCalledTimes(allowPrivateEndpoint ? 1 : 0);
     },
   );
-
   it("isolates concurrent OpenAI-compatible endpoint registrations", () => {
     const first = modelsForRequest(
       requestModel("first-model", "http://127.0.0.1:8001/v1"),
@@ -89,7 +93,6 @@ describe("request model catalogs", () => {
       requestModel("second-model", "http://127.0.0.1:8002/v1"),
       OPENAI_COMPATIBLE_PROVIDER_ID,
     );
-
     expect(first).not.toBe(second);
     expect(first.getModel(OPENAI_COMPATIBLE_PROVIDER_ID, "first-model")?.baseUrl).toBe(
       "http://127.0.0.1:8001/v1",
@@ -99,7 +102,6 @@ describe("request model catalogs", () => {
       "http://127.0.0.1:8002/v1",
     );
   });
-
   it("applies a connected model's image capability to the runtime model", () => {
     const models = modelsForRequest(
       {
@@ -113,7 +115,6 @@ describe("request model catalogs", () => {
       },
       OPENAI_COMPATIBLE_PROVIDER_ID,
     );
-
     expect(models.getModel(OPENAI_COMPATIBLE_PROVIDER_ID, "vision-model")?.input).toContain(
       "image",
     );
@@ -173,13 +174,29 @@ describe("resolveRuntimeModel", () => {
     expect(resolved.provider).toBe("anthropic");
     expect(resolved.model).toBeUndefined();
   });
-
   it("does not treat a stringified null as a catalog model", () => {
     const resolved = resolveRuntimeModel({ provider: "anthropic", id: "null" });
     expect(resolved.modelId).toBe("");
     expect(resolved.model).toBeUndefined();
     expect(resolved.provider).toBe("anthropic");
   });
+});
+
+it("isolates protocols for the same model id on independent connections", () => {
+  const provider = OPENAI_COMPATIBLE_PROVIDER_ID;
+  const request = requestModel("same-model", "http://127.0.0.1:8000/v1");
+  const responses = modelsForRequest(
+    { model: { ...request.model, apiProtocol: "responses" } },
+    provider,
+  );
+  const messages = modelsForRequest(
+    { model: { ...request.model, apiProtocol: "anthropic-messages" } },
+    provider,
+  );
+  const legacy = modelsForRequest(request, provider);
+  expect(responses.getModel(provider, "same-model")?.api).toBe("openai-responses");
+  expect(messages.getModel(provider, "same-model")?.api).toBe("anthropic-messages");
+  expect(legacy.getModel(provider, "same-model")?.api).toBe("openai-completions");
 });
 
 it("resolves a saved Azure provider reference without changing its model id", () => {
@@ -200,7 +217,6 @@ it("resolves a saved Azure provider reference without changing its model id", ()
 describe("reasoning efforts an endpoint refuses", () => {
   const model = (thinkingLevelMap: Model<Api>["thinkingLevelMap"]) =>
     ({ id: "example", reasoning: true, thinkingLevelMap }) as Model<Api>;
-
   it("keeps only the levels a generic endpoint lists and sends no effort for off", () => {
     const levels = acceptedReasoningEfforts(
       model({ off: "none", xhigh: "xhigh", max: "max" }),
@@ -212,7 +228,6 @@ describe("reasoning efforts an endpoint refuses", () => {
     expect(clampThinkingLevel(narrowed, "minimal")).toBe("low");
     expect(clampThinkingLevel(narrowed, "xhigh")).toBe("max");
   });
-
   it("reads OpenAI's wording and keeps an accepted off value", () => {
     const levels = acceptedReasoningEfforts(
       model({ off: "none" }),
@@ -228,7 +243,6 @@ describe("reasoning efforts an endpoint refuses", () => {
       max: null,
     });
   });
-
   it.each([
     ["reasoning.effort", "Supported values are:"],
     ["reasoning_effort", "Supported values are:"],
@@ -248,7 +262,6 @@ describe("reasoning efforts an endpoint refuses", () => {
       acceptedReasoningEfforts(model({ off: "none" }), error.replace(param, "response_format")),
     ).toBeUndefined();
   });
-
   it("reads a list that follows a colon instead of the word are", () => {
     const levels = acceptedReasoningEfforts(
       model({ off: "none" }),
@@ -264,7 +277,6 @@ describe("reasoning efforts an endpoint refuses", () => {
       max: null,
     });
   });
-
   it("sends no effort for off when a gateway refuses an effort without listing any", () => {
     const levels = acceptedReasoningEfforts(
       model({ off: "none", xhigh: "xhigh", max: "max" }),
@@ -286,7 +298,6 @@ describe("reasoning efforts an endpoint refuses", () => {
       ),
     ).toBeUndefined();
   });
-
   it.each([
     '400: {"message":"Unexpected message role.","type":"invalid_request_error"}',
     '400: {"message":"reasoning_effort must be one of: turbo","type":"invalid_request_error"}',

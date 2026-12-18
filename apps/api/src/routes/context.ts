@@ -55,7 +55,14 @@ import {
   modelSupportsRole,
   OPENAI_COMPATIBLE_PROVIDER_ID,
 } from "@rakazo/contracts";
-import { createGroupRepos, createRepos, recordSecurityEvent, runAsTenant } from "@rakazo/db";
+import { ClientError } from "@rakazo/core";
+import {
+  createGroupRepos,
+  createRepos,
+  recordSecurityEvent,
+  runAsTenant,
+  SpaceDeletionInProgressError,
+} from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
 import { procedureSecurityEvent } from "../auth/security-audit.js";
 import { createAgentImportServices } from "../bots/agent-import-services.js";
@@ -64,6 +71,7 @@ import { createBotRemoval } from "../bots/bot-removal.js";
 import { rosterChangeFor } from "../bots/roster-procedures.js";
 import { createTaughtSkillsService } from "../bots/taught-skills.js";
 import { createMcpServers } from "../integrations/mcp-servers.js";
+import { isModelConnectionWrite } from "../models/model-access-policy.js";
 import { createModelConnector, prepareAllowedThinkingLevels } from "../models/model-credentials.js";
 import type { RouterDeps } from "../router.js";
 import { createRoutineAnnouncer } from "../routines/routines.js";
@@ -103,6 +111,8 @@ export async function asTenant<T extends { output: unknown }>(
 export function createRouterContext(deps: RouterDeps) {
   const os = implement(appContract).$context<{
     actor: Actor | null;
+    deletingMember?: Actor;
+    adminDashboardAllowed?: boolean;
     /** The signed-in session, so a push token ends with the session that registered it. */
     sessionId?: string;
     nativeSessionId?: string;
@@ -298,7 +308,7 @@ export function createRouterContext(deps: RouterDeps) {
           ? {
               ...entry,
               managed: true,
-              billing: runsOnHostedCredits(auth, entry) ? "Uses Rakazo credits" : entry.billing,
+              billing: runsOnHostedCredits(auth, entry) ? "Uses Taskilo credits" : entry.billing,
             }
           : entry,
       );
@@ -616,13 +626,22 @@ export function createRouterContext(deps: RouterDeps) {
   });
   const agentSkills = createAgentSkillsService(deps.prisma, deps.events);
 
-  const signedIn = os.middleware(async ({ context, next }) => {
-    const actor = context.actor;
+  const signedIn = os.middleware(async ({ context, next, path }) => {
+    if (
+      context.deletingMember &&
+      !(path.length === 2 && path[0] === "spaces" && (path[1] === "list" || path[1] === "remove"))
+    ) {
+      throw new SpaceDeletionInProgressError();
+    }
+    const actor = context.actor ?? context.deletingMember;
     if (!actor) throw new ORPCError("UNAUTHORIZED");
     return asTenant(actor, () => next({ context: { ...context, actor } }));
   });
 
   const authed = os.use(signedIn).use(async ({ context, next, path }, input) => {
+    if (isModelConnectionWrite(path) && deps.env.userModelCredentialsEnabled === false) {
+      throw new ClientError("FORBIDDEN", "Model access is managed by this Taskilo deployment.");
+    }
     const result = await next();
     const event = procedureSecurityEvent(path, input, context.actor);
     if (event) await recordSecurityEvent(event);

@@ -1,4 +1,5 @@
 import { t } from "@lingui/core/macro";
+import { parseServerHeaders } from "@rakazo/contracts";
 import * as SecureStore from "expo-secure-store";
 import { resumeLiveNotifications } from "../notifications/live-notifications";
 import type { PendingSignOut } from "./api";
@@ -23,13 +24,14 @@ import {
   writeStoredValue,
 } from "./api";
 import type { EndpointResult } from "./endpoint";
-import { defaultApiBase, normalizeApiBase } from "./endpoint";
+import { defaultApiBase, isManagedDistribution, normalizeApiBase } from "./endpoint";
 import { loadSavedServers, recordSavedServer } from "./saved-servers";
 import { API_BASE_STORAGE_KEY as ENDPOINT_KEY } from "./server-config";
 import { loadServerHeaders, saveServerHeaders, serverHeaders } from "./server-headers";
 import {
   clearSessionToken,
   currentSessionGeneration,
+  holdSessionForUnknownServer,
   restoreSessionToken,
   sessionSaveInProgress,
   snapshotSessionToken,
@@ -52,16 +54,29 @@ function noteConfirmedSpaceSwitch(): void {
 }
 export async function loadApiBase() {
   let apiBase = defaultApiBase();
+  let stored: string | null;
   try {
-    const stored = await SecureStore.getItemAsync(ENDPOINT_KEY);
-    if (stored) {
-      const parsed = normalizeApiBase(stored);
-      if (parsed.ok) {
-        apiBase = parsed.url;
-      }
-    }
+    stored = await SecureStore.getItemAsync(ENDPOINT_KEY);
   } catch {
-    // SecureStore is unavailable in some test / web hosts.
+    // A locked device may still have a bearer for a different origin.
+    holdSessionForUnknownServer();
+    return currentApiBase();
+  }
+  if (stored) {
+    const parsed = normalizeApiBase(stored);
+    const managed = isManagedDistribution();
+    if (!parsed.ok || (managed && parsed.url !== apiBase)) {
+      const cleared = await clearSessionToken({ keepUnsent: true });
+      setSelectedSpace("");
+      await clearStoredValue(SPACE_KEY);
+      await clearStoredValue(SPACE_ROLLBACK_KEY);
+      // Keep the old address for a retry if the bearer survived a failed wipe.
+      if (cleared) await clearStoredValue(ENDPOINT_KEY);
+    } else if (managed) {
+      await clearStoredValue(ENDPOINT_KEY);
+    } else {
+      apiBase = parsed.url;
+    }
   }
   await loadServerHeaders(apiBase);
   await loadSavedServers();
@@ -415,8 +430,11 @@ export async function saveApiBase(
   input: string,
   headers: Record<string, string> = {},
 ): Promise<EndpointResult> {
+  if (isManagedDistribution())
+    return { ok: false, error: t`Server selection is unavailable in this Taskilo edition` };
   const parsed = normalizeApiBase(input);
   if (!parsed.ok) return parsed;
+  if (!parseServerHeaders(headers)) return { ok: false, error: t`Invalid custom headers` };
   if (parsed.url === defaultApiBase() && Object.keys(headers).length === 0) return resetApiBase();
   return queueEndpointChange(parsed.url, async (previous, switching) => {
     const previousHeaders = serverHeaders(previous);
@@ -446,6 +464,8 @@ export async function saveApiBase(
   });
 }
 export async function resetApiBase(): Promise<EndpointResult> {
+  if (isManagedDistribution())
+    return { ok: false, error: t`Server selection is unavailable in this Taskilo edition` };
   const url = defaultApiBase();
   return queueEndpointChange(url, async (previous, switching) => {
     const previousHeaders = serverHeaders(previous);

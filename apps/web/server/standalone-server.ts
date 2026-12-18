@@ -99,12 +99,18 @@ function apiTarget(api: string) {
   };
 }
 
-function forwardRequests(api: string): Middleware {
+const adminProxyHeader = "x-taskilo-admin-proxy";
+
+function forwardRequests(
+  api: string,
+  matches = forwardsToApi,
+  adminProxyToken?: string,
+): Middleware {
   const target = apiTarget(api);
   const transport = target.secure ? https : http;
   const agent = new transport.Agent({ keepAlive: true });
   return (req, res, next) => {
-    if (!forwardsToApi(req.url)) return next();
+    if (!matches(req.url)) return next();
     const upstream = transport.request(
       {
         hostname: target.hostname,
@@ -113,11 +119,12 @@ function forwardRequests(api: string): Middleware {
         path: req.url,
         agent,
         headers: [
-          ...withoutHopHeaders(req.rawHeaders, ["host", "x-forwarded-for"]),
+          ...withoutHopHeaders(req.rawHeaders, ["host", "x-forwarded-for", adminProxyHeader]),
           "host",
           target.host,
           "x-forwarded-for",
           appendForwardedFor(req),
+          ...(adminProxyToken ? [adminProxyHeader, adminProxyToken] : []),
         ],
       },
       (incoming) => {
@@ -171,7 +178,8 @@ export function createWebServer(root: string, env: NodeJS.ProcessEnv): http.Serv
     (name) => env[name],
     createServiceLogger({ service: "rakazo-web" }),
   );
-  const dist = path.join(root, "dist");
+  const admin = env.WEB_SURFACE === "admin";
+  const dist = path.join(root, admin ? "dist-admin" : "dist");
   const chain: Middleware[] = [];
   const server = http.createServer((req, res) => {
     let index = 0;
@@ -201,6 +209,21 @@ export function createWebServer(root: string, env: NodeJS.ProcessEnv): http.Serv
       .writeHead(403, { "content-type": "text/plain" })
       .end("Blocked request. This host is not allowed.");
   });
+  if (admin) {
+    chain.push(
+      adminSecurityHeaders,
+      requireAdminAuthOrigin(env.ADMIN_DASHBOARD_ORIGIN),
+      forwardRequests(settings.api, forwardsToAdminApi, env.ADMIN_DASHBOARD_PROXY_TOKEN),
+      (req, res, next) => {
+        if (forwardsToApi(req.url)) res.writeHead(404).end();
+        else next();
+      },
+      staticFiles(dist),
+      spaFallback(dist),
+      staticFiles(dist),
+    );
+    return server;
+  }
   server.on("upgrade", (req, socket, head) => {
     if (!hostAllowed(req.headers.host, settings.allowedHosts)) {
       socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
@@ -224,6 +247,53 @@ export function createWebServer(root: string, env: NodeJS.ProcessEnv): http.Serv
   chain.push(staticFiles(dist));
   return server;
 }
+
+const adminApiPaths = new Set([
+  "/api/auth/capabilities",
+  "/api/auth/get-session",
+  "/api/auth/sign-in/email",
+  "/api/auth/sign-in/email-otp",
+  "/api/auth/email-otp/send-verification-otp",
+  "/api/auth/sign-out",
+  "/rpc/me",
+  "/rpc/notifications/subscribe",
+  "/rpc/accessGrants/list",
+  "/rpc/accessGrants/create",
+  "/rpc/accessGrants/revoke",
+  "/rpc/marketplace/submissions",
+  "/rpc/marketplace/review",
+]);
+
+function forwardsToAdminApi(url: string | undefined): boolean {
+  const pathname = url?.split("?", 1)[0] ?? "";
+  return adminApiPaths.has(pathname) || /^\/rpc\/adminDashboard\/[A-Za-z]+$/.test(pathname);
+}
+
+function requireAdminAuthOrigin(origin: string | undefined): Middleware {
+  return (req, res, next) => {
+    if (
+      origin &&
+      req.method === "POST" &&
+      req.url?.startsWith("/api/auth/") &&
+      req.headers.origin !== origin
+    ) {
+      res.writeHead(403).end();
+      return;
+    }
+    next();
+  };
+}
+
+const adminSecurityHeaders: Middleware = (_req, res, next) => {
+  res.setHeader(
+    "content-security-policy",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  );
+  res.setHeader("x-content-type-options", "nosniff");
+  res.setHeader("referrer-policy", "no-referrer");
+  res.setHeader("x-robots-tag", "noindex, nofollow");
+  next();
+};
 
 /** Node loads the entry by its real path, so an install reached through a symlink must match too. */
 export function isEntrypoint(argv1: string | undefined, moduleUrl: string): boolean {

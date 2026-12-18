@@ -5,11 +5,15 @@ import {
   credentialIssue,
   MAX_PASSWORD_LENGTH,
   PASSWORD_RULES,
+  passwordStrength,
   suggestEmailCorrection,
 } from "@rakazo/core";
 import { fetchFresh } from "@rakazo/core/query";
+import { webTokensForAppearance } from "@rakazo/ui-tokens";
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useContext, useEffect, useState } from "react";
+import type { RefObject } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import type { ScrollViewInstance, TextInputInstance } from "react-native";
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -17,18 +21,27 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  ScrollView,
   Text,
   TextInput,
   TouchableWithoutFeedback,
   View,
 } from "react-native";
+
+import Animated from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
-import Svg, { Path } from "react-native-svg";
+
+import { AuthLanguage } from "../components/account/auth-language";
+import { useWelcomeLaunch } from "../components/auth/welcome-launch";
+import {
+  AuthCard,
+  useWelcomeLayout,
+  WelcomeOptions,
+  WelcomeScreen,
+} from "../components/auth/welcome-screen";
 import { NativeActionButton } from "../components/native/native-action-button";
-import { SocialSignInButtons } from "../components/settings/social-sign-in-buttons";
+import { PasskeyButton, SocialSignInButtons } from "../components/settings/social-sign-in-buttons";
 import { currentApiBase } from "../lib/api/api";
-import { displayApiHost, usesCustomApiBase } from "../lib/api/endpoint";
+import { displayApiHost, isManagedDistribution, usesCustomApiBase } from "../lib/api/endpoint";
 import { loadSessionToken } from "../lib/api/session";
 import { credentialIssueText, errorText } from "../lib/api/user-error";
 import type { PasswordResetCapabilities } from "../lib/auth/api-auth";
@@ -40,15 +53,25 @@ import {
   signInWithCode,
   signUp,
 } from "../lib/auth/api-auth";
+
 import type { AuthMode } from "../lib/auth/auth-routing";
+
 import { initialAuthMode } from "../lib/auth/auth-routing";
-import { passkeysAvailable, signInWithPasskey } from "../lib/auth/passkey";
+
+import { passkeySignInAvailable, signInWithPasskey } from "../lib/auth/passkey";
+
 import { continueWithSso } from "../lib/auth/sso";
+
 import { CallKeyboardContext } from "../lib/calls/call-keyboard-context";
+
 import { hasIncomingShare } from "../lib/composer/incoming-share";
+
 import { FORM_COLUMN_WIDTH } from "../lib/layout/adaptive-layout";
-import { useMobileTokens } from "../lib/native/native";
+
+import { useResolvedAppearance } from "../lib/native/native";
+
 import { queryClient, rpcQuery } from "../lib/query/query";
+
 import { confirmUnsentSendLoss } from "../lib/thread/send/unsent-send-warning";
 
 const CODE_LENGTH = 6;
@@ -56,9 +79,11 @@ const CODE_LENGTH = 6;
 export default function SignIn() {
   const call = useContext(CallKeyboardContext);
   const { t } = useLingui();
-  const tokens = useMobileTokens();
+  const tokens = webTokensForAppearance(useResolvedAppearance());
   const router = useRouter();
-  const { mode: requestedMode } = useLocalSearchParams<{ mode?: string | string[] }>();
+  const { mode: requestedMode } = useLocalSearchParams<{
+    mode?: string | string[];
+  }>();
   const [mode, setMode] = useState<AuthMode>(() => initialAuthMode(requestedMode));
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -66,7 +91,9 @@ export default function SignIn() {
   const [warnedEmail, setWarnedEmail] = useState<string | null>(null);
   const emailSuggestion = mode === "up" ? suggestEmailCorrection(email) : null;
   const [password, setPassword] = useState("");
-  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [confirmation, setConfirmation] = useState("");
+  const formScroll = useRef<ScrollViewInstance>(null);
+  const confirmationInput = useRef<TextInputInstance>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [ready, setReady] = useState(false);
@@ -79,29 +106,24 @@ export default function SignIn() {
   const [code, setCode] = useState("");
   const [codeSent, setCodeSent] = useState(false);
   const [emailStep, setEmailStep] = useState(false);
-  const [passkeys, setPasskeys] = useState(false);
-
+  const { layout, beginTransition } = useWelcomeLayout(emailStep);
   useEffect(() => {
-    setPasswordVisible(false);
+    setConfirmation("");
   }, [mode, apiBase]);
-
   useEffect(() => {
     setEmailStep(false);
   }, [apiBase]);
-
   useFocusEffect(
     useCallback(() => {
       setApiBase(currentApiBase());
     }, []),
   );
-
   useEffect(() => {
     void loadSessionToken().then((token) => {
       setHasSession(Boolean(token));
       setReady(true);
     });
   }, []);
-
   useEffect(() => {
     let active = true;
     setReset(null);
@@ -111,7 +133,9 @@ export default function SignIn() {
     setCode("");
     void passwordResetCapabilities()
       .then((capabilities) => {
-        if (active) setReset(capabilities);
+        if (!active) return;
+        if (capabilities.registrationOpen === false) setMode("in");
+        setReset(capabilities);
       })
       .catch(() => {
         if (active) setCapabilityError(true);
@@ -120,52 +144,44 @@ export default function SignIn() {
       active = false;
     };
   }, [apiBase, capabilityAttempt]);
-
-  useEffect(() => {
-    let active = true;
-    setPasskeys(false);
-    void passkeysAvailable(reset).then((available) => {
-      if (active) setPasskeys(available);
-    });
-    return () => {
-      active = false;
-    };
-  }, [reset]);
-
   useEffect(() => {
     if (resetSent || codeSent) AccessibilityInfo.announceForAccessibility(t`Check your email`);
   }, [resetSent, codeSent, t]);
-
-  if (!ready) {
-    return (
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: tokens.background,
-          justifyContent: "center",
-          padding: 24,
-        }}
-      >
-        <ActivityIndicator color={tokens.mutedForeground} accessibilityLabel={t`Loading…`} />
-      </View>
-    );
-  }
-  if (hasSession) return <Redirect href={hasIncomingShare() ? "/share" : "/"} />;
-
+  const loading = !ready || (!hasSession && !reset && !capabilityError);
   const providers = reset ? signInProviders(reset) : [];
   const codeFlow = Boolean(reset?.passwordAuth && reset.emailCode && mode !== "forgot");
   // A blank password asks for an emailed code, so code-only accounts need no toggle.
   const usingCode = codeFlow && (codeSent || !password);
+  const confirmPassword = mode === "up" && !usingCode;
+  const mismatch = confirmPassword && password !== confirmation;
+  const strength = confirmPassword && password ? passwordStrength(password, email) : null;
   const codeStep = codeFlow && codeSent;
-  const chooser = Boolean(
-    reset?.passwordAuth && providers.length > 0 && !emailStep && mode !== "forgot" && !codeStep,
-  );
   const presented = Boolean(
-    reset?.passwordAuth && providers.length > 0 && mode !== "forgot" && !codeStep && !resetSent,
+    reset?.passwordAuth &&
+      (providers.length > 0 || reset.passkeyRpId || !requestedMode) &&
+      mode !== "forgot" &&
+      !codeStep &&
+      !resetSent,
   );
-
+  const chooser = presented && !emailStep;
+  const signupFirst = requestedMode === "up" && reset?.registrationOpen !== false;
+  const { launch, onMarkLayout } = useWelcomeLaunch(loading, chooser);
+  if (hasSession) return <Redirect href={hasIncomingShare() ? "/share" : "/"} />;
+  const page = { flex: 1, backgroundColor: tokens.brandBackground };
+  if (loading)
+    return (
+      <SafeAreaView edges={[]} style={page}>
+        {launch}
+      </SafeAreaView>
+    );
   async function submit(enteredCode = code) {
-    if (pending || !reset?.passwordAuth) return;
+    if (
+      pending ||
+      !reset?.passwordAuth ||
+      (mode === "up" && reset.registrationOpen === false) ||
+      mismatch
+    )
+      return;
     const issue = credentialIssue({
       email,
       password: mode === "forgot" || usingCode ? undefined : password,
@@ -235,40 +251,58 @@ export default function SignIn() {
       setPending(false);
     }
   }
-
   // Any sign-in can create the account (a code, SSO), so ask the server rather than the form.
   async function openApp() {
     if (hasIncomingShare()) return router.replace("/share");
     const me = await fetchFresh(queryClient, rpcQuery("me")).catch(() => null);
     router.replace(me?.needsSignupSurvey ? "/signup-survey" : "/");
   }
-
-  function startProvider(provider: (typeof providers)[number]) {
-    return externalSignIn(() => continueWithSso("sign-in", provider.id));
+  function openEmail(next: "in" | "up") {
+    setError(null);
+    setMode(next);
+    beginTransition();
+    setEmailStep(true);
   }
-
-  async function externalSignIn(run: () => Promise<boolean>) {
-    if (pending) return;
+  function startPasskey() {
+    void externalSignIn("passkey");
+  }
+  async function externalSignIn(method: "passkey" | (typeof providers)[number]) {
+    if (pending || !reset) return;
     setPending(true);
     setError(null);
     try {
-      // External sign-ins save credentials too, so the kept queue gets the same question;
-      // pending is already set, so the wait for the queue check cannot double-open it.
-      if (!(await confirmUnsentSendLoss("sign-in"))) return;
-      if (await run()) await openApp();
+      let options = reset;
+      if (method === "passkey" && !(await passkeySignInAvailable(options))) {
+        // A server may enable mobile passkeys while the welcome screen is still open.
+        if (apiBase !== currentApiBase()) return;
+        options = await passwordResetCapabilities();
+        if (apiBase !== currentApiBase()) return;
+        if (!options.passwordAuth || !(await passkeySignInAvailable(options))) {
+          setError(t`Passkey sign-in is unavailable here. Please use another sign-in method.`);
+          return;
+        }
+      }
+      // Only ask about the kept queue when a sign-in can actually proceed.
+      if (apiBase !== currentApiBase() || !(await confirmUnsentSendLoss("sign-in"))) return;
+      if (apiBase !== currentApiBase()) return;
+      const signedIn =
+        method === "passkey"
+          ? await signInWithPasskey(options)
+          : await continueWithSso("sign-in", method.id);
+      if (signedIn) await openApp();
     } catch (err) {
       setError(errorText(err, t`Could not continue`));
     } finally {
       setPending(false);
     }
   }
-
+  const managedDistribution = isManagedDistribution();
   const custom = usesCustomApiBase(apiBase);
   // Inside the card, fields take the page color: the muted fill matches the card.
-  const fieldBackground = presented ? tokens.background : tokens.muted;
-
+  const fieldBackground = presented ? tokens.brandBackground : tokens.muted;
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: tokens.background }}>
+    <SafeAreaView edges={chooser ? ["bottom"] : undefined} style={page}>
+      {launch}
       <KeyboardAvoidingView
         enabled={!call}
         style={{ flex: 1 }}
@@ -276,101 +310,66 @@ export default function SignIn() {
       >
         <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
           <View style={{ flex: 1 }}>
-            <ScrollView
-              contentContainerStyle={{
-                flexGrow: 1,
-                justifyContent: "center",
-                width: "100%",
-                maxWidth: FORM_COLUMN_WIDTH,
-                alignSelf: "center",
-                paddingHorizontal: 24,
-                paddingVertical: 24,
+            <Animated.ScrollView
+              layout={layout}
+              ref={formScroll}
+              onContentSizeChange={() => {
+                if (chooser && error) formScroll.current?.scrollToEnd({ animated: false });
               }}
+              contentInsetAdjustmentBehavior="never"
+              contentContainerStyle={
+                chooser
+                  ? { flexGrow: 1 }
+                  : {
+                      flexGrow: 1,
+                      justifyContent: "center",
+                      width: "100%",
+                      maxWidth: FORM_COLUMN_WIDTH,
+                      alignSelf: "center",
+                      paddingHorizontal: 22,
+                      paddingVertical: 20,
+                    }
+              }
               keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
               keyboardShouldPersistTaps="handled"
             >
-              <View
-                style={
-                  presented
-                    ? {
-                        marginTop: 8,
-                        borderWidth: 1,
-                        borderColor: tokens.border,
-                        backgroundColor: tokens.card,
-                        borderRadius: 20,
-                        paddingHorizontal: 20,
-                        paddingVertical: 24,
-                      }
-                    : undefined
-                }
+              <AuthCard
+                onMarkLayout={onMarkLayout}
+                layout={layout}
+                presented={presented}
+                welcome={chooser}
+                onBack={() => {
+                  setError(null);
+                  beginTransition();
+                  setEmailStep(false);
+                }}
               >
-                {presented && emailStep ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    hitSlop={8}
-                    onPress={() => {
-                      setError(null);
-                      setEmailStep(false);
-                    }}
-                    style={{
-                      alignSelf: "flex-start",
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 2,
-                      minHeight: 32,
-                      marginBottom: 8,
-                    }}
-                  >
-                    <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
-                      <Path
-                        d="M15 6 9 12l6 6"
-                        stroke={tokens.mutedForeground}
-                        strokeWidth={1.8}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </Svg>
+                {!chooser ? (
+                  <>
                     <Text
-                      style={{ color: tokens.mutedForeground, fontSize: 15, fontWeight: "500" }}
+                      accessibilityRole="header"
+                      style={{
+                        color: tokens.foreground,
+                        fontSize: 32,
+                        letterSpacing: -0.8,
+                        fontWeight: "500",
+                        textAlign: "center",
+                      }}
                     >
-                      {t`Back`}
+                      {resetSent || codeStep
+                        ? t`Check your email`
+                        : presented && mode === "in"
+                          ? t`Welcome back`
+                          : presented && mode === "up"
+                            ? t`Create your account`
+                            : mode === "in"
+                              ? t`Sign in to Taskilo`
+                              : mode === "up"
+                                ? t`Sign up for Taskilo`
+                                : t`Reset your password`}
                     </Text>
-                  </Pressable>
-                ) : null}
-                <Text
-                  accessibilityRole="header"
-                  style={{
-                    color: tokens.foreground,
-                    fontSize: 32,
-                    fontWeight: "500",
-                    textAlign: "center",
-                  }}
-                >
-                  {resetSent || codeStep
-                    ? t`Check your email`
-                    : chooser
-                      ? t`Welcome to Rakazo`
-                      : presented && mode === "in"
-                        ? t`Welcome back`
-                        : presented && mode === "up"
-                          ? t`Create your account`
-                          : mode === "in"
-                            ? t`Sign in to Rakazo`
-                            : mode === "up"
-                              ? t`Sign up for Rakazo`
-                              : t`Reset your password`}
-                </Text>
-                {chooser ? (
-                  <Text
-                    style={{
-                      color: tokens.mutedForeground,
-                      fontSize: 15,
-                      textAlign: "center",
-                      marginTop: 8,
-                    }}
-                  >
-                    {t`Persistent AI teammates that do real work`}
-                  </Text>
+                    {!resetSent && mode !== "forgot" ? <AuthLanguage disabled={pending} /> : null}
+                  </>
                 ) : null}
                 {resetSent ? (
                   <View style={{ alignItems: "center", marginTop: 28 }}>
@@ -382,7 +381,7 @@ export default function SignIn() {
                         setCodeSent(false);
                       }}
                     >
-                      <Text style={{ color: tokens.foreground, fontSize: 15, fontWeight: "600" }}>
+                      <Text style={{ color: tokens.brandAccent, fontSize: 15, fontWeight: "600" }}>
                         {t`Back to sign in`}
                       </Text>
                     </Pressable>
@@ -396,6 +395,7 @@ export default function SignIn() {
                         </Text>
                         <NativeActionButton
                           label={t`Retry`}
+                          tone="brand"
                           onPress={() => setCapabilityAttempt((value) => value + 1)}
                         />
                       </View>
@@ -412,7 +412,7 @@ export default function SignIn() {
                         disabled={pending}
                         onPress={(providerId) => {
                           const provider = providers.find((item) => item.id === providerId);
-                          if (provider) void startProvider(provider);
+                          if (provider) void externalSignIn(provider);
                         }}
                       />
                     ) : null}
@@ -457,6 +457,7 @@ export default function SignIn() {
                         <NativeActionButton
                           disabled={pending || code.length < CODE_LENGTH}
                           label={pending ? t`Working…` : t`Continue`}
+                          tone="brand"
                           onPress={() => void submit()}
                           style={{ marginTop: 16 }}
                         />
@@ -474,29 +475,58 @@ export default function SignIn() {
                       </>
                     ) : chooser ? (
                       <>
-                        <SocialSignInButtons
+                        <WelcomeScreen
                           providers={providers}
                           disabled={pending}
-                          onEmail={() => {
-                            setError(null);
-                            setEmailStep(true);
-                          }}
-                          onPasskey={
-                            passkeys ? () => void externalSignIn(signInWithPasskey) : undefined
-                          }
+                          onEmail={() => openEmail(signupFirst ? "up" : "in")}
+                          onPasskey={startPasskey}
                           onPress={(providerId) => {
                             const provider = providers.find((item) => item.id === providerId);
-                            if (provider) void startProvider(provider);
+                            if (provider) void externalSignIn(provider);
                           }}
+                        >
+                          {error ? (
+                            <Text
+                              accessibilityRole="alert"
+                              style={{
+                                color: tokens.destructive,
+                                marginTop: 12,
+                                textAlign: "center",
+                              }}
+                            >
+                              {error}
+                            </Text>
+                          ) : null}
+                          {reset?.registrationOpen !== false ? (
+                            <Pressable
+                              accessibilityRole="button"
+                              disabled={pending}
+                              onPress={() => openEmail(signupFirst ? "in" : "up")}
+                              style={{
+                                alignSelf: "center",
+                                justifyContent: "center",
+                                minHeight: 44,
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: tokens.brandAccent,
+                                  fontSize: 17,
+                                  fontWeight: "600",
+                                }}
+                              >
+                                {signupFirst ? t`Sign in` : t`Create an account`}
+                              </Text>
+                            </Pressable>
+                          ) : null}
+                        </WelcomeScreen>
+                        <WelcomeOptions
+                          disabled={pending}
+                          pairing={!managedDistribution || !!reset?.phonePairing}
+                          allowServer={!managedDistribution}
+                          currentHost={custom ? displayApiHost(apiBase) : undefined}
+                          onPair={() => router.push("/pair")}
                         />
-                        {error ? (
-                          <Text
-                            accessibilityRole="alert"
-                            style={{ color: tokens.destructive, marginTop: 12 }}
-                          >
-                            {error}
-                          </Text>
-                        ) : null}
                       </>
                     ) : reset?.passwordAuth ? (
                       <>
@@ -549,60 +579,71 @@ export default function SignIn() {
                           </Pressable>
                         ) : null}
                         {mode !== "forgot" ? (
-                          <View
-                            style={{
-                              marginTop: 12,
-                              flexDirection: "row",
-                              alignItems: "center",
-                              backgroundColor: fieldBackground,
-                              borderRadius: 13,
-                            }}
-                          >
-                            <TextInput
-                              autoComplete={mode === "in" ? "current-password" : "new-password"}
-                              textContentType={mode === "in" ? "password" : "newPassword"}
-                              passwordRules={mode === "in" ? undefined : PASSWORD_RULES}
-                              maxLength={MAX_PASSWORD_LENGTH}
-                              placeholder={t`Password`}
-                              placeholderTextColor={tokens.mutedForeground}
-                              returnKeyType="go"
-                              autoCapitalize="none"
-                              autoCorrect={false}
-                              secureTextEntry={!passwordVisible}
+                          <>
+                            <AuthPasswordInput
+                              key={`${mode}:${apiBase}`}
+                              background={fieldBackground}
+                              kind={mode === "up" ? "new" : "current"}
                               value={password}
-                              onChangeText={setPassword}
-                              onSubmitEditing={() => void submit()}
-                              style={{
-                                flex: 1,
-                                minWidth: 0,
-                                padding: 16,
-                                color: tokens.foreground,
+                              onChangeText={(value) => {
+                                setPassword(value);
+                                if (!value) setConfirmation("");
                               }}
-                            />
-                            <NativeActionButton
-                              accessibilityLabel={
-                                passwordVisible ? t`Hide password` : t`Show password`
+                              next={confirmPassword}
+                              onSubmitEditing={() =>
+                                confirmPassword ? confirmationInput.current?.focus() : void submit()
                               }
-                              icon={{
-                                ios: passwordVisible ? "eye.slash" : "eye",
-                                android: passwordVisible ? "eye-off-outline" : "eye-outline",
-                              }}
-                              prominence="quiet"
-                              onPress={() => setPasswordVisible((visible) => !visible)}
-                              style={{
-                                alignSelf: "center",
-                                minWidth: 44,
-                                minHeight: 44,
-                                marginRight: 4,
-                              }}
                             />
-                          </View>
+                            {strength ? (
+                              <Text
+                                accessibilityLiveRegion="polite"
+                                style={{
+                                  marginTop: 6,
+                                  color:
+                                    strength === "weak"
+                                      ? tokens.destructive
+                                      : strength === "medium"
+                                        ? tokens.warning
+                                        : tokens.success,
+                                }}
+                              >
+                                {strength === "weak"
+                                  ? t`Weak`
+                                  : strength === "medium"
+                                    ? t`Medium`
+                                    : t`Strong`}
+                              </Text>
+                            ) : null}
+                            {confirmPassword ? (
+                              <AuthPasswordInput
+                                key={`confirm:${apiBase}`}
+                                inputRef={confirmationInput}
+                                background={fieldBackground}
+                                kind="confirm"
+                                value={confirmation}
+                                onChangeText={setConfirmation}
+                                onSubmitEditing={() => void submit()}
+                              />
+                            ) : null}
+                            {confirmPassword && confirmation ? (
+                              <Text
+                                accessibilityLiveRegion="polite"
+                                style={{
+                                  marginTop: 6,
+                                  color: mismatch ? tokens.destructive : tokens.success,
+                                }}
+                              >
+                                {mismatch ? t`Passwords do not match` : t`Passwords match`}
+                              </Text>
+                            ) : null}
+                          </>
                         ) : null}
                         {error ? (
                           <Text style={{ color: tokens.destructive, marginTop: 12 }}>{error}</Text>
                         ) : null}
                         <NativeActionButton
-                          disabled={pending}
+                          disabled={pending || mismatch}
+                          tone="brand"
                           label={
                             pending
                               ? t`Working…`
@@ -617,16 +658,10 @@ export default function SignIn() {
                           onPress={() => void submit()}
                           style={{ marginTop: 16 }}
                         />
-                        {passkeys && mode === "in" && !presented ? (
-                          <NativeActionButton
-                            label={t`Sign in with passkey`}
-                            icon={{ ios: "key.fill", android: "key-outline" }}
-                            prominence="secondary"
-                            fill
-                            disabled={pending}
-                            onPress={() => void externalSignIn(signInWithPasskey)}
-                            style={{ marginTop: 12 }}
-                          />
+                        {mode === "in" && !presented ? (
+                          <View style={{ marginTop: 24 }}>
+                            <PasskeyButton disabled={pending} onPress={startPasskey} />
+                          </View>
                         ) : null}
                         {mode === "in" && reset?.passwordReset && reset.resetUrl ? (
                           <Pressable
@@ -639,87 +674,203 @@ export default function SignIn() {
                             style={{ alignSelf: "center", marginTop: 16 }}
                           >
                             <Text
-                              style={{ color: tokens.foreground, fontSize: 14, fontWeight: "600" }}
+                              style={{
+                                color: tokens.brandAccent,
+                                fontSize: 14,
+                                fontWeight: "600",
+                              }}
                             >
                               {t`Forgot password?`}
                             </Text>
                           </Pressable>
                         ) : null}
-                        <View
-                          style={{
-                            flexDirection: "row",
-                            justifyContent: "center",
-                            alignItems: "center",
-                            marginTop: 24,
-                          }}
-                        >
-                          <Text style={{ color: tokens.mutedForeground, fontSize: 15 }}>
-                            {mode === "in"
-                              ? t`Don’t have an account?`
-                              : mode === "up"
-                                ? t`Already have an account?`
-                                : ""}
-                          </Text>
-                          <Pressable
-                            accessibilityRole="button"
-                            hitSlop={8}
-                            onPress={() => {
-                              setMode((current) => (current === "in" ? "up" : "in"));
-                              setError(null);
+                        {reset.registrationOpen !== false || mode === "forgot" ? (
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              justifyContent: "center",
+                              alignItems: "center",
+                              marginTop: 24,
                             }}
-                            style={{ marginLeft: 5 }}
                           >
-                            <Text
-                              style={{ color: tokens.foreground, fontSize: 15, fontWeight: "600" }}
-                            >
+                            <Text style={{ color: tokens.mutedForeground, fontSize: 15 }}>
                               {mode === "in"
-                                ? t`Sign up`
+                                ? t`Don’t have an account?`
                                 : mode === "up"
-                                  ? t`Sign in`
-                                  : t`Back to sign in`}
+                                  ? t`Already have an account?`
+                                  : ""}
                             </Text>
-                          </Pressable>
-                        </View>
+                            <Pressable
+                              accessibilityRole="button"
+                              hitSlop={8}
+                              onPress={() => {
+                                setMode((current) => (current === "in" ? "up" : "in"));
+                                setError(null);
+                              }}
+                              style={{ marginLeft: 5 }}
+                            >
+                              <Text
+                                style={{
+                                  color: tokens.brandAccent,
+                                  fontSize: 15,
+                                  fontWeight: "600",
+                                }}
+                              >
+                                {mode === "in"
+                                  ? t`Sign up`
+                                  : mode === "up"
+                                    ? t`Sign in`
+                                    : t`Back to sign in`}
+                              </Text>
+                            </Pressable>
+                          </View>
+                        ) : null}
                       </>
                     ) : null}
                   </>
                 )}
+              </AuthCard>
+            </Animated.ScrollView>
+            {!chooser ? (
+              <View>
+                {mode !== "forgot" &&
+                !emailStep &&
+                !codeStep &&
+                !resetSent &&
+                (!managedDistribution || reset?.phonePairing) ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={pending}
+                    onPress={() => router.push("/pair")}
+                    style={{
+                      minHeight: 44,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      paddingHorizontal: 24,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: tokens.foreground,
+                        fontSize: 16,
+                        fontWeight: "600",
+                        textAlign: "center",
+                      }}
+                    >{t`Pair with computer`}</Text>
+                  </Pressable>
+                ) : null}
+                {!managedDistribution && (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      custom
+                        ? t`Custom server ${ph({ host: displayApiHost(apiBase) })}`
+                        : t`Use a custom server`
+                    }
+                    disabled={pending}
+                    onPress={() => router.push("/server")}
+                    style={{
+                      alignItems: "center",
+                      paddingHorizontal: 24,
+                      paddingBottom: 12,
+                      minHeight: 44,
+                      paddingTop: 8,
+                      justifyContent: "center",
+                    }}
+                  >
+                    {custom ? (
+                      <>
+                        <Text style={{ color: tokens.mutedForeground, fontSize: 12 }}>
+                          {t`Custom server`}
+                        </Text>
+                        <Text style={{ color: tokens.mutedForeground, fontSize: 13, marginTop: 2 }}>
+                          {displayApiHost(apiBase)}
+                        </Text>
+                      </>
+                    ) : (
+                      <Text style={{ color: tokens.mutedForeground, fontSize: 13 }}>
+                        {t`Use a custom server`}
+                      </Text>
+                    )}
+                  </Pressable>
+                )}
               </View>
-            </ScrollView>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                custom
-                  ? t`Custom server ${ph({ host: displayApiHost(apiBase) })}`
-                  : t`Use a custom server`
-              }
-              hitSlop={12}
-              onPress={() => router.push("/server")}
-              style={{
-                alignItems: "center",
-                paddingHorizontal: 24,
-                paddingBottom: 12,
-                paddingTop: 8,
-              }}
-            >
-              {custom ? (
-                <>
-                  <Text style={{ color: tokens.mutedForeground, fontSize: 12 }}>
-                    {t`Custom server`}
-                  </Text>
-                  <Text style={{ color: tokens.mutedForeground, fontSize: 13, marginTop: 2 }}>
-                    {displayApiHost(apiBase)}
-                  </Text>
-                </>
-              ) : (
-                <Text style={{ color: tokens.mutedForeground, fontSize: 13 }}>
-                  {t`Use a custom server`}
-                </Text>
-              )}
-            </Pressable>
+            ) : null}
           </View>
         </TouchableWithoutFeedback>
       </KeyboardAvoidingView>
     </SafeAreaView>
+  );
+}
+
+function AuthPasswordInput({
+  kind,
+  inputRef,
+  background,
+  value,
+  onChangeText,
+  onSubmitEditing,
+  next,
+}: {
+  kind: "new" | "current" | "confirm";
+  inputRef?: RefObject<TextInputInstance | null>;
+  background: string;
+  value: string;
+  onChangeText: (value: string) => void;
+  onSubmitEditing: () => void;
+  next?: boolean;
+}) {
+  const { t } = useLingui();
+  const tokens = webTokensForAppearance(useResolvedAppearance());
+  const [visible, setVisible] = useState(false);
+  const label = kind === "confirm" ? t`Confirm password` : t`Password`;
+  return (
+    <View
+      style={{
+        marginTop: 12,
+        flexDirection: "row",
+        alignItems: "center",
+        backgroundColor: background,
+        borderRadius: 13,
+      }}
+    >
+      <TextInput
+        ref={inputRef}
+        accessibilityLabel={label}
+        autoComplete={kind === "current" ? "current-password" : "new-password"}
+        textContentType={kind === "current" ? "password" : "newPassword"}
+        passwordRules={kind === "current" ? undefined : PASSWORD_RULES}
+        maxLength={MAX_PASSWORD_LENGTH}
+        placeholder={label}
+        placeholderTextColor={tokens.mutedForeground}
+        returnKeyType={next ? "next" : "go"}
+        submitBehavior={next ? "submit" : "blurAndSubmit"}
+        autoCapitalize="none"
+        autoCorrect={false}
+        secureTextEntry={!visible}
+        value={value}
+        onChangeText={onChangeText}
+        onSubmitEditing={onSubmitEditing}
+        style={{ flex: 1, minWidth: 0, padding: 16, color: tokens.foreground }}
+      />
+      <NativeActionButton
+        accessibilityLabel={
+          kind === "confirm"
+            ? visible
+              ? t`Hide confirmation`
+              : t`Show confirmation`
+            : visible
+              ? t`Hide password`
+              : t`Show password`
+        }
+        icon={{
+          ios: visible ? "eye.slash" : "eye",
+          android: visible ? "eye-off-outline" : "eye-outline",
+        }}
+        prominence="quiet"
+        onPress={() => setVisible(!visible)}
+        style={{ alignSelf: "center", minWidth: 44, minHeight: 44, marginRight: 4 }}
+      />
+    </View>
   );
 }

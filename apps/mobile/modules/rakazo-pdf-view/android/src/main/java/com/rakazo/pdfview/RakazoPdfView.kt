@@ -248,7 +248,9 @@ class RakazoPdfView(context: Context, appContext: AppContext) : ExpoView(context
     worker.execute {
       closeDocument()
       val sizes = try {
-        val path = Uri.parse(next).path ?: throw IllegalArgumentException("Not a file")
+        val parsed = Uri.parse(next)
+        require(parsed.scheme == "file" && parsed.authority.isNullOrEmpty()) { "Not a file" }
+        val path = parsed.path ?: throw IllegalArgumentException("Not a file")
         val fd = ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY)
         descriptor = fd
         val opened = PdfRenderer(fd)

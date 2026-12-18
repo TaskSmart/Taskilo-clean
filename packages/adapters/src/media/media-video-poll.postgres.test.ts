@@ -1,21 +1,43 @@
-import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+
 import { tmpdir } from "node:os";
+
 import path from "node:path";
+
 import type {
   AdapterContext,
   BackgroundJob,
   JobPublisher,
   MediaVideoJob,
 } from "@rakazo/adapter-kit";
+
 import { MediaGenerationError } from "@rakazo/adapter-kit";
+
 import type { PrismaClient } from "@rakazo/db";
-import { asSystem, clearThread, createDb, runAsSystem, runAsTenant } from "@rakazo/db";
+
+import {
+  asSystem,
+  clearThread,
+  createDb,
+  describeRowSecurity,
+  drainUnscopedDatabaseAccess,
+  LocalKeyProvider,
+  runAsSystem,
+  runAsTenant,
+} from "@rakazo/db";
+
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
 import { createArtifactStore } from "../storage/artifact-store-factory.js";
+
 import { FakeMediaGenerationProvider } from "./media-generation-provider.js";
+
 import { generateMediaFromTool } from "./media-generation-tools.js";
+
 import type { MediaSourceRecord } from "./media-sources.js";
+
 import {
   MEDIA_POLL_DEADLINE_MS,
   mediaDelivery,
@@ -23,8 +45,16 @@ import {
   reconcileMediaVideos,
 } from "./media-video-poll.js";
 
-const describePostgres =
-  process.env.VERIFY_DATABASE && process.env.DATABASE_URL ? describe : describe.skip;
+const url = process.env.TASKILO_MEDIA_TEST_DATABASE_URL;
+
+if (
+  url &&
+  (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) ||
+    !new URL(url).pathname.startsWith("/taskilo_standalone_files_"))
+)
+  throw new Error("Requires a disposable local taskilo_standalone_files_ database");
+
+const describePostgres = url ? describe : describe.skip;
 
 /** A provider whose remote job finishes, fails or errors when the test says so. */
 class ScriptedVideoProvider extends FakeMediaGenerationProvider {
@@ -48,13 +78,22 @@ class ScriptedVideoProvider extends FakeMediaGenerationProvider {
 
 describePostgres("background video delivery (PostgreSQL)", () => {
   let prisma: PrismaClient;
+
   let db: ReturnType<typeof createDb>;
+
   const users: string[] = [];
+
   const dataDir = mkdtempSync(path.join(tmpdir(), "rakazo-media-poll-"));
-  beforeAll(() => {
-    db = createDb(process.env.DATABASE_URL!);
+
+  beforeAll(async () => {
+    db = createDb(url!, {
+      keyProvider: new LocalKeyProvider([{ id: "media-test", key: randomBytes(32) }]),
+      encryptContent: true,
+    });
     prisma = db.prisma;
+    expect(await describeRowSecurity(prisma)).toMatchObject({ enforced: true });
   });
+
   afterAll(async () => {
     rmSync(dataDir, { recursive: true, force: true });
     if (!db) return;
@@ -64,6 +103,7 @@ describePostgres("background video delivery (PostgreSQL)", () => {
     });
     await db.prisma.$disconnect();
     await db.pool.end();
+    expect(drainUnscopedDatabaseAccess()).toEqual([]);
   });
 
   async function owner() {
@@ -119,7 +159,9 @@ describePostgres("background video delivery (PostgreSQL)", () => {
     const enqueued: BackgroundJob[] = [];
     const queue = { down: false };
     // Each "process" gets fresh dependencies; nothing but the database survives a restart.
-    const limits: { maxUploadSizeBytes?: number } = {};
+    const limits: {
+      maxUploadSizeBytes?: number;
+    } = {};
     const process = () => {
       const jobs: JobPublisher = {
         enqueue: async (job) => {
@@ -153,13 +195,14 @@ describePostgres("background video delivery (PostgreSQL)", () => {
     const submit = async (
       ended: "completed" | "cancelled" = "completed",
       source: MediaSourceRecord = { kind: "hosted" },
+      executionId = randomUUID(),
     ) => {
       const deps = process();
       const result = await runAsTenant(tenant, () =>
         generateMediaFromTool({
           name: "generate_video",
           args: { prompt: "a lighthouse at dusk" },
-          executionId: randomUUID(),
+          executionId,
           provider: media,
           source,
           prisma,
@@ -231,7 +274,15 @@ describePostgres("background video delivery (PostgreSQL)", () => {
         () =>
           prisma.$executeRaw`UPDATE external_effects SET "updatedAt" = now() - interval '15 minutes' WHERE id = ${jobId}`,
       );
-    const recovered = () => enqueued.map((job) => (job.payload as { jobId?: string }).jobId);
+    const recovered = () =>
+      enqueued.map(
+        (job) =>
+          (
+            job.payload as {
+              jobId?: string;
+            }
+          ).jobId,
+      );
     return {
       user,
       media,
@@ -267,12 +318,10 @@ describePostgres("background video delivery (PostgreSQL)", () => {
     await h.poll(jobId);
     expect((await h.job(jobId)).status).toBe("media_pending");
     expect(h.enqueued.at(-1)).toMatchObject({ name: "media.poll", payload: { jobId } });
-
     h.media.remote = "completed";
     await Promise.all([h.poll(jobId), h.poll(jobId)]);
     await h.poll(jobId);
     await h.reconcile();
-
     expect(h.media.submissions).toBe(1);
     expect((await h.job(jobId)).status).toBe("media_completed");
     const posted = await h.messages();
@@ -298,7 +347,7 @@ describePostgres("background video delivery (PostgreSQL)", () => {
     vi.spyOn(h.media, "pollVideo").mockImplementation(async (id, context) => {
       const job = await finish(id, context);
       return job.status === "completed"
-        ? { ...job, output: { ...job.output, costMicros: 200_000 } }
+        ? { ...job, output: { ...job.output, costMicros: 200000 } }
         : job;
     });
     expect(await h.check(jobId, source)).toMatchObject({ status: "completed" });
@@ -360,16 +409,15 @@ describePostgres("background video delivery (PostgreSQL)", () => {
   it("checks once more at the deadline, then reports a video still unfinished as failed", async () => {
     const h = await setup();
     const late = await h.submit();
-    await h.age(late, MEDIA_POLL_DEADLINE_MS + 60_000);
+    await h.age(late, MEDIA_POLL_DEADLINE_MS + 60000);
     await h.poll(late);
     expect(h.media.polls).toBe(1);
     expect((await h.job(late)).status).toBe("media_failed");
     expect(await h.wakes()).toHaveLength(1);
-
     // A video that finished just before the deadline is still delivered.
     const h2 = await setup();
     const finished = await h2.submit();
-    await h2.age(finished, MEDIA_POLL_DEADLINE_MS + 60_000);
+    await h2.age(finished, MEDIA_POLL_DEADLINE_MS + 60000);
     h2.media.remote = "completed";
     await h2.poll(finished);
     expect((await h2.job(finished)).status).toBe("media_completed");
@@ -386,13 +434,13 @@ describePostgres("background video delivery (PostgreSQL)", () => {
         data: { result: { provider: h.media.id, jobId: "remote-1", artifactId: "not-posted" } },
       }),
     );
-    await h.age(jobId, MEDIA_POLL_DEADLINE_MS + 60_000);
+    await h.age(jobId, MEDIA_POLL_DEADLINE_MS + 60000);
     h.enqueued.length = 0;
     await h.poll(jobId);
     expect((await h.job(jobId)).status).toBe("media_pending");
     expect(h.recovered()).toContain(jobId);
     expect(await h.wakes()).toHaveLength(0);
-    await h.age(jobId, MEDIA_POLL_DEADLINE_MS + 20 * 60_000);
+    await h.age(jobId, MEDIA_POLL_DEADLINE_MS + 20 * 60000);
     await h.poll(jobId);
     expect((await h.job(jobId)).status).toBe("media_failed");
     expect(await h.wakes()).toHaveLength(1);
@@ -402,11 +450,11 @@ describePostgres("background video delivery (PostgreSQL)", () => {
     const h = await setup();
     const jobId = await h.submit();
     h.media.remote = "error";
-    await h.age(jobId, MEDIA_POLL_DEADLINE_MS + 60_000);
+    await h.age(jobId, MEDIA_POLL_DEADLINE_MS + 60000);
     await h.poll(jobId);
     expect((await h.job(jobId)).status).toBe("media_pending");
     expect(await h.wakes()).toHaveLength(0);
-    await h.age(jobId, MEDIA_POLL_DEADLINE_MS + 20 * 60_000);
+    await h.age(jobId, MEDIA_POLL_DEADLINE_MS + 20 * 60000);
     await h.poll(jobId);
     expect((await h.job(jobId)).status).toBe("media_failed");
     expect(await h.wakes()).toHaveLength(1);
@@ -422,7 +470,7 @@ describePostgres("background video delivery (PostgreSQL)", () => {
     expect((await h.job(jobId)).status).toBe("media_pending");
     expect(await h.messages()).toHaveLength(0);
     // Errors get the same grace past the deadline as provider errors.
-    await h.age(jobId, MEDIA_POLL_DEADLINE_MS + 20 * 60_000);
+    await h.age(jobId, MEDIA_POLL_DEADLINE_MS + 20 * 60000);
     await h.poll(jobId);
     expect((await h.job(jobId)).status).toBe("media_failed");
     expect(await h.wakes()).toHaveLength(1);
@@ -519,6 +567,111 @@ describePostgres("background video delivery (PostgreSQL)", () => {
     expect(await h.messages()).toHaveLength(0);
     expect(await h.wakes()).toHaveLength(0);
   });
+
+  it("reserves one billed submission for simultaneous replays of one execution", async () => {
+    const h = await setup();
+    const executionId = randomUUID();
+    const ids = await Promise.all([
+      h.submit("completed", undefined, executionId),
+      h.submit("completed", undefined, executionId),
+    ]);
+    expect(new Set(ids).size).toBe(1);
+    expect(h.media.submissions).toBe(1);
+    expect(await h.submit("completed", undefined, executionId)).toBe(ids[0]);
+    expect(h.media.submissions).toBe(1);
+  });
+
+  it("enforces two billed slots across concurrent distinct submissions", async () => {
+    const h = await setup();
+    const results = await Promise.allSettled([h.submit(), h.submit(), h.submit()]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(2);
+    expect(h.media.submissions).toBe(2);
+  });
+
+  it.each([
+    "Space membership",
+    "organization membership",
+    "Space deletion claim",
+    "organization deletion claim",
+  ])("closes without contacting the provider after %s is removed or claimed", async (reason) => {
+    const h = await setup();
+    const jobId = await h.submit();
+    await runAsSystem("media lifecycle fixture", async () => {
+      if (reason === "Space membership")
+        await prisma.spaceMember.deleteMany({ where: { spaceId: h.user.id, userId: h.user.id } });
+      else if (reason === "organization membership")
+        await prisma.member.deleteMany({ where: { organizationId: h.user.id, userId: h.user.id } });
+      else
+        await prisma.space.update({
+          where: { id: h.user.id },
+          data: {
+            deletingAt: new Date(0),
+            deletionClaimId: reason.startsWith("organization")
+              ? "organization-deletion:expired"
+              : "expired-space-claim",
+          },
+        });
+    });
+    h.media.remote = "completed";
+    await h.poll(jobId);
+    expect((await h.job(jobId)).status).toBe("media_failed");
+    expect(h.media.polls).toBe(0);
+    expect(await h.messages()).toHaveLength(0);
+    expect(await h.wakes()).toHaveLength(0);
+  });
+
+  it("discards an in-flight result when membership is revoked before attachment", async () => {
+    const h = await setup();
+    const jobId = await h.submit();
+    h.media.remote = "completed";
+    h.media.duringPoll = () =>
+      runAsSystem("remove video recipient", () =>
+        prisma.member.deleteMany({ where: { organizationId: h.user.id, userId: h.user.id } }),
+      ).then(() => undefined);
+    await h.poll(jobId);
+    await h.poll(jobId);
+    expect((await h.job(jobId)).status).toBe("media_failed");
+    expect(await h.messages()).toHaveLength(0);
+    expect(await h.wakes()).toHaveLength(0);
+    expect(await asSystem(prisma).artifact.count({ where: { runId: h.user.run.id } })).toBe(0);
+  });
+
+  it.each(["removed", "archived"])(
+    "closes delivery when the group recipient is %s",
+    async (reason) => {
+      const h = await setup();
+      const group = await runAsSystem("group video fixture", async () => {
+        const group = await prisma.chatGroup.create({
+          data: { spaceId: h.user.id, userId: h.user.id, name: "Video group" },
+        });
+        await prisma.chatGroupMember.create({ data: { groupId: group.id, botId: h.user.bot.id } });
+        await prisma.thread.update({
+          where: { id: h.user.thread.id },
+          data: { botId: null, groupId: group.id },
+        });
+        return group;
+      });
+      const jobId = await h.submit();
+      h.media.remote = "completed";
+      h.media.duringPoll = () =>
+        runAsSystem("remove group video recipient", async () => {
+          if (reason === "removed")
+            await prisma.chatGroupMember.deleteMany({ where: { groupId: group.id } });
+          else
+            await prisma.chatGroup.update({
+              where: { id: group.id },
+              data: { archivedAt: new Date() },
+            });
+        });
+      await h.poll(jobId);
+      await h.poll(jobId);
+      expect((await h.job(jobId)).status).toBe("media_failed");
+      expect(await h.messages()).toHaveLength(0);
+      expect(await h.wakes()).toHaveLength(0);
+      expect(await asSystem(prisma).artifact.count({ where: { runId: h.user.run.id } })).toBe(0);
+      expect(readdirSync(path.join(dataDir, "artifacts", h.user.id))).toEqual([]);
+    },
+  );
 
   it("posts nothing into a chat cleared after the video was submitted", async () => {
     const h = await setup();

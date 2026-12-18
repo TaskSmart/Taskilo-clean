@@ -9,10 +9,15 @@ import type {
   MessageReaction,
   ThreadMessage,
 } from "@rakazo/contracts";
-import { consecutiveImageRun } from "@rakazo/contracts";
+import { consecutiveImageRun, shownMessageBlocks } from "@rakazo/contracts";
 import type { ChildBotBlock, PeerExchange } from "@rakazo/core";
-import { isPeerReceiptBlocks, isToolActivityBlock, otherAuthor } from "@rakazo/core";
-import { BotAvatar, cn, resolvePersonaColorDef } from "@rakazo/ui-web";
+import {
+  isPeerReceiptBlocks,
+  isToolActivityBlock,
+  messagingProviderLogo,
+  otherAuthor,
+} from "@rakazo/core";
+import { BotAvatar, cn, ProviderLogo, resolvePersonaColorDef } from "@rakazo/ui-web";
 import { UserRound } from "lucide-react";
 import { memo, useCallback, useMemo } from "react";
 import { CollaborationMarker } from "../../../components/ai/CollaborationMarker";
@@ -46,6 +51,10 @@ import { useOpenPage } from "../../../lib/pages/pages";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
 import type { ImportSetupTarget } from "../bots/import-setup-card";
 import { ImportSetupCard } from "../bots/import-setup-card";
+import { CoachCheckInCard } from "../coach/coach-check-in-card";
+import { CoachDraftCard } from "../coach/coach-draft-card";
+import { CoachSummaryCard } from "../coach/coach-summary-card";
+import { CoachMenuDraftCard } from "../coach/meals/coach-menu-draft";
 import { ReplyLine } from "./chat-context";
 import { FALLBACK_BOT_COLOR, previewMessageText } from "./chat-shared";
 import type { GalleryImage } from "./image-gallery";
@@ -65,7 +74,7 @@ export const MessageView = memo(function MessageView({
   canAnswer,
   separateAnswers,
   canDismiss,
-  message,
+  message: received,
   meId,
   mentions,
   pages,
@@ -156,6 +165,10 @@ export const MessageView = memo(function MessageView({
   onReact: (message: ThreadMessage, reaction: MessageReaction) => Promise<void>;
 }) {
   const { t } = useLingui();
+  const message = useMemo(
+    () => ({ ...received, blocks: shownMessageBlocks(received.blocks) }),
+    [received],
+  );
   const isNarration =
     message.role === "bot" &&
     message.blocks.length > 0 &&
@@ -363,6 +376,43 @@ export const MessageView = memo(function MessageView({
             );
           }
           if (isToolActivityBlock(block)) return null;
+          if (block.kind === "coach_summary") {
+            return message.role === "bot" && "botId" in artifactTarget ? (
+              <CoachSummaryCard key={i} block={block} botId={artifactTarget.botId} />
+            ) : null;
+          }
+          if (block.kind === "coach_check_in") {
+            return message.role === "bot" && "botId" in artifactTarget ? (
+              <CoachCheckInCard
+                key={i}
+                block={block}
+                botId={artifactTarget.botId}
+                messageId={message.id}
+              />
+            ) : null;
+          }
+          if (block.kind === "coach_plan" || block.kind === "coach_log") {
+            const draftKind = block.kind === "coach_plan" ? "plan" : block.proposal.kind;
+            if (isLive || message.role !== "bot" || !("botId" in artifactTarget)) return null;
+            return draftKind === "menu" ? (
+              <CoachMenuDraftCard
+                key={i}
+                botId={artifactTarget.botId}
+                messageId={message.id}
+                draftId={block.id}
+                name={block.proposal.name}
+              />
+            ) : (
+              <CoachDraftCard
+                key={i}
+                botId={artifactTarget.botId}
+                messageId={message.id}
+                draftId={block.id}
+                name={block.proposal.name}
+                kind={draftKind}
+              />
+            );
+          }
           if (block.kind === "handoff") {
             const from = memberName?.(block.fromBotId) ?? t`bot`;
             const to = memberName?.(block.toBotId) ?? t`bot`;
@@ -414,7 +464,12 @@ export const MessageView = memo(function MessageView({
                 key={i}
                 className="flex items-center justify-center gap-2 py-1 text-body text-muted-foreground"
               >
-                <span className="shrink-0">
+                <span className="inline-flex shrink-0 items-center gap-1.5">
+                  <ProviderLogo
+                    asset={messagingProviderLogo(block.provider, block.transport)}
+                    fallback="message"
+                    className="size-3.5"
+                  />
                   {messageProviderLabel(block.provider, block.transport)}
                 </span>
                 <span>
@@ -717,7 +772,7 @@ export const MessageView = memo(function MessageView({
   );
 });
 
-/** A bot named inline in its color. A deleted, archived, or missing bot keeps only its name. */
+/** A bot named inline with a link while the bot is available. */
 function BotMention({
   block,
   color,
@@ -731,11 +786,7 @@ function BotMention({
 }) {
   const live = block.status === "created" && color;
   const name = (
-    <span
-      dir="auto"
-      className="font-medium"
-      style={live ? { color: resolvePersonaColorDef(block.botId, color).hex } : undefined}
-    >
+    <span dir="auto" className={cn("font-medium", live && "underline underline-offset-4")}>
       {block.name}
     </span>
   );
@@ -752,7 +803,7 @@ function BotMention({
       type="button"
       data-testid="bot-mention"
       onClick={() => onOpenBot(block.botId)}
-      className="-mx-1 inline-flex items-baseline gap-1.5 rounded-md px-1 transition-colors hover:bg-accent"
+      className="-mx-1 inline-flex items-baseline gap-1.5 rounded-md px-1 text-foreground hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"
     >
       <span className="self-center">
         <BotAvatar avatarSet={avatarSet} color={color} identity={block.botId} size={18} />

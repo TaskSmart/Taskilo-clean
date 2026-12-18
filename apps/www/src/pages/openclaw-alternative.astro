@@ -1,0 +1,197 @@
+---
+import Button from "../components/Button.astro";
+import FaqSection from "../components/FaqSection.astro";
+import InlineCode from "../components/InlineCode.astro";
+import Footer from "../components/Footer.astro";
+import GetStartedDialog from "../components/GetStartedDialog.astro";
+import Header from "../components/Header.astro";
+import SetupSteps from "../components/SetupSteps.astro";
+import VsCard from "../components/VsCard.astro";
+import {
+  COMPARISON_ROWS,
+  faqPageStructuredData,
+  OPENCLAW_DAY_TO_DAY_PARAGRAPHS,
+  OPENCLAW_DESCRIPTION,
+  OPENCLAW_DOCS_URL,
+  OPENCLAW_FAQS,
+  OPENCLAW_FEATURES_URL,
+  OPENCLAW_GETTING_STARTED_URL,
+  OPENCLAW_H1,
+  OPENCLAW_GITHUB_URL,
+  OPENCLAW_RELATED,
+  OPENCLAW_SANDBOX_URL,
+  OPENCLAW_SETUP_PARAGRAPHS,
+  OPENCLAW_TITLE,
+  OPENCLAW_UPDATED,
+} from "../guide";
+import { fetchGithubStars, formatStarCount } from "../github";
+import { getHomeCopy } from "../i18n/home";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { ogPublicPath } from "../og-pages";
+import { DOWNLOAD_PATH, SELF_HOST_GUIDE_PATH } from "../site";
+import { vsCard } from "../vs-points";
+
+const home = getHomeCopy("en");
+const stars = await fetchGithubStars();
+const starsLabel = stars === null ? "Star" : formatStarCount(stars);
+const structuredData = faqPageStructuredData(OPENCLAW_FAQS);
+const card = vsCard("openclaw-alternative");
+---
+
+<BaseLayout
+  title={OPENCLAW_TITLE}
+  description={OPENCLAW_DESCRIPTION}
+  {structuredData}
+  localeAlternates={false}
+  ogImage={ogPublicPath("openclaw-alternative")}
+>
+  <div class="container">
+    <Header starsLabel={starsLabel} />
+    <GetStartedDialog copy={home.getStartedDialog} />
+    <main id="main" class="privacy-copy guide">
+      <h1>{OPENCLAW_H1}</h1>
+      <p class="alt-note">Updated {OPENCLAW_UPDATED}.</p>
+      {
+        card && (
+          <VsCard otherName="OpenClaw" taskilo={card.taskilo} other={card.other} />
+        )
+      }
+      <SetupSteps />
+      <p>
+        Taskilo uses your Cloud account and keeps daily work in chat. Supported Taskilo self-hosting
+        is coming soon. OpenClaw is open source and self-hosted. Its{" "}
+        <a href={OPENCLAW_GETTING_STARTED_URL}>getting-started guide</a> describes a CLI installer,
+        onboarding wizard, Gateway process, and config file.
+      </p>
+      <p>
+        They are not the same product, and Taskilo does not import an OpenClaw setup. OpenClaw details
+        below follow <a href={OPENCLAW_DOCS_URL}>OpenClaw's documentation</a>. Taskilo details follow
+        this project. Both change. The linked docs are the place to confirm a detail.
+      </p>
+
+      <h2>Setup</h2>
+      {OPENCLAW_SETUP_PARAGRAPHS.map((paragraph) => (
+        <p>
+          <InlineCode text={paragraph} />
+        </p>
+      ))}
+
+      <h2>Day-to-day management</h2>
+      {OPENCLAW_DAY_TO_DAY_PARAGRAPHS.map((paragraph) => (
+        <p>
+          <InlineCode text={paragraph} />
+        </p>
+      ))}
+
+      <h2>Comparison</h2>
+      <div class="guide-table-wrap">
+        <table>
+          <caption>Taskilo and OpenClaw, from each project's public documentation.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Topic</th>
+              <th scope="col">Taskilo</th>
+              <th scope="col">OpenClaw</th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              COMPARISON_ROWS.map((row) => (
+                <tr>
+                  <th scope="row">{row.aspect}</th>
+                  <td><InlineCode text={row.taskilo} /></td>
+                  <td><InlineCode text={row.openclaw} /></td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <h2>Key differences</h2>
+      <h3>Teammates in an app, or an assistant in your chats</h3>
+      <p>
+        Taskilo is a web, desktop, and mobile app. A bot has a job, a computer, and routines saved as
+        Markdown you can read and edit. OpenClaw is a Gateway you message from the chat apps you
+        already use, with a browser Control UI and mobile nodes around that gateway.
+      </p>
+      <p>
+        Taskilo can attach optional Slack, WhatsApp, Telegram, iMessage (Sendblue), and Feishu/Lark
+        connectors. Those are extras. Chat apps are OpenClaw's main surface, including Discord, Signal,
+        iMessage, Slack, Telegram, WhatsApp, and other channel plugins.
+      </p>
+      <h3>Where the computer runs</h3>
+      <p>
+        Taskilo runs browser and shell work on a computer. Local Docker is the default. E2B, Daytona,
+        CreateOS, and Box are optional remote computers. An explicit desktop provider can run on the
+        host, and it is not the default.
+      </p>
+      <p>
+        OpenClaw can sandbox tool execution. Its docs say sandboxing is off by default, and that the
+        Gateway process stays on the host. Documented sandbox backends include Docker, Podman, SSH,
+        OpenShell, and Crabbox.
+      </p>
+      <h3>Models and what you pay</h3>
+      <p>
+        Both let you bring a model provider, including a server you host. Taskilo connects OpenAI,
+        Anthropic, Google, OpenRouter, Vercel AI Gateway, an OpenAI-compatible endpoint, or a
+        local model server, and each bot can use a different model. OpenClaw documents Anthropic,
+        OpenAI, Google, and others, including self-hosted OpenAI-compatible and Anthropic-compatible
+        endpoints, with failover.
+      </p>
+      <p>
+        Supported Taskilo self-hosting is coming soon. See the downloads page for current app
+        availability. OpenClaw's docs say it has no paid tier and no hosted service.
+      </p>
+      <h3>License</h3>
+      <p>
+        An open-source release of Taskilo is planned but is not available yet. OpenClaw is MIT,
+        stewarded by the OpenClaw Foundation.
+      </p>
+
+      <h2>Which shape fits</h2>
+      <h3>Taskilo</h3>
+      <p>
+        Repeated browser and shell work, scheduled operational routines, an audit log, and approval
+        boundaries, with the same bots on the web, desktop, and mobile clients. <a href={SELF_HOST_GUIDE_PATH}>Supported self-hosting is coming soon</a>.
+      </p>
+      <h3>OpenClaw</h3>
+      <p>
+        An assistant that lives in chat apps you already use, with channel plugins, skills, and a
+        gateway on your machine. Start from the <a href={OPENCLAW_DOCS_URL}>OpenClaw docs</a>.
+      </p>
+
+      <h2>Sources</h2>
+      <ul class="source-list">
+        <li><a href={OPENCLAW_DOCS_URL}>OpenClaw docs</a></li>
+        <li><a href={OPENCLAW_GETTING_STARTED_URL}>OpenClaw getting started</a></li>
+        <li><a href={OPENCLAW_FEATURES_URL}>OpenClaw features</a></li>
+        <li><a href={OPENCLAW_SANDBOX_URL}>OpenClaw sandboxing</a></li>
+        <li><a href={OPENCLAW_GITHUB_URL}>OpenClaw source</a></li>
+        <li><a href={SELF_HOST_GUIDE_PATH}>Taskilo self-hosting availability</a></li>
+      </ul>
+
+      <FaqSection items={OPENCLAW_FAQS} />
+
+      <h2>Related</h2>
+      <ul>
+        <li><a href="/">Taskilo home</a></li>
+        <li><a href={SELF_HOST_GUIDE_PATH}>Self-hosted AI agent guide</a></li>
+        {OPENCLAW_RELATED.map((item) => (
+          <li>
+            <a href={item.href}>{item.label}</a>
+          </li>
+        ))}
+      </ul>
+
+      <h2 id="selfhost">Get started</h2>
+      <p>Use your Taskilo Cloud account. Supported self-hosting is coming soon.</p>
+      <div class="cta-actions">
+        <Button href={DOWNLOAD_PATH}>Download Taskilo</Button>
+        <button class="button button--primary" type="button" data-get-started-open>Get started</button>
+        <Button href={SELF_HOST_GUIDE_PATH} variant="secondary">Self-hosting updates</Button>
+      </div>
+    </main>
+    <Footer />
+  </div>
+</BaseLayout>

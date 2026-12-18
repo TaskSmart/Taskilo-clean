@@ -3,6 +3,17 @@ import { describe, expect, it } from "vitest";
 import { resolveComputerWork, toComputerStatus } from "./computer-status.js";
 
 describe("toComputerStatus", () => {
+  it("loads a thread with a legacy blank computer provider", () => {
+    const status = toComputerStatus("bot", {
+      kind: "",
+      state: "stopped",
+      scope: "team",
+      controlHolder: "none",
+      homeRevision: "empty",
+    });
+    expect(ComputerStatusSchema.parse(status)).toMatchObject({ kind: "none", state: "stopped" });
+  });
+
   it("shows a quarantined computer as an error without making its screen available", () => {
     expect(
       toComputerStatus("bot", {

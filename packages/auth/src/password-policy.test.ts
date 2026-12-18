@@ -29,7 +29,7 @@ function fixture({ breachedPasswordCheck = false } = {}) {
   };
   const prisma = {
     authData: data,
-    deploymentSettings: {
+    signupPolicy: {
       findUnique: vi.fn(async () => ({
         signupsEnabled: true,
         signupAllowlist: "",

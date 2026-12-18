@@ -1,31 +1,36 @@
 import { createHash } from "node:crypto";
+
 import { posix } from "node:path";
+
 import type {
   AdapterContext,
   AgentHomeStore,
   ConnectorProvider,
   ConnectorTool,
   JobPublisher,
-  PaymentWalletProvider,
   SandboxProvider,
   SecretStore,
 } from "@rakazo/adapter-kit";
-import { routineJobKey, routineWakeupJob } from "@rakazo/adapter-kit";
+
+import { routineJobKey, routineWakeupJob, SecretStoreUnavailableError } from "@rakazo/adapter-kit";
+
 import type { RoutineWatch, RoutineWatchState } from "@rakazo/contracts";
+
 import {
   ROUTINE_WATCH_MIN_MINUTES,
   RoutineWatchSchema,
   RoutineWatchStateSchema,
 } from "@rakazo/contracts";
+
 import type { ActionApprovalRule } from "@rakazo/core";
+
 import {
   connectorKindFromToolName,
   connectorToolApprovalIdentity,
-  isAbandonedRequest,
   redactSecrets,
   watchToolRefusal,
 } from "@rakazo/core";
-import type { ComputerMode, PrismaClient, ThreadEvents } from "@rakazo/db";
+import type { ComputerMode, Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   appendEventInTransaction,
   connectionIn,
@@ -33,28 +38,44 @@ import {
   listApprovalRules,
   parseComputerMode,
 } from "@rakazo/db";
+
 import { getLogger } from "@rakazo/logging";
+
 import { scheduleComputerSleep } from "../computers/computer-idle.js";
+
 import { ComputerBusyError, provisionComputer } from "../computers/computer-lifecycle.js";
+
 import { nativeShellCommandArgv } from "../computers/host/native-shell.js";
+
 import { sandboxKindCapabilities } from "../computers/sandbox/sandbox-kind-capabilities.js";
+
 import {
   resolveBotWorkspaceCwd,
   teamBotWorkspaceDirectory,
 } from "../computers/screens/computer-support.js";
+
 import { connectedContext, selectRunConnections } from "../integrations/connection-context.js";
+
 import { isEgressRefused } from "../network/network-address.js";
+
 import { loadPurchaseRedactions } from "../payments/purchase-service.js";
+
 import {
   loadLoginPasswordRedactions,
   shellCommandEnvironment,
   VaultKeyUnavailableError,
 } from "../secrets/bot-secrets.js";
+
 import { recordVaultItemUse } from "../secrets/vault/vault-activity.js";
+
 import type { SafeWebFetchOptions } from "../web/web-ssrf.js";
+
 import { fetchSafeHttpRequest } from "../web/web-ssrf.js";
+
 import { endWatchPastItsEnd } from "./routine-end.js";
+
 import { ROUTINE_WATCH_NOTE_START, routineWatchNote } from "./routine-watch.prompt.js";
+
 import { resolveWatchArgs } from "./routine-watch-args.js";
 
 /**
@@ -62,17 +83,22 @@ import { resolveWatchArgs } from "./routine-watch-args.js";
  * calls a model: it fingerprints the watched thing and compares the result
  * with the last one, so a routine only spends a run when there is news.
  */
-
 /** Virtual root for validating watch paths; providers resolve the actual workspace. */
 const WORKSPACE = "/home/rakazo";
-const CHECK_TIMEOUT_MS = 60_000;
+
+const CHECK_TIMEOUT_MS = 60000;
+
 /** Starting a stopped computer can take longer than a check; it gets its own budget. */
-const PROVISION_TIMEOUT_MS = 5 * 60_000;
+const PROVISION_TIMEOUT_MS = 5 * 60000;
+
 /** A busy or still-booting computer is tried again this soon, not counted as a failure. */
-const RETRY_AFTER_MS = 60_000;
+const RETRY_AFTER_MS = 60000;
+
 /** Above this, a files watch keeps only the fingerprint and reports a count. */
-const MAX_TRACKED_ENTRIES = 2_000;
-const MAX_DETAIL = 1_500;
+const MAX_TRACKED_ENTRIES = 2000;
+
+const MAX_DETAIL = 1500;
+
 const MAX_LISTED = 20;
 
 export type RoutineWatchDeps = {
@@ -87,7 +113,6 @@ export type RoutineWatchDeps = {
   commandRefusal?: (command: string) => string | undefined;
   /** Decrypts Vault credentials. Absent, a command watch runs without them. */
   secretStore?: SecretStore;
-  paymentWallet?: PaymentWalletProvider | null;
   /** HTTP transport and DNS boundary; destination checks and limits always stay enabled. */
   http?: Pick<SafeWebFetchOptions, "fetch" | "resolveHostname">;
 };
@@ -128,14 +153,20 @@ export function parseRoutineWatchState(value: unknown): RoutineWatchState | null
 
 /** A new or re-armed watch takes its first reading a moment from now. */
 export function firstWatchCheck(): Date {
-  return new Date(Date.now() + 2_000);
+  return new Date(Date.now() + 2000);
 }
 
 /** A watch with a new check interval, held to the same bounds as the routine's settings. */
 export function watchWithInterval(
   watch: RoutineWatch | null,
   everyMinutes: unknown,
-): { watch: RoutineWatch } | { error: string } {
+):
+  | {
+      watch: RoutineWatch;
+    }
+  | {
+      error: string;
+    } {
   if (!watch) return { error: "everyMinutes is only for a routine that watches for changes." };
   const parsed = RoutineWatchSchema.safeParse({ ...watch, everyMinutes });
   if (!parsed.success) {
@@ -147,7 +178,7 @@ export function watchWithInterval(
 }
 
 export function nextRoutineWatchAt(watch: Pick<RoutineWatch, "everyMinutes">, from: Date): Date {
-  return new Date(from.getTime() + watch.everyMinutes * 60_000);
+  return new Date(from.getTime() + watch.everyMinutes * 60000);
 }
 
 /** What a watch looks at, in a few words, for messages and the routine list. */
@@ -199,8 +230,8 @@ async function readHttp(
       {
         ...deps.http,
         allowedPorts: [443],
-        timeoutMs: 15_000,
-        maxBytes: 1_000_000,
+        timeoutMs: 15000,
+        maxBytes: 1000000,
       },
     );
   } catch (error) {
@@ -264,10 +295,14 @@ const HTTP_FAILURE_CODES: Record<string, string> = {
 /** Only fixed categories leave this boundary: error names, codes, and messages may contain secrets. */
 function httpFailureKind(error: unknown): string {
   if (isEgressRefused(error)) return "destination_refused";
-  if (isAbandonedRequest(error)) return "timeout";
+  if (error instanceof Error && ["AbortError", "TimeoutError"].includes(error.name))
+    return "timeout";
   let current = error;
   for (let depth = 0; current !== null && typeof current === "object" && depth < 4; depth += 1) {
-    const { code, cause } = current as { code?: unknown; cause?: unknown };
+    const { code, cause } = current as {
+      code?: unknown;
+      cause?: unknown;
+    };
     if (typeof code === "string" && Object.hasOwn(HTTP_FAILURE_CODES, code))
       return HTTP_FAILURE_CODES[code]!;
     current = cause;
@@ -295,10 +330,9 @@ export function compareReading(
   }
   const detail =
     reading.entries && previous.entries
-      ? redactSecrets(
-          describeEntryChanges(previous.entries, reading.entries),
-          reading.secrets ?? [],
-        )
+      ? redactSecrets(describeEntryChanges(previous.entries, reading.entries), [
+          ...(reading.secrets ?? []),
+        ])
       : reading.detail;
   return { changed: true, state: { ...base, outcome: "changed", detail } };
 }
@@ -336,12 +370,15 @@ export function describeEntryChanges(
 
 /** Marks an item signature, so a note can name items by title rather than identity. */
 const ITEM_SIGNATURE = "item:";
+
 const TITLE_FIELDS = ["name", "title", "subject", "summary", "filename", "snippet"];
 
 function itemTitle(signature: string | undefined): string | null {
   if (!signature?.startsWith(ITEM_SIGNATURE)) return null;
   try {
-    const { title } = JSON.parse(signature.slice(ITEM_SIGNATURE.length)) as { title?: unknown };
+    const { title } = JSON.parse(signature.slice(ITEM_SIGNATURE.length)) as {
+      title?: unknown;
+    };
     return typeof title === "string" && title ? title : null;
   } catch {
     return null;
@@ -352,7 +389,11 @@ function itemTitle(signature: string | undefined): string | null {
 function itemFields(signature: string | undefined): string | undefined {
   if (!signature?.startsWith(ITEM_SIGNATURE)) return signature;
   return stableStringify(
-    (JSON.parse(signature.slice(ITEM_SIGNATURE.length)) as { fields: unknown }).fields,
+    (
+      JSON.parse(signature.slice(ITEM_SIGNATURE.length)) as {
+        fields: unknown;
+      }
+    ).fields,
   );
 }
 
@@ -375,7 +416,13 @@ function readJsonItems(
   secrets: readonly string[] = [],
 ): Reading {
   const [identity, ...fields] = track;
-  const items = new Map<string, { fields: string[]; titles: string[] }>();
+  const items = new Map<
+    string,
+    {
+      fields: string[];
+      titles: string[];
+    }
+  >();
   let count = 0;
   const visit = (value: unknown) => {
     if (Array.isArray(value)) {
@@ -419,7 +466,11 @@ function readJsonItems(
 /** A result as JSON: the parsed text of an MCP or text result, or the data itself. */
 function resultJson(data: unknown): unknown {
   if (isMcpEnvelope(data)) {
-    const structured = (data as { structuredContent?: unknown }).structuredContent;
+    const structured = (
+      data as {
+        structuredContent?: unknown;
+      }
+    ).structuredContent;
     if (structured && typeof structured === "object" && !Array.isArray(structured)) {
       return structured;
     }
@@ -443,12 +494,12 @@ function resultJson(data: unknown): unknown {
 
 function redactJsonStrings(value: unknown, secrets: readonly string[]): unknown {
   if (!secrets.length) return value;
-  if (typeof value === "string") return redactSecrets(value, secrets);
+  if (typeof value === "string") return redactSecrets(value, [...secrets]);
   if (Array.isArray(value)) return value.map((item) => redactJsonStrings(item, secrets));
   if (value && typeof value === "object") {
     const redacted: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(value)) {
-      redacted[redactSecrets(key, secrets)] = redactJsonStrings(child, secrets);
+      redacted[redactSecrets(key, [...secrets])] = redactJsonStrings(child, secrets);
     }
     return redacted;
   }
@@ -456,7 +507,13 @@ function redactJsonStrings(value: unknown, secrets: readonly string[]): unknown 
 }
 
 function isMcpEnvelope(data: unknown): boolean {
-  return Array.isArray((data as { content?: unknown } | null)?.content);
+  return Array.isArray(
+    (
+      data as {
+        content?: unknown;
+      } | null
+    )?.content,
+  );
 }
 
 function sha256(value: string): string {
@@ -573,6 +630,7 @@ async function readComputer(
   const [commandEnvironment, loginRedactions, purchaseRedactions] = secretStore
     ? await Promise.all([
         shellCommandEnvironment({
+          keyOutage: "throw",
           prisma: deps.prisma,
           secretStore,
           scope: { spaceId: routine.spaceId, userId: routine.userId, botId: bot.id },
@@ -581,9 +639,7 @@ async function readComputer(
           },
         }),
         loadLoginPasswordRedactions(deps.prisma, secretStore, routine),
-        deps.paymentWallet
-          ? loadPurchaseRedactions({ prisma: deps.prisma, secretStore }, routine)
-          : [],
+        loadPurchaseRedactions({ prisma: deps.prisma, secretStore }, routine),
       ])
     : [undefined, [], []];
   for (const value of [...loginRedactions, ...purchaseRedactions]) secrets.add(value);
@@ -604,14 +660,15 @@ async function readComputer(
     ) {
       throw new RoutineWatchRetry();
     }
-    throw new RoutineWatchError(`Could not start the bot's computer: ${errorText(error)}`);
+    throw new RoutineWatchError(
+      `Could not start the bot's computer: ${redactSecrets(errorText(error), [...secrets])}`,
+    );
   }
   scheduleComputerSleep(deps.jobs, bot.computer.id);
   // The check's own time budget starts once the computer is up.
   const botFolder = watchFolder(mode, bot.id);
   const cwd = resolveBotWorkspaceCwd(mode, bot.id, undefined);
   ctx.signal = AbortSignal.timeout(CHECK_TIMEOUT_MS);
-
   if (watch.kind === "command") {
     // Runs this shell command on the bot's computer every interval, in its folder,
     // without a model or per-run approval: equivalent to the bot running it itself.
@@ -633,6 +690,7 @@ async function readComputer(
       commandEnvironment && {
         env: Object.keys(commandEnvironment.env).length > 0 ? commandEnvironment.env : undefined,
         unsetEnv: commandEnvironment.unsetEnv,
+        redactions: [...secrets],
       },
     ).finally(async () => {
       for (const item of commandEnvironment?.used ?? [])
@@ -658,7 +716,6 @@ async function readComputer(
     const stdout = redactSecrets(result.stdout, revealed);
     return { fingerprint: sha256(stdout), detail: clip(stdout) || null };
   }
-
   const paths = (watch.paths ?? []).map((path) => {
     const resolved = resolveWatchPath(mode, bot.id, path);
     const relative = posix.relative(botFolder, resolved);
@@ -706,8 +763,16 @@ async function run(
   ctx: AdapterContext,
   argv: string[],
   cwd: string | undefined,
-  launch?: { env?: Record<string, string>; unsetEnv: string[] },
-): Promise<{ stdout: string; stderr: string; code: number }> {
+  launch?: {
+    env?: Record<string, string>;
+    unsetEnv: string[];
+    redactions: string[];
+  },
+): Promise<{
+  stdout: string;
+  stderr: string;
+  code: number;
+}> {
   let stdout = "";
   let stderr = "";
   let code = -1;
@@ -728,7 +793,9 @@ async function run(
       else if (event.type === "exit") code = event.code;
     }
   } catch (error) {
-    throw new RoutineWatchError(`The check could not run on the computer: ${errorText(error)}`);
+    throw new RoutineWatchError(
+      `The check could not run on the computer: ${redactSecrets(errorText(error), launch?.redactions ?? [])}`,
+    );
   }
   return { stdout, stderr, code };
 }
@@ -786,7 +853,10 @@ async function readTool(
     failure = errorText(error);
   }
   if (data && typeof data === "object") {
-    const result = data as { isError?: boolean; error?: unknown };
+    const result = data as {
+      isError?: boolean;
+      error?: unknown;
+    };
     if (result.isError === true || result.error != null)
       failure = toolResultText(result.error ?? data);
   }
@@ -812,7 +882,10 @@ export function toolResultText(data: unknown): string {
   if (typeof data === "string") return data;
   const texts = toolResultTextParts(data);
   const { structuredContent: structured, isError } =
-    (data as { structuredContent?: unknown; isError?: unknown } | null) ?? {};
+    (data as {
+      structuredContent?: unknown;
+      isError?: unknown;
+    } | null) ?? {};
   const text = texts.join("\n");
   if (isError === true && text.trim() && repeatsErrorText(structured, text)) return text;
   if (structured && typeof structured === "object" && !Array.isArray(structured)) {
@@ -838,13 +911,30 @@ function repeatsErrorText(data: unknown, text: string): boolean {
 }
 
 function toolResultTextParts(data: unknown): string[] {
-  const content = (data as { content?: unknown } | null)?.content;
+  const content = (
+    data as {
+      content?: unknown;
+    } | null
+  )?.content;
   if (Array.isArray(content)) {
     return content
       .filter(
-        (part): part is { type: "text"; text: string } =>
-          (part as { type?: unknown })?.type === "text" &&
-          typeof (part as { text?: unknown }).text === "string",
+        (
+          part,
+        ): part is {
+          type: "text";
+          text: string;
+        } =>
+          (
+            part as {
+              type?: unknown;
+            }
+          )?.type === "text" &&
+          typeof (
+            part as {
+              text?: unknown;
+            }
+          ).text === "string",
       )
       .map((part) => part.text);
   }
@@ -866,8 +956,15 @@ type TickRoutine = RoutineWatchTarget & {
 };
 
 export type RoutineWatchTick =
-  | { run: false }
-  | { run: true; state: RoutineWatchState; nextRunAt: Date; note: string };
+  | {
+      run: false;
+    }
+  | {
+      run: true;
+      state: RoutineWatchState;
+      nextRunAt: Date;
+      note: string;
+    };
 
 /**
  * The owner's part of a routine run's task prompt, as saved when it fired: the routine's
@@ -886,7 +983,10 @@ export function routineTaskInstructions(taskPrompt: string): string {
 export async function tickRoutineWatch(
   deps: RoutineWatchTickDeps,
   routine: TickRoutine,
-  target: { threadId: string; botId: string },
+  target: {
+    threadId: string;
+    botId: string;
+  },
   scheduledAt: Date,
 ): Promise<RoutineWatchTick> {
   const watch = parseRoutineWatch(routine.watch);
@@ -898,15 +998,26 @@ export async function tickRoutineWatch(
     outcome = await checkRoutineWatch(deps, routine, now);
   } catch (error) {
     // Defer a key outage instead of pausing the routine.
-    if (error instanceof RoutineWatchRetry || error instanceof VaultKeyUnavailableError) {
-      if (error instanceof VaultKeyUnavailableError)
+    const keyUnavailable =
+      error instanceof SecretStoreUnavailableError || error instanceof VaultKeyUnavailableError;
+    if (error instanceof RoutineWatchRetry || keyUnavailable) {
+      if (keyUnavailable)
         getLogger().warn("routine.watch_deferred", { "routine.id": routine.id, error });
       const retryAt =
         watch?.kind === "http"
           ? nextRoutineWatchAt(watch, now)
           : new Date(now.getTime() + RETRY_AFTER_MS);
       const deferred = await deps.prisma.routine.updateMany({
-        where: { id: routine.id, userId: routine.userId, active: true, nextRunAt: scheduledAt },
+        where: {
+          id: routine.id,
+          spaceId: routine.spaceId,
+          userId: routine.userId,
+          active: true,
+          nextRunAt: scheduledAt,
+          watch: { equals: routine.watch as Prisma.InputJsonValue },
+          bot: { archivedAt: null },
+          space: { memberships: { some: { userId: routine.userId } } },
+        },
         data: {
           nextRunAt: retryAt,
           ...(watch?.kind === "http"
@@ -937,7 +1048,16 @@ export async function tickRoutineWatch(
     }
     const reason = error instanceof Error ? error.message : String(error);
     const paused = await deps.prisma.routine.updateMany({
-      where: { id: routine.id, userId: routine.userId, active: true, nextRunAt: scheduledAt },
+      where: {
+        id: routine.id,
+        spaceId: routine.spaceId,
+        userId: routine.userId,
+        active: true,
+        nextRunAt: scheduledAt,
+        watch: { equals: routine.watch as Prisma.InputJsonValue },
+        bot: { archivedAt: null },
+        space: { memberships: { some: { userId: routine.userId } } },
+      },
       data: {
         active: false,
         nextRunAt: null,
@@ -975,7 +1095,16 @@ export async function tickRoutineWatch(
   }
   if (await endWatchPastItsEnd(deps, routine, nextRunAt, scheduledAt)) return { run: false };
   const claimed = await deps.prisma.routine.updateMany({
-    where: { id: routine.id, userId: routine.userId, active: true, nextRunAt: scheduledAt },
+    where: {
+      id: routine.id,
+      spaceId: routine.spaceId,
+      userId: routine.userId,
+      active: true,
+      nextRunAt: scheduledAt,
+      watch: { equals: routine.watch as Prisma.InputJsonValue },
+      bot: { archivedAt: null },
+      space: { memberships: { some: { userId: routine.userId } } },
+    },
     data: { nextRunAt, watchState: outcome.state },
   });
   if (claimed.count !== 1) return { run: false };
@@ -996,7 +1125,10 @@ export async function tickRoutineWatch(
 
 /** A line in the routine's thread without a model run. */
 export async function postRoutineWatchMessage(
-  deps: { prisma: PrismaClient; events: Pick<ThreadEvents, "notify"> },
+  deps: {
+    prisma: PrismaClient;
+    events: Pick<ThreadEvents, "notify">;
+  },
   input: {
     spaceId: string;
     threadId: string;
@@ -1039,10 +1171,19 @@ export function assertWatchToolReadOnly(tool: string, readOnly: boolean | undefi
 
 /** Validate without executing a tool or provisioning a computer. */
 export async function validateRoutineWatch(
-  deps: { connector?: ConnectorProvider; prisma?: PrismaClient },
+  deps: {
+    connector?: ConnectorProvider;
+    prisma?: PrismaClient;
+  },
   watch: RoutineWatch,
-  target: { spaceId: string; userId: string; botId: string },
-  computer?: { scope: string } | null,
+  target: {
+    spaceId: string;
+    userId: string;
+    botId: string;
+  },
+  computer?: {
+    scope: string;
+  } | null,
 ): Promise<void> {
   if (watch.kind === "files" && computer) {
     for (const path of watch.paths ?? [])

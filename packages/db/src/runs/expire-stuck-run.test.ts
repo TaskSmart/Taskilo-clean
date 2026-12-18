@@ -19,6 +19,8 @@ function tx(options?: {
   const messages: Array<Record<string, unknown>> = [];
   const events: Array<Record<string, unknown>> = [];
   const client = {
+    $rowSecurityBypassKey: () => "fixture",
+
     $queryRaw: vi.fn(async () => []),
     $executeRaw: vi.fn(async () => 0),
     externalEffect: {

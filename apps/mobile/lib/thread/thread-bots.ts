@@ -1,10 +1,17 @@
 import { useRouter } from "expo-router";
+
 import type { RefObject } from "react";
+
 import { useCallback, useEffect, useRef, useState } from "react";
+
 import { rpc } from "../api/api";
 import type { MobileBot, MobileGroup } from "../api/mobile-types";
+import { mobileRequestOwner } from "../api-request-owner";
+
 import { retainUnchangedBotRoster } from "../bots/bot-roster";
+
 import { loadSavedInbox } from "../inbox/saved-chats";
+
 import { queryClient, rpcQuery } from "../query/query";
 
 /** The bots and groups a chat can mention, refreshed on demand; also keeps the chat's title current. */
@@ -47,12 +54,13 @@ export function useThreadBots({
   const mentionBotsRef = useRef<MobileBot[]>([]);
   mentionBotsRef.current = mentionBots;
   const [mentionGroups, setMentionGroups] = useState<MobileGroup[]>([]);
-
   const refreshMentionBots = useCallback(async () => {
     if (!botId && !groupId) return;
+    const owner = mobileRequestOwner();
     const generation = ++mentionBotsRefreshGeneration.current;
     const targetBotId = botId;
     const isCurrent = () =>
+      owner === mobileRequestOwner() &&
       mounted.current &&
       activeTarget.current.botId === botId &&
       activeTarget.current.groupId === groupId;
@@ -61,7 +69,7 @@ export function useThreadBots({
       const bots = await rpc("bots/list");
       // Apply any successful response that is still the newest applied so far.
       // A later failed refresh must not discard an earlier success.
-      if (generation < mentionBotsAppliedGeneration.current) return;
+      if (!isCurrent() || generation < mentionBotsAppliedGeneration.current) return;
       queryClient.setQueryData(read.queryKey, bots);
       if (!isCurrent() || targetBotId !== activeBotId.current) return;
       mentionBotsAppliedGeneration.current = generation;
@@ -78,7 +86,7 @@ export function useThreadBots({
     } catch {
       // Keep the last known roster if refresh fails. Before any, use the bots saved with the
       // inbox, so a saved chat offline keeps its bot's colour and avatar.
-      if (mentionBotsAppliedGeneration.current !== 0) return;
+      if (!isCurrent() || mentionBotsAppliedGeneration.current !== 0) return;
       const saved = await loadSavedInbox();
       if (!saved || mentionBotsAppliedGeneration.current !== 0) return;
       if (!isCurrent() || targetBotId !== activeBotId.current) return;
@@ -87,13 +95,14 @@ export function useThreadBots({
       setRosterLoaded(true);
     }
   }, [botId, groupId, router]);
-
   const refreshMentionGroups = useCallback(async () => {
     if (!botId && !groupId) return;
+    const owner = mobileRequestOwner();
     const generation = ++mentionGroupsRefreshGeneration.current;
     try {
       const groups = await rpc("groups/list");
       if (
+        owner !== mobileRequestOwner() ||
         !mounted.current ||
         activeTarget.current.botId !== botId ||
         activeTarget.current.groupId !== groupId ||
@@ -110,12 +119,10 @@ export function useThreadBots({
       // Retain the last known groups when a refresh fails.
     }
   }, [botId, groupId, router]);
-
   // Focus refreshes both rosters; live bot events only need refreshMentionBots.
   const refreshMentionRoster = useCallback(async () => {
     await Promise.all([refreshMentionBots(), refreshMentionGroups()]);
   }, [refreshMentionBots, refreshMentionGroups]);
-
   return {
     mentionBots,
     mentionBotsRef,

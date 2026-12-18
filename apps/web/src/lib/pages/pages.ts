@@ -33,21 +33,7 @@ function readSurface(on: "card" | "background"): string {
   return getComputedStyle(document.documentElement).getPropertyValue(`--${on}`).trim();
 }
 
-export function useMedia(query: string) {
-  const subscribe = useCallback(
-    (onChange: () => void) => {
-      const media = window.matchMedia(query);
-      media.addEventListener("change", onChange);
-      return () => media.removeEventListener("change", onChange);
-    },
-    [query],
-  );
-  return useSyncExternalStore(
-    subscribe,
-    () => window.matchMedia(query).matches,
-    () => false,
-  );
-}
+export { useMedia } from "../use-media";
 
 function subscribeTheme(onChange: () => void) {
   const observer = new MutationObserver(onChange);
@@ -69,11 +55,12 @@ async function fetchPageRuntime(): Promise<string> {
 export type PageContent = {
   code: string;
   images: PageImages;
+  sources?: Record<string, unknown>;
   readImage: (imageId: string) => { queryKey: QueryKey; queryFn: () => Promise<PageImageSource> };
 };
 
 export function usePageContent(
-  page: { code: string; images: PageImages } | null | undefined,
+  page: { code: string; images: PageImages; sources?: Record<string, unknown> } | null | undefined,
   readImage: PageContent["readImage"],
 ): PageContent | undefined {
   const latest = useRef(readImage);
@@ -84,6 +71,7 @@ export function usePageContent(
         ? {
             code: page.code,
             images: page.images,
+            sources: page.sources,
             readImage: (imageId: string) => latest.current(imageId),
           }
         : undefined,
@@ -155,6 +143,7 @@ export function usePageDocument(
   const savedState = useRef(state);
   savedState.current = state;
   const code = content?.code;
+  const sources = content?.sources;
   const images = usePageImages(content);
   const viewerDocument = useMemo(
     () =>
@@ -175,10 +164,12 @@ export function usePageDocument(
             reviewAnchorOccurrence: reviewAnchor?.sectionOccurrence,
             lang: i18n.locale,
             state: savedState.current,
+            sources,
           }),
     [
       runtime.data,
       code,
+      sources,
       images,
       theme,
       errorTitle,
@@ -207,7 +198,7 @@ export function createPageSession() {
   let shareRequest: string | null = null;
   let dock: Dock = { node: null, page: null };
   const dockListeners = new Set<() => void>();
-  const replyListeners = new Set<(text: string) => void>();
+  const replyListeners = new Set<(text: string, page: { id: string; title: string }) => void>();
   return {
     rememberOpener() {
       const element = document.activeElement;
@@ -253,9 +244,9 @@ export function createPageSession() {
     offerReply(text: unknown) {
       const clean = pageReplyText(text);
       if (!clean || !dock.page) return;
-      for (const listener of replyListeners) listener(clean);
+      for (const listener of replyListeners) listener(clean, dock.page);
     },
-    subscribeReply(listener: (text: string) => void) {
+    subscribeReply(listener: (text: string, page: { id: string; title: string }) => void) {
       replyListeners.add(listener);
       return () => {
         replyListeners.delete(listener);
@@ -313,3 +304,5 @@ export function usePagesForChat(): Pages {
   );
   return useMemo(() => ({ open, session }), [open, session]);
 }
+
+import { useMedia } from "../use-media";

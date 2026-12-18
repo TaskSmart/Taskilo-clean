@@ -45,8 +45,8 @@ export async function settingsTarget(
 ): Promise<SettingsScope> {
   if (requested) return requested;
   const row = await prisma.spaceSettingOverride.findUnique({
-    where: { spaceId_userId_setting: { spaceId: scope.spaceId, userId: scope.userId, setting } },
     select: { setting: true },
+    where: { spaceId_userId_setting: { spaceId: scope.spaceId, userId: scope.userId, setting } },
   });
   return row ? "space" : "account";
 }
@@ -82,6 +82,10 @@ export async function setSpaceSettingOverride(
     prisma.$transaction(
       async (tx) => {
         await lockSpaceSettings(tx, scope);
+        const users = await tx.$queryRaw<
+          Array<{ locked: number }>
+        >`SELECT 1 AS locked FROM "user" WHERE "id" = ${scope.userId} FOR UPDATE`;
+        if (users.length !== 1) throw new Error("Settings owner not found");
         const key = {
           spaceId_userId_setting: { spaceId: scope.spaceId, userId: scope.userId, setting },
         };
@@ -164,4 +168,40 @@ async function copyAccountIntoSpace(tx: CopyClient, scope: Scope, setting: Space
       });
     }
   }
+}
+
+/** A Space vault starts empty; ending its override discards its credentials atomically. */
+export async function setVaultOverride(
+  prisma: PrismaClient,
+  scope: Scope,
+  enabled: boolean,
+): Promise<SettingsScope> {
+  return withTransactionRetry(() =>
+    prisma.$transaction(
+      async (tx) => {
+        await lockSpaceSettings(tx, scope);
+        await tx.$queryRaw`SELECT id FROM "user" WHERE id = ${scope.userId} FOR UPDATE`;
+        const key = {
+          spaceId_userId_setting: {
+            userId: scope.userId,
+            spaceId: scope.spaceId,
+            setting: "credentials",
+          },
+        };
+        const existing = await tx.spaceSettingOverride.findUnique({ where: key });
+        if (enabled === Boolean(existing))
+          return enabled ? ("space" as const) : ("account" as const);
+        await tx.vaultCredential.deleteMany({
+          where: { userId: scope.userId, spaceId: scope.spaceId },
+        });
+        if (enabled)
+          await tx.spaceSettingOverride.create({
+            data: { userId: scope.userId, spaceId: scope.spaceId, setting: "credentials" },
+          });
+        else await tx.spaceSettingOverride.delete({ where: key });
+        return enabled ? ("space" as const) : ("account" as const);
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    ),
+  );
 }

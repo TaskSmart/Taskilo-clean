@@ -227,6 +227,44 @@ describePostgres("content encryption (PostgreSQL)", () => {
       await prisma.message.delete({ where: { id: message.id }, select: { id: true } });
     }));
 
+  it("keeps legacy run checkpoints encrypted and out of ordinary reads", () =>
+    runAsSystem("test fixture", async () => {
+      const task = await prisma.task.create({
+        data: { spaceId, botId, threadId, userId, prompt: "fixture", status: "running" },
+      });
+      const run = await prisma.run.create({
+        data: {
+          spaceId,
+          botId,
+          threadId,
+          userId,
+          taskId: task.id,
+          status: "running",
+          trigger: "user",
+          turnCheckpoint: "private-resume-payload",
+        },
+      });
+      try {
+        expect(run).not.toHaveProperty("turnCheckpoint");
+        const stored = await raw.query<{ turnCheckpoint: string }>(
+          `SELECT "turnCheckpoint" FROM runs WHERE id = $1`,
+          [run.id],
+        );
+        expect(stored.rows[0]!.turnCheckpoint).toMatch(/^rkz1:/);
+        expect(stored.rows[0]!.turnCheckpoint).not.toContain("private-resume-payload");
+        expect(await prisma.run.findUnique({ where: { id: run.id } })).not.toHaveProperty(
+          "turnCheckpoint",
+        );
+        const selected = await prisma.run.findUnique({
+          where: { id: run.id },
+          select: { turnCheckpoint: true },
+        });
+        expect(selected?.turnCheckpoint).toBe("private-resume-payload");
+      } finally {
+        await prisma.task.delete({ where: { id: task.id } });
+      }
+    }));
+
   it("keeps a reply's tool history encrypted, out of ordinary reads and out of search", () =>
     runAsSystem("test fixture", async () => {
       const blocks = [
@@ -243,33 +281,59 @@ describePostgres("content encryption (PostgreSQL)", () => {
         },
         { kind: "text", text: "Checked the ledger." },
       ] as MessageBlock[];
-      const message = await createThreadMessage(prisma, { threadId, role: "bot", botId, blocks });
-      expect(message).not.toHaveProperty("toolHistory");
-      const {
-        rows: [stored],
-      } = await raw.query<{ blocks: string; toolHistory: string }>(
-        `SELECT blocks::text AS blocks, "toolHistory" FROM messages WHERE id = $1`,
-        [message.id],
-      );
-      expect(stored!.blocks).not.toContain("OSPREY");
-      expect(stored!.toolHistory).not.toContain("OSPREY");
-      expect(stored!.toolHistory).toContain("rkz1:");
-      // Reads leave it out, nested ones too, unless they ask for it.
-      expect(await prisma.message.findUnique({ where: { id: message.id } })).not.toHaveProperty(
-        "toolHistory",
-      );
-      const nested = await prisma.thread.findUnique({
-        where: { id: threadId },
-        include: { messages: { where: { id: message.id } } },
+      const task = await prisma.task.create({
+        data: { spaceId, botId, threadId, userId, prompt: "fixture", status: "completed" },
       });
-      expect(nested?.messages[0]).not.toHaveProperty("toolHistory");
-      const selected = await prisma.message.findUnique({
-        where: { id: message.id },
-        select: { toolHistory: true },
+      const run = await prisma.run.create({
+        data: {
+          spaceId,
+          botId,
+          threadId,
+          userId,
+          taskId: task.id,
+          status: "completed",
+          trigger: "user",
+        },
       });
-      expect(JSON.parse(selected!.toolHistory!).steps[0].calls[0].result).toBe("OSPREY-TOTAL 4410");
-      expect((await searchHistory(prisma, scope, { query: "osprey" })).messages).toEqual([]);
-      await prisma.message.delete({ where: { id: message.id }, select: { id: true } });
+      try {
+        const message = await createThreadMessage(prisma, {
+          threadId,
+          role: "bot",
+          botId,
+          runId: run.id,
+          blocks,
+        });
+        expect(message).not.toHaveProperty("toolHistory");
+        const {
+          rows: [stored],
+        } = await raw.query<{ blocks: string; toolHistory: string }>(
+          `SELECT blocks::text AS blocks, "toolHistory" FROM messages WHERE id = $1`,
+          [message.id],
+        );
+        expect(stored!.blocks).not.toContain("OSPREY");
+        expect(stored!.toolHistory).not.toContain("OSPREY");
+        expect(stored!.toolHistory).toContain("rkz1:");
+        // Reads leave it out, nested ones too, unless they ask for it.
+        expect(await prisma.message.findUnique({ where: { id: message.id } })).not.toHaveProperty(
+          "toolHistory",
+        );
+        const nested = await prisma.thread.findUnique({
+          where: { id: threadId },
+          include: { messages: { where: { id: message.id } } },
+        });
+        expect(nested?.messages[0]).not.toHaveProperty("toolHistory");
+        const selected = await prisma.message.findUnique({
+          where: { id: message.id },
+          select: { toolHistory: true },
+        });
+        expect(JSON.parse(selected!.toolHistory!).steps[0].calls[0].result).toBe(
+          "OSPREY-TOTAL 4410",
+        );
+        expect((await searchHistory(prisma, scope, { query: "osprey" })).messages).toEqual([]);
+        await prisma.message.delete({ where: { id: message.id }, select: { id: true } });
+      } finally {
+        await prisma.task.delete({ where: { id: task.id } });
+      }
     }));
 
   it("reads and searches plaintext rows next to encrypted ones, then migrates them", () =>
@@ -325,6 +389,36 @@ describePostgres("content encryption (PostgreSQL)", () => {
 
       const excerpt = await readHistory(prisma, scope, { messageId: plaintextId, limit: 1 });
       expect(excerpt.messages[0]!.text).toBe("legacy note about pelicans");
+    }));
+
+  it("encrypts legacy page versions without changing what readers or a rollback see", () =>
+    runAsSystem("test fixture", async () => {
+      const legacy = client([masterA], { encryptContent: false }).prisma;
+      const page = await legacy.page.create({ data: { userId, spaceId, title: "Example" } });
+      const original = { source: "fixture source", code: "fixture compiled output" };
+      const { id } = await legacy.pageVersion.create({
+        data: { pageId: page.id, title: page.title, version: 1, ...original },
+        select: { id: true },
+      });
+      const stored = async () =>
+        (await raw.query("SELECT source, code FROM page_versions WHERE id = $1", [id])).rows[0];
+      const read = () =>
+        prisma.pageVersion.findUniqueOrThrow({
+          where: { id },
+          select: { source: true, code: true },
+        });
+      expect(await stored()).toEqual(original);
+      expect(await read()).toEqual(original);
+      await migrateContent(prisma, { mode: "encrypt" });
+      expect(await stored()).toEqual({
+        source: expect.stringMatching(/^rkz1:/),
+        code: expect.stringMatching(/^rkz1:/),
+      });
+      expect(await read()).toEqual(original);
+      await migrateContent(prisma, { mode: "decrypt" });
+      expect(await stored()).toEqual(original);
+      await migrateContent(prisma, { mode: "encrypt" });
+      await prisma.page.delete({ where: { id: page.id } });
     }));
 
   it("migrates tool history written with encryption off, and writes it back for a rollback", () =>

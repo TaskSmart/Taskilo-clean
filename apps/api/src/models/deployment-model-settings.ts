@@ -5,7 +5,9 @@ import {
   cleanUpUnsavedSecret,
   DEPLOYMENT_MODEL_RECORD,
   deploymentModelProviders,
+  deploymentModelRole,
   finishSecretCleanup,
+  listPiCatalog,
   loadAdminDeploymentModelKey,
   modelCreditOfferings,
   recordSecretCleanup,
@@ -26,6 +28,8 @@ export type DeploymentModelSettingsDeps = Pick<
 > & { env: Pick<RouterDeps["env"], "adminEmails"> };
 
 const SAVED = {
+  defaultModelProvider: true,
+  defaultModelId: true,
   deploymentModelProvider: true,
   deploymentModelId: true,
   deploymentModelCredentialCipher: true,
@@ -67,8 +71,33 @@ export async function getDeploymentModelSettings(
   deps: DeploymentModelSettingsDeps,
   actor: Actor,
 ): Promise<DeploymentModelSettings> {
-  await requireAdmin(deps, actor.userId);
+  if (!actor.isDeploymentOwner) await requireAdmin(deps, actor.userId);
   return view(deps, await readSaved(deps));
+}
+
+export async function getDashboardModelSettings(deps: RouterDeps) {
+  const saved = await readSaved(deps);
+  const catalog = listPiCatalog();
+  const fallback = deploymentModelRole("main", {
+    settings: saved && {
+      defaultModelProvider: saved.defaultModelProvider,
+      defaultModelId: saved.defaultModelId,
+    },
+    deployment: deps.env.deploymentModelConfigured
+      ? { provider: deps.env.defaultProvider, model: deps.env.defaultModel }
+      : null,
+  }).primary;
+  const provider = fallback && catalog.find((entry) => entry.provider === fallback.provider);
+  const model =
+    fallback &&
+    catalog.find((entry) => entry.provider === fallback.provider && entry.id === fallback.modelId);
+  return {
+    ...view(deps, saved),
+    serverDefault: fallback && {
+      providerName: provider?.providerName ?? fallback.provider,
+      modelName: model?.label ?? fallback.modelId,
+    },
+  };
 }
 
 /**
@@ -81,7 +110,17 @@ export async function updateDeploymentModelSettings(
   input: DeploymentModelUpdate,
   signal?: AbortSignal,
 ): Promise<DeploymentModelSettings> {
-  await requireAdmin(deps, actor.userId);
+  if (!actor.isDeploymentOwner) await requireAdmin(deps, actor.userId);
+  return saveDeploymentModelSettings(deps, actor, input, signal);
+}
+
+/** The caller must authorize this operator before saving. */
+export async function saveDeploymentModelSettings(
+  deps: DeploymentModelSettingsDeps,
+  actor: Actor,
+  input: DeploymentModelUpdate,
+  signal?: AbortSignal,
+): Promise<DeploymentModelSettings> {
   const data =
     input.provider === null
       ? {
@@ -131,7 +170,12 @@ export async function updateDeploymentModelSettings(
               : undefined;
           if (cleanup) await recordSecretCleanup(deps, tx, cleanup);
           return {
-            saved: { ...data, modelCreditsEnabled: current?.modelCreditsEnabled ?? false },
+            saved: {
+              ...data,
+              defaultModelProvider: current?.defaultModelProvider ?? null,
+              defaultModelId: current?.defaultModelId ?? null,
+              modelCreditsEnabled: current?.modelCreditsEnabled ?? false,
+            },
             cleanup,
             event: {
               type:

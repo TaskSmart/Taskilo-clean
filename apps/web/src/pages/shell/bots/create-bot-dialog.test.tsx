@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import type { BotAvatarSet } from "@rakazo/contracts";
-import { ORGANIC_AVATAR_LOOKS } from "@rakazo/core";
+import { superbotAvatarSource, TASKILO_BOT_GREEN, taskiloBotOutline } from "@rakazo/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { act } from "react";
@@ -82,80 +82,86 @@ describe("CreateBotDialog", () => {
     expect(button("Create").disabled).toBe(false);
   });
 
-  it("draws the account's set without offering another, and leaves the set to the server", async () => {
+  it("starts on the account's set and leaves an untouched choice to the server", async () => {
     const onCreate = vi.fn(async (_input: CreateBotDialogInput) => undefined);
     await render(onCreate);
-    expect(document.querySelector('[role="tablist"]')).toBeNull();
-    const family = Number(
-      document.querySelector(".rakazo-organic-avatar")?.getAttribute("data-shape-family"),
-    );
+    expect(button("Original").getAttribute("aria-selected")).toBe("true");
+    const preview = document.querySelector(".rakazo-logo-avatar image")?.getAttribute("href");
     await typeName("Scout");
     await click(button("Create"));
-    expect(onCreate.mock.lastCall?.[0]).toMatchObject({ name: "Scout", avatarFamily: family });
-    expect(onCreate.mock.lastCall?.[0]).not.toHaveProperty("avatarSet");
-    expect(onCreate.mock.lastCall?.[0]).not.toHaveProperty("id");
+    const input = onCreate.mock.lastCall![0];
+    expect(input).toEqual({
+      name: "Scout",
+      id: expect.stringMatching(/^c[a-z0-9]{24}$/),
+      color: input.color,
+    });
+    expect(preview).toBe(superbotAvatarSource(input.color, input.id));
   });
 
-  it("sends the Rakazo preview id without an organic family", async () => {
+  it("keeps a customized Taskilo avatar when comparing families before creation", async () => {
+    const onCreate = vi.fn(async (_input: CreateBotDialogInput) => undefined);
+    await render(onCreate);
+    for (const choice of ["Taskilo", "3D", "Headphones", "Playful", "Original", "Taskilo"]) {
+      await click(button(choice));
+    }
+    await typeName("Scout");
+    await click(button("Create"));
+    expect(onCreate.mock.lastCall?.[0]).toMatchObject({
+      chosenAvatarSet: "rakazo",
+      color: `${TASKILO_BOT_GREEN}::taskilo_echo-3d-headphones-playful`,
+    });
+  });
+
+  it("sends the Taskilo preview id and avatar without an organic family", async () => {
     const onCreate = vi.fn(async (_input: CreateBotDialogInput) => undefined);
     await render(onCreate, "rakazo");
     await typeName("Scout");
     await click(button("Create"));
     const input = onCreate.mock.lastCall![0];
-    const preview = document.querySelector(".rakazo-logo-avatar")!;
+    const preview = document
+      .querySelector(".taskilo-avatar-reply-body svg > path")
+      ?.getAttribute("d");
     expect(input).toMatchObject({ name: "Scout" });
     expect(input).not.toHaveProperty("avatarFamily");
     expect(input.id).toMatch(/^c[a-z0-9]{24}$/);
-    expect(input.color?.toUpperCase()).toBe(preview.getAttribute("data-color")?.toUpperCase());
+    expect(input.color).toBe(`${TASKILO_BOT_GREEN}::taskilo_echo-flat-none-friendly`);
+    expect(preview).toBe(taskiloBotOutline("echo-flat-none-friendly"));
   });
 
-  it("preserves an explicitly chosen Rakazo colour through a failed create and retry", async () => {
+  it("preserves a chosen Taskilo type and color through a failed create and retry", async () => {
     const onCreate = vi
       .fn(async (_input: CreateBotDialogInput) => undefined)
       .mockRejectedValueOnce(new Error("Try again"));
     await render(onCreate, "rakazo");
-    await click(button("Color #00C972"));
+    expect(document.querySelectorAll('button[aria-label^="Type "]')).toHaveLength(0);
+    await click(button("Crown"));
+    await click(button("Forge Orange"));
+    expect(button("Crown").getAttribute("aria-pressed")).toBe("true");
+    const preview = document.querySelector('[data-taskilo-type="echo-flat-crown-friendly"]');
+    expect(preview?.getAttribute("data-color")).toBe("#FF781C");
+    expect(preview?.getAttribute("data-activity")).toBe("writing");
     await typeName("Scout");
     await click(button("Create"));
-    expect(onCreate.mock.lastCall?.[0]).toMatchObject({ color: "#00C972" });
+    expect(onCreate.mock.lastCall?.[0]).toMatchObject({
+      color: "#FF781C::taskilo_echo-flat-crown-friendly",
+    });
     await click(button("Create"));
-    expect(onCreate.mock.lastCall?.[0]).toMatchObject({ color: "#00C972" });
+    expect(onCreate.mock.lastCall?.[0]).toMatchObject({
+      color: "#FF781C::taskilo_echo-flat-crown-friendly",
+    });
   });
 
-  it("sends the organic family the preview draws", async () => {
+  it("keeps the Original heart when changing color and creating the bot", async () => {
     const onCreate = vi.fn(async (_input: CreateBotDialogInput) => undefined);
     await render(onCreate);
-    await click(button("Shape 2"));
+    await click(button("Shape 12"));
     await click(button("Color #00C972"));
-    const preview = document.querySelector(".rakazo-organic-avatar");
-    const family = Number(preview?.getAttribute("data-shape-family"));
+    const preview = document.querySelector(".rakazo-logo-avatar image")?.getAttribute("href");
     await typeName("Scout");
     await click(button("Create"));
-    expect(onCreate).toHaveBeenCalledWith(
-      {
-        name: "Scout",
-        color: "#00C972",
-        avatarFamily: family,
-      },
-      expect.anything(),
-    );
-    expect(family).toBe(ORGANIC_AVATAR_LOOKS[1]);
-  });
-
-  it("sends a studio shape without an organic family", async () => {
-    const onCreate = vi.fn(async (_input: CreateBotDialogInput) => undefined);
-    await render(onCreate);
-    await click(button("Color #FF781C"));
-    await click(button("wedge"));
-    await typeName("Scout");
-    await click(button("Create"));
-    expect(onCreate).toHaveBeenCalledWith(
-      {
-        name: "Scout",
-        color: "#FF781C::shape_1",
-      },
-      expect.anything(),
-    );
+    const input = onCreate.mock.lastCall![0];
+    expect(input.color).toBe("#00C972::shape_11");
+    expect(preview).toBe(superbotAvatarSource("#00C972", input.id, 11));
   });
 
   it("shows the error and stays open when creating fails", async () => {
@@ -171,15 +177,17 @@ describe("CreateBotDialog", () => {
   });
 });
 
-it("retains the preview identity and colour through rerenders and a retry", async () => {
+it("retains the default Taskilo type and preview identity through rerenders and a retry", async () => {
   const onCreate = vi
     .fn(async (_input: CreateBotDialogInput) => undefined)
     .mockRejectedValueOnce(new Error("Try again"));
   await render(onCreate, "rakazo");
-  const colour = document.querySelector(".rakazo-logo-avatar")!.getAttribute("data-color");
+  const type = document.querySelector(".rakazo-logo-avatar")?.getAttribute("data-taskilo-type");
   await typeName("First name");
   await render(onCreate, "rakazo");
-  expect(document.querySelector(".rakazo-logo-avatar")!.getAttribute("data-color")).toBe(colour);
+  expect(document.querySelector(".rakazo-logo-avatar")?.getAttribute("data-taskilo-type")).toBe(
+    type,
+  );
   await click(button("Create"));
   const first = onCreate.mock.lastCall![0];
   await typeName("Retry name");
@@ -188,7 +196,7 @@ it("retains the preview identity and colour through rerenders and a retry", asyn
   expect(first.id).toMatch(/^c[a-z0-9]{24}$/);
   expect(second.id).toBe(first.id);
   expect(second.color).toBe(first.color);
-  expect(second.color?.toUpperCase()).toBe(colour?.toUpperCase());
+  expect(second.color).toBe(`${TASKILO_BOT_GREEN}::taskilo_${type}`);
 });
 
 /** Saves need a query client; each root gets its own. */

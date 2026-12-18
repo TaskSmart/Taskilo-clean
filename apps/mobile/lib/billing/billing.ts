@@ -61,19 +61,21 @@ export function isPaywallShown() {
   return paywallShown;
 }
 
-/**
- * Opens a hosted checkout or billing portal in the in-app browser, which closes when the
- * provider returns to the app, then reads the result straight from the provider so the
- * app does not wait on the webhook.
- */
-export async function openBillingPage(url: string, send: SaveSend): Promise<BillingStatus> {
+export async function openHostedBillingSession(url: string): Promise<string | undefined> {
   // Defer the native module so billing still opens (in Safari) on older binaries.
   const browser = await import("expo-web-browser").catch(() => null);
-  // Ephemeral, so iOS opens checkout without asking to "sign in" with the payment site first.
-  if (browser)
-    await browser.openAuthSessionAsync(url, MOBILE_BILLING_CALLBACK_URL, {
-      preferEphemeralSession: true,
-    });
-  else await Linking.openURL(url);
+  if (!browser) {
+    await Linking.openURL(url);
+    return;
+  }
+  const result = await browser.openAuthSessionAsync(url, MOBILE_BILLING_CALLBACK_URL, {
+    preferEphemeralSession: true,
+  });
+  return result.type === "success" ? result.url : undefined;
+}
+
+/** Read the result directly after hosted checkout so the app does not wait on the webhook. */
+export async function openBillingPage(url: string, send: SaveSend): Promise<BillingStatus> {
+  await openHostedBillingSession(url);
   return send("billing/refresh", undefined);
 }

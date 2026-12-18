@@ -180,11 +180,11 @@ export class ProviderCatalogCache {
     this.probe = options.probe ?? probeCatalogProviderModels;
     this.cache = new LiveCatalogCache({
       now: options.now,
-      ttlMs: options.ttlMs ?? 6 * 60 * 60_000,
-      failureTtlMs: options.failureTtlMs ?? 10 * 60_000,
-      waitMs: options.waitMs ?? 1_500,
-      deadlineMs: options.deadlineMs ?? 5_000,
-      staleMaxAgeMs: 24 * 60 * 60_000,
+      ttlMs: options.ttlMs ?? 6 * 60 * 60000,
+      failureTtlMs: options.failureTtlMs ?? 10 * 60000,
+      waitMs: options.waitMs ?? 1500,
+      deadlineMs: options.deadlineMs ?? 5000,
+      staleMaxAgeMs: 24 * 60 * 60000,
       maxEntries: options.maxEntries ?? 256,
     });
   }
@@ -213,7 +213,10 @@ export class ProviderCatalogCache {
 export async function providerLiveCatalogsForSpace(
   prisma: PrismaClient,
   secrets: Pick<SecretStore, "load">,
-  scope: { userId: string; spaceId: string },
+  scope: {
+    userId: string;
+    spaceId: string;
+  },
   auth: CatalogSpaceAuth,
   cache: ProviderCatalogCache,
 ): Promise<Map<string, string[]>> {
@@ -256,7 +259,10 @@ function readSecretCatalog(
   cache: ProviderCatalogCache,
   secrets: Pick<SecretStore, "load">,
   provider: string,
-  row: { id: string; ciphertext: string },
+  row: {
+    id: string;
+    ciphertext: string;
+  },
 ): Promise<string[] | undefined> {
   return cache.read({
     provider,
@@ -300,7 +306,6 @@ export async function providerLiveListsModel(
   cache = providerCatalogCache,
   reads?: CatalogReads,
 ): Promise<boolean> {
-  provider = canonicalPiProviderId(provider);
   if (
     !cache.enabled ||
     !catalogProviderProbeBaseUrl(provider) ||

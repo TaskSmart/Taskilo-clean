@@ -1,7 +1,7 @@
 {
-  "name": "Rakazo",
-  "short_name": "Rakazo",
-  "description": "An open source Grok Bot alternative for persistent AI teammates that do real work.",
+  "name": "Taskilo",
+  "short_name": "Taskilo",
+  "description": "Your personal AI companion that remembers what matters and gets work done.",
   "start_url": "/",
   "display": "browser",
   "background_color": "#FDFDFD",

@@ -73,7 +73,9 @@ export function useChatRead({
         if (readVisit.current.chat === `bot:${id}`) setMarkedUnread(null);
       }
       const answer = await readInOrder(`bot:${id}`, () =>
-        !stillWanted || stillWanted() ? rpc.threads.markRead({ botId: id }) : Promise.resolve(null),
+        !stillWanted || stillWanted()
+          ? rpc.threads.markRead({ botId: id, ...(stillWanted ? { opened: true } : {}) })
+          : Promise.resolve(null),
       );
       if (!answer) return undefined;
       endBotWake(id);

@@ -28,6 +28,8 @@ type Credential = {
   updatedAt: string;
 };
 const state = vi.hoisted(() => ({
+  owner: "fixture-owner",
+  ownerListeners: new Set<() => void>(),
   rpc: vi.fn(),
   alert: vi.fn(),
   copy: vi.fn(async () => true),
@@ -42,6 +44,14 @@ const state = vi.hoisted(() => ({
   pickCsv: vi.fn(),
   ios26: false,
 }));
+vi.mock("../api-request-owner", () => ({
+  mobileRequestOwner: () => state.owner,
+  subscribeMobileRequestOwner: (listener: () => void) => {
+    state.ownerListeners.add(listener);
+    return () => state.ownerListeners.delete(listener);
+  },
+}));
+
 const { element } = vi.hoisted(() => ({
   element:
     (tag: string) =>
@@ -406,6 +416,7 @@ async function open(title: string) {
 
 beforeEach(() => {
   resetI18nForTests();
+  state.owner = "fixture-owner";
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   queryClient.clear();
   state.spaceId = undefined;
@@ -1609,4 +1620,50 @@ it("asks to update a server that can't import, which saved none", async () => {
   await act(async () => alertButton("Import").onPress?.());
   expect(container.textContent).toContain("Update your server to import logins.");
   expect(container.textContent).not.toContain("Some logins may have been saved.");
+});
+
+it.each(["server", "session", "Space"])(
+  "drops open vault details when the %s changes",
+  async (boundary) => {
+    await render();
+    await open("api.github.com");
+    expect(dialog()).not.toBeNull();
+    await act(async () => {
+      state.owner = `changed-${boundary}`;
+      for (const listener of state.ownerListeners) listener();
+    });
+    expect(dialog()).toBeNull();
+  },
+);
+
+it("ignores a removal confirmation belonging to the previous account", async () => {
+  await render();
+  await open("api.github.com");
+  await act(async () => button("Remove", dialog())!.click());
+  const confirm = alertButton("Remove").onPress!;
+  await act(async () => {
+    state.owner = "another-account";
+    for (const listener of state.ownerListeners) listener();
+  });
+  state.rpc.mockClear();
+  await act(async () => confirm());
+  expect(state.rpc.mock.calls.some(([proc]) => proc === "vault/remove")).toBe(false);
+});
+
+it("discards a protected value returned after switching accounts", async () => {
+  await render();
+  const reveal = deferred<unknown>();
+  const original = state.rpc.getMockImplementation()!;
+  state.rpc.mockImplementation((proc, ...args) =>
+    proc === "vault/reveal" ? reveal.promise : original(proc, ...args),
+  );
+  await open("api.github.com");
+  await act(async () => button("Show", dialog())!.click());
+  await act(async () => {
+    state.owner = "another-account";
+    for (const listener of state.ownerListeners) listener();
+  });
+  state.alert.mockClear();
+  await act(async () => reveal.resolve({ value: "private-old-value" }));
+  expect(state.alert).not.toHaveBeenCalled();
 });

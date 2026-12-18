@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import type { RakazoDesktopOAuthCallback } from "@rakazo/contracts";
 import { deferred } from "@rakazo/core/test-async";
 import { afterEach, expect, it, vi } from "vitest";
 import { completeSsoCallback, runSsoFlow, SSO_CALLBACK_PATH } from "./sso-flow";
@@ -56,6 +58,72 @@ it("uses the normal redirect and unchanged callbacks on web", async () => {
     return result;
   });
   await expect(runSsoFlow(begin, ["/app"])).resolves.toBe(result);
+});
+
+it("opens social sign-in in the system browser and exchanges the matching response", async () => {
+  const { location, open: openPopup } = desktopWindow();
+  const listener = deferred<(callback: RakazoDesktopOAuthCallback) => void>();
+  const unsubscribe = vi.fn();
+  const opened = deferred<URL>();
+  const cancel = vi.fn().mockResolvedValue(undefined);
+  const authorization = { data: { url: `${result.data.url}?state=provider-state` }, error: null };
+  vi.stubGlobal("window", {
+    location,
+    open: openPopup,
+    rakazoDesktop: {
+      oauth: {
+        onCallback: (callback: (value: RakazoDesktopOAuthCallback) => void) => {
+          listener.resolve(callback);
+          return unsubscribe;
+        },
+        open: async (url: string) => opened.resolve(new URL(url)),
+        cancel,
+      },
+    },
+  });
+  const exchange = vi.fn(async (_url: string, _options: RequestInit) =>
+    Response.json({ destination: `${location.origin}/app` }),
+  );
+  vi.stubGlobal("fetch", exchange);
+  const landing = deferred<URL>();
+  const flow = runSsoFlow(
+    async (disableRedirect, callbackURL) => {
+      expect(disableRedirect).toBe(true);
+      landing.resolve(new URL(callbackURL("/app")));
+      return authorization;
+    },
+    ["/app"],
+    true,
+  );
+  const [proxy, callback, complete] = await Promise.all([
+    opened.promise,
+    landing.promise,
+    listener.promise,
+  ]);
+  const state = proxy.searchParams.get("state") ?? "";
+  const redirect = proxy.searchParams.get("redirect_uri") ?? "";
+  expect(openPopup).not.toHaveBeenCalled();
+  expect(proxy.origin).toBe(location.origin);
+  expect(proxy.pathname).toBe("/api/auth/expo-authorization-proxy");
+  expect(proxy.searchParams.get("authorizationURL")).toBe(authorization.data.url);
+  expect(redirect).toBe(
+    `http://127.0.0.1:${callback.searchParams.get("desktopPort")}/taskilo-sign-in`,
+  );
+  expect(state).toBe(callback.searchParams.get("nonce"));
+  complete({ state: "another-attempt", code: "wrong-code" });
+  complete({ state, code: "sign-in-code" });
+  await expect(flow).resolves.toBe(authorization);
+  expect(exchange).toHaveBeenCalledOnce();
+  const [url, { body }] = exchange.mock.calls[0]!;
+  expect(url).toBe("/api/auth/desktop-sign-in/exchange");
+  const sent = JSON.parse(String(body));
+  expect(sent).toMatchObject({ state, code: "sign-in-code" });
+  expect(createHash("sha256").update(sent.verifier).digest("hex")).toBe(
+    callback.searchParams.get("desktopChallenge"),
+  );
+  expect(location.assign).toHaveBeenCalledWith(`${location.origin}/app`);
+  expect(unsubscribe).toHaveBeenCalledOnce();
+  expect(cancel).toHaveBeenCalledWith(proxy.href);
 });
 
 it.each(["/app", "/onboarding", "/app?settings=account", "/sign-in?error=SSO_UNAVAILABLE"])(

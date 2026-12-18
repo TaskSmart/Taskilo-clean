@@ -211,7 +211,11 @@ function findEagerImports(sources) {
 
 function describeWorkspace(dir, manifest) {
   const names = (...groups) =>
-    groups.flatMap((group) => Object.keys(group ?? {})).filter((name) => name.startsWith(SCOPE));
+    groups.flatMap((group) =>
+      Object.entries(group ?? {})
+        .filter(([name, version]) => name.startsWith(SCOPE) || version.startsWith("workspace:"))
+        .map(([name]) => name),
+    );
   return {
     dir,
     name: manifest.name,
@@ -529,6 +533,23 @@ test("resolves specifiers to packages and reports each rule", () => {
       "unused: packages/ui-web/package.json -> @rakazo/contracts",
       "vendor: packages/adapters/src/providers/computer/one/one-sandbox.ts -> ../two/two-sandbox.js",
     ],
+  );
+});
+
+test("recognizes a declared workspace dependency in another scope", () => {
+  const workspaces = [
+    describeWorkspace("packages/ui-web", {
+      name: "@rakazo/ui-web",
+      dependencies: { "@taskilo/brand": "workspace:*" },
+    }),
+    describeWorkspace("packages/brand", { name: "@taskilo/brand" }),
+  ];
+  assert.deepEqual(
+    findViolations(
+      [{ file: "packages/ui-web/src/brand.ts", specifiers: ["@taskilo/brand"] }],
+      workspaces,
+    ),
+    [],
   );
 });
 

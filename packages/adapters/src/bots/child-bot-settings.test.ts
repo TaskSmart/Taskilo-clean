@@ -59,6 +59,7 @@ describe("prepareChildBotUpdate", () => {
     expect(
       await prepare({
         name: "Scout",
+        title: "Researcher",
         readAloud: true,
         voice: "rachel",
         teamChatAmbientEnabled: false,
@@ -71,6 +72,7 @@ describe("prepareChildBotUpdate", () => {
       canonical: {
         bot_id: "bot-child",
         name: "Scout",
+        title: "Researcher",
         settings: {
           autoSpeak: true,
           voiceId: "voice-1",
@@ -84,6 +86,7 @@ describe("prepareChildBotUpdate", () => {
         title: "Change Child’s settings?",
         lines: [
           "Name: Scout",
+          "Title: Researcher",
           "Read aloud: on",
           "Voice: Rachel",
           "Team chat: only when mentioned",
@@ -103,6 +106,7 @@ describe("prepareChildBotUpdate", () => {
     [{ computer: "anywhere" }, "computer must be team or dedicated."],
     [{ replyMode: "quiet" }, expect.stringMatching(/^replyMode: /)],
     [{ disableTools: ["not_a_tool"] }, expect.stringMatching(/^disableTools: /)],
+    [{ title: "Use sk-test-fixture" }, "title cannot contain credentials."],
     [{ teamChatRules: "Use sk-test-fixture" }, "teamChatRules cannot contain credentials."],
     [{ teamChatRules: "Be kind\u200b." }, "teamChatRules contains invisible characters."],
   ])("refuses %o", async (args, error) => {

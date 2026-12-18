@@ -30,6 +30,11 @@ const state = vi.hoisted(() => ({
   fileExists: true,
   options: {} as { headerRight?: () => ReactNode; title?: string },
 }));
+vi.mock("expo-audio", () => ({
+  createAudioPlayer: vi.fn(),
+  useAudioPlayer: vi.fn(),
+  useAudioPlayerStatus: vi.fn(),
+}));
 vi.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
 vi.mock("expo-secure-store", () => ({
   getItem: () => null,

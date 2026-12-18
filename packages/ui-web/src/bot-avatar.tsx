@@ -1,6 +1,12 @@
-import type { BotAvatarSet, BotColorDef } from "@rakazo/contracts";
-import { BOT_COLOR_LIST, BOT_COLORS } from "@rakazo/contracts";
-import type { AvatarEyes, LogoAvatarActivity } from "@rakazo/core";
+import type {
+  AvatarStyle,
+  BotAvatarSet,
+  BotColorDef,
+  TaskiloBotType,
+  TaskiloCompanionId,
+} from "@rakazo/contracts";
+import { BOT_COLOR_LIST, BOT_COLORS, parseBotAvatarValue } from "@rakazo/contracts";
+import type { AvatarEyes, LogoAvatarActivity, LogoAvatarReplyBeat } from "@rakazo/core";
 import {
   avatarEyeRects,
   avatarIdentitySeed,
@@ -14,26 +20,53 @@ import {
   organicAvatarEyeTilt,
   organicAvatarPath,
   resolvePersonaColorDef,
+  robotAvatarColor,
+  SHIPPED_BOT_AVATAR_CENTER,
   SHIPPED_BOT_AVATAR_EYES,
   SHIPPED_BOT_AVATAR_SHAPE_KEYS,
   SHIPPED_BOT_AVATAR_SHAPES,
   SHIPPED_BOT_AVATAR_VIEWBOX,
+  SUPERBOT_AVATAR_SHAPE_KEYS,
   shippedBotAvatarShapePath,
+  shippedHash,
+  superbotAvatarSource,
+  taskiloBotAvatarSource,
 } from "@rakazo/core";
-import type { ComponentProps, CSSProperties } from "react";
-import { memo, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+import type { TaskiloMascotState } from "@taskilo/brand";
+import { botCompanionId } from "@taskilo/brand";
+import type { CSSProperties } from "react";
+
+import { memo, useId, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+
+import { useAvatarStyle } from "./avatar-style.js";
+
 import { useBotAvatarActivity } from "./bot-avatar-activity.js";
+
 import { useAvatarMotionVisibility } from "./hooks/use-avatar-motion-visibility.js";
+
 import { syncAvatarAnimations } from "./lib/sync-avatar-animations.js";
+
 import { cn } from "./lib/utils.js";
 import { LogoAvatar } from "./logo-avatar.js";
+import { TASKILO_MARK_URL, TaskiloCompanionAvatar } from "./taskilo-companion.js";
+
 import "./styles.css";
 
-export type { BotColorDef };
-export { BOT_COLOR_LIST, BOT_COLORS, DEFAULT_BOT_AVATAR_COLOR, resolvePersonaColorDef };
+export type { BotColorDef as GrokColorDef, BotColorDef };
+export {
+  BOT_COLOR_LIST as GROK_COLOR_LIST,
+  BOT_COLOR_LIST,
+  BOT_COLORS as GROK_BOT_COLORS,
+  BOT_COLORS,
+  DEFAULT_BOT_AVATAR_COLOR as DEFAULT_GROK_BOT_COLOR,
+  DEFAULT_BOT_AVATAR_COLOR,
+  resolvePersonaColorDef,
+};
 
 export const BOT_SHAPES = SHIPPED_BOT_AVATAR_SHAPES;
+
 export const SHIPPED_SHAPE_KEYS = SHIPPED_BOT_AVATAR_SHAPE_KEYS;
+
 const VIEWBOX = SHIPPED_BOT_AVATAR_VIEWBOX;
 
 export const BOT_MASCOT_SHAPES = SHIPPED_SHAPE_KEYS.map(
@@ -45,30 +78,32 @@ const FALLBACK_SHAPE_PATH = BOT_SHAPES.hex ?? "";
 export function parseBotAvatar(
   rawColor: string,
   _identity?: string,
+  avatarSet?: BotAvatarSet,
 ): {
   color: string;
   shapeIndex?: number;
+  companionId?: TaskiloCompanionId;
+  taskiloType?: TaskiloBotType;
   isImage: boolean;
   imageUrl?: string;
 } {
-  if (!rawColor) return { color: "#F97316", isImage: false };
-  // Only data: image URLs are rendered. Arbitrary http(s)/blob values in `color`
-  // must not become <img src> (SSRF / tracking when other members view the bot).
-  if (rawColor.startsWith("data:image/")) {
-    return { color: "#F97316", isImage: true, imageUrl: rawColor };
+  const parsed = parseBotAvatarValue(rawColor, avatarSet);
+  switch (parsed.kind) {
+    case "image":
+      return { color: DEFAULT_BOT_AVATAR_COLOR, isImage: true, imageUrl: parsed.imageUrl };
+    case "companion":
+      return { color: DEFAULT_BOT_AVATAR_COLOR, isImage: false, companionId: parsed.companionId };
+    case "shape":
+      return { color: parsed.color, isImage: false, shapeIndex: parsed.shapeIndex };
+    case "taskilo":
+      return { color: parsed.color, isImage: false, taskiloType: parsed.type };
+    case "color":
+    case "other":
+      return {
+        color: parsed.kind === "color" ? parsed.color : parsed.raw || DEFAULT_BOT_AVATAR_COLOR,
+        isImage: false,
+      };
   }
-  if (rawColor.includes("::shape_")) {
-    const parts = rawColor.split("::shape_");
-    const rawShapeIdx = parts[1] ?? "0";
-    const parsedShapeIdx = /^\d+$/.test(rawShapeIdx) ? Number(rawShapeIdx) : 0;
-    const shapeIdx = Number.isSafeInteger(parsedShapeIdx) ? parsedShapeIdx : 0;
-    return {
-      color: parts[0] || "#F97316",
-      shapeIndex: shapeIdx % SHIPPED_SHAPE_KEYS.length,
-      isImage: false,
-    };
-  }
-  return { color: rawColor, isImage: false };
 }
 
 const AVATAR_HEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
@@ -80,34 +115,52 @@ export function defaultBotAvatarValue(rawColor: string): string {
 }
 
 export interface BotAvatarProps {
-  color: string;
   avatarSet?: BotAvatarSet;
   activity?: LogoAvatarActivity;
+  previewReplyBeat?: LogoAvatarReplyBeat;
+  color: string;
   size?: number;
   status?: string;
   identity?: string;
   className?: string;
+  variant?: AvatarStyle;
+  mascotState?: TaskiloMascotState;
 }
 
 export const BotAvatar = memo(function BotAvatar({
   color,
   avatarSet,
   activity,
+  previewReplyBeat,
   size = 36,
   status,
   identity = "",
   className,
+  variant,
+  mascotState,
 }: BotAvatarProps) {
+  const preferredVariant = useAvatarStyle();
+  const gradientId = useId().replace(/[^a-zA-Z0-9-_]/g, "");
   const isWorking = isRunWorking(status);
-
-  const parsed = useMemo(() => parseBotAvatar(color, identity), [color, identity]);
+  const parsed = useMemo(
+    () => parseBotAvatar(color, identity, avatarSet),
+    [color, identity, avatarSet],
+  );
   const effectiveId = identity || parsed.color || "agent";
-
   const colorDef = useMemo(
     () => resolvePersonaColorDef(effectiveId, parsed.color),
     [effectiveId, parsed.color],
   );
-
+  const companionId = botCompanionId(color, avatarSet);
+  if (companionId)
+    return (
+      <TaskiloCompanionAvatar
+        companionId={companionId}
+        size={size}
+        state={mascotState ?? (isWorking ? "working" : "idle")}
+        className={className}
+      />
+    );
   if (parsed.isImage && parsed.imageUrl) {
     return (
       <div
@@ -145,21 +198,38 @@ export const BotAvatar = memo(function BotAvatar({
     );
   }
 
-  if (parsed.shapeIndex === undefined && avatarSet === "rakazo") {
-    const Avatar = activity === undefined ? LiveLogoAvatar : LogoAvatar;
+  if (avatarSet !== undefined || parsed.taskiloType) {
+    const robotIdentity = identity || color || "agent";
     return (
-      <Avatar
-        // Another bot brings new CSS loops; a fresh avatar joins them to the shared clock.
-        key={effectiveId}
-        avatarValue={color ? colorDef.hex : undefined}
-        identity={effectiveId}
+      <BotRobotAvatar
+        key={robotIdentity}
+        shapeIndex={parsed.shapeIndex}
+        taskiloType={parsed.taskiloType}
+        color={robotAvatarColor(color, robotIdentity)}
+        identity={robotIdentity}
         size={size}
         activity={activity}
+        previewReplyBeat={parsed.taskiloType ? previewReplyBeat : undefined}
         status={status}
         className={className}
       />
     );
   }
+  if (
+    parsed.shapeIndex === undefined &&
+    avatarSet === undefined &&
+    (variant ?? preferredVariant) === "robot"
+  )
+    return (
+      <RobotAvatar
+        colorDef={colorDef}
+        size={size}
+        isWorking={isWorking}
+        className={className}
+        identity={effectiveId}
+        gradientId={gradientId}
+      />
+    );
   if (parsed.shapeIndex === undefined) {
     return (
       <OrganicAvatar
@@ -171,7 +241,6 @@ export const BotAvatar = memo(function BotAvatar({
       />
     );
   }
-
   return (
     <MascotAvatar
       color={colorDef.hex}
@@ -186,13 +255,43 @@ export const BotAvatar = memo(function BotAvatar({
   );
 });
 
-/** Only live Rakazo consumers subscribe to public activity updates. */
-function LiveLogoAvatar({
+function BotRobotAvatar({
+  shapeIndex,
+  taskiloType,
+  color,
+  identity,
+  size,
+  activity,
+  previewReplyBeat,
   status,
-  ...props
-}: ComponentProps<typeof LogoAvatar> & { status?: string }) {
-  const activity = useBotAvatarActivity(props.identity ?? "", status);
-  return <LogoAvatar {...props} activity={activity} />;
+  className,
+}: {
+  shapeIndex?: number;
+  taskiloType?: TaskiloBotType;
+  color: string;
+  identity: string;
+  size: number;
+  activity?: LogoAvatarActivity;
+  previewReplyBeat?: LogoAvatarReplyBeat;
+  status?: string;
+  className?: string;
+}) {
+  const live = useBotAvatarActivity(
+    activity === undefined ? identity : undefined,
+    status,
+    Boolean(taskiloType),
+  );
+  return (
+    <LogoAvatar
+      robot={{ identity, shapeIndex, taskiloType }}
+      avatarValue={color}
+      size={size}
+      identity={identity}
+      activity={previewReplyBeat ? "writing" : (activity ?? live.activity)}
+      replyBeat={previewReplyBeat ?? live.replyBeat}
+      className={className}
+    />
+  );
 }
 
 function OrganicAvatar({
@@ -272,7 +371,6 @@ function MascotAvatar({
   }, [ref, visible, isWorking, reducedMotion, morphMs, phaseMs]);
   const eyeOrigin = `${(eyes.leftCx + eyes.rightCx) / 2}px ${eyes.cy}px`;
   const unit = viewBoxWidth(viewBox) / viewBoxWidth(ORGANIC_AVATAR_VIEWBOX);
-
   return (
     <svg
       ref={ref}
@@ -364,27 +462,28 @@ function subscribeToReducedMotion(onChange: () => void): () => void {
 }
 
 export function BotShapePreview({
+  avatarSet,
   shapeIndex,
+  taskiloType,
   identity,
   label,
   color,
   selected,
   onClick,
 }: {
-  /** An Avatar Studio shape; omit it to draw the organic body `identity` gets. */
+  avatarSet?: BotAvatarSet;
+  /** Omit the shape to preview the body assigned to this identity. */
   shapeIndex?: number;
+  taskiloType?: TaskiloBotType;
   identity?: string;
   label?: string;
   color: string;
   selected?: boolean;
   onClick?: () => void;
 }) {
-  const key =
-    shapeIndex === undefined
-      ? undefined
-      : (SHIPPED_SHAPE_KEYS[shapeIndex % SHIPPED_SHAPE_KEYS.length] ?? "hex");
+  const keys = avatarSet === undefined ? SHIPPED_SHAPE_KEYS : SUPERBOT_AVATAR_SHAPE_KEYS;
+  const key = shapeIndex === undefined ? undefined : keys[shapeIndex % keys.length];
   const colorDef = resolvePersonaColorDef("preview", color);
-
   return (
     <button
       type="button"
@@ -398,7 +497,15 @@ export function BotShapePreview({
           : "hover:bg-white/5",
       )}
     >
-      {shapeIndex === undefined ? (
+      {taskiloType ? (
+        <img src={taskiloBotAvatarSource(colorDef.hex, taskiloType)} alt="" className="size-10" />
+      ) : avatarSet !== undefined ? (
+        <img
+          src={superbotAvatarSource(colorDef.hex, identity ?? color, shapeIndex)}
+          alt=""
+          className="size-8"
+        />
+      ) : shapeIndex === undefined ? (
         <BotAvatar color={color} identity={identity} size={32} />
       ) : (
         <svg viewBox={VIEWBOX} className="size-8 overflow-visible" aria-hidden="true">
@@ -415,14 +522,206 @@ export function BotShapePreview({
 export function Wordmark({ className }: { className?: string }) {
   return (
     <div className={cn("flex items-center gap-3", className)}>
-      <div className="flex h-11 w-11 items-center justify-center gap-1.5 rounded-full bg-card">
-        <span className="h-4 w-[7px] rounded-full bg-primary" />
-        <span className="h-4 w-[7px] rounded-full bg-primary" />
-      </div>
-      {/* off-scale: wordmark sized to the 44px logo mark */}
-      <span className="font-[Aeonik,ui-sans-serif] text-[28px] tracking-tight text-foreground">
-        Rakazo
+      <img src={TASKILO_MARK_URL} alt="" className="size-11" />
+      <span className="font-[Aeonik,ui-sans-serif] text-heading1 tracking-tight text-foreground">
+        Taskilo
       </span>
     </div>
   );
 }
+
+const VISOR_BORDER_PX = 1;
+
+function robotFaceLayout(size: number) {
+  const visorW = Math.round(size * 0.68);
+  const visorH = Math.round(size * 0.44);
+  const visorInnerW = Math.max(0, visorW - VISOR_BORDER_PX * 2);
+  const visorInnerH = Math.max(0, visorH - VISOR_BORDER_PX * 2);
+  const preferredEyeW = Math.max(4, Math.round(size * 0.14));
+  const preferredEyeH = Math.max(7, Math.round(size * 0.22));
+  const preferredEyeGap = Math.max(3, Math.round(size * 0.1));
+  const preferredSpan = preferredEyeW * 2 + preferredEyeGap;
+  const scale = Math.min(1, visorInnerW / preferredSpan, visorInnerH / preferredEyeH);
+  const eyeW = Math.floor(preferredEyeW * scale);
+  const eyeH = Math.floor(preferredEyeH * scale);
+  const eyeGap = Math.floor(preferredEyeGap * scale);
+  const eyeRadius = Math.max(2, Math.round(eyeW * 0.5));
+  return { visorW, visorH, eyeW, eyeH, eyeGap, eyeRadius };
+}
+
+function RobotAvatar({
+  colorDef,
+  size,
+  isWorking,
+  className,
+  identity,
+  gradientId,
+}: {
+  colorDef: BotColorDef;
+  size: number;
+  isWorking: boolean;
+  className?: string;
+  identity: string;
+  gradientId: string;
+}) {
+  const seed = avatarIdentitySeed(identity || colorDef.hex);
+  const eyeVariant = seed % 4;
+  const idleDuration = (4.2 + ((seed * 7) % 28) / 10).toFixed(2);
+  const idleDelay = (-(((seed * 13) % 45) / 10)).toFixed(2);
+  const { visorW, visorH, eyeW, eyeH, eyeGap, eyeRadius } = robotFaceLayout(size);
+  const eyeGlow = `0 0 4px #fff, 0 0 8px #fff, 0 0 14px ${colorDef.hex}`;
+  const idleEyeAnimation = {
+    "--rakazo-eye-animation-name": `rakazo-eyes-idle-${eyeVariant}`,
+    "--rakazo-eye-animation-duration": `${idleDuration}s`,
+    "--rakazo-eye-animation-easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+    "--rakazo-eye-animation-delay": `${idleDelay}s`,
+  } as CSSProperties;
+  const workingEyeAnimation = {
+    "--rakazo-eye-animation-name": "rakazo-eyes-working",
+    "--rakazo-eye-animation-duration": "1.4s",
+    "--rakazo-eye-animation-easing": "ease-in-out",
+    "--rakazo-eye-animation-delay": "0s",
+  } as CSSProperties;
+
+  return (
+    <div
+      className={cn(
+        "rakazo-bot-avatar relative inline-flex shrink-0 items-center justify-center rounded-full select-none",
+        className,
+      )}
+      data-working={isWorking}
+      style={{
+        width: size,
+        height: size,
+        background: `radial-gradient(circle at 35% 26%, ${colorDef.hex}, ${colorDef.hex} 55%, ${colorDef.hex} 100%)`,
+        boxShadow: isWorking
+          ? `0 0 0 2px rgba(255,255,255,0.25), 0 0 ${Math.round(size * 0.45)}px ${colorDef.hex}`
+          : `0 2px ${Math.max(4, Math.round(size * 0.15))}px rgba(0,0,0,0.4)`,
+      }}
+    >
+      <svg
+        className="rakazo-bot-avatar-ring pointer-events-none absolute"
+        style={{
+          inset: -4,
+          width: size + 8,
+          height: size + 8,
+          filter: `drop-shadow(0 0 6px ${colorDef.hex}) drop-shadow(0 0 10px #ffffff)`,
+        }}
+        viewBox="0 0 48 48"
+        fill="none"
+        aria-hidden="true"
+      >
+        <circle
+          cx="24"
+          cy="24"
+          r="22"
+          stroke={`url(#${gradientId}-ring)`}
+          strokeWidth="3.2"
+          strokeLinecap="round"
+          strokeDasharray="45 80"
+        />
+        <circle cx="43" cy="24" r="2.8" fill="#ffffff" />
+        <defs>
+          <linearGradient id={`${gradientId}-ring`} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#ffffff" stopOpacity="1" />
+            <stop offset="60%" stopColor={colorDef.hex} stopOpacity="0.9" />
+            <stop offset="100%" stopColor={colorDef.hex} stopOpacity="0" />
+          </linearGradient>
+        </defs>
+      </svg>
+      <div
+        className="rakazo-bot-avatar-visor relative flex items-center justify-center overflow-hidden"
+        style={{
+          width: visorW,
+          height: visorH,
+          boxSizing: "border-box",
+          borderRadius: Math.round(visorH * 0.52),
+          background: "linear-gradient(180deg, #101014 0%, #030305 100%)",
+          boxShadow: "inset 0 1.5px 3px rgba(0,0,0,0.95), 0 1px 1px rgba(255,255,255,0.18)",
+          border: "1px solid rgba(255,255,255,0.14)",
+        }}
+      >
+        {(["idle", "working"] as const).map((mode) => (
+          <div
+            key={mode}
+            className={`rakazo-bot-avatar-eyes rakazo-bot-avatar-eyes-${mode} absolute inset-0 z-10 flex items-center justify-center`}
+            style={{
+              gap: eyeGap,
+              ...(mode === "idle" ? idleEyeAnimation : workingEyeAnimation),
+            }}
+          >
+            {[0, 1].map((eye) => (
+              <span
+                key={eye}
+                className="block"
+                style={{
+                  width: eyeW,
+                  height: eyeH,
+                  borderRadius: eyeRadius,
+                  backgroundColor: "#fff",
+                  boxShadow: eyeGlow,
+                }}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function resolvePersonaShape(identity: string, explicitShape?: string | null): string {
+  if (explicitShape) {
+    const explicit = GROK_SHAPES[explicitShape];
+    if (explicit) return explicit;
+  }
+  let hash = shippedHash(identity);
+  hash = Math.imul(hash ^ (hash >>> 16), 73244475);
+  hash = Math.imul(hash ^ (hash >>> 13), 3266489909);
+  const shapeIndex = ((hash ^ (hash >>> 16)) >>> 0) % SHIPPED_SHAPE_KEYS.length;
+  const key = SHIPPED_SHAPE_KEYS[shapeIndex] ?? "hex";
+  return GROK_SHAPES[key] ?? FALLBACK_SHAPE_PATH;
+}
+
+export function GrokShapePreview({
+  shapeIndex,
+  color,
+  selected,
+  onClick,
+}: {
+  shapeIndex: number;
+  color: string;
+  selected?: boolean;
+  onClick?: () => void;
+}) {
+  const key = SHIPPED_SHAPE_KEYS[shapeIndex % SHIPPED_SHAPE_KEYS.length] ?? "hex";
+  const path = shippedBotAvatarShapePath(shapeIndex);
+  const colorDef = resolvePersonaColorDef("preview", color);
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={key}
+      aria-pressed={selected ?? false}
+      className={cn(
+        "relative flex size-11 items-center justify-center rounded-xl transition-transform hover:scale-105 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover",
+        selected
+          ? "ring-2 ring-primary ring-offset-2 ring-offset-popover bg-white/10"
+          : "hover:bg-white/5",
+      )}
+    >
+      <svg viewBox={VIEWBOX} className="size-8 overflow-visible" aria-hidden="true">
+        <path d={path} fill={colorDef.hex} />
+        <g fill={"var(--background)"}>
+          <ellipse cx={CENTER - 29} cy={CENTER - 8} rx={10} ry={7} />
+          <ellipse cx={CENTER + 29} cy={CENTER - 8} rx={10} ry={7} />
+        </g>
+      </svg>
+    </button>
+  );
+}
+
+const GROK_SHAPES = BOT_SHAPES;
+const CENTER = SHIPPED_BOT_AVATAR_CENTER;
+export const GROK_MASCOT_SHAPES = BOT_MASCOT_SHAPES;

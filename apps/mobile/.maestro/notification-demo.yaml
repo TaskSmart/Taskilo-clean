@@ -1,4 +1,4 @@
-appId: com.rakazo.app
+appId: ai.taskilo.app
 name: Android live working status demonstration
 ---
 - launchApp:
@@ -7,18 +7,17 @@ name: Android live working status demonstration
       notifications: allow
 # A cold API 34 emulator can show a launcher ANR over the healthy app.
 - extendedWaitUntil:
-    visible: "Sign up for Rakazo|Pixel Launcher isn't responding"
-    timeout: 60000
+    visible: "Welcome to Taskilo|Pixel Launcher isn't responding"
+    timeout: 30000
 - runFlow:
     when:
       visible: "Pixel Launcher isn't responding"
     commands:
       - tapOn: "Close app"
 - extendedWaitUntil:
-    visible: "Sign up for Rakazo"
+    visible: "Welcome to Taskilo"
     timeout: 30000
 - tapOn: "Sign in"
-- runFlow: helpers/server.yaml
 - tapOn: "Email"
 - inputText: ${RAKAZO_SCREENSHOT_EMAIL}
 - tapOn: "Password"
@@ -31,7 +30,7 @@ name: Android live working status demonstration
 
 # Only the public demo is recorded; sign-in uses disposable fixture credentials.
 - startRecording: ${RAKAZO_NOTIFICATION_VIDEO}
-- openLink: "rakazo:///general"
+- openLink: "rakazo:///account"
 - scrollUntilVisible:
     element: "Live working status"
     direction: DOWN
@@ -70,7 +69,7 @@ name: Android live working status demonstration
 - extendedWaitUntil:
     notVisible: "Stop"
     timeout: 30000
-- openLink: "rakazo:///general"
+- openLink: "rakazo:///account"
 - scrollUntilVisible:
     element: "Live working status"
     direction: DOWN
@@ -86,5 +85,3 @@ name: Android live working status demonstration
 - assertNotVisible: "Researcher is working"
 - takeScreenshot: "31-live-working-stopped"
 - stopRecording
-# Leave the next flow an unobscured app window.
-- back

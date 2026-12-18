@@ -12,6 +12,7 @@ import { z } from "zod";
 import { combineSignals } from "../../../integrations/connector-safety.js";
 import type { RemoteTransportDependencies } from "../../../mcp/remote-mcp.js";
 import { callRemoteMcpTool } from "../../../mcp/remote-mcp.js";
+import { rethrowWebProviderBusy } from "../../../web/web-fetch-fallback.js";
 import {
   clampMaxChars,
   clampMaxResults,
@@ -21,7 +22,7 @@ import {
 import { assertSafeWebUrl, withAbort } from "../../../web/web-ssrf.js";
 
 const ENDPOINT = "https://search.parallel.ai/mcp";
-const USER_AGENT = "Rakazo/0.1 (+https://github.com/elie222/rakazo; web tools)";
+const USER_AGENT = "Taskilo/0.1 (+https://github.com/TaskSmart/Taskilo; web tools)";
 const MAX_SNIPPET_CHARS = 8_000;
 const pageSchema = z.object({
   url: z.string().max(8_192),
@@ -46,6 +47,7 @@ export class ParallelWebProvider implements WebProvider {
 
   constructor(private readonly options: ParallelWebOptions = {}) {}
 
+  /** Advertise the same optional web capabilities as other WebProvider adapters. */
   describe() {
     return {
       id: "parallel",
@@ -55,6 +57,7 @@ export class ParallelWebProvider implements WebProvider {
     };
   }
 
+  /** Return bounded search evidence through the existing builtin tool contract. */
   async search(request: WebSearchRequest, context: AdapterContext): Promise<WebSearchHit[]> {
     const query = request.query.trim();
     if (!query) throw new Error("query is required");
@@ -79,6 +82,7 @@ export class ParallelWebProvider implements WebProvider {
       }));
   }
 
+  /** Extract readable page text before the shared serialized-envelope limit. */
   async fetch(request: WebFetchRequest, context: AdapterContext): Promise<WebFetchResult> {
     const maxChars = clampMaxChars(request.maxChars);
     const offset = clampOffset(request.offset);
@@ -112,7 +116,8 @@ export class ParallelWebProvider implements WebProvider {
     };
   }
 
-  private signal(parent: AbortSignal, timeoutMs = 30_000) {
+  /** Combine caller cancellation with the provider deadline. */
+  private signal(parent: AbortSignal, timeoutMs = 30000) {
     parent.throwIfAborted();
     return combineSignals(parent, AbortSignal.timeout(timeoutMs));
   }
@@ -170,8 +175,8 @@ export class ParallelWebProvider implements WebProvider {
                     maxChars === undefined ? MAX_SNIPPET_CHARS : offset + maxChars + 1,
                   ).slice(offset),
                 ],
-                // Drop the skipped prefix before the result size limit, and keep one extra
-                // character to preserve the fetch truncation flag.
+                // Discard the skipped prefix before the envelope limit; keep one extra
+                // character to distinguish a complete page from a truncated window.
                 full_content:
                   maxChars === undefined
                     ? undefined
@@ -182,7 +187,7 @@ export class ParallelWebProvider implements WebProvider {
               .map((error) => ({ error_type: error.error_type.slice(0, 1_000) })),
           };
         },
-      ),
+      ).catch(rethrowWebProviderBusy),
       signal,
     );
     const response = responseSchema.safeParse(raw);

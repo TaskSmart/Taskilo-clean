@@ -1,5 +1,5 @@
 import type { DataTag, QueryKey } from "@tanstack/query-core";
-import { QueryClient } from "@tanstack/query-core";
+import { isCancelledError, QueryClient } from "@tanstack/query-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { deferred } from "./async.test-support.js";
 import { fetchFresh, writeSaved } from "./query.js";
@@ -69,5 +69,26 @@ describe("saves", () => {
     resolvers[1]?.();
     await expect(saveRefresh).resolves.toBe("second");
     await expect(eventRefresh).resolves.toBe("second");
+  });
+
+  it("does not reuse a refresh from another query client", async () => {
+    const otherClient = new QueryClient();
+    const queryKey = key("same-key");
+    const pending = deferred<string>();
+    const otherPending = deferred<string>();
+    const queryFn = vi.fn(() => pending.promise);
+    const otherQueryFn = vi.fn(() => otherPending.promise);
+
+    const refresh = fetchFresh(client, { queryKey, queryFn });
+    const cancelled = expect(refresh).rejects.toSatisfy(isCancelledError);
+    await vi.waitFor(() => expect(queryFn).toHaveBeenCalledOnce());
+    const otherRefresh = fetchFresh(otherClient, { queryKey, queryFn: otherQueryFn });
+    await vi.waitFor(() => expect(otherQueryFn).toHaveBeenCalledOnce());
+
+    await client.cancelQueries({ queryKey, exact: true });
+    pending.resolve("first client");
+    otherPending.resolve("other client");
+    await expect(otherRefresh).resolves.toBe("other client");
+    await cancelled;
   });
 });

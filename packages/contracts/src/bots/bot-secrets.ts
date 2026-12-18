@@ -1,8 +1,12 @@
 import { z } from "zod";
+
 import { isCloudMetadataHost, isPrivateNetworkHost } from "../clients/network-host.js";
 import { Id } from "../ids.js";
 import { settingsScopeInput } from "../settings-scope.js";
+import { trimEndChars } from "../text/trim-chars.js";
+
 import { AGENT_SECRET_NAME_PATTERN } from "./agent-secret-name.js";
+
 import { isIdentifierLabel } from "./login-identifier-label.js";
 
 export { isIdentifierLabel };
@@ -348,7 +352,7 @@ export function authenticatorKey(text: string): AuthenticatorKey | undefined {
     if (![6, 8].includes(options.digits) || ![30, 60].includes(options.period)) return undefined;
   }
   secret = secret.replace(/[\s-]/g, "").toUpperCase();
-  const padding = secret.length - secret.replace(/=+$/, "").length;
+  const padding = secret.length - trimEndChars(secret, "=").length;
   secret = secret.slice(0, secret.length - padding);
   // A key is whole bytes: 1, 3 or 6 characters past a group of eight never are, and padding,
   // when there is any, fills the last group exactly. Otherwise a mistyped key gives wrong codes.
@@ -743,6 +747,7 @@ export const VaultRevealed = z.union([
   z.object({
     fields: z.array(z.object({ label: z.string(), value: z.string(), hidden: z.boolean() })),
     otp: z.string().optional(),
+    code: z.object({ value: z.string(), endsAt: z.number() }).optional(),
   }),
   z.object({ card: CardSecretValue }),
   z.object({ value: z.string() }),
@@ -773,6 +778,7 @@ export type CardSummary = z.infer<typeof CardSummary>;
 
 /** What a list shows under an item's title, read from its saved value. */
 export const VaultPreview = z.object({
+  loginFields: z.array(z.object({ label: z.string(), hidden: z.boolean() })).optional(),
   /** A login's first visible field, usually the username or email. */
   username: z.string().optional(),
   /** A login with an authenticator key. Missing from an older server, which can't keep one. */
@@ -835,3 +841,10 @@ export const SecretHttpRequest = z
     (request) => request.body === undefined || !["GET", "HEAD"].includes(request.method),
     "This method cannot have a body",
   );
+
+export function emptyLoginFields(): LoginFieldInput[] {
+  return [
+    { label: "Username", value: "", hidden: false },
+    { label: "Password", value: "", hidden: true },
+  ];
+}

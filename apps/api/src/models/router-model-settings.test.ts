@@ -1232,7 +1232,7 @@ describe("bot model auth on save", () => {
     expect((await call(handler, "bots/update", undo)).status).toBe(200);
     expect(botUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "bot-1", autoSpeak: true },
+        where: { id: "bot-1", spaceId: "workspace-1", autoSpeak: true },
         data: expect.objectContaining({ autoSpeak: false }),
       }),
     );

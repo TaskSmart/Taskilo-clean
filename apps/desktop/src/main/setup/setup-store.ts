@@ -3,7 +3,13 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import type { DesktopSetup } from "@rakazo/contracts";
-import { parseStoredSetup, SETUP_FILE_NAME, serializeSetup } from "./setup-config.js";
+import { parseSetupInput, SETUP_FILE_NAME } from "./setup-config.js";
+
+export interface SetupEncryption {
+  available(): boolean;
+  encrypt(value: string): Uint8Array;
+  decrypt(value: Uint8Array): string;
+}
 
 const O_NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 const O_NONBLOCK = constants.O_NONBLOCK ?? 0;
@@ -14,10 +20,27 @@ export function setupFilePath(userDataDir: string): string {
 }
 
 /** Returns null when setup has not run yet, or when the saved file is unusable. */
-export async function readSetup(userDataDir: string): Promise<DesktopSetup | null> {
+export async function readSetup(
+  userDataDir: string,
+  encryption?: SetupEncryption,
+): Promise<DesktopSetup | null> {
   const raw = await readPrivateFile(setupFilePath(userDataDir), MAX_SETUP_BYTES);
   if (raw === null) return null;
-  return parseStoredSetup(raw);
+  try {
+    const value = JSON.parse(raw);
+    // Credentials are never accepted from a plaintext setup file.
+    if (value.headers !== undefined) return null;
+    if (value.encryptedHeaders !== undefined) {
+      if (typeof value.encryptedHeaders !== "string" || !encryption?.available()) return null;
+      const headers = JSON.parse(encryption.decrypt(Buffer.from(value.encryptedHeaders, "base64")));
+      // Bind the encrypted envelope to the origin as well as the OS account.
+      if (headers.serverUrl !== value.serverUrl) return null;
+      value.headers = headers.headers;
+    }
+    return parseSetupInput(value);
+  } catch {
+    return null;
+  }
 }
 
 /** Reads a bounded regular file without accepting a final symlink. */
@@ -45,9 +68,28 @@ export async function readPrivateFile(file: string, maxBytes: number): Promise<s
   }
 }
 
-export async function writeSetup(userDataDir: string, setup: DesktopSetup): Promise<void> {
+export async function writeSetup(
+  userDataDir: string,
+  setup: DesktopSetup,
+  encryption?: SetupEncryption,
+): Promise<void> {
+  const parsed = parseSetupInput(setup);
+  if (!parsed) throw new Error("Invalid server settings.");
+  const value: Record<string, unknown> = { mode: parsed.mode, serverUrl: parsed.serverUrl };
+  if (Object.keys(parsed.headers ?? {}).length) {
+    try {
+      if (!encryption?.available()) throw new Error();
+      value.encryptedHeaders = Buffer.from(
+        encryption.encrypt(
+          JSON.stringify({ serverUrl: parsed.serverUrl, headers: parsed.headers }),
+        ),
+      ).toString("base64");
+    } catch {
+      throw new Error("Secure credential storage is unavailable.");
+    }
+  }
   await mkdir(userDataDir, { recursive: true });
-  await writePrivateFile(setupFilePath(userDataDir), serializeSetup(setup));
+  await writePrivateFile(setupFilePath(userDataDir), `${JSON.stringify(value, null, 2)}\n`);
 }
 
 /**

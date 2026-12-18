@@ -211,7 +211,6 @@ export function useThreadVoiceCall({
     const targetBotId = botId;
     if (!targetBotId || voiceCallStarting.current) return;
     voiceCallStarting.current = true;
-    const loadVoiceStatus = () => rpc("voice/status");
     const spaceId = selectedSpaceId();
     // A late answer must not act on another chat or a newer sign-in.
     const stillHere = () =>
@@ -219,15 +218,26 @@ export function useThreadVoiceCall({
       setupSession === currentSessionGeneration() &&
       selectedSpaceId() === spaceId;
     try {
-      const autoLanguage = await loadCallAutoLanguage();
+      const [autoLanguage, deviceVoice] = await Promise.all([
+        loadCallAutoLanguage(),
+        loadDeviceVoiceEnabled().catch(() => true),
+      ]);
       if (!stillHere()) return;
+      const readStatus = () => rpc("voice/status");
+      let status: ReturnType<typeof readStatus> | undefined;
+      const loadVoiceStatus = () => (status ??= readStatus());
+      // A device call must be able to start without a hosted voice connection.
       const [plan, callerName, greet] = await Promise.all([
-        resolveVoiceCallPlan({
-          autoLanguage,
-          loadDeviceVoiceEnabled,
-          dictationAvailable,
-          loadVoiceStatus,
-        }),
+        (async () => {
+          const live = deviceVoice ? undefined : (await loadVoiceStatus()).live;
+          if (live) return { kind: "live" as const, transcribe: true, live };
+          return resolveVoiceCallPlan({
+            autoLanguage,
+            loadDeviceVoiceEnabled: async () => deviceVoice,
+            dictationAvailable,
+            loadVoiceStatus,
+          });
+        })(),
         loadCallCallerName(() => rpc("me")),
         loadCallGreetingEnabled().catch(() => true),
       ]);
@@ -272,6 +282,7 @@ export function useThreadVoiceCall({
         botColor: mentionBots.find((bot) => bot.id === targetBotId)?.color,
         botAvatarSet: mentionBots.find((bot) => bot.id === targetBotId)?.avatarSet,
         transcribe: plan.transcribe,
+        live: plan.kind === "live" ? plan.live : undefined,
         autoLanguage,
         greeting: greet ? callGreeting(botName, callerName, switchedHere) : undefined,
         session: setupSession,
@@ -284,11 +295,12 @@ export function useThreadVoiceCall({
       });
       if (!startedCallId) return;
       if (plan.kind === "device" && !autoLanguage) {
-        void probeProviderTranscribe(loadVoiceStatus)
-          .then((enabled) => {
+        void bestEffort(
+          "voice call: check transcription",
+          probeProviderTranscribe(loadVoiceStatus).then((enabled) => {
             if (enabled) setCallProviderTranscribe(true, startedCallId);
-          })
-          .catch(() => undefined);
+          }),
+        );
       }
     } catch (err) {
       // A failed check is not missing setup: show why instead of opening Voice settings.

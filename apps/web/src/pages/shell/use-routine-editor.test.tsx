@@ -25,6 +25,7 @@ const routine: Routine = {
   notify: true,
   inChat: false,
   webhookEnabled: false,
+  builtIn: false,
   githubEnabled: false,
   messageProvider: null,
   emailSenders: null,

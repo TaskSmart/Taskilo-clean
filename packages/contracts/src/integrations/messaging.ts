@@ -62,3 +62,5 @@ export const MessagingAgentConnectionSchema = z.object({
   incoming: z.boolean(),
 });
 export type MessagingAgentConnection = z.infer<typeof MessagingAgentConnectionSchema>;
+
+export type MessagingLinkedIdentity = z.infer<typeof MessagingLinkedIdentitySchema>;

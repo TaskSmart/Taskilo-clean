@@ -16,20 +16,25 @@ import {
 } from "@rakazo/ui-web";
 import { Check } from "lucide-react";
 import type { ComponentType } from "react";
+
 import { useEffect, useMemo, useState } from "react";
+
 import { formatRelativeTime } from "../../lib/locale/relative-time";
+
 import { desktopBridge } from "../../lib/platform/desktop";
+
 import { useEventListener } from "../../lib/use-event-listener";
+
 import { isApplePlatform } from "./shell-shortcuts";
 
 /** Pages listed before anything is typed. */
 const RECENT_PAGES = 5;
 
 export type CommandPaletteAction = {
+  icon?: ComponentType<{ className?: string; strokeWidth?: number }>;
+  checked?: boolean;
   id: string;
   label: string;
-  icon: ComponentType<{ size?: number; strokeWidth?: number; "aria-hidden"?: boolean }>;
-  checked?: boolean;
   onSelect: () => void;
 };
 
@@ -66,27 +71,22 @@ export function CommandPalette({
   useEffect(() => onSearchChange?.(search), [search, onSearchChange]);
   const desktop = Boolean(desktopBridge());
   const [modKey, setModKey] = useState("⌘");
-
   useEffect(() => {
     setModKey(isApplePlatform() ? "⌘" : "Ctrl");
   }, []);
-
   useEffect(() => {
     if (!open) setSearch("");
   }, [open]);
-
   const filteredBots = useMemo(() => {
     const needle = search.trim().toLowerCase();
     if (!needle) return bots;
     return bots.filter((bot) => botSearchText(bot).includes(needle));
   }, [bots, search]);
-
   const filteredActions = useMemo(() => {
     const needle = search.trim().toLowerCase();
     if (!needle) return actions;
     return actions.filter((action) => action.label.toLowerCase().includes(needle));
   }, [actions, search]);
-
   // Without a search only the latest few pages show, so actions stay in reach; with one, titles
   // that start with it come first, and if one does the pages lead the menu.
   const needle = search.trim().toLowerCase();
@@ -138,7 +138,6 @@ export function CommandPalette({
     onSelectBot(bot.id);
     onOpenChange(false);
   });
-
   return (
     <CommandDialog
       open={open}
@@ -225,7 +224,9 @@ export function CommandPalette({
                   className="items-center gap-3 rounded-xl! px-2.5 py-2.5"
                 >
                   <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                    <action.icon size={16} strokeWidth={1.8} aria-hidden />
+                    {action.icon ? (
+                      <action.icon className="size-4" strokeWidth={1.8} aria-hidden />
+                    ) : null}
                   </span>
                   <span className="min-w-0 flex-1 truncate font-medium text-foreground">
                     {action.label}
@@ -247,3 +248,5 @@ export function CommandPalette({
     </CommandDialog>
   );
 }
+
+export { isCommandPaletteHotkey } from "./command-palette-hotkey";

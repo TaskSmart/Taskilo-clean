@@ -44,7 +44,11 @@ describe("memory store contract shape", () => {
 
   it("removes one document by scope, bot and path inside the caller's space", async () => {
     const deleteMany = vi.fn().mockResolvedValue({ count: 1 });
-    const store = new MarkdownMemoryStore({ memoryDocument: { deleteMany } } as never);
+    const findFirst = vi.fn().mockResolvedValue({ revision: 3 });
+    const tx = { memoryDocument: { findFirst, deleteMany } };
+    const store = new MarkdownMemoryStore({
+      $transaction: (fn: (client: typeof tx) => Promise<unknown>) => fn(tx),
+    } as never);
     await expect(
       store.remove(
         { id: "memory-9", scope: "bot", botId: "bot-1", path: "projects/retired.md" },
@@ -54,6 +58,8 @@ describe("memory store contract shape", () => {
     expect(deleteMany).toHaveBeenCalledWith({
       where: {
         id: "memory-9",
+        revision: 3,
+        userId: context.userId,
         spaceId: "workspace-1",
         scope: "bot",
         botId: "bot-1",
@@ -64,13 +70,19 @@ describe("memory store contract shape", () => {
 
   it("returns false for a missing user document without touching bot memory", async () => {
     const deleteMany = vi.fn().mockResolvedValue({ count: 0 });
-    const store = new MarkdownMemoryStore({ memoryDocument: { deleteMany } } as never);
+    const findFirst = vi.fn().mockResolvedValue(null);
+    const tx = { memoryDocument: { findFirst, deleteMany } };
+    const store = new MarkdownMemoryStore({
+      $transaction: (fn: (client: typeof tx) => Promise<unknown>) => fn(tx),
+    } as never);
     await expect(
       store.remove({ id: "missing", scope: "user", path: "projects/retired.md" }, context),
     ).resolves.toEqual({ removed: false });
-    expect(deleteMany).toHaveBeenCalledWith({
+    expect(deleteMany).not.toHaveBeenCalled();
+    expect(findFirst).toHaveBeenCalledWith({
       where: {
         id: "missing",
+        userId: context.userId,
         spaceId: "workspace-1",
         scope: "user",
         botId: null,

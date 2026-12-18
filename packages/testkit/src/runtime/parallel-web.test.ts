@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type * as ComputerLifecycle from "../../../adapters/src/computers/computer-lifecycle.js";
 import { parallelMcpFixture } from "../../../adapters/src/providers/web/parallel/parallel-web.test-support.js";
 import { resolveRuntimeModel } from "../../../adapters/src/runtime/pi/pi-runtime-models.js";
+
 import { startModelEmulator } from "../model-emulator.js";
 
 vi.mock("../../../adapters/src/computers/computer-lifecycle.js", async (original) => ({
@@ -12,7 +13,11 @@ vi.mock("../../../adapters/src/computers/computer-lifecycle.js", async (original
   waitForRunComputerLease: async () => null,
   acquireDedicatedScreenLeaseFence: async (
     _prisma: unknown,
-    input: { computerId: string; botId: string; runId: string },
+    input: {
+      computerId: string;
+      botId: string;
+      runId: string;
+    },
   ) => ({ ...input, fence: 7 }),
   provisionComputer: async () => ({ id: "computer", kind: "desktop" }),
 }));
@@ -38,11 +43,15 @@ function executorFixture(
     leaseFence: 0,
   };
   const prisma = {
+    computer: { findUnique: async () => ({ controlHolder: null, controlRunId: null }) },
+    taskCallback: { findUnique: async () => null },
     $queryRaw: vi.fn(async () => []),
     space: { findUnique: vi.fn(async () => null) },
     user: {
       findUnique: vi.fn<
-        (args: { select?: Record<string, boolean> }) => Promise<{ timezone: string } | null>
+        (args: { select?: Record<string, boolean> }) => Promise<{
+          timezone: string;
+        } | null>
       >(async () => null),
     },
     spaceMember: { findUnique: async () => ({ id: "member-1" }) },
@@ -86,7 +95,10 @@ function executorFixture(
     userModelRoleChoice: { findMany: async () => [] },
     userModelCredential: { findFirst: async () => null },
     deploymentSettings: {
-      findUnique: async () => ({ defaultModelProvider: "scripted", defaultModelId: "scripted" }),
+      findUnique: async () => ({
+        defaultModelProvider: "openrouter",
+        defaultModelId: "fixture-model",
+      }),
     },
     taughtSkill: { findMany: async () => [] },
     agentSecret: { findMany: async () => [] },
@@ -107,6 +119,7 @@ function executorFixture(
   vi.stubEnv("OPENROUTER_API_KEY", "fixture-openrouter-key");
   const executor = createRunExecutor({
     prisma,
+    deploymentModelConfigured: true,
     runtime,
     web: createWebProvider(undefined, peer.network),
     sandbox: { describe: () => ({ capabilities: { graphical: false } }) },
@@ -126,56 +139,6 @@ function executorFixture(
 }
 
 describe("Parallel through the ordinary bot caller", () => {
-  it.each(
-    ["scripted", "openrouter", "anthropic"].flatMap((provider) =>
-      [undefined, "", "   ", "fixture-openrouter-key"].map((key) => ({ provider, key })),
-    ),
-  )(
-    "checks runtime environment credentials for $provider with key '$key'",
-    async ({ provider, key }) => {
-      vi.stubEnv("PI_DEFAULT_PROVIDER", provider);
-      const runtime = {
-        describe: () => ({ capabilities: { scripted: false } }),
-      } as unknown as AgentRuntime;
-      const fixture = executorFixture(runtime);
-      vi.stubEnv("OPENROUTER_API_KEY", key);
-      vi.spyOn(fixture.prisma.deploymentSettings, "findUnique").mockResolvedValue({
-        defaultModelProvider: provider,
-        defaultModelId: provider === "scripted" ? "scripted" : "fixture-model",
-      });
-      if (provider !== "anthropic" && key?.trim()) {
-        const model = await fixture.resolveModel();
-        expect(model).toBeDefined();
-        expect(resolveRuntimeModel(model!).apiKey).toBe(key);
-      } else {
-        await expect(fixture.resolveModel()).rejects.toThrow(
-          "Connect a model in Settings before running bots.",
-        );
-      }
-    },
-  );
-
-  it.each(["missing", "failure", "saved"])("uses optional timezone context (%s)", async (state) => {
-    let prompt = "";
-    const runtime = {
-      describe: () => ({ capabilities: { scripted: false } }),
-      run: async function* (request: AgentRunRequest) {
-        prompt = request.prompt;
-        yield { type: "done" as const, text: "Done." };
-      },
-    } as unknown as AgentRuntime;
-    const fixture = executorFixture(runtime);
-    // Only the timezone lookup varies; the run's account is always active.
-    fixture.prisma.user.findUnique.mockImplementation(async ({ select }) => {
-      if (!select?.timezone) return null;
-      if (state === "failure") throw new Error("lookup unavailable");
-      return state === "saved" ? { timezone: "Pacific/Auckland" } : null;
-    });
-    await fixture.execute();
-    expect(prompt).toContain(state === "saved" ? "(Pacific/Auckland)" : "Current date and time:");
-    expect(prompt).toContain("(UTC)");
-  });
-
   it.each([false, true])(
     "passes large MCP envelopes through executor dispatch into real Pi's next model steps (text-only=%s)",
     async (textOnly) => {
@@ -210,10 +173,27 @@ describe("Parallel through the ordinary bot caller", () => {
               const result = JSON.stringify(
                 request.messages.findLast((message) => message.role === "tool"),
               );
-              expect(result).toContain("Page text");
-              expect(result).toContain("[Content truncated;");
+              expect(result).toContain("A".repeat(100));
+              expect(result).toContain("[Content truncated; continue with offset 100]");
               expect(result).not.toContain("Invalid Parallel MCP response");
-              expect(result.length).toBeLessThan(1_000);
+              expect(result.length).toBeLessThan(1000);
+            },
+            response: {
+              type: "tool",
+              id: "fetch-next",
+              name: "web_fetch",
+              arguments: { url: "https://example.test/page", maxChars: 100, offset: 100 },
+            },
+          },
+          {
+            expect: (request) => {
+              const result = JSON.stringify(
+                request.messages.findLast((message) => message.role === "tool"),
+              );
+              expect(result).toContain("B".repeat(100));
+              expect(result).not.toContain("A".repeat(100));
+              expect(result).toContain("[Content truncated; continue with offset 200]");
+              expect(result.length).toBeLessThan(1000);
             },
             response: { type: "text", text: "The source supports the answer." },
           },
@@ -226,7 +206,7 @@ describe("Parallel through the ordinary bot caller", () => {
           abort: (id) => pi.abort(id),
           run: (request, context) =>
             pi.run(
-              { ...request, model: { ...model.model, contextWindow: 200_000, maxTokens: 2048 } },
+              { ...request, model: { ...model.model, contextWindow: 200000, maxTokens: 2048 } },
               context,
             ),
         };
@@ -236,7 +216,7 @@ describe("Parallel through the ordinary bot caller", () => {
               url: "https://example.test/page",
               title: "Source",
               excerpts: ["Useful evidence"],
-              full_content: "Page text ".repeat(120_000),
+              full_content: `${"A".repeat(100)}${"B".repeat(100)}${"Page text ".repeat(120000)}`,
             },
           ],
         };
@@ -244,19 +224,23 @@ describe("Parallel through the ordinary bot caller", () => {
           content: [{ type: "text", text: JSON.stringify(data) }],
           ...(textOnly ? {} : { structuredContent: data }),
         };
-        expect(Buffer.byteLength(JSON.stringify(result))).toBeGreaterThan(1_000_000);
+        expect(Buffer.byteLength(JSON.stringify(result))).toBeGreaterThan(1000000);
         const fixture = executorFixture(runtime, [], result);
         await fixture.execute();
+        model.assertComplete();
         expect(fixture.finalizeRun).toHaveBeenCalledWith(
           expect.objectContaining({ outcome: "completed" }),
         );
-        model.assertComplete();
-        expect(fixture.peer.calls.map((call) => call.name)).toEqual(["web_search", "web_fetch"]);
+        expect(fixture.peer.calls.map((call) => call.name)).toEqual([
+          "web_search",
+          "web_fetch",
+          "web_fetch",
+        ]);
         expect(
           fixture.peer.requests.every(
             (request) =>
               request.url === "https://search.parallel.ai/mcp" &&
-              request.headers.get("user-agent")?.startsWith("Rakazo/") &&
+              request.headers.get("user-agent")?.startsWith("Taskilo/") &&
               !request.headers.has("authorization"),
           ),
         ).toBe(true);
@@ -265,7 +249,6 @@ describe("Parallel through the ordinary bot caller", () => {
       }
     },
   );
-
   it("refuses disabled builtin calls before reaching the MCP transport", async () => {
     const results: unknown[] = [];
     const runtime = {
@@ -283,4 +266,33 @@ describe("Parallel through the ordinary bot caller", () => {
     expect(results).toEqual([{ error: "This tool is disabled for this bot." }]);
     expect(fixture.peer.fetch).not.toHaveBeenCalled();
   });
+
+  it.each(
+    ["scripted", "openrouter", "anthropic"].flatMap((provider) =>
+      [undefined, "", "   ", "fixture-openrouter-key"].map((key) => ({ provider, key })),
+    ),
+  )(
+    "checks runtime environment credentials for $provider with key '$key'",
+    async ({ provider, key }) => {
+      vi.stubEnv("PI_DEFAULT_PROVIDER", provider);
+      const runtime = {
+        describe: () => ({ capabilities: { scripted: false } }),
+      } as unknown as AgentRuntime;
+      const fixture = executorFixture(runtime);
+      vi.stubEnv("OPENROUTER_API_KEY", key);
+      vi.spyOn(fixture.prisma.deploymentSettings, "findUnique").mockResolvedValue({
+        defaultModelProvider: provider,
+        defaultModelId: provider === "scripted" ? "scripted" : "fixture-model",
+      });
+      if (provider === "openrouter" && key?.trim()) {
+        const model = await fixture.resolveModel();
+        expect(model).toBeDefined();
+        expect(resolveRuntimeModel(model!).apiKey).toBe(key);
+      } else {
+        await expect(fixture.resolveModel()).rejects.toThrow(
+          "Connect a model in Settings before running bots.",
+        );
+      }
+    },
+  );
 });

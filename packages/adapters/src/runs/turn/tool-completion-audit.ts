@@ -1,12 +1,21 @@
 import type { AgentToolCompletion } from "@rakazo/adapter-kit";
+
 import { redactSecrets } from "@rakazo/core";
+
 import type { ThreadEvents } from "@rakazo/db";
+
 import { RunHistoryWriteError } from "@rakazo/db";
+
 import { getLogger } from "@rakazo/logging";
+
 import { isToolPauseResult } from "../../approvals/approval-effect.js";
+
 import { sanitizeConnectorError } from "../../integrations/connector-safety.js";
+
 import type { ToolRefusal } from "./tool-refusal.js";
+
 import { refusalCode } from "./tool-refusal.js";
+
 import { isFailedToolResult, toolResultError } from "./tool-result-error.js";
 
 function isAuditableToolResult(value: unknown): value is {
@@ -17,8 +26,18 @@ function isAuditableToolResult(value: unknown): value is {
   return (
     Boolean(value) &&
     typeof value === "object" &&
-    (value as { kind?: unknown }).kind === "agent_tool_result" &&
-    Array.isArray((value as { content?: unknown }).content)
+    (
+      value as {
+        kind?: unknown;
+      }
+    ).kind === "agent_tool_result" &&
+    Array.isArray(
+      (
+        value as {
+          content?: unknown;
+        }
+      ).content,
+    )
   );
 }
 
@@ -33,9 +52,19 @@ export function toolCompletionFromResult(
 
 /** A command's exit code, from the result itself or its details, when the tool reports one. */
 function exitCode(result: unknown): number | undefined {
-  for (const value of [result, (result as { details?: unknown } | null)?.details]) {
+  for (const value of [
+    result,
+    (
+      result as {
+        details?: unknown;
+      } | null
+    )?.details,
+  ]) {
     if (!value || typeof value !== "object") continue;
-    const { code, exitCode } = value as { code?: unknown; exitCode?: unknown };
+    const { code, exitCode } = value as {
+      code?: unknown;
+      exitCode?: unknown;
+    };
     if (typeof code === "number") return code;
     if (typeof exitCode === "number") return exitCode;
   }
@@ -77,10 +106,13 @@ export function toolCompletionAuditPayload(
     payload.error = sanitizeConnectorError(error, secrets);
   }
   if (!isAuditableToolResult(completion.result)) return payload;
-
   payload.contentTypes = completion.result.content.flatMap((part) => {
     if (!part || typeof part !== "object") return [];
-    const type = (part as { type?: unknown }).type;
+    const type = (
+      part as {
+        type?: unknown;
+      }
+    ).type;
     return type === "text" || type === "image" ? [type] : [];
   });
   const details = completion.result.details;
@@ -104,8 +136,15 @@ export function toolCompletionAuditPayload(
 }
 
 export async function appendToolCompletionAudit(
-  deps: { events: Pick<ThreadEvents, "append"> },
-  target: { spaceId: string; threadId: string; botId: string; runId: string },
+  deps: {
+    events: Pick<ThreadEvents, "append">;
+  },
+  target: {
+    spaceId: string;
+    threadId: string;
+    botId: string;
+    runId: string;
+  },
   completion: AgentToolCompletion,
   secrets: string[] = [],
 ): Promise<void> {

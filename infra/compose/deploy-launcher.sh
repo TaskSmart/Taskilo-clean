@@ -12,6 +12,13 @@ APP_DIR="${RAKAZO_DEPLOY_DIR:-/srv/rakazo}"
 [[ "${APP_DIR}" == /* ]] || { echo "RAKAZO_DEPLOY_DIR must be an absolute path" >&2; exit 1; }
 
 cd "${APP_DIR}"
+# The dedicated staging key is restricted to this command. Production still fetches main.
+if [[ "${RAKAZO_DEPLOY_FROM_STDIN:-false}" == true ]]; then
+  [[ "${SSH_ORIGINAL_COMMAND:-}" =~ ^deploy-staging[[:space:]]([0-9a-f]{40})$ ]] || exit 1
+  export RAKAZO_DEPLOY_REVISION="${BASH_REMATCH[1]}"
+  export RAKAZO_DEPLOY_FROM_STDIN
+  exec bash -c "$(git show HEAD:infra/compose/deploy-main.sh)"
+fi
 git fetch --quiet --prune origin main
 # Run it from memory: the deploy resets the checkout, which would rewrite a script file that bash
 # is still reading.

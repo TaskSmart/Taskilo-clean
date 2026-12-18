@@ -21,6 +21,8 @@ test("changing language updates settings overflow without resizing", async ({ pa
   const english = await overflow();
 
   const language = settings.getByTestId("ui-locale-select");
+  await expect(language).toBeInViewport();
+  await captureScreenshot(page, testInfo, "settings-language-first");
   await language.click();
   await page.getByRole("option", { name: "Deutsch", exact: true }).click();
   await expect(settings.getByRole("heading", { name: "Allgemein", exact: true })).toBeVisible();
@@ -178,7 +180,7 @@ test("settings shell is two-pane and deep-links Models Memory Voice Usage", asyn
   await expect(settings).toHaveAttribute("data-settings-section", "memory");
   await expect(settings.getByTestId("memory-settings")).toBeVisible();
   const memory = settings.getByTestId("memory-settings");
-  await memory.getByRole("button", { name: "Connect memory provider", exact: true }).click();
+  await memory.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(memory.getByLabel("Provider")).toBeVisible();
   await chooseOption(memory.getByLabel("Provider"), "Serenity");
   await expect(memory.getByLabel("MCP endpoint")).toBeVisible();
@@ -212,7 +214,7 @@ test("Honcho memory settings empty and filled", async ({ page }, testInfo) => {
   const memory = settings.getByTestId("memory-settings");
   await expect(memory.getByLabel("Provider")).toHaveCount(0);
   await captureScreenshot(page, testInfo, "memory-default");
-  await memory.getByRole("button", { name: "Connect memory provider", exact: true }).click();
+  await memory.getByRole("button", { name: "Connect", exact: true }).click();
   await chooseOption(memory.getByLabel("Provider"), "Honcho");
   await expect(memory.getByLabel("API key", { exact: true })).toBeVisible();
   await expect(memory.getByLabel("Workspace", { exact: true })).not.toBeVisible();
@@ -403,4 +405,36 @@ test("desktop notification sound starts off and saves the account choice", async
   await expect(sound).toBeChecked();
   await page.reload();
   await expect(sound).toBeChecked();
+});
+
+test("Mobile Connect uses the configured HTTPS address even on a local web page", async ({
+  page,
+}, testInfo) => {
+  await page.route("**/api/auth/capabilities", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        phonePairing: true,
+        phonePairingOrigin: "https://desktop.example.test",
+      },
+    });
+  });
+  await page.route("**/api/auth/phone-pairing/list", (route) =>
+    route.fulfill({ json: { sessions: [] } }),
+  );
+  await page.route("**/api/auth/phone-pairing/create", (route) =>
+    route.fulfill({
+      json: { code: "x".repeat(43), expiresAt: new Date(Date.now() + 300_000).toISOString() },
+    }),
+  );
+  await signup(page, `mobile-connect-${Date.now()}@rakazo.test`, "password12", "Settings");
+  await completeOnboarding(page);
+  const settings = await openUserSettings(page);
+  await settings.getByTestId("settings-nav-phone").click();
+  await settings.getByRole("button", { name: "Connect a phone" }).click();
+  await expect(page.getByText("https://desktop.example.test", { exact: true })).toBeVisible();
+  await expect(page.getByRole("img", { name: "Phone pairing QR code" })).toBeVisible();
+  await captureScreenshot(page, testInfo, "mobile-connect-qr");
 });

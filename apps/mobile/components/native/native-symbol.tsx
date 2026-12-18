@@ -31,11 +31,17 @@ export function NativeSymbol({
       tintColor={tint}
       weight={weight}
       resizeMode="scaleAspectFit"
+      // The Android glyph is a font character: leave it out of the label its row is read by.
       fallback={
         typeof android === "string" ? (
-          <Ionicons name={android} size={size} color={tint} />
+          <Ionicons name={android} size={size} color={tint} importantForAccessibility="no" />
         ) : (
-          <MaterialDesignIcons name={android.material} size={size} color={tint} />
+          <MaterialDesignIcons
+            name={android.material}
+            size={size}
+            color={tint}
+            importantForAccessibility="no"
+          />
         )
       }
     />

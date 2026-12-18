@@ -15,14 +15,9 @@ import {
   SHIPPED_BOT_AVATAR_VIEWBOX,
   shippedBotAvatarShapePath,
 } from "./bot-avatar-shapes.js";
-import {
-  LOGO_AVATAR_BODY_Y,
-  LOGO_AVATAR_EYES,
-  LOGO_AVATAR_VIEWBOX,
-  LOGO_BODY_PATH,
-  logoAvatarEyeInk,
-} from "./logo-avatar-art.js";
-import { logoAvatarTraits } from "./logo-avatar-traits.js";
+import { botCompanionId, taskiloPetSvg } from "./companions.js";
+import { robotAvatarColor, superbotAvatarSource } from "./superbot-avatar.js";
+import { taskiloBotAvatarSource } from "./taskilo-bot-avatar.js";
 
 /** A static notification portrait, with the same identity, saved photo and silhouette as chat. */
 export function notificationAvatarSource(bot: {
@@ -30,10 +25,24 @@ export function notificationAvatarSource(bot: {
   color: string;
   avatarSet?: string | null;
 }): string {
+  const avatarSet =
+    bot.avatarSet === "rakazo" || bot.avatarSet === "organic" ? bot.avatarSet : undefined;
+  const companion = botCompanionId(bot.color, avatarSet);
+  if (companion) return `data:image/svg+xml,${encodeURIComponent(taskiloPetSvg(companion))}`;
   const parsed = BotAvatarValueSchema.safeParse(bot.color).success
-    ? parseBotAvatarValue(bot.color)
+    ? parseBotAvatarValue(bot.color, avatarSet)
     : null;
   if (parsed?.kind === "image") return parsed.imageUrl;
+  if (parsed?.kind === "taskilo") {
+    return taskiloBotAvatarSource(resolvePersonaColorDef(bot.id, parsed.color).hex, parsed.type);
+  }
+  if (avatarSet !== undefined) {
+    return superbotAvatarSource(
+      robotAvatarColor(bot.color, bot.id),
+      bot.id,
+      parsed?.kind === "shape" ? parsed.shapeIndex : undefined,
+    );
+  }
   const color = resolvePersonaColorDef(
     bot.id,
     parsed && "color" in parsed ? parsed.color : bot.color,
@@ -44,14 +53,6 @@ export function notificationAvatarSource(bot: {
   if (parsed?.kind === "shape") {
     viewBox = SHIPPED_BOT_AVATAR_VIEWBOX;
     body = `<path d="${shippedBotAvatarShapePath(parsed.shapeIndex)}" fill="${color}"/>${barEyes(SHIPPED_BOT_AVATAR_EYES, botEyeInk(color, lightTokens))}`;
-  } else if (bot.avatarSet === "rakazo") {
-    const fill = logoAvatarTraits(bot.id, color).color;
-    const { width, height, leftCx, rightCx, cy } = LOGO_AVATAR_EYES;
-    const eyes = [leftCx, rightCx]
-      .map((cx) => `<ellipse cx="${cx}" cy="${cy}" rx="${width / 2}" ry="${height / 2}"/>`)
-      .join("");
-    viewBox = LOGO_AVATAR_VIEWBOX;
-    body = `<g transform="translate(0 ${LOGO_AVATAR_BODY_Y})"><path d="${LOGO_BODY_PATH}" fill="${fill}"/><g fill="${logoAvatarEyeInk(fill, lightTokens)}">${eyes}</g></g>`;
   } else {
     const seed = avatarIdentitySeed(bot.id);
     viewBox = ORGANIC_AVATAR_VIEWBOX;

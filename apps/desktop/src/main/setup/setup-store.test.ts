@@ -90,3 +90,44 @@ describe("setup store", () => {
     await expect(readSetup(userData)).resolves.toBeNull();
   });
 });
+
+const fakeEncryption = {
+  available: () => true,
+  encrypt: (value: string) => Buffer.from(value).reverse(),
+  decrypt: (value: Uint8Array) => Buffer.from(value).reverse().toString(),
+};
+it("encrypts server access values, binds them to the origin, and fails closed when storage is locked", async () => {
+  const setup = {
+    mode: "existing" as const,
+    serverUrl: "https://app.example.com",
+    headers: { "X-Access": "fake-service-credential" },
+  };
+  await writeSetup(userData, setup, fakeEncryption);
+  const raw = await readFile(setupFilePath(userData), "utf8");
+  expect(raw).not.toContain("fake-service-credential");
+  expect(raw).not.toContain("X-Access");
+  await expect(readSetup(userData, fakeEncryption)).resolves.toEqual(setup);
+  await expect(readSetup(userData)).resolves.toBeNull();
+  await writeFile(
+    setupFilePath(userData),
+    raw.replace("https://app.example.com", "https://other.example.com"),
+  );
+  await expect(readSetup(userData, fakeEncryption)).resolves.toBeNull();
+});
+it("keeps the old setup on encryption failure and rejects plaintext credentials", async () => {
+  const old = { mode: "existing" as const, serverUrl: "https://app.example.com" };
+  await writeSetup(userData, old);
+  await expect(
+    writeSetup(
+      userData,
+      { ...old, headers: { "X-Access": "fake" } },
+      { ...fakeEncryption, available: () => false },
+    ),
+  ).rejects.toThrow("Secure credential storage is unavailable.");
+  await expect(readSetup(userData)).resolves.toEqual(old);
+  await writeFile(
+    setupFilePath(userData),
+    JSON.stringify({ ...old, headers: { "X-Access": "fake" } }),
+  );
+  await expect(readSetup(userData, fakeEncryption)).resolves.toBeNull();
+});

@@ -14,8 +14,8 @@ export function NativeSegmentedControl<T extends string>({
   disabled = false,
 }: NativeSegmentedControlProps<T>) {
   const scheme = useResolvedAppearance();
-  const selected = options.some((option) => option.value === value) ? value : undefined;
   const select = selectionChangeHandler(value, disabled, onChange);
+  const selected = options.some((option) => option.value === value) ? value : undefined;
   if (selected === undefined) {
     return (
       <SegmentedPills

@@ -80,6 +80,7 @@ import { PluginSubmissionsPanel } from "./PluginSubmissionsPanel";
 
 const submission: PluginSubmission = {
   id: "submission-1",
+  revision: 3,
   email: "maker@example.test",
   name: "Notes",
   website: "https://notes.example.test",
@@ -161,13 +162,13 @@ it("shows the page a claim is for", async () => {
     );
   });
   await vi.waitFor(() => {
-    if (!container.querySelector('a[href="https://rakazo.com/integrations/notes/"]'))
+    if (!container.querySelector('a[href="https://taskilo.ai/integrations/notes/"]'))
       throw new Error("Loading");
   });
   const row = container.querySelector('[data-testid="plugin-submission"]');
   const links = [...(row?.querySelectorAll("a") ?? [])].map((link) => link.getAttribute("href"));
   expect(links).toEqual([
-    "https://rakazo.com/integrations/notes/",
+    "https://taskilo.ai/integrations/notes/",
     submission.website,
     "mailto:owner@notes.example.test",
   ]);
@@ -181,7 +182,9 @@ it("approves a submission once, holds both decisions meanwhile, then lists it ag
     button("Approve").click();
     button("Approve").click();
   });
-  expect(api.review.mock.calls).toEqual([[{ id: submission.id, decision: "approve" }]]);
+  expect(api.review.mock.calls).toEqual([
+    [{ id: submission.id, revision: submission.revision, decision: "approve" }],
+  ]);
   expect(button("Approving…").disabled).toBe(true);
   expect(button("Reject").disabled).toBe(true);
 
@@ -245,6 +248,7 @@ it("rejects only with a reason and sends it", async () => {
   await act(async () => submit.click());
   expect(api.review).toHaveBeenCalledWith({
     id: submission.id,
+    revision: submission.revision,
     decision: "reject",
     reason: "The repository has no plugin manifest.",
   });

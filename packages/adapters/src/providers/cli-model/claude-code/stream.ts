@@ -21,16 +21,18 @@ import {
   getCurrentSystemPrompt,
   getCurrentTools,
   parseStreamingJson,
-  parseToolCallArguments,
 } from "@earendil-works/pi-ai";
-import {
-  splitErrorToolResultImages,
-  transformMessages,
-} from "@earendil-works/pi-ai/api/transform-messages";
+
+import { transformMessages } from "@earendil-works/pi-ai/api/transform-messages";
+
 import { bestEffort, getLogger } from "@rakazo/logging";
+
 import { sanitizeSensitiveText } from "../../../runtime/pi/pi-runtime-errors.js";
+
 import { modelStreamIdleTimeoutMs } from "../../../runtime/pi/pi-runtime-limits.js";
+
 import type { ClaudeCodeProcess } from "./cli.js";
+
 import {
   CLAUDE_CODE_NOT_INSTALLED_ERROR,
   CLAUDE_CODE_SIGNED_OUT_ERROR,
@@ -38,7 +40,9 @@ import {
   claudeCodeEnv,
   startClaudeCode,
 } from "./cli.js";
+
 import type { SavedSession } from "./sessions.js";
+
 import {
   cliConfigDir,
   entryBefore,
@@ -52,12 +56,13 @@ import {
 
 /** The CLI lists each MCP tool as `mcp__<server>__<tool>`. */
 const TOOL_SERVER = "rakazo";
+
 const TOOL_PREFIX = `mcp__${TOOL_SERVER}__`;
 
 /**
- * A stdio MCP server that only lists Rakazo's tools to the CLI. It never runs one: the CLI runs
+ * A stdio MCP server that only lists Taskilo's tools to the CLI. It never runs one: the CLI runs
  * in `dontAsk` mode with nothing allowed and stops after one turn, so a tool call comes back to
- * Rakazo, which runs it with its own approvals.
+ * Taskilo, which runs it with its own approvals.
  */
 const INVENTORY_SERVER = `import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -77,7 +82,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "tools/list") {
     send({ id, result: { tools } });
   } else if (method === "tools/call") {
-    send({ id, result: { isError: true, content: [{ type: "text", text: "Rakazo runs its tools itself." }] } });
+    send({ id, result: { isError: true, content: [{ type: "text", text: "Taskilo runs its tools itself." }] } });
   } else if (method === "ping") {
     send({ id, result: {} });
   } else {
@@ -87,9 +92,13 @@ for await (const line of createInterface({ input: process.stdin })) {
 `;
 
 type Block = Record<string, unknown>;
+
 interface Frame {
   type: "user" | "assistant";
-  message: { role: "user" | "assistant"; content: Block[] };
+  message: {
+    role: "user" | "assistant";
+    content: Block[];
+  };
   shouldQuery?: false;
 }
 
@@ -137,9 +146,19 @@ function assistantBlocks(message: AssistantMessage): Block[] {
   });
 }
 
-function toolResultBlocks(message: ToolResultMessage): { result: Block; after: Block[] } {
+function toolResultBlocks(message: ToolResultMessage): {
+  result: Block;
+  after: Block[];
+} {
   // Anthropic rejects images in an error result; they follow the turn's results instead.
-  const split = message.isError ? splitErrorToolResultImages(message) : undefined;
+  const images = message.isError ? message.content.filter((block) => block.type === "image") : [];
+  const split = images.length
+    ? {
+        content: message.content.filter((block) => block.type !== "image"),
+        images,
+        caption: `Images from the failed ${message.toolName} tool call:`,
+      }
+    : undefined;
   const content = contentBlocks(split?.content ?? message.content);
   return {
     result: {
@@ -321,11 +340,11 @@ async function exitError(child: ClaudeCodeProcess, during: string): Promise<Erro
   );
 }
 
-/** Read-only helpers the CLI adds for any MCP server; Rakazo's server offers no resources. */
+/** Read-only helpers the CLI adds for any MCP server; Taskilo's server offers no resources. */
 const MCP_RESOURCE_TOOLS = new Set(["ListMcpResourcesTool", "ReadMcpResourceTool"]);
 
 /**
- * The CLI must offer Rakazo's tools only: its own tools stay off, and when the request has tools
+ * The CLI must offer Taskilo's tools only: its own tools stay off, and when the request has tools
  * the tool server must be connected, so the model never answers without them.
  */
 function checkInit(event: Record<string, unknown>, expectTools: boolean): void {
@@ -340,9 +359,13 @@ function checkInit(event: Record<string, unknown>, expectTools: boolean): void {
   }
   const server = (Array.isArray(event.mcp_servers) ? event.mcp_servers : []).find(
     (entry) => entry && typeof entry === "object" && entry.name === TOOL_SERVER,
-  ) as { status?: unknown } | undefined;
+  ) as
+    | {
+        status?: unknown;
+      }
+    | undefined;
   if (expectTools && server?.status !== "connected") {
-    throw new Error("Claude Code could not load Rakazo's tools.");
+    throw new Error("Claude Code could not load Taskilo's tools.");
   }
 }
 
@@ -358,7 +381,9 @@ interface OpenBlock {
 export function streamClaudeCode(
   model: Model<Api>,
   context: TranscriptContext,
-  options: SimpleStreamOptions & { assertAllowed?: () => Promise<void> } = {},
+  options: SimpleStreamOptions & {
+    assertAllowed?: () => Promise<void>;
+  } = {},
 ): AssistantMessageEventStream {
   const stream = createAssistantMessageEventStream();
   const output: AssistantMessage = {
@@ -375,8 +400,18 @@ export function streamClaudeCode(
     let child: ClaudeCodeProcess | undefined;
     let files: string | undefined;
     /** The session this step continues, and the sessions it started, settled at the end. */
-    let taken: { session: SavedSession; key: string } | undefined;
-    let place: { configDir: string; cwd: string } | undefined;
+    let taken:
+      | {
+          session: SavedSession;
+          key: string;
+        }
+      | undefined;
+    let place:
+      | {
+          configDir: string;
+          cwd: string;
+        }
+      | undefined;
     const launched: string[] = [];
     let saved: string | undefined;
     let refused = false;
@@ -467,7 +502,6 @@ export function streamClaudeCode(
       const configDir = tokenConfig?.sessionsDir ?? cliConfigDir(env, cwd);
       place = { configDir, cwd };
       const idleMs = modelStreamIdleTimeoutMs();
-
       // A session that cannot be continued (gone, or refused by the CLI) is replayed in full.
       for (const resume of resumable ? [resumable, undefined] : [undefined]) {
         let answered = false;
@@ -495,7 +529,6 @@ export function streamClaudeCode(
           );
           const running = child;
           const read = () => nextEvent(running, options.signal, idleMs);
-
           for (const frame of resume ? frames.slice(resume.held) : frames) {
             options.signal?.throwIfAborted();
             const write = running.write(`${JSON.stringify(frame)}\n`).then(
@@ -521,7 +554,6 @@ export function streamClaudeCode(
             }
           }
           running.closeInput();
-
           const blocks = new Map<number, OpenBlock>();
           let started = false;
           const start = () => {
@@ -731,8 +763,18 @@ export function streamClaudeCode(
                     partial: output,
                   });
                 } else {
-                  const parsed = parseToolCallArguments(open.json || "{}");
-                  const toolCall: ToolCall = Object.assign(block, parsed);
+                  // Streaming previews may repair partial JSON. A completed call must be exact.
+                  let args: unknown;
+                  try {
+                    args = JSON.parse(open.json || "{}");
+                  } catch (error) {
+                    if (!(error instanceof SyntaxError)) throw error;
+                    throw new Error("Invalid JSON in tool arguments.");
+                  }
+                  if (!args || typeof args !== "object" || Array.isArray(args)) {
+                    throw new Error("Tool arguments must be an object.");
+                  }
+                  const toolCall: ToolCall = Object.assign(block, { arguments: args });
                   stream.push({
                     type: "toolcall_end",
                     contentIndex: open.index,

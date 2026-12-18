@@ -1,4 +1,5 @@
 import { ModelAccountError, ModelOutputError, TransientModelError } from "@rakazo/adapter-kit";
+
 import {
   MODEL_CONTEXT_TOO_SMALL_ERROR,
   MODEL_CREDITS_EXHAUSTED_ERROR,
@@ -6,6 +7,7 @@ import {
   MODEL_UNPRICED_FOR_CREDITS_ERROR,
   modelFallbackFailure,
 } from "@rakazo/core";
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const provider = vi.hoisted(() => ({ errorMessage: "", rejectRequest: false, status: 400 }));
@@ -18,7 +20,6 @@ vi.mock("@earendil-works/pi-agent-core", () => ({
         streamFn: (model: unknown, context: unknown, options: unknown) => AsyncIterable<unknown>;
       },
     ) {}
-
     subscribe() {}
     async prompt() {
       if (!provider.rejectRequest) return;
@@ -28,7 +29,10 @@ vi.mock("@earendil-works/pi-agent-core", () => ({
         {},
       );
       // Drain the request so its response hooks run; the agent keeps the failed reply.
-      for await (const event of stream as AsyncIterable<{ type: string; error?: unknown }>) {
+      for await (const event of stream as AsyncIterable<{
+        type: string;
+        error?: unknown;
+      }>) {
         if (event.type === "error") this.state.messages.push(event.error);
       }
     }
@@ -46,12 +50,15 @@ vi.mock("@earendil-works/pi-ai/providers/all", async () => {
         id: "gpt-test",
         api: "openai-codex-responses",
         input: ["text"],
-        contextWindow: 200_000,
-        maxTokens: 32_000,
+        contextWindow: 200000,
+        maxTokens: 32000,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       }),
       streamSimple: (
-        model: { provider: string; id: string },
+        model: {
+          provider: string;
+          id: string;
+        },
         _context: unknown,
         options: {
           onPayload?: (body: unknown, model: unknown) => unknown;
@@ -90,6 +97,10 @@ vi.mock("@earendil-works/pi-ai/providers/all", async () => {
   };
 });
 
+vi.mock("../../index.js", () => ({
+  supplementPiModels: (models: unknown) => models,
+}));
+
 vi.mock("./models/pi-local-provider.js", () => ({
   registerLocalProvider: (models: unknown) => models,
 }));
@@ -101,6 +112,7 @@ vi.mock("./models/pi-openai-compatible-provider.js", () => ({
 }));
 
 import { rejectedRequestsOf } from "../provider-request-shape.js";
+
 import { PiAgentRuntime } from "./pi-runtime.js";
 
 function consume(model = { provider: "openai-codex", id: "gpt-test" }) {
@@ -133,7 +145,9 @@ function consume(model = { provider: "openai-codex", id: "gpt-test" }) {
 describe("Pi runtime errors", () => {
   beforeEach(() => {
     provider.errorMessage = "Request was aborted by policy";
+
     provider.rejectRequest = false;
+
     provider.status = 400;
   });
 
@@ -168,6 +182,11 @@ describe("Pi runtime errors", () => {
     const failure = consume();
     await expect(failure).rejects.toBeInstanceOf(TransientModelError);
     await expect(failure).rejects.toThrow("overloaded");
+  });
+
+  it("keeps a dropped connection transient", async () => {
+    provider.errorMessage = "WebSocket closed 1006";
+    await expect(consume()).rejects.toBeInstanceOf(TransientModelError);
   });
 
   it.each([
@@ -288,6 +307,33 @@ describe("Pi runtime errors", () => {
   );
 });
 
+it.each([
+  "SAFETY",
+  "PROHIBITED_CONTENT",
+  '400: {"code":"data_inspection_failed","message":"Input text data may contain inappropriate content."}',
+  '503: {"code":"data_inspection_failed","message":"Request timed out in rejected content"}',
+])("preserves an expected output failure through runtime sanitization: %s", async (message) => {
+  provider.errorMessage = message;
+  await expect(consume()).rejects.toBeInstanceOf(ModelOutputError);
+});
+
+it("marks a hosting-region restriction as a model-account choice", async () => {
+  provider.errorMessage =
+    '400: {"type":"invalid_request_error","message":"This example model is hosted outside Europe and the United States. Select Global in privacy settings to use it."}';
+  await expect(consume()).rejects.toBeInstanceOf(ModelAccountError);
+});
+
+it("keeps an unrecognized provider/server fault unexpected", async () => {
+  provider.errorMessage = "Unexpected provider serialization bug";
+  try {
+    await consume();
+    throw new Error("did not fail");
+  } catch (error) {
+    expect(error?.constructor).toBe(Error);
+    expect((error as Error).message).toBe(provider.errorMessage);
+  }
+});
+
 describe("Pi runtime errors after every backup failed", () => {
   const timedOut = "Request timed out.";
   const freeTier =
@@ -298,12 +344,11 @@ describe("Pi runtime errors after every backup failed", () => {
     error: {
       message: "Rate limit exceeded: free-models-per-day",
       code: 429,
-      metadata: { headers: { "X-RateLimit-Reset": String(Date.now() + 10 * 60 * 60_000) } },
+      metadata: { headers: { "X-RateLimit-Reset": String(Date.now() + 10 * 60 * 60000) } },
     },
   })}`;
   const rateLimited =
     '429 {"type":"error","error":{"type":"rate_limit_error","message":"Rate limited"}}';
-
   function exhausted(primaryError: string, reasons: string[], skipped: string[] = []) {
     return modelFallbackFailure(primaryError, [
       ...reasons.map((reason, index) => ({
@@ -320,7 +365,6 @@ describe("Pi runtime errors after every backup failed", () => {
       })),
     ]);
   }
-
   it.each([
     ["every model timed out", exhausted(timedOut, [timedOut, timedOut]), TransientModelError],
     [
@@ -358,7 +402,6 @@ describe("Pi runtime errors after every backup failed", () => {
     await expect(failure).rejects.toBeInstanceOf(kind);
     await expect(failure).rejects.toThrow(message);
   });
-
   it("credits a backup's bare 400 to its own endpoint, not to the primary's provider", async () => {
     const rejected = '400 "Invalid request parameters"';
     const chain = (backupProvider: string) =>
@@ -370,7 +413,6 @@ describe("Pi runtime errors after every backup failed", () => {
     provider.errorMessage = chain("fake-provider");
     await expect(consume()).rejects.not.toBeInstanceOf(ModelAccountError);
   });
-
   it("keeps the chain a server error when any failure is unexplained", async () => {
     provider.errorMessage = exhausted(timedOut, [freeTier, unknown]);
     const failure = consume();

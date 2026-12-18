@@ -28,13 +28,16 @@ function regenerate(directory) {
       "package/ios/HelloWorld.xcodeproj/project.pbxproj",
     ]),
   );
+  const staging = { ...config.expo, name: "Example Staging" };
   const project = xcode.project(file);
   project.parseSync();
-  addWatchTarget(project, directory, NAME, config.expo);
-  writeFileSync(file, project.writeSync());
+  addWatchTarget(project, directory, NAME, staging);
+  const serialized = project.writeSync();
+  writeFileSync(file, serialized);
+  expect(serialized).toContain('INFOPLIST_KEY_CFBundleDisplayName = "Example Staging";');
   const regenerated = xcode.project(file);
   regenerated.parseSync();
-  addWatchTarget(regenerated, directory, NAME, config.expo);
+  addWatchTarget(regenerated, directory, NAME, staging);
   return regenerated;
 }
 

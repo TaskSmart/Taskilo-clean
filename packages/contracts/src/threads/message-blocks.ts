@@ -5,6 +5,9 @@ import {
   LoginFieldLabels,
   OneTimeCodeTarget,
 } from "../bots/bot-secrets.js";
+import { CoachLogBlock } from "../coach/coach-log.js";
+import { CoachPlanBlock } from "../coach/coach-plan.js";
+import { CoachCheckInBlock, CoachSummaryBlock } from "../coach/coach-summary.js";
 import { Id, ThinkingLevelSchema } from "../ids.js";
 import { AgentImportSetupItemSchema } from "../integrations/agent-import-setup.js";
 import { McpTransportSchema } from "../integrations/mcp.js";
@@ -120,7 +123,16 @@ const RoutineUpdateApproval = z.object({
 export type RoutineUpdateApproval = z.infer<typeof RoutineUpdateApproval>;
 
 export const MessageBlock = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("text"), text: z.string() }),
+  z.object({
+    kind: z.literal("text"),
+    text: z.string(),
+    /** Said for clients too old to show the message's card; current clients leave it out. */
+    fallback: z.literal(true).optional(),
+  }),
+  CoachSummaryBlock,
+  CoachCheckInBlock,
+  CoachPlanBlock,
+  CoachLogBlock,
   z.object({
     kind: z.literal("card"),
     lines: z.array(z.object({ k: z.string(), v: z.string() })),
@@ -145,6 +157,7 @@ export const MessageBlock = z.discriminatedUnion("kind", [
       .optional(),
     detail: z.string().optional(),
     detailFormat: z.enum(["text", "code"]).optional(),
+    approvalReviewUnavailable: z.literal(true).optional(),
     /** A proposed routine edit. The detail remains readable by clients using the plain card. */
     routineUpdate: RoutineUpdateApproval.optional(),
     /** On a payment card, the order as the page shows it, drawn as a receipt in place of `detail`. */
@@ -290,6 +303,7 @@ export const MessageBlock = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("subagent"),
+    background: z.boolean().optional(),
     agentId: z.string(),
     name: z.string(),
     task: z.string(),
@@ -443,6 +457,13 @@ export const MessageBlock = z.discriminatedUnion("kind", [
   }),
 ]);
 export type MessageBlock = z.infer<typeof MessageBlock>;
+
+/** The blocks a current client shows: text kept only for older clients is left out. */
+export function shownMessageBlocks<Block extends MessageBlock>(blocks: Block[]): Block[] {
+  return blocks.some((block) => block.kind === "text" && block.fallback)
+    ? blocks.filter((block) => !(block.kind === "text" && block.fallback))
+    : blocks;
+}
 
 /** One call a reply kept for the bot's later turns: what it was sent and what came back. */
 export const ToolStepCallSchema = z.object({

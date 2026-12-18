@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
-
 import type { ReactNode } from "react";
+
 import { act, createElement } from "react";
+
 import type { Root } from "react-dom/client";
+
 import { createRoot } from "react-dom/client";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("react-native", () => {
@@ -32,6 +35,9 @@ vi.mock("react-native", () => {
       createElement("span", { "data-style": JSON.stringify(flatten(props.style)) }, props.children),
   };
 });
+
+vi.mock("../../lib/i18n/i18n", () => ({ useI18n: () => ({ t: (text: string) => text }) }));
+
 vi.mock("../../lib/native/native", () => ({
   useMobileTokens: () => ({ primary: "ink", unread: "unread-blue" }),
 }));
@@ -50,13 +56,11 @@ describe("UnreadDivider", () => {
     act(() => root.unmount());
     vi.unstubAllGlobals();
   });
-
   it("avoids extra top spacing after a time separator", () => {
     act(() => root.render(<UnreadDivider afterSeparator />));
     const row = container.firstElementChild as HTMLElement;
     expect(JSON.parse(row.dataset.style!).paddingTop).toBe(0);
   });
-
   it("reads as one element, New messages, with an uppercase New between two unread-blue hairlines", () => {
     act(() => root.render(<UnreadDivider />));
     const row = container.firstElementChild as HTMLElement;

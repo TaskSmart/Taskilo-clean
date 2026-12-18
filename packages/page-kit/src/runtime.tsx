@@ -28,6 +28,8 @@ type PageBoot = {
   reviewAnchor?: string;
   reviewAnchorOccurrence?: number;
   state?: unknown;
+  /** Values the app read for this reader, filling sources the page declares. */
+  sources?: Record<string, unknown>;
 };
 
 type PageFactory = (exports: { default?: unknown }, ...globals: unknown[]) => void;
@@ -184,6 +186,14 @@ function reportSections(host: HTMLElement, anchor?: string, anchorOccurrence?: n
   }).observe(host, { childList: true, characterData: true, subtree: true, attributes: true });
 }
 
+function fillSources(sources: PageBoot["sources"]) {
+  const declared = (globalThis as { __rakazoPageSources?: Record<string, unknown> })
+    .__rakazoPageSources;
+  if (!declared || !sources || typeof sources !== "object") return;
+  for (const [id, value] of Object.entries(sources))
+    if (Object.hasOwn(declared, id)) declared[id] = value;
+}
+
 function mount(boot: PageBoot) {
   document.documentElement.dataset.theme = boot.theme === "light" ? "light" : "dark";
   setPageImages(boot.images);
@@ -196,6 +206,7 @@ function mount(boot: PageBoot) {
   let Page: ComponentType;
   try {
     Page = loadPage(boot.code);
+    fillSources(boot.sources);
   } catch (error) {
     root.render(
       <ErrorPanel

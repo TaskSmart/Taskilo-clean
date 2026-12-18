@@ -1,13 +1,20 @@
+export { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible";
+
 export { AppMarkStack } from "./app-mark-stack.js";
+export { type AvatarStyle, AvatarStyleProvider, useAvatarStyle } from "./avatar-style.js";
 export {
   BOT_COLORS,
-  BOT_MASCOT_SHAPES,
   BotAvatar,
   BotShapePreview,
   DEFAULT_BOT_AVATAR_COLOR,
+  DEFAULT_GROK_BOT_COLOR,
   defaultBotAvatarValue,
+  GROK_BOT_COLORS,
+  GROK_MASCOT_SHAPES,
+  GrokShapePreview,
   parseBotAvatar,
   resolvePersonaColorDef,
+  resolvePersonaShape,
   Wordmark,
 } from "./bot-avatar.js";
 export type { BotAvatarActivitySource } from "./bot-avatar-activity.js";
@@ -54,8 +61,20 @@ export * from "./components/ui/toggle-group.js";
 export * from "./components/ui/tooltip.js";
 export { useCopyText, writeClipboard } from "./copy-text";
 export { CopyTextFallback } from "./copy-text-fallback";
+
 export { GroupAvatar, type GroupAvatarMember, type GroupAvatarProps } from "./group-avatar.js";
+
 export { cn } from "./lib/utils.js";
 export { LogoAvatar } from "./logo-avatar.js";
+export { ModelProviderLogo, ProviderLogo } from "./model-provider-logo.js";
 export { ModelSettingsFields } from "./model-settings-fields.js";
-export { SectionHeading } from "./section-heading.js";
+export * from "./section-heading.js";
+export type { TaskiloMascotState } from "./taskilo-companion.js";
+export {
+  botCompanionId,
+  TASKILO_COMPANIONS,
+  TASKILO_MARK_URL,
+  TASKILO_MASCOT_CLASSES,
+  TaskiloCompanionAvatar,
+  TaskiloCompanionPreview,
+} from "./taskilo-companion.js";

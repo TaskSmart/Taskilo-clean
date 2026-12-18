@@ -7,8 +7,7 @@ import type {
 import type { Attributes, Context, Link, Span, SpanContext, Tracer } from "@opentelemetry/api";
 import { getLogContext } from "@rakazo/logging";
 
-// The OTel packages load on demand: this module is only reached through a dynamic import, and
-// bundling inlines it, so static imports here would still load with every server bundle.
+// Dynamic imports stay lazy when server bundling inlines this optional module.
 const { ROOT_CONTEXT, SpanStatusCode, trace } = await import("@opentelemetry/api");
 
 // Allowlist metadata: unknown attributes (including future Pi payload fields) stay private.
@@ -51,17 +50,7 @@ function attributes(values: SpanAttributes = {}, captureContent: boolean): Attri
   ) as Attributes;
 }
 
-/** The OTel span behind each Pi context this bridge hands out, so a Pi span link can name it. */
-const spanContexts = new WeakMap<TelemetryContext, SpanContext>();
-
-/** A link to a context from another telemetry adapter has no OTel span to point at; drop it. */
-function links(values: readonly SpanLink[] = [], captureContent: boolean): Link[] {
-  return values.flatMap((link) => {
-    const context = spanContexts.get(link.context);
-    return context ? [{ context, attributes: attributes(link.attributes, captureContent) }] : [];
-  });
-}
-
+/** Explicit parent contexts preserve concurrent run/tool hierarchy without global registration. */
 /** Explicit parent contexts preserve concurrent run/tool hierarchy without global registration. */
 export function otelPiContext(
   tracer: Tracer,
@@ -149,6 +138,17 @@ export async function createPiTelemetryExporter() {
     ),
     shutdown: () => provider.shutdown(),
   };
+}
+
+/** The OTel span behind each Pi context this bridge hands out, so a Pi span link can name it. */
+const spanContexts = new WeakMap<TelemetryContext, SpanContext>();
+
+/** A link to a context from another telemetry adapter has no OTel span to point at; drop it. */
+function links(values: readonly SpanLink[] = [], captureContent: boolean): Link[] {
+  return values.flatMap((link) => {
+    const context = spanContexts.get(link.context);
+    return context ? [{ context, attributes: attributes(link.attributes, captureContent) }] : [];
+  });
 }
 
 function correlatedLogContext(): Context {

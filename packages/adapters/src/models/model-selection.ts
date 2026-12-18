@@ -5,6 +5,7 @@ import {
   ConnectionSetupError,
   canonicalPiProviderId,
   selectCompatibleModelCredential,
+  ThinkingLevelSchema,
   usableModelId,
 } from "@rakazo/contracts";
 import { MODEL_UNPRICED_FOR_CREDITS_ERROR } from "@rakazo/core";
@@ -806,21 +807,41 @@ export async function validateBotModelChange(
     provider: string | null;
     model: string | null;
     thinkingLevel?: string | null;
-    current?: { provider: string | null; model: string | null };
+    credentialId?: string | null;
+    current?: { provider: string | null; model: string | null; credentialId?: string | null };
   },
 ): Promise<BotModelChangeResult> {
   const scope = { userId: input.userId, spaceId: input.spaceId };
   const { provider, model } = input;
-  const changing = provider !== input.current?.provider || model !== input.current?.model;
+  if (Boolean(provider) !== Boolean(model) || (input.credentialId && (!provider || !model))) {
+    return { ok: false, error: "Model provider and model id must both be set or both cleared" };
+  }
+  if (input.thinkingLevel && !ThinkingLevelSchema.safeParse(input.thinkingLevel).success) {
+    return { ok: false, error: "Unsupported thinking level" };
+  }
+  const resolution = { credentialId: input.credentialId };
+  const changing =
+    provider !== input.current?.provider ||
+    model !== input.current?.model ||
+    (input.credentialId ?? null) !== (input.current?.credentialId ?? null);
   if (changing && provider && model) {
     if (!modelProviderAllowed(modelProviderAllowlist(), provider)) {
       return { ok: false, error: MODEL_PROVIDER_NOT_ALLOWED_ERROR };
     }
     const hosted =
-      Boolean(deps.hostedProvider) && (await hasHostedModelCredits(deps.prisma, scope, provider));
+      !input.credentialId &&
+      Boolean(deps.hostedProvider) &&
+      (await hasHostedModelCredits(deps.prisma, scope, provider));
     const credential = hosted
       ? null
-      : await findConnectedModelCredential(deps.prisma, deps.secretStore, scope, provider, model);
+      : await findConnectedModelCredential(
+          deps.prisma,
+          deps.secretStore,
+          scope,
+          provider,
+          model,
+          resolution,
+        );
     if (!credential) {
       if (
         hosted &&
@@ -861,6 +882,7 @@ export async function validateBotModelChange(
         scope,
         provider,
         model,
+        resolution,
       );
       if (error) return { ok: false, error };
     } else if (!inCatalog && credential.defaultModel !== model) {
@@ -893,6 +915,7 @@ export async function validateBotModelChange(
         scope,
         effectiveProvider,
         effectiveModelId,
+        resolution,
       );
       if (allowed && !allowed.includes(thinkingLevel)) {
         return { ok: false, error: `Thinking level must be one of: ${allowed.join(", ")}` };
@@ -1075,6 +1098,7 @@ async function validateSelectedModelChoice(
 }
 
 export type ModelChoice = {
+  modelCredentialId?: string | null;
   modelProvider: string | null;
   modelId: string | null;
   thinkingLevel: string | null;
@@ -1094,17 +1118,20 @@ export function runModelChoice(
       modelProvider: run.modelProvider,
       modelId: run.modelId,
       thinkingLevel: run.thinkingLevel,
+      ...(run.modelCredentialId !== undefined ? { modelCredentialId: run.modelCredentialId } : {}),
     };
   }
   return {
     modelProvider: bot.modelProvider,
     modelId: bot.modelId,
     thinkingLevel: bot.thinkingLevel,
+    ...(bot.modelCredentialId !== undefined ? { modelCredentialId: bot.modelCredentialId } : {}),
   };
 }
 
 /** The model columns a routine's run starts with; empty when it follows the bot. */
 export function routineRunModelPin(routine: ModelChoice): {
+  modelCredentialId?: string | null;
   modelProvider?: string;
   modelId?: string;
   thinkingLevel?: string | null;
@@ -1116,6 +1143,9 @@ export function routineRunModelPin(routine: ModelChoice): {
     modelId: routine.modelId,
     thinkingLevel: routine.thinkingLevel,
     modelPinned: true,
+    ...(routine.modelCredentialId !== undefined
+      ? { modelCredentialId: routine.modelCredentialId }
+      : {}),
   };
 }
 
@@ -1132,6 +1162,7 @@ export function inboundRoutineModelPin(routines: readonly ModelChoice[]) {
       pin.modelPinned === first.modelPinned &&
       pin.modelProvider === first.modelProvider &&
       pin.modelId === first.modelId &&
+      (pin.modelCredentialId ?? null) === (first.modelCredentialId ?? null) &&
       (pin.thinkingLevel ?? null) === (first.thinkingLevel ?? null),
   );
   return agreed ? first : {};
@@ -1140,9 +1171,11 @@ export function inboundRoutineModelPin(routines: readonly ModelChoice[]) {
 /** Why a pinned model cannot run on the credential that was found for it. */
 export function pinnedModelCredentialError(
   choice: ModelChoice,
-  credential: { defaultModel: string | null } | null,
+  credential: { id?: string; defaultModel: string | null } | null,
 ): string | undefined {
   if (!choice.modelProvider || !usableModelId(choice.modelId)) return undefined;
+  if (choice.modelCredentialId && credential?.id !== choice.modelCredentialId)
+    return "Connection not found";
   if (!credential) return PINNED_PROVIDER_NOT_CONNECTED;
   // The enabled list lives in the secret, so the run path checks openai-compatible ids.
   if (choice.modelProvider === OPENAI_COMPATIBLE_PROVIDER_ID) return undefined;

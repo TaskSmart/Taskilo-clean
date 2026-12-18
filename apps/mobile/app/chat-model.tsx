@@ -39,7 +39,7 @@ export default function ChatModelScreen() {
   const ready = bot.data && me.data && catalog.data && credentials.data;
   const savedKey =
     bot.data?.modelProvider && bot.data.modelId
-      ? modelOptionKey(bot.data.modelProvider, bot.data.modelId)
+      ? modelOptionKey(bot.data.modelProvider, bot.data.modelId, bot.data.modelCredentialId)
       : "";
   const pendingKey = save.pending ? save.input?.modelKey : undefined;
   const state = ready

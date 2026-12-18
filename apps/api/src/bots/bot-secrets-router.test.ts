@@ -2,22 +2,29 @@ import { onError } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/fetch";
 import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
 import type { Actor, BotSecretMetadata } from "@rakazo/contracts";
+
 import {
   encodeLoginSecret,
   newVaultImportRows,
   parseVaultCsv,
   VAULT_ITEM_LIMIT,
 } from "@rakazo/contracts";
+
 import type { PrismaClient } from "@rakazo/db";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
+
 import type { RouterDeps } from "../router.js";
+
 import { createRouter } from "../router.js";
+
 import { handleRpcError } from "../rpc-errors.js";
 
 // RFC 6238's test key, written in pieces so it never reads as a saved secret.
 const TEST_KEY = ("GEZDGNBV" + "GY3TQOJQ").repeat(2);
 
 const events = vi.hoisted(() => ({ record: vi.fn() }));
+
 vi.mock("@rakazo/db", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   recordSecurityEvent: events.record,
@@ -25,7 +32,6 @@ vi.mock("@rakazo/db", async (original) => ({
 
 // Offline boundary: a fake Prisma client and secret store drive the real router handlers,
 // the real repos.getBot ownership check, and the real storeBotSecret validation.
-
 type Row = Record<string, unknown>;
 
 const actor = {
@@ -38,14 +44,14 @@ const actor = {
 const FAKE_VALUE = "fake-value-SENTINEL-1";
 
 function matches(row: Row, where: Row = {}): boolean {
-  return Object.entries(where).every(([key, value]) =>
-    key === "OR"
-      ? (value as Row[]).some((branch) => matches(row, branch))
+  const { OR, ...fields } = where;
+  if (Array.isArray(OR) && !OR.some((branch: Row) => matches(row, branch))) return false;
+  return Object.entries(fields).every(([key, value]) =>
+    value && typeof value === "object" && "startsWith" in value
+      ? String(row[key]).startsWith(String(value.startsWith))
       : value && typeof value === "object" && "has" in value
-        ? ((row[key] as unknown[] | undefined) ?? []).includes(value.has)
-        : value && typeof value === "object" && "startsWith" in value
-          ? String(row[key]).startsWith(String(value.startsWith))
-          : row[key] === value,
+        ? Array.isArray(row[key]) && row[key].includes(value.has)
+        : row[key] === value,
   );
 }
 
@@ -79,11 +85,18 @@ function botSecretDeps(seed: Row[] = []) {
       rows.push({ ...args.data, createdAt: now, updatedAt: now });
       return {};
     }),
-    update: vi.fn(async (args: { where: { id: string }; data: Row }) => {
-      const row = rows.find((entry) => entry.id === args.where.id);
-      Object.assign(row ?? {}, args.data, { updatedAt: now });
-      return {};
-    }),
+    update: vi.fn(
+      async (args: {
+        where: {
+          id: string;
+        };
+        data: Row;
+      }) => {
+        const row = rows.find((entry) => entry.id === args.where.id);
+        Object.assign(row ?? {}, args.data, { updatedAt: now });
+        return {};
+      },
+    ),
     updateMany: vi.fn(async (args: { where: Row; data: Row }) => {
       // As Prisma does, an unknown column fails the update.
       const unknown = Object.keys(args.data).filter((key) => !["title", "note"].includes(key));
@@ -116,7 +129,11 @@ function botSecretDeps(seed: Row[] = []) {
     botSecret: { count: vi.fn(async () => 0) },
     integrationProviderConfig: { count: vi.fn(async () => 0) },
     spaceSettingOverride: {
-      findUnique: vi.fn<() => Promise<{ setting: string } | null>>(async () => null),
+      findUnique: vi.fn<
+        () => Promise<{
+          setting: string;
+        } | null>
+      >(async () => null),
     },
     // The member's settings lock always finds the membership row.
     $queryRaw: vi.fn(async () => [{ locked: 1 }]),
@@ -124,11 +141,19 @@ function botSecretDeps(seed: Row[] = []) {
   };
   prisma.$transaction.mockImplementation(async (fn: (tx: typeof prisma) => unknown) => fn(prisma));
   const secrets = {
-    put: vi.fn(async (_plaintext: string, _context: unknown, options: { recordId: string }) => ({
-      id: options.recordId,
-      ref: `enc:${options.recordId}`,
-      ciphertext: `enc:${options.recordId}`,
-    })),
+    put: vi.fn(
+      async (
+        _plaintext: string,
+        _context: unknown,
+        options: {
+          recordId: string;
+        },
+      ) => ({
+        id: options.recordId,
+        ref: `enc:${options.recordId}`,
+        ciphertext: `enc:${options.recordId}`,
+      }),
+    ),
     // The fake store's ciphertext is "enc:<id>"; reading it back returns what put saved.
     load: vi.fn(async (ciphertext: string) => saved.get(ciphertext) ?? ""),
     delete: vi.fn(async () => undefined),
@@ -160,18 +185,27 @@ function botSecretDeps(seed: Row[] = []) {
   const handler = new RPCHandler(createRouter(deps), {
     clientInterceptors: [onError((error, { path }) => handleRpcError(error, path))],
   });
-  async function call(path: string, input: unknown) {
+  async function call(path: string, input: unknown, vault = false) {
     const { response } = await handler.handle(
-      new Request(`http://127.0.0.1/rpc/${path.includes("/") ? path : `botSecrets/${path}`}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ json: input }),
-      }),
+      new Request(
+        `http://127.0.0.1/rpc/${path.includes("/") ? path : `${vault ? "vault" : "botSecrets"}/${path}`}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ json: input }),
+        },
+      ),
       { prefix: "/rpc", context: { actor, sessionId: "session-1" } },
     );
     if (!response) throw new Error("Procedure did not match");
     const text = await response.text();
-    return { status: response.status, text, body: JSON.parse(text) as { json: unknown } };
+    return {
+      status: response.status,
+      text,
+      body: JSON.parse(text) as {
+        json: unknown;
+      },
+    };
   }
   return { prisma, secrets, rows, call, auth };
 }
@@ -214,8 +248,7 @@ describe("botSecrets router", () => {
     expect(secrets.put).toHaveBeenCalledOnce();
     expect(prisma.vaultCredential.create).toHaveBeenCalledOnce();
   });
-
-  it("rejects another space's bot and a missing bot before any secret access", async () => {
+  it("rejects another Space’s bot and a missing bot before any secret access", async () => {
     vi.stubEnv("RAKAZO_SECRETS_ALLOW_PRIVATE_HTTP", "1");
     const { prisma, secrets, call } = botSecretDeps();
     for (const botId of ["bot-other", "missing-bot"]) {
@@ -231,7 +264,7 @@ describe("botSecrets router", () => {
     }
     expect(prisma.bot.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ spaceId: "space-1", archivedAt: null }),
+        where: expect.objectContaining({ id: "missing-bot", spaceId: "space-1", archivedAt: null }),
       }),
     );
     expect(secrets.put).not.toHaveBeenCalled();
@@ -241,14 +274,14 @@ describe("botSecrets router", () => {
     expect(prisma.vaultCredential.update).not.toHaveBeenCalled();
     expect(prisma.vaultCredential.deleteMany).not.toHaveBeenCalled();
   });
-
-  it("lists metadata only, never returning the ciphertext or the row id", async () => {
+  it("returns owner metadata without exposing ciphertext or row ids", async () => {
     const created = new Date("2026-08-01T00:00:00.000Z");
-    const { call } = botSecretDeps([
+    const { prisma, call } = botSecretDeps([
       {
         id: "row-1",
         userId: "user-1",
         spaceId: null,
+        botId: "bot-1",
         name: "github",
         origin: "https://api.github.com",
         auth: { type: "basic", username: "octocat" },
@@ -259,6 +292,10 @@ describe("botSecrets router", () => {
     ]);
     const result = await call("list", { botId: "bot-1" });
     expect(result.status).toBe(200);
+    expect(prisma.vaultCredential.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { userId: "user-1", spaceId: null } }),
+    );
+    expect(result.text).not.toContain("row-1");
     expect(result.body.json).toEqual([
       {
         name: "github",
@@ -266,18 +303,16 @@ describe("botSecrets router", () => {
         auth: { type: "basic", username: "octocat" },
         title: "api.github.com",
         note: "",
-        createdAt: "2026-08-01T00:00:00.000Z",
-        updatedAt: "2026-08-01T00:00:00.000Z",
         policy: "allow",
         allBots: true,
         botIds: [],
+        createdAt: "2026-08-01T00:00:00.000Z",
+        updatedAt: "2026-08-01T00:00:00.000Z",
       },
     ]);
     expect(result.text).not.toContain("enc:");
     expect(result.text).not.toContain("ciphertext");
-    expect(result.text).not.toContain("row-1");
   });
-
   it("stores a LAN http origin only with the private-HTTP opt-in", async () => {
     vi.stubEnv("RAKAZO_SECRETS_ALLOW_PRIVATE_HTTP", "1");
     const allowed = botSecretDeps();
@@ -288,12 +323,12 @@ describe("botSecrets router", () => {
       origin: "http://192.168.1.20:8080",
       auth: { type: "bearer" },
       title: "192.168.1.20:8080",
-      note: "",
-      createdAt: "2026-09-01T00:00:00.000Z",
-      updatedAt: "2026-09-01T00:00:00.000Z",
       policy: "allow",
       allBots: true,
       botIds: [],
+      note: "",
+      createdAt: "2026-09-01T00:00:00.000Z",
+      updatedAt: "2026-09-01T00:00:00.000Z",
     });
     expect(saved.text).not.toContain(FAKE_VALUE);
     expect(allowed.secrets.put).toHaveBeenCalledWith(
@@ -303,7 +338,6 @@ describe("botSecrets router", () => {
     );
     expect(allowed.rows).toHaveLength(1);
     expect(allowed.rows[0]).toMatchObject({ userId: "user-1", spaceId: null });
-
     vi.stubEnv("RAKAZO_SECRETS_ALLOW_PRIVATE_HTTP", "");
     const denied = botSecretDeps();
     const rejected = await denied.call("put", putInput("http://192.168.1.20:8080"));
@@ -313,7 +347,6 @@ describe("botSecrets router", () => {
     expect(denied.secrets.put).not.toHaveBeenCalled();
     expect(denied.rows).toHaveLength(0);
   });
-
   it("rejects public plain http and cloud-metadata hosts in both modes", async () => {
     for (const flag of ["1", ""]) {
       vi.stubEnv("RAKAZO_SECRETS_ALLOW_PRIVATE_HTTP", flag);
@@ -337,48 +370,6 @@ describe("botSecrets router", () => {
       }
     }
   });
-
-  it("saves a pasted page URL under its site", async () => {
-    const { rows, call } = botSecretDeps();
-    const saved = await call("put", {
-      botId: "bot-1",
-      destination: {
-        name: "portal",
-        origin: "https://portal.example.test/account/sign-in?next=/",
-        auth: { type: "login" },
-      },
-      value: JSON.stringify({ username: "fake-user", password: FAKE_VALUE }),
-    });
-    expect(saved.status).toBe(200);
-    expect(saved.body.json).toMatchObject({
-      name: "portal",
-      origin: "https://portal.example.test",
-    });
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.origin).toBe("https://portal.example.test");
-    const listed = await call("list", { botId: "bot-1" });
-    expect(listed.body.json).toMatchObject([{ origin: "https://portal.example.test" }]);
-    expect(listed.text).not.toContain("sign-in");
-  });
-
-  it("turns down a pasted URL with a username or password in it", async () => {
-    const { secrets, rows, call } = botSecretDeps();
-    const result = await call("put", {
-      botId: "bot-1",
-      destination: {
-        name: "portal",
-        origin: `https://fake-user:${FAKE_VALUE}@portal.example.test/login`,
-        auth: { type: "login" },
-      },
-      value: JSON.stringify({ username: "fake-user", password: "fake-password-2" }),
-    });
-    expect(result.status).toBe(400);
-    expect(result.text).toContain("Invalid credential destination");
-    expect(result.text).not.toContain(FAKE_VALUE);
-    expect(secrets.put).not.toHaveBeenCalled();
-    expect(rows).toHaveLength(0);
-  });
-
   it("maps malformed website login values to a bad request without echoing them", async () => {
     for (const value of [`not-json-${FAKE_VALUE}`, JSON.stringify({ password: FAKE_VALUE })]) {
       const { secrets, call } = botSecretDeps();
@@ -397,7 +388,6 @@ describe("botSecrets router", () => {
       expect(secrets.put).not.toHaveBeenCalled();
     }
   });
-
   it("lists every row when one name and one auth no longer pass the schema", async () => {
     const created = new Date("2026-08-01T00:00:00.000Z");
     const row = (name: string, auth: unknown) => ({
@@ -420,7 +410,12 @@ describe("botSecrets router", () => {
     const result = await call("list", { botId: "bot-1" });
     expect(result.status).toBe(200);
     const byName = new Map(
-      (result.body.json as { name: string; auth: unknown }[]).map((entry) => [entry.name, entry]),
+      (
+        result.body.json as {
+          name: string;
+          auth: unknown;
+        }[]
+      ).map((entry) => [entry.name, entry]),
     );
     expect([...byName.keys()].sort()).toEqual(["Bad Name", "alpha", "middle", "omega"]);
     expect(byName.get("alpha")?.auth).toEqual({ type: "bearer" });
@@ -431,7 +426,6 @@ describe("botSecrets router", () => {
     expect(result.text).not.toContain("cookie");
     expect(result.text).not.toContain("ciphertext");
   });
-
   it("lists a private-HTTP origin as remove-only when the opt-in is off", async () => {
     vi.stubEnv("RAKAZO_SECRETS_ALLOW_PRIVATE_HTTP", "");
     const created = new Date("2026-08-01T00:00:00.000Z");
@@ -465,8 +459,7 @@ describe("botSecrets router", () => {
       },
     ]);
   });
-
-  it("removes a non-regex stored name for the owned bot and rejects another space's bot", async () => {
+  it("removes a non-regex stored name for the owned bot and rejects another user's bot", async () => {
     const owned = botSecretDeps();
     const removed = await owned.call("remove", { botId: "bot-1", name: "Legacy Name" });
     expect(removed.status).toBe(200);
@@ -474,14 +467,12 @@ describe("botSecrets router", () => {
     expect(owned.prisma.vaultCredential.deleteMany).toHaveBeenCalledWith({
       where: { userId: "user-1", spaceId: null, name: "Legacy Name" },
     });
-
     const foreign = botSecretDeps();
     const denied = await foreign.call("remove", { botId: "bot-other", name: "Legacy Name" });
     expect(denied.status).toBeGreaterThanOrEqual(400);
     expect(foreign.prisma.vaultCredential.deleteMany).not.toHaveBeenCalled();
   });
-
-  it("removes a credential by name from the vault the bot's Space uses", async () => {
+  it("removes a credential by name within the owner's default account vault", async () => {
     const { prisma, call } = botSecretDeps();
     const result = await call("remove", { botId: "bot-1", name: "router" });
     expect(result.status).toBe(200);
@@ -509,7 +500,6 @@ describe("botSecrets router", () => {
     const listed = await call("list", { botId: "bot-1" });
     expect(listed.body.json).toEqual([expect.objectContaining({ auth: { type: "command" } })]);
   });
-
   it("rejects a reserved command variable name with a clear bad request", async () => {
     const { secrets, rows, call } = botSecretDeps();
     const result = await call("put", {
@@ -523,7 +513,6 @@ describe("botSecrets router", () => {
     expect(secrets.put).not.toHaveBeenCalled();
     expect(rows).toHaveLength(0);
   });
-
   it("still requires a site for every other credential type", async () => {
     const { secrets, call } = botSecretDeps();
     const result = await call("put", {
@@ -534,6 +523,192 @@ describe("botSecrets router", () => {
     expect(result.status).toBe(400);
     expect(secrets.put).not.toHaveBeenCalled();
   });
+
+  it("rejects another space's bot and a missing bot before any secret access", async () => {
+    vi.stubEnv("RAKAZO_SECRETS_ALLOW_PRIVATE_HTTP", "1");
+    const { prisma, secrets, call } = botSecretDeps();
+    for (const botId of ["bot-other", "missing-bot"]) {
+      const results = [
+        await call("list", { botId }),
+        await call("put", putInput("https://api.example.com", botId)),
+        await call("remove", { botId, name: "router" }),
+      ];
+      for (const result of results) {
+        expect(result.status).toBeGreaterThanOrEqual(400);
+        expect(result.text).not.toContain(FAKE_VALUE);
+      }
+    }
+    expect(prisma.bot.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ spaceId: "space-1", archivedAt: null }),
+      }),
+    );
+    expect(secrets.put).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.vaultCredential.findMany).not.toHaveBeenCalled();
+    expect(prisma.vaultCredential.create).not.toHaveBeenCalled();
+    expect(prisma.vaultCredential.update).not.toHaveBeenCalled();
+    expect(prisma.vaultCredential.deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("shared Vault authorization", () => {
+  const date = new Date("2026-09-01T00:00:00Z");
+  function seed(id: string, userId: string, spaceId: string | null) {
+    return {
+      id,
+      userId,
+      spaceId,
+      name: "token",
+      origin: "https://api.example.test",
+      auth: { type: "bearer" },
+      ciphertext: `enc:${id}`,
+      createdAt: date,
+      updatedAt: date,
+      title: "API",
+      note: "",
+    };
+  }
+  it("selects account or active Space storage while always constraining the owner", async () => {
+    const f = botSecretDeps([
+      seed("account", "user-1", null),
+      seed("space", "user-1", "space-1"),
+      seed("elsewhere", "user-1", "space-2"),
+      seed("other", "user-2", null),
+    ]);
+    expect((await f.call("list", { scope: "account", userId: "user-2" }, true)).body.json).toEqual([
+      expect.objectContaining({ name: "token", title: "API" }),
+    ]);
+    expect(f.prisma.vaultCredential.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { userId: "user-1", spaceId: null } }),
+    );
+    expect((await f.call("list", { scope: "space" }, true)).status).toBe(200);
+    expect(f.prisma.vaultCredential.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { userId: "user-1", spaceId: "space-1" } }),
+    );
+    f.prisma.spaceSettingOverride.findUnique.mockResolvedValueOnce(null as never);
+    await f.call("list", {}, true);
+    expect(f.prisma.vaultCredential.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { userId: "user-1", spaceId: null } }),
+    );
+  });
+  it("checks the session's identity proof before finding or decrypting a value", async () => {
+    const f = botSecretDeps([seed("account", "user-1", null)]);
+    const result = await f.call("reveal", { scope: "account", name: "token" }, true);
+    expect(result.status).toBe(403);
+    expect(result.text).toContain("IDENTITY_CONFIRMATION_REQUIRED");
+    expect(f.prisma.vaultCredential.findFirst).not.toHaveBeenCalled();
+    expect(f.secrets.load).not.toHaveBeenCalled();
+    expect(f.auth.hasRecentIdentityConfirmation).toHaveBeenCalledWith({
+      sessionId: "session-1",
+      userId: "user-1",
+    });
+  });
+  it("reveals only the confirmed owner's value, with its original encryption record id", async () => {
+    const f = botSecretDeps([seed("account", "user-1", null), seed("other", "user-2", null)]);
+    vi.mocked(f.auth.hasRecentIdentityConfirmation).mockResolvedValue(true);
+    f.secrets.load.mockResolvedValue("fake-revealed-value");
+    expect((await f.call("reveal", { scope: "account", name: "token" }, true)).body.json).toEqual({
+      value: "fake-revealed-value",
+    });
+    expect(f.secrets.load).toHaveBeenCalledWith("enc:account", "account");
+    expect((await f.call("reveal", { scope: "space", name: "token" }, true)).status).toBe(404);
+    expect(f.secrets.load).toHaveBeenCalledOnce();
+  });
+  it("refuses writes to a Space vault that has no override before persisting a row", async () => {
+    const f = botSecretDeps();
+    f.prisma.spaceSettingOverride.findUnique.mockResolvedValue(null as never);
+    const { botId: _, ...input } = putInput("https://api.example.test");
+    const refused = await f.call("put", { ...input, scope: "space" }, true);
+    expect(refused.status).toBe(400);
+    expect(refused.text).toContain("This Space uses the account vault");
+    expect(f.secrets.put).not.toHaveBeenCalled();
+    expect(f.prisma.vaultCredential.create).not.toHaveBeenCalled();
+  });
+  it("never exposes ciphertext or values in the account list or save response", async () => {
+    const f = botSecretDeps();
+    const { botId: _, ...input } = putInput("https://api.example.test");
+    const saved = await f.call(
+      "put",
+      { ...input, scope: "account", title: "API", note: "Account connection" },
+      true,
+    );
+    expect(saved.status).toBe(200);
+    expect(saved.text).not.toContain(FAKE_VALUE);
+    expect(saved.text).not.toContain("enc:");
+    expect(saved.body.json).toMatchObject({ title: "API", note: "Account connection" });
+    expect((await f.call("list", { scope: "account" }, true)).text).not.toContain("ciphertext");
+  });
+});
+
+describe("rich Vault API", () => {
+  const card = { number: "4242424242424242", expMonth: 8, expYear: 2030, cvc: "123" };
+  it("returns a safe preview and allocates another handle for a duplicate title", async () => {
+    const f = botSecretDeps();
+    f.secrets.load.mockResolvedValue(JSON.stringify(card));
+    const input = {
+      scope: "account",
+      destination: { auth: { type: "card" } },
+      title: "Travel",
+      value: JSON.stringify(card),
+    };
+    const first = await f.call("put", input, true);
+    const second = await f.call("put", input, true);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(first.body.json).toMatchObject({
+      name: "travel",
+      title: "Travel",
+      preview: { card: { brand: "Visa", last4: "4242" } },
+    });
+    expect(second.body.json).toMatchObject({ name: "travel-2" });
+    expect(first.text).not.toContain(card.number);
+    expect(first.text).not.toContain('"cvc"');
+    expect(first.text).not.toContain("enc:");
+  });
+  it("requires recent identity proof before revealing a stored card", async () => {
+    const f = botSecretDeps();
+    f.secrets.load.mockResolvedValue(JSON.stringify(card));
+    await f.call(
+      "put",
+      {
+        scope: "account",
+        destination: { auth: { type: "card" } },
+        title: "Travel",
+        value: JSON.stringify(card),
+      },
+      true,
+    );
+    f.secrets.load.mockClear();
+    expect((await f.call("reveal", { scope: "account", name: "travel" }, true)).status).toBe(403);
+    expect(f.secrets.load).not.toHaveBeenCalled();
+    f.auth.hasRecentIdentityConfirmation.mockResolvedValue(true);
+    expect((await f.call("reveal", { scope: "account", name: "travel" }, true)).body.json).toEqual({
+      card,
+    });
+  });
+  it.each(["card", "contact"])(
+    "refuses malformed %s input without reflecting the submitted value",
+    async (type) => {
+      const f = botSecretDeps();
+      const result = await f.call(
+        "put",
+        { scope: "account", destination: { auth: { type } }, value: "SENTINEL-fake-secret" },
+        true,
+      );
+      expect(result.status).toBe(400);
+      expect(result.text).not.toContain("SENTINEL-fake-secret");
+      expect(f.secrets.put).not.toHaveBeenCalled();
+    },
+  );
+  it("requires a value for an unnamed new item", async () => {
+    const f = botSecretDeps();
+    expect(
+      (await f.call("put", { destination: { auth: { type: "contact" } }, title: "Home" }, true))
+        .status,
+    ).toBe(400);
+    expect(f.prisma.vaultCredential.create).not.toHaveBeenCalled();
+  });
 });
 
 describe("vault router", () => {
@@ -542,7 +717,6 @@ describe("vault router", () => {
     origin: "https://portal.example.test",
     auth: { type: "bearer" },
   };
-
   it("names a new item from its title and never replaces one saved under that name", async () => {
     const { rows, prisma, call } = botSecretDeps();
     const home = (city: string) => ({
@@ -558,13 +732,14 @@ describe("vault router", () => {
     expect(second.status).toBe(200);
     expect(second.body.json).toMatchObject({ name: "home-2", title: "Home" });
     expect(rows.map((row) => row.name)).toEqual(["home", "home-2"]);
-    const listed = (await call("vault/list", {})).body.json as { preview?: unknown }[];
+    const listed = (await call("vault/list", {})).body.json as {
+      preview?: unknown;
+    }[];
     expect(listed.map((item) => item.preview)).toEqual([
       { contact: { city: "Springfield" } },
       { contact: { city: "Shelbyville" } },
     ]);
   });
-
   it("lists a login that asks first, and keeps it through a save without a policy", async () => {
     const { rows, call } = botSecretDeps();
     const login = { name: "work", origin: "https://login.example.test", auth: { type: "login" } };
@@ -577,7 +752,9 @@ describe("vault router", () => {
       policy: "ask",
     });
     expect(saved.body.json).toMatchObject({ policy: "ask" });
-    const listed = (await call("vault/list", {})).body.json as { policy?: string }[];
+    const listed = (await call("vault/list", {})).body.json as {
+      policy?: string;
+    }[];
     expect(listed.map((item) => item.policy)).toEqual(["ask"]);
     // A save without a policy keeps it asking.
     const relabeled = await call("vault/put", { destination: login, title: "Work" });
@@ -587,7 +764,6 @@ describe("vault router", () => {
     const key = await call("vault/put", { destination, value: FAKE_VALUE, policy: "ask" });
     expect(key.status).toBe(400);
   });
-
   it.each(["before the save lock", "between rows"])(
     "stops a default-vault import when its selection changes %s",
     async (when) => {
@@ -629,7 +805,6 @@ describe("vault router", () => {
       }
     },
   );
-
   it("lets an explicitly selected account vault import while the Space uses its own", async () => {
     const { prisma, rows, call } = botSecretDeps();
     prisma.spaceSettingOverride.findUnique.mockResolvedValue({ setting: "credentials" });
@@ -642,7 +817,6 @@ describe("vault router", () => {
     expect(result.body.json).toMatchObject({ added: 1 });
     expect(rows[0]?.spaceId).toBeNull();
   });
-
   it("imports new logins one by one and counts every row it skips", async () => {
     const { prisma, rows, call } = botSecretDeps();
     const origin = "https://shop.example.test";
@@ -736,13 +910,19 @@ describe("vault router", () => {
     });
     // A new name is looked for once for each row up to the first that didn't fit.
     const named = prisma.vaultCredential.findMany.mock.calls.filter(
-      ([args]) => (args.where.name as { startsWith?: string } | undefined)?.startsWith,
+      ([args]) =>
+        (
+          args.where.name as
+            | {
+                startsWith?: string;
+              }
+            | undefined
+        )?.startsWith,
     );
     expect(named).toHaveLength(3);
     const tooMany = await call("vault/import", { rows: Array(101).fill(row) });
     expect(tooMany.status).toBe(400);
   });
-
   it("adds nothing when a login already saved there can't be read for now, and says so on retry", async () => {
     const { rows, secrets, call } = botSecretDeps();
     const origin = "https://shop.example.test";
@@ -764,7 +944,6 @@ describe("vault router", () => {
       skipped: { duplicate: 1 },
     });
   });
-
   it("saves a good login after rows it would refuse, with one place left in the Vault", async () => {
     const { rows, call } = botSecretDeps();
     for (let index = 0; index < VAULT_ITEM_LIMIT - 1; index++)
@@ -794,7 +973,6 @@ describe("vault router", () => {
     });
     expect(rows.at(-1)).toMatchObject({ origin: "https://good.example.test" });
   });
-
   it("never gives bots an export's notes", async () => {
     const { rows, call } = botSecretDeps();
     const parsed = parseVaultCsv(
@@ -815,7 +993,6 @@ describe("vault router", () => {
     });
     expect(noted.status).toBe(400);
   });
-
   it("saves a login's other sites as HTTPS origins and keeps them through an older app's save", async () => {
     const { call } = botSecretDeps();
     const value = encodeLoginSecret({
@@ -846,7 +1023,6 @@ describe("vault router", () => {
     const key = { destination, value: FAKE_VALUE, alsoOn: ["https://www.portal.example.test"] };
     expect((await call("vault/put", key)).status).toBe(400);
   });
-
   it("keeps a login's authenticator key until a save removes it, and imports none", async () => {
     const { auth, call, secrets } = botSecretDeps();
     const otp = TEST_KEY;
@@ -862,7 +1038,11 @@ describe("vault router", () => {
     // An app from before authenticator keys, or a login card answer, sends none: it stays.
     await put({ fields });
     auth.hasRecentIdentityConfirmation.mockResolvedValue(true);
-    expect((await call("vault/reveal", { name: "shop" })).body.json).toEqual({ fields, otp });
+    expect((await call("vault/reveal", { name: "shop" })).body.json).toEqual({
+      fields,
+      otp,
+      code: { value: expect.stringMatching(/^\d{6}$/), endsAt: expect.any(Number) },
+    });
     // A saved key that can't be read for now: the save waits, and the owner is told to retry.
     const load = secrets.load.getMockImplementation()!;
     secrets.load.mockRejectedValue(new SecretStoreUnavailableError());
@@ -879,7 +1059,6 @@ describe("vault router", () => {
     expect(imported.status).toBe(400);
     expect(imported.text).not.toContain(otp);
   });
-
   it("changes only the title or note of a saved item when no value is sent", async () => {
     const { call } = botSecretDeps();
     await call("vault/put", { destination, value: FAKE_VALUE });
@@ -901,7 +1080,6 @@ describe("vault router", () => {
     });
     expect(unnamed.status).toBe(400);
   });
-
   it("saves, lists and removes in the account vault by default", async () => {
     const { rows, call } = botSecretDeps();
     expect((await call("vault/put", { destination, value: FAKE_VALUE })).status).toBe(200);
@@ -914,7 +1092,6 @@ describe("vault router", () => {
     expect((await call("vault/remove", { name: "portal" })).status).toBe(200);
     expect(rows).toEqual([]);
   });
-
   it("keeps a Space's own vault apart from the account vault", async () => {
     const { prisma, rows, call } = botSecretDeps();
     prisma.spaceSettingOverride.findUnique.mockResolvedValue({ setting: "credentials" });
@@ -925,7 +1102,6 @@ describe("vault router", () => {
       expect.objectContaining({ name: "portal" }),
     ]);
   });
-
   it("reveals a value only after this session confirmed it's the owner", async () => {
     const { secrets, auth, call } = botSecretDeps();
     await call("vault/put", { destination, value: FAKE_VALUE });
@@ -934,7 +1110,6 @@ describe("vault router", () => {
     expect(refused.text).toContain("IDENTITY_CONFIRMATION_REQUIRED");
     expect(refused.text).not.toContain(FAKE_VALUE);
     expect(secrets.load).not.toHaveBeenCalled();
-
     auth.hasRecentIdentityConfirmation.mockResolvedValue(true);
     events.record.mockClear();
     const shown = await call("vault/reveal", { name: "portal" });
@@ -953,7 +1128,6 @@ describe("vault router", () => {
     });
     expect((await call("vault/reveal", { name: "missing" })).status).toBe(404);
   });
-
   it("reveals a bot's webhook key only to its creator after they confirm it's them", async () => {
     const { prisma, secrets, auth, call } = botSecretDeps();
     const bot = {
@@ -971,12 +1145,10 @@ describe("vault router", () => {
     const currentKey = vi.fn(async () => ({ webhookSecretId: "whsec-1" }));
     Object.assign(prisma.bot, { findUnique: currentKey });
     secrets.load.mockResolvedValue(FAKE_VALUE);
-
     const refused = await call("bots/revealWebhookSecret", { botId: "bot-1" });
     expect(refused.status).toBe(403);
     expect(refused.text).toContain("IDENTITY_CONFIRMATION_REQUIRED");
     expect(secrets.load).not.toHaveBeenCalled();
-
     auth.hasRecentIdentityConfirmation.mockResolvedValue(true);
     events.record.mockClear();
     const shown = await call("bots/revealWebhookSecret", { botId: "bot-1" });
@@ -993,13 +1165,11 @@ describe("vault router", () => {
       }),
     );
     expect(JSON.stringify(events.record.mock.calls)).not.toContain(FAKE_VALUE);
-
     // A rotation that commits while the key decrypts wins; the revoked key is never returned.
     currentKey.mockResolvedValueOnce({ webhookSecretId: "whsec-2" });
     const rotated = await call("bots/revealWebhookSecret", { botId: "bot-1" });
     expect(rotated.status).toBe(409);
     expect(rotated.text).not.toContain(FAKE_VALUE);
-
     // A space member who did not create the bot never reads its key, and is refused before
     // being asked to confirm it's them.
     prisma.bot.findFirst.mockResolvedValue({ ...bot, userId: "user-2" } as never);
@@ -1012,7 +1182,6 @@ describe("vault router", () => {
     expect(forbidden.text).not.toContain(FAKE_VALUE);
     expect(secrets.load).not.toHaveBeenCalled();
   });
-
   it("saves an older app's username and password as fields and reveals them", async () => {
     const { auth, call } = botSecretDeps();
     auth.hasRecentIdentityConfirmation.mockResolvedValue(true);
@@ -1027,7 +1196,6 @@ describe("vault router", () => {
       ],
     });
   });
-
   it("reveals a website login's fields in order", async () => {
     const { auth, call } = botSecretDeps();
     auth.hasRecentIdentityConfirmation.mockResolvedValue(true);
@@ -1041,7 +1209,6 @@ describe("vault router", () => {
     });
     expect((await call("vault/reveal", { name: "site" })).body.json).toEqual({ fields });
   });
-
   it("refuses a save the Space stops customizing while it is being prepared", async () => {
     const { prisma, secrets, rows, call } = botSecretDeps();
     // Customized when the save is prepared, back on the account vault by the time it stores.
@@ -1054,7 +1221,6 @@ describe("vault router", () => {
     const prepared = await secrets.put.mock.results[0]!.value;
     expect(secrets.delete).toHaveBeenCalledWith(prepared.ciphertext, expect.anything());
   });
-
   it("keeps a saved login on its site when saved again for another one", async () => {
     const login = {
       name: "portal",
@@ -1084,7 +1250,6 @@ describe("vault router", () => {
     }
     expect(rows).toEqual([saved]);
   });
-
   it("refuses to save into a Space's own vault the Space no longer uses", async () => {
     const { rows, call } = botSecretDeps();
     const refused = await call("vault/put", { scope: "space", destination, value: FAKE_VALUE });

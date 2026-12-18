@@ -8,108 +8,9 @@ export function isDesktopSetupLink(value: unknown): value is DesktopSetupLink {
 }
 
 /**
- * Docker Desktop's official installer for this machine, so the browser downloads it directly
- * and the person never has to pick a build. The app itself never installs anything; Linux has
- * no single installer, so it gets the Docker Engine install guide.
+ * Where the docker CLI usually lives. GUI launches on macOS get a minimal PATH, so the
+ * well-known install locations come before whatever PATH happens to contain.
  */
-export function dockerDownloadUrl(platform: string, arch: string): string {
-  const cpu = arch === "arm64" ? "arm64" : "amd64";
-  if (platform === "darwin") return `https://desktop.docker.com/mac/main/${cpu}/Docker.dmg`;
-  if (platform === "win32") {
-    return `https://desktop.docker.com/win/main/${cpu}/Docker%20Desktop%20Installer.exe`;
-  }
-  return "https://docs.docker.com/engine/install/";
-}
-
-export interface DockerApp {
-  name: string;
-  command: string;
-  args: string[];
-}
-
-/** The desktop app that ships this docker CLI, so setup can start it instead of asking the person to. */
-export function dockerAppFor(platform: string, binaryRealPath: string): DockerApp | null {
-  if (platform === "darwin") {
-    if (binaryRealPath.includes("/OrbStack.app/") || binaryRealPath.includes("/.orbstack/")) {
-      return { name: "OrbStack", command: "/usr/bin/open", args: ["-b", "dev.kdrag0n.MacVirt"] };
-    }
-    if (binaryRealPath.includes("/Docker.app/")) {
-      return {
-        name: "Docker Desktop",
-        command: "/usr/bin/open",
-        args: ["-b", "com.docker.docker"],
-      };
-    }
-    return null;
-  }
-  const suffix = path.win32.join("Docker", "Docker", "resources", "bin", "docker.exe");
-  if (platform === "win32" && binaryRealPath.toLowerCase().endsWith(suffix.toLowerCase())) {
-    const installDir = path.win32.resolve(path.win32.dirname(binaryRealPath), "..", "..");
-    return {
-      name: "Docker Desktop",
-      command: path.win32.join(installDir, "Docker Desktop.exe"),
-      args: [],
-    };
-  }
-  return null;
-}
-
-const LAUNCH_TIMEOUT_MS = 10_000;
-
-/**
- * Starts the Docker app behind `binary`; resolves to its name, or null when there is none to
- * start. Bounded, because a stop waits for the start attempt that is launching it.
- */
-export async function launchDockerApp(platform: string, binary: string): Promise<string | null> {
-  const app = dockerAppFor(platform, await realpath(binary).catch(() => binary));
-  if (app === null) return null;
-  return new Promise((resolve) => {
-    const child = spawn(app.command, app.args, { detached: true, stdio: "ignore" });
-    const timer = setTimeout(() => {
-      child.unref();
-      resolve(null);
-    }, LAUNCH_TIMEOUT_MS);
-    const settle = (name: string | null) => {
-      clearTimeout(timer);
-      resolve(name);
-    };
-    child.once("error", () => settle(null));
-    // `open` reports a missing app through its exit code; Docker Desktop.exe keeps running.
-    if (platform === "darwin") child.once("exit", (code) => settle(code === 0 ? app.name : null));
-    else
-      child.once("spawn", () => {
-        child.unref();
-        settle(app.name);
-      });
-  });
-}
-
-/** Shared by CLI discovery and PATH lookup for Docker's credential helpers. */
-function dockerInstallDirectories(platform: string, env: NodeJS.ProcessEnv): string[] {
-  const directories: string[] = [];
-  if (platform === "darwin") {
-    directories.push(
-      "/usr/local/bin",
-      "/opt/homebrew/bin",
-      "/Applications/Docker.app/Contents/Resources/bin",
-    );
-    if (env.HOME) {
-      directories.push(
-        path.posix.join(env.HOME, ".orbstack", "bin"),
-        path.posix.join(env.HOME, ".docker", "bin"),
-        path.posix.join(env.HOME, ".rd", "bin"),
-      );
-    }
-    directories.push("/Applications/Rancher Desktop.app/Contents/Resources/resources/darwin/bin");
-  } else if (platform === "win32") {
-    const programFiles = env.ProgramFiles ?? "C:\\Program Files";
-    directories.push(path.win32.join(programFiles, "Docker", "Docker", "resources", "bin"));
-  } else {
-    directories.push("/usr/bin", "/usr/local/bin");
-  }
-  return directories;
-}
-
 /** GUI launches on macOS get a minimal PATH, so check known install locations first. */
 export function dockerBinaryCandidates(platform: string, env: NodeJS.ProcessEnv): string[] {
   const binary = platform === "win32" ? "docker.exe" : "docker";
@@ -156,10 +57,14 @@ const WIN32_ENV_ALLOWLIST = [
   "APPDATA",
   "LOCALAPPDATA",
   "ProgramData",
-  // Docker discovers Windows CLI plugins relative to ProgramFiles, not docker.exe or PATH.
   "ProgramFiles",
 ];
 
+/**
+ * Compose interpolates the process environment into the stack, so only what docker
+ * itself needs is passed through. A developer's shell API keys must never reach `.env`
+ * interpolation or a container.
+ */
 /**
  * Compose interpolates the process environment into the stack, so only what docker
  * itself needs is passed through. A developer's shell API keys must never reach `.env`
@@ -253,11 +158,10 @@ export function runDocker(
       stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
     });
-    child.stdin?.on("error", () => undefined);
-    child.stdin?.end(options.input);
     const captured = { stdout: "", stderr: "" };
     const pending = { stdout: "", stderr: "" };
     let settled = false;
+    let inputError: Error | undefined;
     const finish = (code: number) => {
       if (settled) return;
       settled = true;
@@ -278,14 +182,13 @@ export function runDocker(
 
     const emit = (raw: string) => {
       // Docker progress rewrites lines with carriage returns; keep the final rendering.
-      const line = raw.split("\r").pop()?.trimEnd() ?? "";
+      const line = raw.replace(/\r$/, "").split("\r").pop()?.trimEnd() ?? "";
       if (line !== "") options.onLine?.(line);
     };
     for (const stream of ["stdout", "stderr"] as const) {
-      child[stream]?.setEncoding("utf8");
-      child[stream]?.on("data", (text: string) => {
+      child[stream]?.setEncoding("utf8").on("data", (text: string) => {
         captured[stream] += text;
-        const parts = (pending[stream] + text).split(/\r?\n/);
+        const parts = (pending[stream] + text).split("\n");
         pending[stream] = parts.pop() ?? "";
         for (const part of parts) emit(part);
       });
@@ -294,10 +197,15 @@ export function runDocker(
       captured.stderr += error.message;
       finish(1);
     });
+    child.stdin?.on("error", (error) => {
+      inputError = error;
+    });
+    child.stdin?.end(options.input, "utf8");
     child.on("close", (code) => {
       emit(pending.stdout);
       emit(pending.stderr);
-      finish(code ?? 1);
+      if (inputError) captured.stderr += inputError.message;
+      finish(inputError && code === 0 ? 1 : (code ?? 1));
     });
     if (options.signal?.aborted) abort();
   });
@@ -350,6 +258,7 @@ const COMPOSE_MISSING = ["'compose' is not a docker command", "unknown command: 
 const IMAGE_NOT_FOUND = [
   "manifest unknown",
   "pull access denied",
+  "error from registry: denied",
   "not found: manifest",
   "no matching manifest",
   "repository does not exist",
@@ -377,6 +286,7 @@ const PORT_IN_USE = [
 ];
 
 /** Docker output can contain paths and hostnames, so callers map kinds to fixed messages. */
+/** Docker output can contain paths and hostnames, so callers map kinds to fixed messages. */
 export function classifyDockerFailure(output: string): DockerFailureKind {
   const text = output.toLowerCase();
   const matches = (needles: string[]) => needles.some((needle) => text.includes(needle));
@@ -401,4 +311,130 @@ export function composeSupportsWaitTimeout(versionText: string): boolean {
   const major = Number(match[1]);
   const minor = Number(match[2]);
   return major > 2 || (major === 2 && minor >= 17);
+}
+
+/** Shared by CLI discovery and PATH lookup for Docker's credential helpers. */
+function dockerInstallDirectories(platform: string, env: NodeJS.ProcessEnv): string[] {
+  const directories: string[] = [];
+  if (platform === "darwin") {
+    directories.push(
+      "/usr/local/bin",
+      "/opt/homebrew/bin",
+      "/Applications/Docker.app/Contents/Resources/bin",
+    );
+    if (env.HOME) {
+      directories.push(
+        path.posix.join(env.HOME, ".orbstack", "bin"),
+        path.posix.join(env.HOME, ".docker", "bin"),
+        path.posix.join(env.HOME, ".rd", "bin"),
+      );
+    }
+    directories.push("/Applications/Rancher Desktop.app/Contents/Resources/resources/darwin/bin");
+  } else if (platform === "win32") {
+    const programFiles = env.ProgramFiles ?? "C:\\Program Files";
+    directories.push(path.win32.join(programFiles, "Docker", "Docker", "resources", "bin"));
+  } else {
+    directories.push("/usr/bin", "/usr/local/bin");
+  }
+  return directories;
+}
+
+/**
+ * Docker Desktop's official installer for this machine, so the browser downloads it directly
+ * and the person never has to pick a build. The app itself never installs anything; Linux has
+ * no single installer, so it gets the Docker Engine install guide.
+ */
+export function dockerDownloadUrl(platform: string, arch: string): string {
+  const cpu = arch === "arm64" ? "arm64" : "amd64";
+  if (platform === "darwin") return `https://desktop.docker.com/mac/main/${cpu}/Docker.dmg`;
+  if (platform === "win32") {
+    return `https://desktop.docker.com/win/main/${cpu}/Docker%20Desktop%20Installer.exe`;
+  }
+  return "https://docs.docker.com/engine/install/";
+}
+
+export interface DockerApp {
+  name: string;
+  command: string;
+  args: string[];
+}
+
+/** The desktop app that ships this docker CLI, so setup can start it instead of asking the person to. */
+export function dockerAppFor(platform: string, binaryRealPath: string): DockerApp | null {
+  if (platform === "darwin") {
+    if (binaryRealPath.includes("/OrbStack.app/") || binaryRealPath.includes("/.orbstack/")) {
+      return { name: "OrbStack", command: "/usr/bin/open", args: ["-b", "dev.kdrag0n.MacVirt"] };
+    }
+    if (binaryRealPath.includes("/Docker.app/")) {
+      return {
+        name: "Docker Desktop",
+        command: "/usr/bin/open",
+        args: ["-b", "com.docker.docker"],
+      };
+    }
+    return null;
+  }
+  const suffix = path.win32.join("Docker", "Docker", "resources", "bin", "docker.exe");
+  if (platform === "win32" && binaryRealPath.toLowerCase().endsWith(suffix.toLowerCase())) {
+    const installDir = path.win32.resolve(path.win32.dirname(binaryRealPath), "..", "..");
+    return {
+      name: "Docker Desktop",
+      command: path.win32.join(installDir, "Docker Desktop.exe"),
+      args: [],
+    };
+  }
+  return null;
+}
+
+const LAUNCH_TIMEOUT_MS = 10_000;
+
+/**
+ * Starts the Docker app behind `binary`; resolves to its name, or null when there is none to
+ * start. Bounded, because a stop waits for the start attempt that is launching it.
+ */
+export async function launchDockerApp(
+  platform: string,
+  binary: string,
+  run: RunDocker = runDocker,
+  reveal = false,
+): Promise<string | null> {
+  const app = dockerAppFor(platform, await realpath(binary).catch(() => binary));
+  if (app === null) return null;
+  const opened = reveal ? openDockerApp(platform, app) : undefined;
+  if (app.name === "Docker Desktop") {
+    // Opening the app window alone will not start an engine stopped from the dashboard.
+    const started = await run(binary, ["desktop", "start", "--detach"], {
+      cwd: process.cwd(),
+      env: dockerSpawnEnv(platform, process.env, binary),
+      timeoutMs: LAUNCH_TIMEOUT_MS,
+    });
+    if (started.code === 0) {
+      await opened;
+      return app.name;
+    }
+  }
+  // Older Docker Desktop versions may lack the desktop CLI plugin.
+  return opened ?? openDockerApp(platform, app);
+}
+
+function openDockerApp(platform: string, app: DockerApp): Promise<string | null> {
+  return new Promise((resolve) => {
+    const child = spawn(app.command, app.args, { detached: true, stdio: "ignore" });
+    const timer = setTimeout(() => {
+      child.unref();
+      resolve(null);
+    }, LAUNCH_TIMEOUT_MS);
+    const settle = (name: string | null) => {
+      clearTimeout(timer);
+      resolve(name);
+    };
+    child.once("error", () => settle(null));
+    // `open` reports a missing app through its exit code; Docker Desktop.exe keeps running.
+    if (platform === "darwin") child.once("exit", (code) => settle(code === 0 ? app.name : null));
+    else
+      child.once("spawn", () => {
+        child.unref();
+        settle(app.name);
+      });
+  });
 }

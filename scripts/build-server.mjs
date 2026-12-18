@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Bundle a server entrypoint into plain JavaScript so production boots skip compiling
 // TypeScript. Usage: build-server.mjs src/index.ts [src/cli/other.ts ...] -> dist/*.js
+// Web server entries go from server/ to dist-server/ so Vite can manage dist/ separately.
 //
 // Workspace packages ship TypeScript source, so they are bundled in. Everything from
 // node_modules stays external, but a bare specifier only resolves from the package that
@@ -41,7 +42,8 @@ export function serverBuildOptions(entry, outfile) {
             if (args.path.startsWith("node:") || builtins.has(args.path)) {
               return { path: args.path, external: true };
             }
-            if (args.path.startsWith("@rakazo/")) return undefined;
+            if (args.path.startsWith("@rakazo/") || args.path === "@taskilo/brand")
+              return undefined;
             const resolved = await builder.resolve(args.path, {
               kind: args.kind,
               resolveDir: args.resolveDir,
@@ -61,7 +63,10 @@ export function serverBuildOptions(entry, outfile) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   for (const entry of process.argv.slice(2)) {
-    const outfile = path.resolve("dist", path.relative("src", entry).replace(/\.ts$/, ".js"));
+    const isWebServer = entry.startsWith("server/");
+    const source = isWebServer ? "server" : "src";
+    const destination = isWebServer ? "dist-server" : "dist";
+    const outfile = path.resolve(destination, path.relative(source, entry).replace(/\.ts$/, ".js"));
     await build(serverBuildOptions(entry, outfile));
   }
 }

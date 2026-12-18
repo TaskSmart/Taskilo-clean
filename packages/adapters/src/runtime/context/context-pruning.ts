@@ -142,8 +142,7 @@ export function normalizedImageLimit(maxImagesPerPrompt?: number): number | unde
 
 export function imagePartCount(message: Message): number {
   if (!Array.isArray(message.content)) return 0;
-  return (message.content as Array<{ type: string }>).filter((part) => part.type === "image")
-    .length;
+  return message.content.filter((part) => part.type === "image").length;
 }
 
 function isToolImageMessage(message: Message | undefined): message is ToolResultMessage {

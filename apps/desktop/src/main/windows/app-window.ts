@@ -15,6 +15,8 @@ import { appWindowTargets, desktop } from "../desktop-state.js";
 import { t, withDetail } from "../i18n.js";
 import { handleIpc } from "../ipc/ipc.js";
 import {
+  DEFAULT_TASKILO_SERVER_URL,
+  managedDesktopAppUrl,
   probeFailureMessage,
   safeExternalUrl,
   serverHeadersFor,
@@ -492,32 +494,41 @@ export function createWindow(url: string, partition: string | null) {
   }
   return { loaded, win };
 }
-export async function probeDocument(url: string): Promise<ServerUnavailable | null> {
+export async function resolveAppDocumentUrl(url: string): Promise<string> {
   // Test/dev harnesses may load data: or file: documents; only probe real servers.
-  if (!url.startsWith("http://") && !url.startsWith("https://")) return null;
-  try {
-    const response = await net.fetch(url, {
+  if (!url.startsWith("http://") && !url.startsWith("https://")) return url;
+  const probe = (target: string) =>
+    net.fetch(target, {
       method: "GET",
       ...(desktop.currentSetup?.headers
-        ? { headers: serverHeadersFor(url, desktop.currentSetup) }
+        ? { headers: serverHeadersFor(target, desktop.currentSetup) }
         : {}),
       redirect: "manual",
       cache: "no-store",
       credentials: "omit",
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
-    // Allow 3xx (e.g. / → /login); reject hard HTTP errors before opening a window.
-    if (response.status >= 400) {
-      return withDetail(
-        new ServerUnavailable(`The server answered with HTTP ${response.status}.`),
-        t("The server answered with HTTP {status}.", { status: response.status }),
-      );
+  let target = url;
+  let response: Response;
+  try {
+    response = await probe(target);
+    // Older Taskilo Cloud deployments can serve sign-in before they serve welcome.
+    if (response.status === 404 && target === managedDesktopAppUrl(DEFAULT_TASKILO_SERVER_URL)) {
+      target = `${DEFAULT_TASKILO_SERVER_URL}/sign-in`;
+      response = await probe(target);
     }
-    return null;
   } catch (error) {
     const detail = probeFailureMessage(error);
-    return withDetail(new ServerUnavailable(detail), detail);
+    throw withDetail(new ServerUnavailable(detail), detail);
   }
+  // A redirect can lead to sign-in. Hard HTTP errors should never open an app window.
+  if (response.status >= 400) {
+    throw withDetail(
+      new ServerUnavailable(`The server answered with HTTP ${response.status}.`),
+      t("The server answered with HTTP {status}.", { status: response.status }),
+    );
+  }
+  return target;
 }
 /**
  * loadURL alone treats many HTTP error documents as success. Reject main-frame
@@ -624,20 +635,22 @@ export async function installBundledRenderer(
   targetSession: Session,
   partition: string | null,
   managedLocalStack: boolean,
+  accountServerUrl: string,
 ) {
-  if (!app.isPackaged || process.env.RAKAZO_DISABLE_BUNDLED_RENDERER === "1") return;
-  if (!servesBundledRenderer(targetUrl, managedLocalStack)) return;
+  if (!app.isPackaged || process.env.RAKAZO_DISABLE_BUNDLED_RENDERER === "1") return false;
+  if (!servesBundledRenderer(targetUrl, managedLocalStack, accountServerUrl)) return false;
   const webUrl = new URL(targetUrl);
   const installationKey = `${partition ?? "default"}:${webUrl.protocol}`;
-  if (bundledRendererInstallations.has(installationKey)) return;
+  if (bundledRendererInstallations.has(installationKey)) return true;
   const root = path.join(process.resourcesPath, "web");
 
   await targetSession.protocol.handle(webUrl.protocol.slice(0, -1), async (request) => {
     const forward = () => {
       return targetSession.fetch(request, forwardedRendererRequestInit(request, webUrl.origin));
     };
-    // Mode can change on the same origin/session; only managed "new" keeps the overlay.
-    if (desktop.currentSetup?.mode !== "new") {
+    // The local stack can switch to self-hosted mode in the same session.
+    // The pinned account service always uses the interface shipped with the desktop.
+    if (managedLocalStack && desktop.currentSetup?.mode !== "new") {
       return forward();
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
@@ -660,10 +673,12 @@ export async function installBundledRenderer(
       }
       return new Response(body, { headers: bundledRendererHeaders(file, request.url) });
     }
+    if (acceptsHtml) throw new Error("Missing desktop app document");
     return forward();
   });
   bundledRendererInstallations.add(installationKey);
   markOnce("rk:main:bundled-renderer-ready");
+  return true;
 }
 function oauthPopupWindowOptions(partition: string | null) {
   return {

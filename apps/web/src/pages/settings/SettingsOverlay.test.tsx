@@ -15,6 +15,8 @@ vi.mock("@lingui/react/macro", () => ({
 }));
 
 vi.mock("@rakazo/ui-web", () => ({
+  SectionHeading: ({ children }: { children?: ReactNode }) => <h3>{children}</h3>,
+  buttonVariants: () => "",
   Button: ({ children, ...props }: React.ComponentProps<"button">) => (
     <button type="button" {...props}>
       {children}
@@ -42,6 +44,13 @@ vi.mock("./AccountSettingsOverlay", () => ({
 }));
 
 vi.mock("./UsageSettingsPanel", () => ({ UsageSettingsPanel: () => null }));
+vi.mock("../../components/LocalAgentPanel", () => ({ LocalAgentPanel: () => null }));
+vi.mock("../../components/computers/PhonePairingSettings", () => ({
+  PhonePairingSettings: () => <p>Phone access</p>,
+}));
+vi.mock("./MessagingSettingsPanel", () => ({
+  MessagingSettingsPanel: () => <p>Messaging controls</p>,
+}));
 const { memoryConfigs, memoryConfigChange, providerConfig, updaterStatus } = vi.hoisted(() => ({
   memoryConfigs: [] as unknown[],
   memoryConfigChange: { current: (_config: unknown) => {} },
@@ -56,7 +65,8 @@ vi.mock("../../lib/query/rpc", () => ({
     memory: { providerConfig: () => providerConfig(spaceId) },
   }),
 }));
-vi.mock("./BillingSettingsPanel", () => ({ BillingSettingsPanel: () => null }));
+vi.mock("./BillingSettingsPanel", () => ({ BillingSettingsPanel: () => <p>Billing controls</p> }));
+vi.mock("./BillingSandboxSettings", () => ({ BillingSandboxSettings: () => null }));
 vi.mock("./PaymentWalletSettingsPanel", () => ({ PaymentWalletSettingsPanel: () => null }));
 vi.mock("./MemorySettingsOverlay", () => ({
   MemorySettingsOverlay: ({
@@ -131,7 +141,8 @@ vi.mock("./OrganizationSettingsPanel", () => ({
 }));
 const { cloudComputerCount } = vi.hoisted(() => ({ cloudComputerCount: { current: 0 } }));
 vi.mock("../../components/computers/CloudComputerSizes", () => ({
-  CloudComputerSizes: () => <div data-testid="cloud-computers" />,
+  CloudComputerSizes: () =>
+    cloudComputerCount.current > 0 ? <div data-testid="cloud-computers" /> : null,
   useCloudComputers: () => ({
     data: { computers: Array.from({ length: cloudComputerCount.current }) },
     isError: false,
@@ -157,6 +168,7 @@ async function render(props: Partial<React.ComponentProps<typeof SettingsOverlay
   document.body.append(container);
   const root = createRoot(container);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queryClient.setQueryData(["user:", "userDevices"], []);
   const rerender = async (next: Partial<React.ComponentProps<typeof SettingsOverlay>>) => {
     await act(async () => {
       root.render(
@@ -272,7 +284,7 @@ it("reports a section picked in the nav so the shell can keep it in the URL", as
   }
 });
 
-it("opens a linked billing section once billing turns out to be on", async () => {
+it("keeps the linked Billing page open as billing becomes available", async () => {
   const { container, rerender, cleanup } = await render({
     section: "billing",
     billingEnabled: false,
@@ -280,9 +292,28 @@ it("opens a linked billing section once billing turns out to be on", async () =>
   const shown = () =>
     container.querySelector("[data-settings-section]")?.getAttribute("data-settings-section");
   try {
-    expect(shown()).toBe("general");
+    expect(shown()).toBe("billing");
+    expect(container.textContent).toContain("Live billing is not configured on this server.");
+    expect(container.textContent).not.toContain("Billing controls");
     await rerender({ section: "billing", billingEnabled: true });
     expect(shown()).toBe("billing");
+    expect(container.textContent).toContain("Billing controls");
+    expect(container.textContent).not.toContain("Live billing is not configured on this server.");
+  } finally {
+    await cleanup();
+  }
+});
+
+it("opens a direct Messaging page from the settings navigation", async () => {
+  const { container, cleanup } = await render({ section: "messaging" });
+  try {
+    expect(container.querySelector('[data-testid="settings-nav-messaging"]')?.textContent).toBe(
+      "Messaging",
+    );
+    expect(
+      container.querySelector("[data-settings-section]")?.getAttribute("data-settings-section"),
+    ).toBe("messaging");
+    expect(container.textContent).toContain("Messaging controls");
   } finally {
     await cleanup();
   }
@@ -348,6 +379,26 @@ it("hides server updates and never requests server authority", async () => {
   }
 });
 
+it("opens Mobile Connect with both downloads even when the desktop has phone access turned off", async () => {
+  vi.stubGlobal("rakazoDesktop", { phoneAccess: { state: async () => ({ mode: "off" }) } });
+  const onSectionChange = vi.fn();
+  const { container, rerender, cleanup } = await render({ onSectionChange });
+  try {
+    const pair = () =>
+      container.querySelector<HTMLButtonElement>('[data-testid="settings-nav-phone"]');
+    await vi.waitFor(() => expect(pair()?.textContent).toBe("Mobile Connect"));
+    await act(async () => pair()!.click());
+    expect(onSectionChange).toHaveBeenCalledWith("phone");
+    await rerender({ section: "phone" });
+    expect(pair()?.getAttribute("aria-current")).toBe("page");
+    expect(container.textContent).toContain("Phone access");
+    expect(container.querySelector('a[href$="/download/#ios"]')?.textContent).toBe("iPhone");
+    expect(container.querySelector('a[href$="/download/#android"]')?.textContent).toBe("Android");
+  } finally {
+    await cleanup();
+  }
+});
+
 it("shows Updates in the desktop app", async () => {
   vi.stubGlobal("rakazoDesktop", { update: {} });
   const { container, cleanup } = await render({});
@@ -405,14 +456,20 @@ it("says what a page is for only where its name does not", async () => {
   }
 });
 
-it("offers Computers once the Space has a cloud computer, with its sizes and paired computers", async () => {
+it("offers computer setup guidance when the Space has no computers", async () => {
   const none = await render({ section: "computer" });
   try {
-    expect(none.container.querySelector('[data-testid="settings-nav-computer"]')).toBeNull();
+    expect(none.container.querySelector('[data-testid="settings-nav-computer"]')?.textContent).toBe(
+      "Computers",
+    );
+    expect(none.container.textContent).toContain("Open Taskilo Desktop to connect a computer.");
     expect(none.container.querySelector('[data-testid="cloud-computers"]')).toBeNull();
   } finally {
     await none.cleanup();
   }
+});
+
+it("offers sizes and paired computers once the Space has a cloud computer", async () => {
   cloudComputerCount.current = 1;
   const some = await render({ section: "computer" });
   try {

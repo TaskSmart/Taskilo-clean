@@ -13,6 +13,8 @@ export function cronFreqLabel(freq: CronFreq): string {
     // The day is fixed, so the label carries it.
     case "Every week":
       return t`Every Monday`;
+    case "Every Sunday":
+      return t`Every Sunday`;
     case "Every month":
       return t`Monthly on the 1st`;
     case "Interval":

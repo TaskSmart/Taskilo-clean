@@ -89,6 +89,7 @@ function renderTranscript(messages: ThreadMessage[], roster: Roster) {
   };
   const props: ComponentProps<typeof Transcript> = {
     scrollRef,
+    composingBots: "",
     scrollRequest: null,
     onScrollRequestHandled: vi.fn(),
     followRequest: 0,

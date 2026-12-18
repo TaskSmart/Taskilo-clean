@@ -22,8 +22,60 @@ import {
   userDeviceForwardBody,
   userDeviceForwardSecret,
   userDeviceInternalAddress,
+  userDeviceInternalOrigin,
   validUserDeviceForwardSecret,
 } from "./user-device-gateway.js";
+
+describe("paired computer internal trust boundary", () => {
+  it("separates forwarding credentials and compares exact bounded bearers", () => {
+    const key = userDeviceForwardSecret("synthetic key");
+    expect(key).toMatch(/^[a-f0-9]{64}$/);
+    expect(userDeviceForwardSecret("other key")).not.toBe(key);
+    expect(validUserDeviceForwardSecret(key, `Bearer ${key}`)).toBe(true);
+    for (const header of [
+      undefined,
+      key,
+      `bearer ${key}`,
+      `Bearer ${key} `,
+      `Bearer ${key.toUpperCase()}`,
+      `Bearer ${"f".repeat(64)}`,
+    ])
+      expect(validUserDeviceForwardSecret(key, header)).toBe(false);
+    expect(validUserDeviceForwardSecret("short", "Bearer short")).toBe(false);
+  });
+  it("permits only strict HTTPS or numeric private HTTP forwarding origins", () => {
+    for (const address of [
+      "http://127.0.0.1:3100",
+      "http://10.1.2.3:3100",
+      "http://172.16.1.2:3100",
+      "http://192.168.1.1:3100",
+      "http://100.100.1.2:3100",
+      "http://[::1]:3100",
+      "http://[fd00::1]:3100",
+      "https://api.example.test",
+    ])
+      expect(userDeviceInternalOrigin(address)).toBe(address);
+    for (const address of [
+      "http://public.example.test",
+      "http://localhost:3100",
+      "http://8.8.8.8",
+      "http://169.254.169.254",
+      "http://[fe80::1]",
+      "http://0.0.0.0",
+      "https://u:p@example.test",
+      "https://example.test/path",
+      "https://example.test?q=1",
+      "file:///tmp",
+    ])
+      expect(userDeviceInternalOrigin(address)).toBeNull();
+  });
+  it("chooses a private numeric address for wildcard binds and rejects invalid ports", () => {
+    expect(userDeviceInternalAddress("127.0.0.1", 3100)).toBe("http://127.0.0.1:3100");
+    expect(userDeviceInternalAddress("::1", 3100)).toBe("http://[::1]:3100");
+    expect(userDeviceInternalOrigin(userDeviceInternalAddress("0.0.0.0", 3100))).not.toBeNull();
+    expect(() => userDeviceInternalAddress("127.0.0.1", 0)).toThrow();
+  });
+});
 
 interface DeviceRow {
   id: string;
@@ -35,6 +87,7 @@ interface DeviceRow {
   revokedAt: Date | null;
   lastSeenAt: Date | null;
 }
+
 interface ConnectionRow {
   deviceId: string;
   connectionId: string;
@@ -47,15 +100,42 @@ interface ConnectionRow {
 function fakePrisma() {
   const devices = new Map<string, DeviceRow>();
   const connections = new Map<string, ConnectionRow>();
-  const ids = (where: { id?: { in: string[] } | string }) =>
-    typeof where.id === "string" ? [where.id] : (where.id?.in ?? [...devices.keys()]);
+  const ids = (where: {
+    id?:
+      | {
+          in: string[];
+        }
+      | string;
+  }) => (typeof where.id === "string" ? [where.id] : (where.id?.in ?? [...devices.keys()]));
   const prisma = {
     userDevice: {
-      findUnique: async ({ where }: { where: { tokenHash: string } }) =>
-        [...devices.values()].find((row) => row.tokenHash === where.tokenHash) ?? null,
-      update: async ({ where, data }: { where: { id: string }; data: Partial<DeviceRow> }) =>
-        Object.assign(devices.get(where.id)!, data),
-      updateMany: async ({ where, data }: { where: { id: { in: string[] } }; data: object }) => {
+      findUnique: async ({
+        where,
+      }: {
+        where: {
+          tokenHash: string;
+        };
+      }) => [...devices.values()].find((row) => row.tokenHash === where.tokenHash) ?? null,
+      update: async ({
+        where,
+        data,
+      }: {
+        where: {
+          id: string;
+        };
+        data: Partial<DeviceRow>;
+      }) => Object.assign(devices.get(where.id)!, data),
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where: {
+          id: {
+            in: string[];
+          };
+        };
+        data: object;
+      }) => {
         for (const id of ids(where)) if (devices.has(id)) Object.assign(devices.get(id)!, data);
         return { count: 0 };
       },
@@ -63,8 +143,21 @@ function fakePrisma() {
         where,
         select,
       }: {
-        where: { id?: { in: string[] }; userId?: string };
-        select?: { connections?: { where: { heartbeatAt: { gt: Date } } } };
+        where: {
+          id?: {
+            in: string[];
+          };
+          userId?: string;
+        };
+        select?: {
+          connections?: {
+            where: {
+              heartbeatAt: {
+                gt: Date;
+              };
+            };
+          };
+        };
       }) =>
         where.userId !== undefined
           ? [...devices.values()]
@@ -80,29 +173,66 @@ function fakePrisma() {
           : ids(where)
               .map((id) => devices.get(id))
               .filter((row) => row?.revokedAt),
-      findFirst: async ({ where }: { where: { userId: string; revokedAt: null } }) =>
+      findFirst: async ({
+        where,
+      }: {
+        where: {
+          userId: string;
+          revokedAt: null;
+        };
+      }) =>
         [...devices.values()].find((row) => row.userId === where.userId && !row.revokedAt) ?? null,
     },
     userDeviceConnection: {
-      upsert: async ({ where, create }: { where: { deviceId: string }; create: ConnectionRow }) =>
-        connections.set(where.deviceId, { ...create }),
+      upsert: async ({
+        where,
+        create,
+      }: {
+        where: {
+          deviceId: string;
+        };
+        create: ConnectionRow;
+      }) => connections.set(where.deviceId, { ...create }),
       updateMany: async ({ data }: { data: Partial<ConnectionRow> }) => {
         for (const row of connections.values()) Object.assign(row, data);
         return { count: connections.size };
       },
-      deleteMany: async ({ where }: { where: { connectionId: string | { in: string[] } } }) => {
+      deleteMany: async ({
+        where,
+      }: {
+        where: {
+          connectionId:
+            | string
+            | {
+                in: string[];
+              };
+        };
+      }) => {
         const gone =
           typeof where.connectionId === "string" ? [where.connectionId] : where.connectionId.in;
         for (const [key, row] of connections)
           if (gone.includes(row.connectionId)) connections.delete(key);
         return { count: 0 };
       },
-      findUnique: async ({ where }: { where: { deviceId: string } }) =>
-        connections.get(where.deviceId) ?? null,
+      findUnique: async ({
+        where,
+      }: {
+        where: {
+          deviceId: string;
+        };
+      }) => connections.get(where.deviceId) ?? null,
       findFirst: async ({
         where,
       }: {
-        where: { deviceId?: string; heartbeatAt: { gt: Date }; device: { userId: string } };
+        where: {
+          deviceId?: string;
+          heartbeatAt: {
+            gt: Date;
+          };
+          device: {
+            userId: string;
+          };
+        };
       }) => {
         const row = [...connections.values()]
           .filter((connection) => {
@@ -128,8 +258,15 @@ function fakePrisma() {
     },
     // Every test user is signed in.
     session: {
-      findMany: async ({ where }: { where: { userId: { in: string[] } } }) =>
-        where.userId.in.map((userId) => ({ userId })),
+      findMany: async ({
+        where,
+      }: {
+        where: {
+          userId: {
+            in: string[];
+          };
+        };
+      }) => where.userId.in.map((userId) => ({ userId })),
     },
     $transaction: (run: (tx: unknown) => Promise<unknown>) => run(prisma),
   };
@@ -138,7 +275,10 @@ function fakePrisma() {
 
 class FakeSocket extends EventEmitter implements UserDeviceSocket {
   sent: Array<Record<string, unknown>> = [];
-  closed?: { code?: number; reason?: string };
+  closed?: {
+    code?: number;
+    reason?: string;
+  };
   pings = 0;
   send(data: string) {
     this.sent.push(JSON.parse(data));
@@ -161,7 +301,10 @@ class FakeSocket extends EventEmitter implements UserDeviceSocket {
       const request = this.sent.find((message) => message.type === "request" && !message.seen);
       if (request) {
         request.seen = true;
-        return request as { id: string; request: HostComputerRequest };
+        return request as {
+          id: string;
+          request: HostComputerRequest;
+        };
       }
       await once(this, "sent");
     }
@@ -172,8 +315,11 @@ class FakeSocket extends EventEmitter implements UserDeviceSocket {
 }
 
 const device = { id: "device-1", userId: "user-1", name: "Laptop", platform: "darwin" };
+
 const environment: HostComputerRequest = { method: "environment", botId: "bot-1" };
+
 const secret = userDeviceForwardSecret("test-encryption-key");
+
 const hubs: UserDeviceHub[] = [];
 
 function setup() {
@@ -211,7 +357,6 @@ describe("device tokens", () => {
     expect(hashUserDeviceToken(token)).toMatch(/^[a-f0-9]{64}$/);
     expect(hashUserDeviceToken(token)).not.toBe(token);
   });
-
   it("accepts only a well-formed bearer", () => {
     const token = "b".repeat(64);
     expect(userDeviceBearer(`Bearer ${token}`)).toBe(token);
@@ -219,7 +364,6 @@ describe("device tokens", () => {
     expect(userDeviceBearer(`Bearer ${token}x`)).toBeNull();
     expect(userDeviceBearer(undefined)).toBeNull();
   });
-
   it("authenticates a known token and refuses a revoked or unknown one", async () => {
     const { hub, deviceRows } = setup();
     await expect(hub.authenticate(`Bearer ${"a".repeat(64)}`)).resolves.toEqual(device);
@@ -228,7 +372,6 @@ describe("device tokens", () => {
     deviceRows.get(device.id)!.revokedAt = new Date();
     await expect(hub.authenticate(`Bearer ${"a".repeat(64)}`)).resolves.toBeNull();
   });
-
   it("derives a forward secret from the shared key without exposing it", () => {
     expect(secret).toBe(userDeviceForwardSecret("test-encryption-key"));
     expect(secret).not.toContain("test-encryption-key");
@@ -237,7 +380,6 @@ describe("device tokens", () => {
     expect(validUserDeviceForwardSecret(secret, `Bearer ${secret.slice(1)}`)).toBe(false);
     expect(validUserDeviceForwardSecret(secret, secret)).toBe(false);
   });
-
   it("advertises a bound host as is and a wildcard host by its network address", () => {
     expect(userDeviceInternalAddress("127.0.0.1", 3100)).toBe("http://127.0.0.1:3100");
     expect(userDeviceInternalAddress("::1", 3100)).toBe("http://[::1]:3100");
@@ -257,7 +399,6 @@ describe("user device gateway in the holding process", () => {
       platform: "darwin",
     });
     await expect(devices.connected("user-2")).resolves.toBeNull();
-
     const result = collect(devices.request("user-1", environment, new AbortController().signal));
     const { id, request } = await socket.nextRequest();
     expect(request).toEqual(environment);
@@ -267,7 +408,6 @@ describe("user device gateway in the holding process", () => {
     await expect(result).resolves.toEqual([{ platform: "darwin" }]);
     expect(socket.sent.some((message) => message.type === "cancel")).toBe(false);
   });
-
   it("routes explicit ids without changing the default computer", async () => {
     const { hub, devices, deviceRows } = setup();
     const first = new FakeSocket();
@@ -296,7 +436,6 @@ describe("user device gateway in the holding process", () => {
       expect(await result).toEqual(["ok"]);
     }
   });
-
   it("keeps the default computer when either computer reconnects", async () => {
     const { hub, devices, deviceRows, connections } = setup();
     const next = { ...device, id: "device-2", name: "Desk PC" };
@@ -304,7 +443,6 @@ describe("user device gateway in the holding process", () => {
     await hub.attach(device, new FakeSocket());
     await hub.attach(next, new FakeSocket());
     const bound = async () => (await devices.list("user-1")).find((row) => row.bound)?.deviceId;
-
     for (const [step, reconnecting] of [next, device, next].entries()) {
       await hub.attach(reconnecting, new FakeSocket());
       connections.get(reconnecting.id)!.connectedAt = new Date(Date.now() + (step + 1) * 1000);
@@ -312,23 +450,19 @@ describe("user device gateway in the holding process", () => {
       expect(await bound()).toBe(device.id);
     }
   });
-
   it("falls back to the next computer while the default is offline and returns to it", async () => {
     const { hub, devices, deviceRows, connections } = setup();
     const next = { ...device, id: "device-2", name: "Desk PC" };
     deviceRows.set(next.id, { ...deviceRows.get(device.id)!, ...next, createdAt: new Date(1) });
     await hub.attach(device, new FakeSocket());
     await hub.attach(next, new FakeSocket());
-
-    connections.get(device.id)!.heartbeatAt = new Date(Date.now() - 10 * 60_000);
+    connections.get(device.id)!.heartbeatAt = new Date(Date.now() - 10 * 60000);
     expect((await devices.connected("user-1"))?.deviceId).toBe(next.id);
     expect((await devices.list("user-1")).find((row) => row.bound)?.deviceId).toBe(next.id);
-
     await hub.attach(device, new FakeSocket());
     expect((await devices.connected("user-1"))?.deviceId).toBe(device.id);
     expect((await devices.list("user-1")).find((row) => row.bound)?.deviceId).toBe(device.id);
   });
-
   it.each(["unknown", "foreign", "disabled", "disconnected"])(
     "refuses a %s id with another computer connected",
     async (kind) => {
@@ -353,7 +487,6 @@ describe("user device gateway in the holding process", () => {
       expect(socket.sent).toHaveLength(0);
     },
   );
-
   it("raises the device's error", async () => {
     const { hub, devices } = setup();
     const socket = new FakeSocket();
@@ -363,7 +496,6 @@ describe("user device gateway in the holding process", () => {
     socket.reply(id, { error: "Local computer is busy. Try again shortly." });
     await expect(result).rejects.toThrow("Local computer is busy");
   });
-
   it("is offline when no device is connected or the connection went stale", async () => {
     const { hub, devices, connections } = setup();
     const signal = new AbortController().signal;
@@ -371,12 +503,11 @@ describe("user device gateway in the holding process", () => {
       USER_DEVICE_OFFLINE_MESSAGE,
     );
     await hub.attach(device, new FakeSocket());
-    connections.get(device.id)!.heartbeatAt = new Date(Date.now() - 10 * 60_000);
+    connections.get(device.id)!.heartbeatAt = new Date(Date.now() - 10 * 60000);
     await expect(devices.connected("user-1")).resolves.toBeNull();
     await expect(devices.pairedSince("user-1")).resolves.toEqual(new Date(0));
     await expect(devices.pairedSince("user-2")).resolves.toBeNull();
   });
-
   it("fails an in-flight request when the device disconnects and never resends it", async () => {
     const { hub, devices, connections } = setup();
     const socket = new FakeSocket();
@@ -388,7 +519,6 @@ describe("user device gateway in the holding process", () => {
     expect(socket.sent.filter((message) => message.type === "request")).toHaveLength(1);
     await vi.waitFor(() => expect(connections.size).toBe(0));
   });
-
   it("sends cancel to the device when the run aborts", async () => {
     const { hub, devices } = setup();
     const socket = new FakeSocket();
@@ -400,7 +530,6 @@ describe("user device gateway in the holding process", () => {
     await expect(result).rejects.toThrow("stopped");
     expect(socket.sent).toContainEqual({ type: "cancel", id });
   });
-
   it("replaces an older socket for the same device", async () => {
     const { hub, devices } = setup();
     const first = new FakeSocket();
@@ -411,14 +540,12 @@ describe("user device gateway in the holding process", () => {
     await hub.attach(device, second);
     expect(first.closed?.code).toBe(4000);
     await expect(pending).rejects.toThrow("Your computer disconnected");
-
     const result = collect(devices.request("user-1", environment, new AbortController().signal));
     const { id } = await second.nextRequest();
     second.reply(id, { value: 1 });
     second.reply(id, { done: true });
     await expect(result).resolves.toEqual([1]);
   });
-
   it("closes the socket and fails requests on revoke", async () => {
     const { hub, devices } = setup();
     const socket = new FakeSocket();
@@ -426,11 +553,10 @@ describe("user device gateway in the holding process", () => {
     const result = collect(devices.request("user-1", environment, new AbortController().signal));
     await socket.nextRequest();
     await devices.disconnect(device.id);
-    await expect(result).rejects.toThrow("disconnected from Rakazo");
+    await expect(result).rejects.toThrow("disconnected from Taskilo");
     expect(socket.sent).toContainEqual({ type: "revoked" });
     expect(socket.closed?.code).toBe(4001);
   });
-
   it("closes a socket whose device was revoked elsewhere on the next heartbeat", async () => {
     vi.useFakeTimers();
     const db = fakePrisma();
@@ -447,7 +573,6 @@ describe("user device gateway in the holding process", () => {
     expect(socket.sent).toContainEqual({ type: "revoked" });
     expect(socket.closed?.code).toBe(4001);
   });
-
   it("terminates a socket that stopped answering pings", async () => {
     vi.useFakeTimers();
     const db = fakePrisma();
@@ -459,7 +584,6 @@ describe("user device gateway in the holding process", () => {
     await vi.advanceTimersByTimeAsync(110);
     expect(socket.closed).toEqual({ code: undefined, reason: undefined });
   });
-
   it("closes a socket that errors instead of crashing the process", async () => {
     const db = fakePrisma();
     db.deviceRows.set(device.id, { ...device, tokenHash: "x", revokedAt: null, lastSeenAt: null });
@@ -474,7 +598,10 @@ describe("user device gateway in the holding process", () => {
 
 describe("user device gateway from another process", () => {
   function forwarding(hub: UserDeviceHub) {
-    const calls: Array<{ url: string; authorization: string | null }> = [];
+    const calls: Array<{
+      url: string;
+      authorization: string | null;
+    }> = [];
     const fetcher = (async (input: URL | string, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
       calls.push({ url: String(input), authorization: headers.get("authorization") });
@@ -484,7 +611,6 @@ describe("user device gateway from another process", () => {
     }) as typeof fetch;
     return { calls, fetcher };
   }
-
   it("forwards to the holding process and streams NDJSON frames back", async () => {
     const { hub, prisma } = setup();
     const socket = new FakeSocket();
@@ -502,7 +628,6 @@ describe("user device gateway from another process", () => {
       { url: `http://10.0.0.5:3100${USER_DEVICE_FORWARD_PATH}`, authorization: `Bearer ${secret}` },
     ]);
   });
-
   it("carries a device disconnect back as an error", async () => {
     const { hub, prisma } = setup();
     const socket = new FakeSocket();
@@ -517,7 +642,6 @@ describe("user device gateway from another process", () => {
     socket.close();
     await expect(result).rejects.toThrow("Your computer disconnected");
   });
-
   it("cancels on the device when the forwarding run aborts", async () => {
     const { hub, prisma } = setup();
     const socket = new FakeSocket();
@@ -535,7 +659,6 @@ describe("user device gateway from another process", () => {
     await expect(result).rejects.toThrow("stopped");
     await vi.waitFor(() => expect(socket.sent).toContainEqual({ type: "cancel", id }));
   });
-
   it("is offline when the holding process is unreachable or no longer holds the socket", async () => {
     const { hub, prisma } = setup();
     await hub.attach(device, new FakeSocket());
@@ -559,7 +682,6 @@ describe("user device gateway from another process", () => {
       USER_DEVICE_OFFLINE_MESSAGE,
     );
   });
-
   it("refuses a forwarded request for a connection this process does not hold", async () => {
     const { hub } = setup();
     await hub.attach(device, new FakeSocket());
@@ -594,7 +716,6 @@ describe("device socket upgrade", () => {
     try {
       expect(await status(USER_DEVICE_CONNECT_PATH, "c".repeat(64))).toBe(401);
       expect(await status("/other", "a".repeat(64))).toBe(404);
-
       const ws = new WebSocket(`${base}${USER_DEVICE_CONNECT_PATH}`, {
         headers: { authorization: `Bearer ${"a".repeat(64)}` },
       });
@@ -615,7 +736,6 @@ describe("device socket upgrade", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
-
   /** Serves the hub and sends a raw upgrade, keeping the server's end of the socket. */
   it("says when a refused device's sign-in ended, and only then", async () => {
     const { hub, deviceRows } = setup();
@@ -629,7 +749,7 @@ describe("device socket upgrade", () => {
           headers: { authorization: `Bearer ${"a".repeat(64)}` },
         });
         ws.on("unexpected-response", (_request, response) =>
-          resolve(String(response.headers["x-rakazo-device-revoked"] ?? "none")),
+          resolve(String(response.headers["x-taskilo-device-revoked"] ?? "none")),
         );
         ws.on("open", () => {
           ws.close();
@@ -638,7 +758,10 @@ describe("device socket upgrade", () => {
         ws.on("error", () => undefined);
       });
     try {
-      const row = deviceRows.get(device.id)! as { revokedAt?: Date | null; revokedBy?: string };
+      const row = deviceRows.get(device.id)! as {
+        revokedAt?: Date | null;
+        revokedBy?: string;
+      };
       row.revokedAt = new Date();
       row.revokedBy = "session";
       expect(await refusal()).toBe("session-ended");
@@ -649,10 +772,12 @@ describe("device socket upgrade", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
-
   async function rawUpgrade(hub: UserDeviceHub, path: string, token: string) {
     const server = createServer((_request, response) => response.end("ok"));
-    let serverSide!: { socket: Duplex; closed: Promise<void> };
+    let serverSide!: {
+      socket: Duplex;
+      closed: Promise<void>;
+    };
     const accepted = new Promise<typeof serverSide>((resolve) => {
       server.on("upgrade", (_request, socket: Duplex) => {
         // A close listener, not events.once, which would add an error listener and hide a crash.
@@ -675,9 +800,7 @@ describe("device socket upgrade", () => {
     };
     return { port, client, accepted, stop };
   }
-
   const upgradeSocketError = ["user device upgrade socket error", expect.anything()] as const;
-
   it.each([
     ["404", "/other", "a".repeat(64)],
     ["401", USER_DEVICE_CONNECT_PATH, "c".repeat(64)],
@@ -697,12 +820,16 @@ describe("device socket upgrade", () => {
       await stop();
     }
   });
-
   it("abandons the upgrade when the client resets while its token is checked", async () => {
     const { hub, prisma, deviceRows, devices } = setup();
     const warn = vi.spyOn(getLogger(), "warn");
     // The upgrade authenticates through the lookup that also says why a token was refused.
-    const authenticate = vi.spyOn(hub as unknown as { lookup: () => Promise<unknown> }, "lookup");
+    const authenticate = vi.spyOn(
+      hub as unknown as {
+        lookup: () => Promise<unknown>;
+      },
+      "lookup",
+    );
     const release = deferred<unknown>();
     const lookup = vi
       .spyOn(prisma.userDevice, "findUnique")
@@ -728,7 +855,6 @@ describe("device socket upgrade", () => {
       await stop();
     }
   });
-
   it("leaves socket errors to ws once it holds the socket", async () => {
     const { hub, devices } = setup();
     const warn = vi.spyOn(getLogger(), "warn");

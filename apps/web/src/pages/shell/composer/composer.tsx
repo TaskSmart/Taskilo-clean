@@ -61,8 +61,8 @@ import {
   PendingAttachmentChips,
   SlashPicker,
 } from "./composer-parts";
-import { recordMessageSent } from "./github-star-prompt";
 import { HoldToTalkStrip, useHoldToTalk } from "./hold-to-talk";
+import { recordMessageSent } from "./taskilo-channel-prompt";
 import { useComposerFileDrop } from "./use-composer-file-drop";
 import { useComposerLayout } from "./use-composer-layout";
 import { useComposerTriggers } from "./use-composer-triggers";

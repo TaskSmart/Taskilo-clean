@@ -13,7 +13,8 @@ import {
 
 function fakePrisma(count = 0, existing = false) {
   return {
-    // Looks like a TransactionClient: $queryRaw present, no $transaction.
+    // Emulate the extended transaction client, including the scoped quota count.
+    $rowSecurityBypassKey: () => "fixture",
     $queryRaw: vi.fn(async () => [{ lock: "1" }]),
     computer: {
       findUnique: vi.fn(async () => (existing ? { id: "existing" } : null)),
@@ -308,7 +309,7 @@ describe("ensureComputerRecord", () => {
       ComputerLimitError,
     );
     expect(prisma.computer.upsert).not.toHaveBeenCalled();
-    // The quota lock, then the system bypass on and off around the cross-Space count.
+    // The quota lock, then reading, setting and restoring the system context around the cross-Space count.
     expect(prisma.$queryRaw).toHaveBeenCalledTimes(4);
   });
 
@@ -499,5 +500,9 @@ describe("newComputerKind", () => {
     expect(newComputerKind("local-vm", "this-mac")).toBe("desktop");
     expect(newComputerKind("local-vm", "docker")).toBe("local-vm");
     expect(newComputerKind("local-vm", null)).toBe("local-vm");
+  });
+
+  it("creates a disabled computer when the provider is explicitly blank", () => {
+    expect(newComputerKind("", null)).toBe("none");
   });
 });

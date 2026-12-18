@@ -1,38 +1,39 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-
-async function lookup(expo: unknown) {
-  vi.resetModules();
-  vi.stubGlobal("expo", expo);
-  return (await import("./compose-available")).isComposeViewAvailable;
-}
+import { afterEach, expect, it, vi } from "vitest";
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("Compose view availability", () => {
-  it("checks named ExpoUI configs and caches each view independently", async () => {
-    const getViewConfig = vi.fn((_module, view) => (view === "SwitchView" ? {} : null));
-    const available = await lookup({ getViewConfig });
-    expect(available("SwitchView")).toBe(true);
-    expect(available("SwitchView")).toBe(true);
-    expect(available("SegmentedButtonView")).toBe(false);
-    expect(available("SegmentedButtonView")).toBe(false);
-    expect(getViewConfig.mock.calls).toEqual([
-      ["ExpoUI", "SwitchView"],
-      ["ExpoUI", "SegmentedButtonView"],
-    ]);
-  });
-
-  it.each([
-    undefined,
-    {},
-    {
-      getViewConfig: () => {
-        throw new Error("Unavailable");
-      },
-    },
-  ])("safely rejects unavailable lookups (%j)", async (expo) => {
-    const available = await lookup(expo);
-    expect(() => available("HostView")).not.toThrow();
-    expect(available("HostView")).toBe(false);
-  });
+it("checks native view support without registering adapters and caches each view", async () => {
+  vi.resetModules();
+  const getViewConfig = vi.fn((_module: string, view: string) => (view === "HostView" ? {} : null));
+  vi.stubGlobal("expo", { getViewConfig });
+  const { isComposeViewAvailable } = await import("./compose-available");
+  expect(isComposeViewAvailable("HostView")).toBe(true);
+  expect(isComposeViewAvailable("HostView")).toBe(true);
+  expect(isComposeViewAvailable("MissingView")).toBe(false);
+  expect(isComposeViewAvailable("MissingView")).toBe(false);
+  expect(getViewConfig.mock.calls).toEqual([
+    ["ExpoUI", "HostView"],
+    ["ExpoUI", "MissingView"],
+  ]);
 });
+
+it.each(["absent", "older", "throwing"] as const)(
+  "fails closed for an %s runtime",
+  async (runtime) => {
+    vi.resetModules();
+    vi.stubGlobal(
+      "expo",
+      runtime === "absent"
+        ? undefined
+        : runtime === "older"
+          ? {}
+          : {
+              getViewConfig: () => {
+                throw new Error("synthetic unavailable view registry");
+              },
+            },
+    );
+    const { isComposeViewAvailable } = await import("./compose-available");
+    expect(isComposeViewAvailable("HostView")).toBe(false);
+  },
+);

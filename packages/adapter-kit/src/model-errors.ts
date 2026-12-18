@@ -8,10 +8,7 @@ export class TransientModelError extends Error {
   }
 }
 
-/**
- * The user's model provider rejected the key, hit a credit or usage limit, or no longer serves
- * the model. The user fixes it in their provider account or connection settings; not a server fault.
- */
+/** The account or selected model cannot serve this request; automatic retries will not help. */
 export class ModelAccountError extends Error {
   constructor(message: string) {
     super(message);
@@ -19,10 +16,7 @@ export class ModelAccountError extends Error {
   }
 }
 
-/**
- * The model returned nothing usable: an empty reply, a malformed tool call, or output cut off
- * by its limit. The provider and the runtime worked; another try or another model fixes it.
- */
+/** A provider returned no usable output, including an explicit content-filter refusal. */
 export class ModelOutputError extends Error {
   constructor(message: string) {
     super(message);
@@ -65,6 +59,7 @@ function errorFacts(value: unknown) {
   return { text: text.join(" ").toLowerCase(), statuses };
 }
 
+/** A timed-out request already spent its full budget, so it is not worth an immediate retry. */
 /** Transport timeouts may expire before the model request's overall budget. */
 export function isProviderTimeout(error: unknown): boolean {
   return /timed? out|timeout/.test(errorFacts(error).text);
@@ -109,7 +104,14 @@ export function isModelCredentialRejected(error: unknown): boolean {
 
 /** A provider's sign-in service answers 400 `request_failed` when it asks the client to retry. */
 export function isSignInRetryRequest(error: unknown): boolean {
-  if (error instanceof Error && (error as { code?: unknown }).code === "request_failed")
+  if (
+    error instanceof Error &&
+    (
+      error as {
+        code?: unknown;
+      }
+    ).code === "request_failed"
+  )
     return true;
   return /"error"\s*:\s*"request_failed"/.test(
     error instanceof Error ? error.message : String(error),
@@ -118,6 +120,7 @@ export function isSignInRetryRequest(error: unknown): boolean {
 
 /** Only provider availability failures may advance the user's explicit chain. */
 export function isRetryableProviderUnavailable(error: unknown): boolean {
+  if (error instanceof ModelAccountError || error instanceof ModelOutputError) return false;
   const { text, statuses } = errorFacts(error);
   if (statuses.has(401)) return false;
   if (isAccountExhaustion(text, statuses)) return true;

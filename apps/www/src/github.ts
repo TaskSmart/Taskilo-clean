@@ -1,32 +1,64 @@
+import { readBoundedJsonResponse } from "@rakazo/core";
+
 // Relative source path: Vercel functions cannot resolve the TypeScript exports of @rakazo/core.
-import { readBoundedJsonResponse } from "../../../packages/core/src/primitives/http-response.js";
+
 import { GITHUB_API_REPO } from "./site";
 
-export const GITHUB_STARS_TIMEOUT_MS = 5_000;
+export const GITHUB_STARS_TIMEOUT_MS = 5000;
+
 export const MAX_GITHUB_STARS_RESPONSE_BYTES = 64 * 1024;
 
 export type DesktopDownloads = Partial<Record<"mac" | "windows" | "linux", string>>;
 
 const DESKTOP_ASSET_SUFFIXES = { mac: ".dmg", windows: ".exe", linux: ".AppImage" } as const;
+
 export const MAX_GITHUB_RELEASE_RESPONSE_BYTES = 256 * 1024;
+
 export const MAX_GITHUB_COMMITS_RESPONSE_BYTES = 512 * 1024;
 
-export type RecentChange = { title: string; pr: string | null; url: string; date: string };
+export type RecentChange = {
+  title: string;
+  pr: string | null;
+  url: string;
+  date: string;
+};
 
 // Housekeeping commits say nothing about the product.
 const QUIET_COMMIT = /^(chore|test|ci|build|docs|style|refactor)(\(.*?\))?!?:|^Merge /i;
 
-async function fetchGithubStars(fetchImpl: typeof fetch = fetch): Promise<number | null> {
-  const payload = await fetchGithubJson<{ stargazers_count?: unknown }>(
-    GITHUB_API_REPO,
-    MAX_GITHUB_STARS_RESPONSE_BYTES,
-    fetchImpl,
-  );
-  return typeof payload?.stargazers_count === "number" ? payload.stargazers_count : null;
+export async function fetchGithubStars(fetchImpl: typeof fetch = fetch): Promise<number | null> {
+  if (process.env.RAKAZO_GITHUB_STARS === "offline") return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GITHUB_STARS_TIMEOUT_MS);
+  try {
+    const response = await withAbort(
+      fetchImpl(GITHUB_API_REPO, {
+        headers: {
+          Accept: "application/vnd.github+json",
+          "User-Agent": "taskilo-www",
+        },
+        signal: controller.signal,
+      }),
+      controller.signal,
+    );
+    if (!response.ok) {
+      cancelResponseBody(response);
+      return null;
+    }
+    const payload = await readBoundedJsonResponse<{
+      stargazers_count?: unknown;
+    }>(response, MAX_GITHUB_STARS_RESPONSE_BYTES, controller.signal);
+    return typeof payload.stargazers_count === "number" ? payload.stargazers_count : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // Last known count, shown when the build cannot reach GitHub.
-const GITHUB_STARS_FALLBACK = 8_000;
+const GITHUB_STARS_FALLBACK = 8000;
+
 let githubStars: Promise<number> | undefined;
 
 /** One lookup per build: anonymous requests share a 60/hour limit, and every page shows the count. */
@@ -45,14 +77,15 @@ export function desktopDownloadHref(platform: keyof DesktopDownloads) {
 export async function fetchDesktopDownloads(
   fetchImpl: typeof fetch = fetch,
 ): Promise<DesktopDownloads> {
-  const payload = await fetchGithubJson<{ assets?: unknown }>(
-    `${GITHUB_API_REPO}/releases/latest`,
-    MAX_GITHUB_RELEASE_RESPONSE_BYTES,
-    fetchImpl,
-  );
+  const payload = await fetchGithubJson<{
+    assets?: unknown;
+  }>(`${GITHUB_API_REPO}/releases/latest`, MAX_GITHUB_RELEASE_RESPONSE_BYTES, fetchImpl);
   const downloads: DesktopDownloads = {};
   if (!Array.isArray(payload?.assets)) return downloads;
-  for (const asset of payload.assets as Array<{ name?: unknown; browser_download_url?: unknown }>) {
+  for (const asset of payload.assets as Array<{
+    name?: unknown;
+    browser_download_url?: unknown;
+  }>) {
     const { name, browser_download_url: url } = asset ?? {};
     if (typeof name !== "string" || typeof url !== "string" || !url.startsWith("https://"))
       continue;
@@ -77,7 +110,12 @@ export async function fetchRecentChanges(
   const changes: RecentChange[] = [];
   for (const entry of payload as Array<{
     html_url?: unknown;
-    commit?: { message?: unknown; committer?: { date?: unknown } };
+    commit?: {
+      message?: unknown;
+      committer?: {
+        date?: unknown;
+      };
+    };
   }>) {
     const message = entry?.commit?.message;
     const date = entry?.commit?.committer?.date;

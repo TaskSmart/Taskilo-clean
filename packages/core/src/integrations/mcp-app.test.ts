@@ -143,7 +143,7 @@ describe("MCP app host", () => {
         id: 1,
         result: {
           protocolVersion: "2026-01-26",
-          hostInfo: { name: "rakazo", version: "1.0.0" },
+          hostInfo: { name: "taskilo", version: "1.0.0" },
           hostCapabilities: {
             openLinks: {},
             message: { text: {} },
@@ -287,4 +287,22 @@ describe("MCP app message text", () => {
       mcpAppMessageText({ role: "user", content: { type: "text", text: "x".repeat(2001) } }),
     ).toBe(null);
   });
+});
+
+it("ignores cyclic structured-clone messages without breaking the host", () => {
+  const send = vi.fn();
+  const host = createMcpAppHost({
+    input: {},
+    result: {},
+    hostContext: {},
+    send,
+    allowAction: () => false,
+    openLink: vi.fn(),
+    offerMessage: vi.fn(),
+    onHeight: vi.fn(),
+  });
+  const cyclic: Record<string, unknown> = { method: "ui/initialize", id: 1 };
+  cyclic.params = cyclic;
+  expect(() => host.receive(cyclic)).not.toThrow();
+  expect(send).not.toHaveBeenCalled();
 });

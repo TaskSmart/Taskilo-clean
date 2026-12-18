@@ -1,68 +1,78 @@
 ---
 import { getHomeCopy } from "../i18n/home";
+import { getAccessCopy } from "../i18n/access";
 import type { HomeCopy } from "../i18n/home";
-import { DEFAULT_LOCALE, isLocale, localeHomePath } from "../i18n/locales";
+import {
+  DEFAULT_LOCALE,
+  LOCALE_FLAG_COUNTRY,
+  LOCALE_LABELS,
+  isLocale,
+  localeHashPath,
+  localeHomePath,
+  type Locale,
+} from "../i18n/locales";
+import { getThemeCopy } from "../i18n/theme";
 import { localizedHref } from "../i18n/translations";
-import type { Locale } from "../i18n/locales";
-import { BRAND_KIT_PATH, WORDMARK_SVG_PATH } from "../brand";
-import { APP_URL, GITHUB_URL } from "../site";
+import { DOWNLOAD_PATH, SIGN_IN_URL, SIGN_UP_URL, USE_CASES_PATH, WEB_APP_AVAILABLE } from "../site";
+import Button from "./Button.astro";
+import LanguageLinks from "./LanguageLinks.astro";
 import Logo from "./Logo.astro";
 
 type Props = {
   starsLabel: string;
+  section?: {label:string; href:string};
   locale?: Locale;
   copy?: HomeCopy["nav"];
   homeHref?: string;
-  /** Names the part of the site this header sits on, such as "Docs", next to the logo. */
-  section?: { label: string; href: string };
 };
 
-const { starsLabel, section } = Astro.props;
-const locale =
-  Astro.props.locale ?? (isLocale(Astro.currentLocale) ? Astro.currentLocale : DEFAULT_LOCALE);
-const copy = Astro.props.copy ?? getHomeCopy(locale).nav;
+const locale = Astro.props.locale ??
+  (isLocale(Astro.currentLocale) ? Astro.currentLocale : DEFAULT_LOCALE);
+const localeCopy = getHomeCopy(locale);
+const copy = Astro.props.copy ?? localeCopy.nav;
+const languagesLabel = localeCopy.footer.languagesLabel;
+const accessCopy = getAccessCopy(locale);
+const theme = getThemeCopy(locale);
 const homeHref = Astro.props.homeHref ?? localeHomePath(locale);
 
-const NAV_LINKS = [
-  { href: "/download/", label: getHomeCopy(locale).footer.links.download },
-  { href: "/docs/", label: copy.docs },
-  { href: "/integrations/", label: copy.integrations },
-  { href: "/pricing/", label: copy.pricing },
-]
-  .filter((link) => link.href !== section?.href)
-  .map((link) => ({ ...link, href: localizedHref(link.href, locale) }));
+const NAV_LINKS: Array<{ href: string; label: string; external?: boolean }> = [
+  { href: localeHashPath(locale, "demo"), label: copy.product },
+  { href: localeHashPath(locale, "roster"), label: copy.bots },
+  { href: USE_CASES_PATH, label: accessCopy.playbooks },
+  { href: DOWNLOAD_PATH, label: accessCopy.downloads },
+  { href: localeHashPath(locale, "open-source"), label: copy.openSource },
+];
+
+const menuLinks: Array<{ href: string; label: string; external?: boolean }> = [
+  ...NAV_LINKS,
+  ...(WEB_APP_AVAILABLE
+    ? [
+        { href: SIGN_IN_URL, label: accessCopy.logIn },
+        { href: SIGN_UP_URL, label: accessCopy.signUp },
+      ]
+    : []),
+];
 
 const currentPath = Astro.url.pathname.replace(/\/+$/, "") || "/";
 
 function isCurrent(href: string): boolean {
   return (href.replace(/\/+$/, "") || "/") === currentPath;
 }
+
+const externalAttrs = { target: "_blank", rel: "noreferrer" };
 ---
 
 <header class="site-header">
   <div class="site-header__left">
     <Logo href={homeHref} label={copy.home} />
-    <div class="logo-menu" role="menu" aria-label={copy.home} data-logo-menu data-wordmark={WORDMARK_SVG_PATH} hidden>
-      <a role="menuitem" tabindex="-1" href={homeHref} target="_blank" data-attr="logo-menu-new-tab">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9" /></svg>
-        {copy.openInNewTab}
-      </a>
-      <button type="button" role="menuitem" tabindex="-1" data-logo-menu-copy data-attr="logo-menu-copy">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></svg>
-        {copy.copyWordmark}
-      </button>
-      <a role="menuitem" tabindex="-1" href={BRAND_KIT_PATH} data-attr="logo-menu-brand">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22a10 10 0 1 1 10-10c0 2.8-2.2 4-4 4h-2.5a1.5 1.5 0 0 0-1.1 2.5A2 2 0 0 1 12 22Z" /><circle cx="7.5" cy="10.5" r="1" /><circle cx="10.5" cy="6.5" r="1" /><circle cx="15.5" cy="7.5" r="1" /></svg>
-        {copy.brandKit}
-      </a>
-    </div>
-    {section && <a class="site-header__section" href={section.href}>{section.label}</a>}
+    {Astro.props.section && <a class="site-header__section" href={Astro.props.section.href}>{Astro.props.section.label}</a>}
     <nav class="site-nav" aria-label={copy.primary}>
       {
         NAV_LINKS.map((link) => (
           <a
-            href={link.href}
-            aria-current={isCurrent(link.href) ? "page" : undefined}
+            href={localizedHref(link.href, locale)}
+            aria-current={!link.external && isCurrent(link.href) ? "page" : undefined}
+            {...(link.external ? externalAttrs : {})}
           >
             {link.label}
           </a>
@@ -72,23 +82,40 @@ function isCurrent(href: string): boolean {
   </div>
   <div class="site-header__right">
     <slot />
-    <a
-      class="star-pill"
-      href={GITHUB_URL}
-      target="_blank"
-      rel="noopener"
-      aria-label={copy.github}
-      data-attr="header-github"
-    >
-      <span aria-hidden="true">★</span>
-      <span>{starsLabel}</span>
-    </a>
-    <div class="site-header__cta">
-      <a class="button button--primary button--small" href={APP_URL}>
-        {copy.getStarted}
-      </a>
-    </div>
-    <details class="site-menu" data-site-menu>
+    <details class="language-picker" name="site-header-menu" data-header-menu>
+      <summary class="language-picker__toggle" aria-label={`${languagesLabel}: ${LOCALE_LABELS[locale]}`} title={languagesLabel}>
+        <img class="language-flag" src={`/flags/${LOCALE_FLAG_COUNTRY[locale]}.png`} alt="" width="18" height="12" />
+        <svg viewBox="0 0 12 12" aria-hidden="true">
+          <path d="m2.5 4.5 3.5 3.5 3.5-3.5" />
+        </svg>
+      </summary>
+      <nav class="language-picker__panel" aria-label={languagesLabel}>
+        <LanguageLinks currentLocale={locale} />
+      </nav>
+    </details>
+    <label class="theme-picker" title={theme.label}>
+      <svg class="theme-picker__system" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="8" />
+        <path d="M12 4a8 8 0 0 1 0 16Z" fill="currentColor" />
+      </svg>
+      <svg class="theme-picker__dark" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M20.2 15.3A8.5 8.5 0 0 1 8.7 3.8 8.5 8.5 0 1 0 20.2 15.3Z" />
+      </svg>
+      <svg class="theme-picker__light" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="3.5" />
+        <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+      </svg>
+      <select aria-label={theme.label} data-site-theme-select disabled>
+        <option value="system">{theme.system}</option>
+        <option value="light">{theme.light}</option>
+        <option value="dark">{theme.dark}</option>
+      </select>
+    </label>
+    {WEB_APP_AVAILABLE && <div class="site-header__cta">
+      <a class="site-header__login" href={SIGN_IN_URL}>{accessCopy.logIn}</a>
+      <Button href={SIGN_UP_URL} size="sm">{accessCopy.signUp}</Button>
+    </div>}
+    <details class="site-menu" name="site-header-menu" data-header-menu>
       <summary class="site-menu__toggle" aria-label={copy.menu}>
         <svg class="site-menu__icon site-menu__icon--open" viewBox="0 0 20 20" aria-hidden="true">
           <path d="M3 6h14M3 10h14M3 14h14" />
@@ -99,99 +126,41 @@ function isCurrent(href: string): boolean {
       </summary>
       <nav class="site-menu__panel" aria-label={copy.primary}>
         {
-          NAV_LINKS.map((link) => (
+          menuLinks.map((link) => (
             <a
-              href={link.href}
-              aria-current={isCurrent(link.href) ? "page" : undefined}
+              href={localizedHref(link.href, locale)}
+              aria-current={!link.external && isCurrent(link.href) ? "page" : undefined}
+              {...(link.external ? externalAttrs : {})}
             >
               {link.label}
             </a>
           ))
         }
-        <a href={GITHUB_URL} target="_blank" rel="noopener" data-attr="menu-github">{copy.github}</a>
       </nav>
     </details>
   </div>
 </header>
 
 <script>
-  const menu = document.querySelector<HTMLDetailsElement>("[data-site-menu]");
+  const menus = document.querySelectorAll<HTMLDetailsElement>("[data-header-menu]");
 
-  if (menu) {
-    menu.addEventListener("click", (event) => {
-      if ((event.target as HTMLElement).closest("a")) menu.open = false;
-    });
+  document.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
 
-    document.addEventListener("click", (event) => {
-      if (menu.open && !menu.contains(event.target as Node)) menu.open = false;
-    });
+    for (const menu of menus) {
+      if (!menu.contains(target) || target.closest("a")) menu.open = false;
+    }
+  });
 
-    document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
-        menu.open = false;
-      }
-    });
-  }
-  const logoMenu = document.querySelector<HTMLElement>("[data-logo-menu]");
-  const logo = logoMenu?.parentElement?.querySelector<HTMLAnchorElement>(".brand-lockup");
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
 
-  if (logoMenu && logo) {
-    const items = () => [...logoMenu.querySelectorAll<HTMLElement>("[role=menuitem]")];
-    const close = (restoreFocus = false) => {
-      if (logoMenu.hidden) return;
-      logoMenu.hidden = true;
-      if (restoreFocus) logo.focus();
-    };
-
-    logo.addEventListener("contextmenu", (event) => {
-      event.preventDefault();
-      logoMenu.hidden = false;
-      const x = event.clientX || logo.getBoundingClientRect().left;
-      const y = event.clientY || logo.getBoundingClientRect().bottom;
-      logoMenu.style.left = `${Math.min(x, window.innerWidth - logoMenu.offsetWidth - 8)}px`;
-      logoMenu.style.top = `${Math.min(y, window.innerHeight - logoMenu.offsetHeight - 8)}px`;
-      items()[0]?.focus();
-    });
-
-    logoMenu.querySelector("[data-logo-menu-copy]")?.addEventListener("click", () => {
-      const url = logoMenu.dataset.wordmark ?? "";
-      const svg = fetch(url).then(async (response) => {
-        if (!response.ok) throw new Error(`Wordmark request failed: ${response.status}`);
-        return new Blob([await response.text()], { type: "text/plain" });
-      });
-      close(true);
-      // If copying fails, open the file so it can still be saved.
-      const openFile = () => window.location.assign(url);
-      try {
-        navigator.clipboard.write([new ClipboardItem({ "text/plain": svg })]).catch(openFile);
-      } catch {
-        openFile();
-      }
-    });
-
-    logoMenu.addEventListener("click", (event) => {
-      if ((event.target as HTMLElement).closest("a")) close();
-    });
-
-    logoMenu.addEventListener("keydown", (event) => {
-      const list = items();
-      const index = list.indexOf(document.activeElement as HTMLElement);
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        event.preventDefault();
-        const step = event.key === "ArrowDown" ? 1 : -1;
-        list[(index + step + list.length) % list.length]?.focus();
-      } else if (event.key === "Escape") {
-        event.preventDefault();
-        close(true);
-      } else if (event.key === "Tab") {
-        close();
-      }
-    });
-
-    document.addEventListener("pointerdown", (event) => {
-      if (!logoMenu.contains(event.target as Node)) close();
-    });
-    window.addEventListener("scroll", () => close(), { passive: true });
-    window.addEventListener("blur", () => close());
-  }
+    for (const menu of menus) {
+      if (!menu.open) continue;
+      const restoreFocus = menu.contains(document.activeElement);
+      menu.open = false;
+      if (restoreFocus) menu.querySelector("summary")?.focus();
+    }
+  });
 </script>

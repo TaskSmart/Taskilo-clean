@@ -1,15 +1,21 @@
 import type { AgentRunModel } from "@rakazo/adapter-kit";
+
 import { isModelCredentialRejected } from "@rakazo/adapter-kit";
+
 import { modelRoleConnectionId } from "@rakazo/contracts";
+
 import type { PrismaClient } from "@rakazo/db";
+
 import { appliedModelRole } from "@rakazo/db";
+
 import { getLogger } from "@rakazo/logging";
-import {
-  PINNED_PROVIDER_NOT_CONNECTED,
-  UNKNOWN_PROVIDER_MODEL,
-} from "../models/model-selection.js";
+
+import { PINNED_PROVIDER_NOT_CONNECTED } from "../models/model-selection.js";
+
 import { isTerminalModelSetupError } from "../runs/turn/run-model.js";
+
 import { restoreTurnCheckpoint } from "../runs/turn/turn-checkpoint.js";
+
 import { computerTarget } from "../runtime/pi/tools/pi-runtime-computer-mode.js";
 
 type Resolve = (
@@ -30,7 +36,10 @@ export async function resolveComputerRunModel(
     /** The connection that serves a choice saved without one. */
     connectionFor: (provider: string, modelId: string) => Promise<string | undefined>;
   },
-  scope: { userId: string; spaceId: string },
+  scope: {
+    userId: string;
+    spaceId: string;
+  },
   main: AgentRunModel,
 ): Promise<AgentRunModel | undefined> {
   // A paused turn pins both identities by connection, so a hosted main model cannot switch.
@@ -127,9 +136,5 @@ export function computerCheckpointResolver(
       throw new Error("Pinned computer mode model is unavailable");
     return model;
   };
-  return Object.assign(resolver, {
-    has,
-    hasModel: (provider: string, id: string) =>
-      [state.main, state.computer].some((pin) => pin.provider === provider && pin.id === id),
-  });
+  return Object.assign(resolver, { has });
 }

@@ -1,3 +1,5 @@
+export const BACKGROUND_HELPER_TRIGGER = "helper";
+
 import type { RunStatus, RunTrigger } from "@rakazo/contracts";
 
 /** Runs the bot is working on, which the chat shows as working. */
@@ -6,20 +8,25 @@ export const WORKING_RUN_STATUSES = [
   "leased",
   "running",
 ] as const satisfies readonly RunStatus[];
+
 /** Runs paused on the user: an answer, an approval, or a computer takeover. Their card is the state. */
 export const WAITING_ON_USER_RUN_STATUSES = [
   "waiting_input",
   "waiting_takeover",
 ] as const satisfies readonly RunStatus[];
+
 export const ACTIVE_RUN_STATUSES = [
   ...WORKING_RUN_STATUSES,
   ...WAITING_ON_USER_RUN_STATUSES,
 ] as const satisfies readonly RunStatus[];
+
 /** Runs that hold new work in the queue. A pending card holds no compute. */
 export const QUEUE_HOLDING_RUN_STATUSES = ACTIVE_RUN_STATUSES.filter(
   (status) => status !== "waiting_input",
 );
+
 const TERMINAL: RunStatus[] = ["completed", "failed", "cancelled"];
+
 /**
  * These turns carry their own prompt and must not take a user message as steering.
  * Routine and webhook runs are not the conversation, and neither is a wake from another bot:
@@ -41,7 +48,8 @@ const NON_CONVERSATIONAL_RUN_TRIGGERS = new Set([
  * their steps/text. Ticket work reports through board comments and its status.
  * Existing ask and approval cards can still request user input.
  */
-export const BACKGROUND_RUN_TRIGGERS = ["tickets"] as const;
+export const BACKGROUND_RUN_TRIGGERS = ["tickets", BACKGROUND_HELPER_TRIGGER] as const;
+
 const BACKGROUND_RUN_TRIGGER_SET = new Set<string>(BACKGROUND_RUN_TRIGGERS);
 
 export function isBackgroundRunTrigger(trigger: string | null | undefined): boolean {
@@ -113,7 +121,12 @@ export function isTerminal(status: string): boolean {
 /** A failed reply to a typed message, which its sender can run again. */
 export function canRetryRun(
   run:
-    | { status: string; trigger?: string | null; userId?: string | null; retryable?: boolean }
+    | {
+        status: string;
+        trigger?: string | null;
+        userId?: string | null;
+        retryable?: boolean;
+      }
     | null
     | undefined,
   userId: string | null | undefined,
@@ -127,14 +140,9 @@ export function canRetryRun(
   );
 }
 
-/**
- * A helper the bot started in the background. It works in a thread of its own, so the chat
- * that started it stays free, and its result comes back there as a HELPER_RESULT_TRIGGER run.
- */
-export const BACKGROUND_HELPER_TRIGGER = "helper";
 export const HELPER_RESULT_TRIGGER = "helper_result";
-/** The result a stopped background helper's card settles with, beside status "failed". */
-export const STOPPED_HELPER_RESULT = "stopped";
+
+export const STOPPED_HELPER_RESULT = "Stopped.";
 
 /**
  * How a helper card reads: a stopped helper settles as failed but did not fail, and shows no
@@ -145,7 +153,9 @@ export function helperCardState(block: { status: string; result?: string; progre
   failed: boolean;
   body: string;
 } {
-  const stopped = block.status === "failed" && block.result === STOPPED_HELPER_RESULT;
+  const stopped =
+    block.status === "failed" &&
+    (block.result === STOPPED_HELPER_RESULT || block.result === "stopped");
   return {
     stopped,
     failed: block.status === "failed" && !stopped,
@@ -205,7 +215,10 @@ export function messageSteersRun(
  * (see `messageSteersRun`).
  */
 export function messageBypassesTakeoverWait(
-  run: { status?: string; trigger?: string | null },
+  run: {
+    status?: string;
+    trigger?: string | null;
+  },
   steerable = true,
 ): boolean {
   return run.status === "waiting_takeover" && !(steerable && isConversationalRun(run.trigger));

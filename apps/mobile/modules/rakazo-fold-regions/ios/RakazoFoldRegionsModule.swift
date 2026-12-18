@@ -25,13 +25,13 @@ public final class RakazoFoldRegionsModule: Module {
       MainActor.assumeIsolated { self.payload(self.regions()) }
     }.runOnQueue(.main)
 
-    OnStartObserving {
+    OnStartObserving { [weak self] in
       DispatchQueue.main.async { [weak self] in self?.start() }
     }
-    OnStopObserving {
+    OnStopObserving { [weak self] in
       DispatchQueue.main.async { [weak self] in self?.stop() }
     }
-    OnDestroy {
+    OnDestroy { [weak self] in
       DispatchQueue.main.async { [weak self] in self?.stop() }
     }
   }

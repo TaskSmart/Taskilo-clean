@@ -1,6 +1,7 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useNow } from "@rakazo/chat-ui/hooks";
 import type { TaughtSkill } from "@rakazo/contracts";
+import { bestEffort } from "@rakazo/logging/best-effort";
 import { Button, Input } from "@rakazo/ui-web";
 import { CornerDownLeft } from "lucide-react";
 import type { FormEvent } from "react";
@@ -100,22 +101,36 @@ function ProtectedTeachInput({ botId, skillId }: { botId: string; skillId: strin
   const { t } = useLingui();
   const protectedInputRef = useRef<HTMLInputElement>(null);
   const activeSkillIdRef = useRef<string | null>(skillId);
+  const leaseIdRef = useRef<string | null>(null);
   const pendingRef = useRef(false);
   const [protectedText, setProtectedText] = useState("");
   const [pending, setPending] = useState(false);
   activeSkillIdRef.current = skillId;
 
   useEffect(() => {
+    let active = true;
+    leaseIdRef.current = null;
+    void bestEffort(
+      "TeachRecordingChrome  protected teach input",
+      rpc.computer.status({ botId }).then((state) => {
+        if (active && state.controlBotId === botId)
+          leaseIdRef.current = state.controlLeaseId ?? null;
+      }),
+    );
     return () => {
+      active = false;
+      leaseIdRef.current = null;
       if (activeSkillIdRef.current === skillId) activeSkillIdRef.current = null;
     };
-  }, [skillId]);
+  }, [botId, skillId]);
 
   function submitProtectedInput(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = protectedText;
     if (!text || pendingRef.current) return;
     const queuedSkillId = skillId;
+    const leaseId = leaseIdRef.current;
+    if (!leaseId) return;
     pendingRef.current = true;
     setPending(true);
     void enqueueTeachComputerInput(botId, async () => {
@@ -123,6 +138,7 @@ function ProtectedTeachInput({ botId, skillId }: { botId: string; skillId: strin
         if (activeSkillIdRef.current !== queuedSkillId) return;
         await rpc.computer.input({
           botId,
+          controlLeaseId: leaseId,
           kind: "clipboard",
           payload: { text, sensitive: true, skillId: queuedSkillId },
         });

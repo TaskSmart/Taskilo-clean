@@ -4,10 +4,12 @@ import { ChatMarkdown } from "@rakazo/chat-ui/web";
 import type { AskReceipt, LoginFieldInput, ThreadMessage } from "@rakazo/contracts";
 import { AGENT_IMPORT_ASK_ACTION_ID, BOT_INSTRUCTIONS_MAX_LENGTH } from "@rakazo/contracts";
 import {
+  approvalReviewDetail,
   askOptionLetter,
   isApprovalAskBlock,
   isQuestionAskBlock,
   isSecretAskBlock,
+  isSpaceApproval,
   receiptItems,
   resolveAskChoice,
   selectedAskActionLabel,
@@ -97,20 +99,12 @@ function formatAnsweredState(
   if (!approval) return answer === "approved" ? t`Sent` : selectedAskActionLabel(answer, actions);
   if (outcome === "created") return t`Created`;
   if (outcome === "cancelled") return t`Cancelled`;
-  if (answer === "allow") return allowsSpace(actions) ? t`Allowed in this space` : t`Allowed once`;
+  if (isSpaceApproval(answer, actions?.find((action) => action.id === answer)?.label))
+    return t`Allowed in this space`;
+  if (answer === "allow") return t`Allowed once`;
   if (answer === "always") return t`Always allowed`;
   if (answer === "deny") return t`Denied`;
   return t`Answered: ${answer}`;
-}
-
-/**
- * The server's labels on the user's-computer approval, whose "allow" covers the whole space. Cards
- * from before it covered the space carry the older label.
- */
-const ALLOW_IN_SPACE = new Set(["Allow in this space", "Allow for this chat"]);
-
-function allowsSpace(actions: AskBlock["actions"]): boolean {
-  return actions?.some((action) => ALLOW_IN_SPACE.has(action.label)) ?? false;
 }
 
 function approvalActionLabel(
@@ -121,7 +115,7 @@ function approvalActionLabel(
 ): string {
   if (outcome === "created") return t`Create space`;
   if (outcome === "cancelled") return t`Cancel`;
-  if (id === "allow" && ALLOW_IN_SPACE.has(fallback)) return t`Allow in this space`;
+  if (isSpaceApproval(id, fallback)) return t`Allow in this space`;
   // The server's label when approving makes the change itself, as replacing another bot's instructions.
   if (id === "allow" && fallback === "Apply now") return t`Apply now`;
   if (id === "allow") return t`Allow once`;
@@ -171,6 +165,8 @@ function PromptAskCard({
   const [error, setError] = useState<string | null>(null);
   const submitting = pendingAction !== null;
   const answered = block.status === "answered" || acceptedAnswer !== undefined;
+  const { detail, unavailable: reviewUnavailable } = approvalReviewDetail(block);
+  const plainApprovalDetail = reviewUnavailable && !block.detailFormat;
   const answeredQuestion = answered && isQuestionAskBlock(block);
   const displayedAnswer = block.status === "answered" ? block.answer : acceptedAnswer;
   const approvalActions = isApprovalAskBlock(block) ? block.actions : undefined;
@@ -297,11 +293,23 @@ function PromptAskCard({
           <ChatMarkdown>{block.text}</ChatMarkdown>
         )}
       </div>
+      {reviewUnavailable && !answered ? (
+        <p className="mt-1 text-body-sm text-muted-foreground">
+          <Trans>Automatic review was unavailable.</Trans>
+        </p>
+      ) : null}
       {routineUpdate ? (
         <RoutineApprovalDetail review={routineUpdate} />
       ) : block.receipt ? (
         <AskReceiptView receipt={block.receipt} />
-      ) : block.detail ? (
+      ) : detail && plainApprovalDetail ? (
+        <p
+          data-testid="ask-detail"
+          className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words text-body-sm leading-[1.5] text-foreground"
+        >
+          {detail}
+        </p>
+      ) : detail ? (
         <pre
           data-testid="ask-detail"
           className={
@@ -310,7 +318,7 @@ function PromptAskCard({
               : "mt-2.5 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-background px-3 py-2 font-mono text-body-sm leading-[1.6] text-foreground"
           }
         >
-          {block.detail}
+          {detail}
         </pre>
       ) : null}
       {block.instructionUpdate && editing && canAnswer && !answered ? (

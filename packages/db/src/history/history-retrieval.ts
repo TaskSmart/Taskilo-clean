@@ -1,22 +1,32 @@
 import { createHash } from "node:crypto";
+
 import type { HistoryReadInput, HistorySearchInput } from "@rakazo/contracts";
+
 import { HISTORY_ATTACHMENTS_PER_RESPONSE, HistoryQueriesSchema } from "@rakazo/contracts";
+
 import {
   attachmentComputerPath,
   originalLowercaseOffset,
   shortenedTextLength,
   textBoundary,
 } from "@rakazo/core";
+
 import { LISTED_ARTIFACT } from "../artifacts/artifact-versions.js";
+
 import type { PrismaClient } from "../database/client.js";
+
 import { Prisma } from "../database/client.js";
+
 import { searchTerms } from "../encryption/content-crypto.js";
+
 import {
   contentEncryptionOf,
   INDEXED_MESSAGE,
   UNINDEXED_MESSAGE,
 } from "../encryption/content-encryption.js";
+
 import { routineReadableSql } from "../threads/messages.js";
+
 import {
   historyAttachmentBlocks,
   historyMessageText,

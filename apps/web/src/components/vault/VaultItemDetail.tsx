@@ -16,6 +16,7 @@ import { Check, Copy, Eye, EyeOff, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useCopyText } from "../../lib/copy-text";
+import { useEventListener } from "../../lib/use-event-listener";
 import { SettingsPageHeader } from "../settings/SettingsPageHeader";
 import type { VaultAuth } from "./kinds";
 import { useVaultKindLabels, VaultTile } from "./kinds";
@@ -127,6 +128,19 @@ export function VaultItemDetail({
   const [usesOpen, setUsesOpen] = useState(false);
   const attempt = useRef(0);
   useTimeout(hide, revealed ? REVEAL_MS : null, revealed);
+  const code = revealed && "fields" in revealed ? revealed.code : undefined;
+  useTimeout(
+    () => {
+      setRevealed((current) =>
+        current && "fields" in current ? { ...current, code: undefined } : current,
+      );
+    },
+    code ? Math.max(0, code.endsAt - Date.now()) : null,
+    code,
+  );
+  useEventListener(document, "visibilitychange", () => {
+    if (document.visibilityState === "hidden") hide();
+  });
 
   useEffect(
     () => () => {
@@ -146,7 +160,7 @@ export function VaultItemDetail({
     setRevealing(true);
     try {
       const shown = await onReveal();
-      if (current !== attempt.current) return null;
+      if (current !== attempt.current || document.visibilityState === "hidden") return null;
       // A copy, so revealing again restarts the hide timer.
       if (shown) setRevealed({ ...shown });
       return shown;
@@ -226,6 +240,17 @@ export function VaultItemDetail({
         </DetailRow>,
       );
     }
+    if (code)
+      rows.push(
+        <DetailRow
+          key="code"
+          label={t`Authenticator code`}
+          copy={code.value}
+          testId="vault-item-code"
+        >
+          <span className="font-mono text-body-sm">{code.value}</span>
+        </DetailRow>,
+      );
     // Shown and hidden with the password: the same reveal holds both.
     const otp = revealed && "fields" in revealed ? revealed.otp : undefined;
     if (item.preview?.otp || otp)

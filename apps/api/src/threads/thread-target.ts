@@ -5,8 +5,21 @@ import type {
   ProductAnalytics,
   SandboxProvider,
 } from "@rakazo/adapter-kit";
-import { notifyMemberMessage, wakeRun } from "@rakazo/adapters";
-import type { Actor, GroupMember, MessageBlock, ReplyPreview } from "@rakazo/contracts";
+import {
+  cancelComputerRunWork,
+  notifyMemberMessage,
+  returnHelperOutcome,
+  screenLeaseIdForRun,
+  toComputerRef,
+  wakeRun,
+} from "@rakazo/adapters";
+import type {
+  Actor,
+  GroupMember,
+  MessageBlock,
+  MessageReaction,
+  ReplyPreview,
+} from "@rakazo/contracts";
 import {
   GROUP_MEMBER_MIN,
   MessageBlock as MessageBlockSchema,
@@ -37,26 +50,34 @@ import {
   createRepos,
   createThreadMessageInTransaction,
   eligibleWaitingTextAnswer,
+  expireComputerExecutionLeases,
   IsolationError,
   loadMessageAuthor,
   lockSpaceGroup,
+  markThreadReadFor,
+  markThreadUnreadFromFor,
   retireWaitingQuestionInTransaction,
   runHoldsChat,
   SpaceDeletionInProgressError,
+  setThreadUnreadFor,
   spaceTakesWork,
   THREAD_LOCK_TRANSACTION_OPTIONS,
   touchGroupUpdatedAt,
   withTransactionRetry,
 } from "@rakazo/db";
-import { getLogger } from "@rakazo/logging";
+import { bestEffort, getLogger } from "@rakazo/logging";
+
 import {
   buildSendPrompt,
   buildUserMessageBlocks,
   resolveGroupSendAttachments,
   resolveSendAttachments,
 } from "../content/artifacts.js";
+
 import type { ImageAdmissionRun } from "./thread-image-admission.js";
+
 import { assertThreadImageInput } from "./thread-image-admission.js";
+
 import { cancelThreadRuns, finishThreadStop, isStopMessage } from "./thread-stop.js";
 
 export type ThreadTarget =
@@ -79,12 +100,15 @@ export type ThreadTarget =
 export const RUNS_NEEDING_CONTINUE = new Set(["queued", "waiting_takeover"]);
 
 const STEERABLE_RUN_STATUSES = new Set<string>(QUEUE_HOLDING_RUN_STATUSES);
+
 /**
  * An answer steers the waiting run it resumes when the model must see its image, or when the run
  * reads no thread history and would otherwise never get the attachment.
  */
 function answerSteersRun(
-  run: { trigger?: string | null },
+  run: {
+    trigger?: string | null;
+  },
   attachments: MessageBlock[],
   imageHandling: "confirm" | "file" | undefined,
 ) {
@@ -94,6 +118,16 @@ function answerSteersRun(
   );
 }
 
+/**
+ * A routine's, webhook's, or creation intro's turn is its own prompt, not the conversation.
+ * A user message that lands while one is busy (not `waiting_input`) is stored as pending
+ * steering (no run): that run never claims it, and the continuation started when it finishes
+ * answers with the full thread. Starting a second run beside the intro overlaps it on a
+ * dedicated computer, where there is no per-bot execution lease, and both can reply.
+ * Composer text answers a waiting ask, including a routine or webhook ask, only when no
+ * steerable conversational run is active. When one is, the text steers that run and the
+ * ask stays on its card.
+ */
 /** Background work holds pending steering; paused cards never hold the queue. */
 function steersUserMessage(run: { status: string; trigger?: string | null }) {
   return STEERABLE_RUN_STATUSES.has(run.status) && isConversationalRun(run.trigger);
@@ -101,13 +135,22 @@ function steersUserMessage(run: { status: string; trigger?: string | null }) {
 
 /** A run acts with its sender's accounts, so only that person's messages may steer it. */
 function steersMessageFrom(
-  run: { status: string; trigger?: string | null; userId: string },
+  run: {
+    status: string;
+    trigger?: string | null;
+    userId: string;
+  },
   actor: Actor,
 ) {
   return steersUserMessage(run) && run.userId === actor.userId;
 }
 
-type MentionTargetInput = string | { kind: "bot" | "group" | "routine" | "connector"; id: string };
+type MentionTargetInput =
+  | string
+  | {
+      kind: "bot" | "group" | "routine" | "connector";
+      id: string;
+    };
 
 function splitMentionTargets(mentions: MentionTargetInput[] | undefined) {
   const botMentionIds = new Set<string>();
@@ -162,7 +205,10 @@ export function sendRunClientNonce(
 
 export async function enqueueRunsNeedingContinue(
   jobs: JobPublisher,
-  runs: Array<{ id: string; status: string }>,
+  runs: Array<{
+    id: string;
+    status: string;
+  }>,
 ) {
   await Promise.all(
     runs.filter((run) => RUNS_NEEDING_CONTINUE.has(run.status)).map((run) => wakeRun(jobs, run.id)),
@@ -177,7 +223,11 @@ async function findSendReceipt(prisma: PrismaClient, threadId: string, clientNon
 }
 
 async function replayExistingSend(
-  deps: { prisma: PrismaClient; events: ThreadEvents; jobs: JobPublisher },
+  deps: {
+    prisma: PrismaClient;
+    events: ThreadEvents;
+    jobs: JobPublisher;
+  },
   threadId: string,
   clientNonce: string | undefined,
   releaseTakeover?: (runId: string) => Promise<void>,
@@ -233,11 +283,23 @@ async function replayExistingSend(
 
 function sendEventRunIds(payload: Prisma.JsonValue | undefined): string[] {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return [];
-  const runIds = (payload as { runIds?: unknown }).runIds;
+  const runIds = (
+    payload as {
+      runIds?: unknown;
+    }
+  ).runIds;
   return Array.isArray(runIds) ? runIds.filter((id): id is string => typeof id === "string") : [];
 }
 
-function sendResult(message: { seq: number }, runs: Array<{ id: string; taskId: string }>) {
+function sendResult(
+  message: {
+    seq: number;
+  },
+  runs: Array<{
+    id: string;
+    taskId: string;
+  }>,
+) {
   const first = runs[0];
   if (!first) throw new IsolationError("Send did not create a run");
   return {
@@ -250,7 +312,11 @@ function sendResult(message: { seq: number }, runs: Array<{ id: string; taskId: 
 
 export async function cancelSupersededQueuedRuns(
   tx: Prisma.TransactionClient,
-  input: { threadId: string; botIds: string[]; keepRunIds: string[] },
+  input: {
+    threadId: string;
+    botIds: string[];
+    keepRunIds: string[];
+  },
 ) {
   const superseded = await tx.run.findMany({
     where: {
@@ -281,7 +347,12 @@ export async function cancelSupersededQueuedRuns(
 export async function lockAndLoadGroupMembers(
   tx: Prisma.TransactionClient,
   actor: Actor,
-  target: Extract<ThreadTarget, { kind: "group" }>,
+  target: Extract<
+    ThreadTarget,
+    {
+      kind: "group";
+    }
+  >,
 ) {
   await lockSpaceGroup(tx, actor, target.groupId);
   const group = await tx.chatGroup.findFirst({
@@ -314,8 +385,14 @@ export async function lockAndLoadGroupMembers(
  * and `namesNobody` then lets each member stay silent.
  */
 function groupSendTargets(
-  members: Array<{ botId: string; name: string }>,
-  input: { text?: string; mentions?: MentionTargetInput[] },
+  members: Array<{
+    botId: string;
+    name: string;
+  }>,
+  input: {
+    text?: string;
+    mentions?: MentionTargetInput[];
+  },
   replied: string | undefined,
 ) {
   const targeting = {
@@ -330,9 +407,13 @@ function groupSendTargets(
   return { botIds: resolveGroupTargetBotIds(targeting), namesNobody: !named };
 }
 
-export function latestWaitingRun<T extends { id: string; status: string; updatedAt: Date }>(
-  runs: T[],
-) {
+export function latestWaitingRun<
+  T extends {
+    id: string;
+    status: string;
+    updatedAt: Date;
+  },
+>(runs: T[]) {
   const later = (a: T, b: T) =>
     a.updatedAt.getTime() - b.updatedAt.getTime() || a.id.localeCompare(b.id);
   return runs
@@ -346,8 +427,12 @@ export function latestWaitingRun<T extends { id: string; status: string; updated
 /** The bot whose message a send replies to, if any. */
 export async function replyParentBotId(
   prisma: Pick<PrismaClient, "message">,
-  target: { threadId: string },
-  input: { replyToMessageId?: string },
+  target: {
+    threadId: string;
+  },
+  input: {
+    replyToMessageId?: string;
+  },
 ): Promise<string | undefined> {
   if (!input.replyToMessageId) return undefined;
   const reply = await prisma.message.findFirst({
@@ -360,9 +445,21 @@ export async function replyParentBotId(
 /** The bots a send wakes: the bot itself, or the group members it names (else every member). */
 export function sendTargetBotIds(
   target:
-    | { kind: "bot"; botId: string }
-    | { kind: "group"; members: Array<{ botId: string; name: string }> },
-  input: { text?: string; mentions?: MentionTargetInput[] },
+    | {
+        kind: "bot";
+        botId: string;
+      }
+    | {
+        kind: "group";
+        members: Array<{
+          botId: string;
+          name: string;
+        }>;
+      },
+  input: {
+    text?: string;
+    mentions?: MentionTargetInput[];
+  },
   replied?: string,
 ): string[] {
   if (target.kind === "bot") return [target.botId];
@@ -372,8 +469,13 @@ export function sendTargetBotIds(
 export async function resolveThreadTarget(
   prisma: PrismaClient,
   actor: Actor,
-  input: { botId?: string; groupId?: string },
-  options: { includeArchived?: boolean } = {},
+  input: {
+    botId?: string;
+    groupId?: string;
+  },
+  options: {
+    includeArchived?: boolean;
+  } = {},
 ): Promise<ThreadTarget> {
   const repos = createRepos(prisma);
   const groupRepos = createGroupRepos(prisma);
@@ -424,12 +526,19 @@ export async function threadHead(prisma: PrismaClient, target: ThreadTarget) {
 async function assertImageRecipients(
   tx: Prisma.TransactionClient,
   actor: Actor,
-  target: { threadId: string },
+  target: {
+    threadId: string;
+  },
   text: string | undefined,
   attachmentBlocks: MessageBlock[],
   recipient: {
     botId: string;
-    runs: Array<ImageAdmissionRun & { id: string; userId: string }>;
+    runs: Array<
+      ImageAdmissionRun & {
+        id: string;
+        userId: string;
+      }
+    >;
     imageAdmission: Parameters<typeof assertThreadImageInput>[5];
   },
 ) {
@@ -467,10 +576,23 @@ async function assertImageRecipients(
 
 /** Intent changes the message representation, never the owned artifact. */
 function sendAttachmentBlocks(
-  blocks: Extract<MessageBlock, { kind: "image" | "file" }>[],
-  artifacts: Array<{ id: string; size: number }>,
+  blocks: Extract<
+    MessageBlock,
+    {
+      kind: "image" | "file";
+    }
+  >[],
+  artifacts: Array<{
+    id: string;
+    size: number;
+  }>,
   handling: "confirm" | "file" | undefined,
-): Extract<MessageBlock, { kind: "image" | "file" }>[] {
+): Extract<
+  MessageBlock,
+  {
+    kind: "image" | "file";
+  }
+>[] {
   return blocks.map((block) => {
     if (block.kind !== "image") return block;
     if (handling === "file")
@@ -512,7 +634,12 @@ export async function sendThreadMessage(
   },
   releaseTakeover?: (runId: string) => Promise<void>,
   /** Runs saved with the message, after the thread lock and before the message is routed. */
-  startRoutines?: (tx: Prisma.TransactionClient) => Promise<Array<{ id: string; status: string }>>,
+  startRoutines?: (tx: Prisma.TransactionClient) => Promise<
+    Array<{
+      id: string;
+      status: string;
+    }>
+  >,
 ) {
   const existing = await replayExistingSend(
     deps,
@@ -528,13 +655,15 @@ export async function sendThreadMessage(
   if (requestedReplyQuote && !input.replyToMessageId) {
     throw new ORPCError("BAD_REQUEST", { message: "replyQuote requires replyToMessageId." });
   }
-
   const commit = () =>
     deps.prisma.$transaction(async (tx) => {
       // A Space being deleted takes no new turns; its lock comes before the group and thread rows.
       if (!(await spaceTakesWork(tx, actor.spaceId))) throw new SpaceDeletionInProgressError();
       const author = await loadMessageAuthor(tx, actor.userId);
-      let routineRuns: Array<{ id: string; status: string }> = [];
+      let routineRuns: Array<{
+        id: string;
+        status: string;
+      }> = [];
       let replyToMessageId: string | undefined;
       let replyQuote: string | undefined;
       let replyPreview: ReplyPreview | null | undefined;
@@ -604,7 +733,6 @@ export async function sendThreadMessage(
           }
         }
       }
-
       const composerAnswerInput = (message: { id: string; seq: number }) => ({
         spaceId: actor.spaceId,
         threadId: target.threadId,
@@ -615,7 +743,11 @@ export async function sendThreadMessage(
         answerMessageId: message.id,
       });
       const targetedQuestionRun = (
-        runs: readonly { id: string; status: string; userId: string }[],
+        runs: readonly {
+          id: string;
+          status: string;
+          userId: string;
+        }[],
       ) =>
         runs.find(
           (run) =>
@@ -623,7 +755,6 @@ export async function sendThreadMessage(
             run.status === "waiting_input" &&
             run.userId === actor.userId,
         )?.id;
-
       if (target.kind === "bot") {
         const mentionTargets = splitMentionTargets(input.mentions);
         const { blocks: attachmentBlocks, artifacts } = await resolveSendAttachments(
@@ -846,7 +977,6 @@ export async function sendThreadMessage(
         });
         return { message, runs: [run], routineRuns, eventSeq: event.seq };
       }
-
       const members = await lockAndLoadGroupMembers(tx, actor, target);
       const memberBotIds = members.map((member) => member.botId);
       const mentionTargets = splitMentionTargets(input.mentions);
@@ -1114,7 +1244,6 @@ export async function sendThreadMessage(
       });
       return { message, runs, routineRuns, eventSeq: event.seq };
     }, THREAD_LOCK_TRANSACTION_OPTIONS);
-
   const committed = await withTransactionRetry(commit).catch(async (error) => {
     const winner = await replayExistingSend(
       deps,
@@ -1160,4 +1289,285 @@ export async function sendThreadMessage(
   }
   await enqueueRunsNeedingContinue(deps.jobs, [...committed.routineRuns, ...committed.runs]);
   return sendResult(committed.message, committed.runs);
+}
+
+/**
+ * Append an emoji reply to the conversation so the next AI turn sees its target.
+ * Clients render it beneath that message; the reaction itself does not start an AI turn.
+ */
+export async function reactToThreadMessage(
+  deps: {
+    prisma: PrismaClient;
+  },
+  actor: Actor,
+  target: ThreadTarget,
+  input: {
+    messageId: string;
+    reaction: MessageReaction;
+    clientNonce: string;
+  },
+) {
+  return deps.prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM threads WHERE id = ${target.threadId} FOR UPDATE`;
+    const parent = await tx.message.findFirst({
+      where: { id: input.messageId, threadId: target.threadId },
+      select: { id: true },
+    });
+    if (!parent) throw new IsolationError();
+    const existing = await tx.message.findUnique({
+      where: {
+        threadId_clientNonce: { threadId: target.threadId, clientNonce: input.clientNonce },
+      },
+      select: { id: true },
+    });
+    if (existing) return { eventSeq: null };
+    const botId = target.kind === "bot" ? target.botId : target.memberBotIds[0];
+    if (!botId) throw new IsolationError();
+    const blocks: MessageBlock[] = [{ kind: "text", text: input.reaction }];
+    const message = await createThreadMessageInTransaction(tx, {
+      threadId: target.threadId,
+      role: "user",
+      authorUserId: actor.userId,
+      blocks,
+      replyToMessageId: parent.id,
+      clientNonce: input.clientNonce,
+    });
+    if (target.kind === "group") await touchGroupUpdatedAt(tx, target.groupId);
+    const event = await appendEventInTransaction(tx, {
+      spaceId: actor.spaceId,
+      threadId: target.threadId,
+      botId,
+      type: "thread.message.created",
+      payload: { messageId: message.id, role: "user", blocks, replyToMessageId: parent.id },
+    });
+    return { eventSeq: event.seq };
+  });
+}
+
+export async function stopThreadRuns(
+  deps: {
+    prisma: PrismaClient;
+    sandbox: SandboxProvider;
+    events: ThreadEvents;
+  },
+  actor: Actor,
+  target: ThreadTarget,
+  helperMessageId?: string,
+) {
+  const { runIds, computers, leases, eventSeq, helpers } = await deps.prisma.$transaction(
+    async (tx) => {
+      await tx.$queryRaw`SELECT id FROM threads WHERE id = ${target.threadId} FOR UPDATE`;
+      const cancelled = await tx.run.updateManyAndReturn({
+        where: {
+          ...(helperMessageId
+            ? {
+                trigger: "background_helper",
+                sourceMessage: { id: helperMessageId, threadId: target.threadId },
+              }
+            : {
+                OR: [
+                  { threadId: target.threadId },
+                  {
+                    trigger: "background_helper",
+                    sourceMessage: { threadId: target.threadId },
+                  },
+                ],
+              }),
+          status: { in: [...ACTIVE_RUN_STATUSES] },
+        },
+        data: { status: "cancelled", completedAt: new Date() },
+        select: {
+          id: true,
+          botId: true,
+          threadId: true,
+          trigger: true,
+          spaceId: true,
+          userId: true,
+          sourceMessageId: true,
+        },
+      });
+      const ids = cancelled.map((run) => run.id);
+      if (!helperMessageId)
+        await tx.steeringMessage.deleteMany({
+          where: {
+            botId: { in: target.kind === "bot" ? [target.botId] : target.memberBotIds },
+            message: { threadId: target.threadId },
+          },
+        });
+      // Snapshot teardown coordinates before commit. Once cancellation becomes
+      // visible, a worker can release its lease / execution columns immediately; a
+      // later lookup would then miss the sandbox work this request must stop.
+      // Team ownership lives on ComputerExecutionLease; Computer.executionRunId is
+      // only a legacy secondary path and is not written by current acquisition.
+      const leases = ids.length
+        ? await tx.computerExecutionLease.findMany({
+            where: { runId: { in: ids } },
+            select: { computerId: true, botId: true, runId: true, fence: true },
+          })
+        : [];
+      const leaseComputerIds = [...new Set(leases.map((lease) => lease.computerId))];
+      const computers = ids.length
+        ? await tx.computer.findMany({
+            where:
+              leaseComputerIds.length > 0
+                ? {
+                    OR: [{ id: { in: leaseComputerIds } }, { executionRunId: { in: ids } }],
+                  }
+                : { executionRunId: { in: ids } },
+            select: {
+              id: true,
+              homeKey: true,
+              kind: true,
+              providerRef: true,
+              executionBotId: true,
+              executionRunId: true,
+            },
+          })
+        : [];
+      // One terminal event per cancelled run, in the same commit as the status
+      // flip and the progress purge below. Other clients learn the run ended, and
+      // the fresh seq keeps max(seq) above every deleted progress row so a client
+      // whose cursor pointed at one never discards later refreshes as stale.
+      let eventSeq: number | null = null;
+      for (const run of cancelled) {
+        if (run.trigger === "background_helper") continue;
+        const event = await appendEventInTransaction(tx, {
+          spaceId: actor.spaceId,
+          threadId: target.threadId,
+          botId: run.botId,
+          type: "run.cancelled",
+          runId: run.id,
+          payload: {},
+        });
+        eventSeq = event.seq;
+      }
+      if (ids.length) {
+        await tx.event.deleteMany({
+          where: {
+            type: "thread.progress",
+            runId: { in: ids },
+          },
+        });
+      }
+      return {
+        runIds: ids,
+        computers,
+        leases,
+        eventSeq,
+        helpers: cancelled.filter((run) => run.trigger === "background_helper"),
+      };
+    },
+  );
+  await Promise.all(
+    helpers.map((run) => returnHelperOutcome(deps, run, { status: "stopped", text: "" })),
+  );
+  if (eventSeq !== null) {
+    // The events are durable; subscribers refetch from their persisted cursor.
+    await deps.events.notify(target.threadId, eventSeq).catch((error) => {
+      getLogger().error("thread stop realtime notification", error);
+    });
+  }
+  // Keep the DB lease until after teardown so a replacement run cannot claim the
+  // screen while we still need the cancelled run's screenLeaseId to release it.
+  const computerById = new Map(computers.map((computer) => [computer.id, computer]));
+  const teardownTargets: Array<{
+    computer: (typeof computers)[number];
+    botId: string;
+    runId: string;
+    lease: (typeof leases)[number] | null;
+  }> = [];
+  const seenTargets = new Set<string>();
+  for (const lease of leases) {
+    const computer = computerById.get(lease.computerId);
+    if (!computer) continue;
+    const key = `${computer.id}:${lease.runId}`;
+    if (seenTargets.has(key)) continue;
+    seenTargets.add(key);
+    teardownTargets.push({
+      computer,
+      botId: lease.botId,
+      runId: lease.runId,
+      lease,
+    });
+  }
+  const cancelledRunIds = new Set(runIds);
+  for (const computer of computers) {
+    if (!computer.executionBotId || !computer.executionRunId) continue;
+    // Computers may enter the snapshot via a cancelled lease while
+    // Computer.executionRunId still points at an unrelated live run. Only treat
+    // the legacy columns as a teardown target when they belong to a run we
+    // cancelled in this transaction.
+    if (!cancelledRunIds.has(computer.executionRunId)) continue;
+    const key = `${computer.id}:${computer.executionRunId}`;
+    if (seenTargets.has(key)) continue;
+    seenTargets.add(key);
+    teardownTargets.push({
+      computer,
+      botId: computer.executionBotId,
+      runId: computer.executionRunId,
+      lease: null,
+    });
+  }
+  await Promise.all(
+    teardownTargets.map(async ({ computer, botId, runId, lease }) => {
+      if (!computer.providerRef) return;
+      const context = {
+        operationId: "stop",
+        traceId: "stop",
+        spaceId: actor.spaceId,
+        userId: actor.userId,
+        botId,
+        runId,
+        screenLeaseId: screenLeaseIdForRun(lease, runId),
+        cancelRunWork: true,
+        signal: new AbortController().signal,
+      };
+      const ref = toComputerRef(computer);
+      await cancelComputerRunWork(deps.sandbox, ref, computer.id, runId, context);
+      await bestEffort("thread target release screen", deps.sandbox.releaseScreen?.(ref, context));
+    }),
+  );
+  await expireComputerExecutionLeases(deps.prisma, { runId: { in: runIds } });
+}
+
+/** Only change the current member's unread state. */
+export function setThreadUnreadState(
+  prisma: PrismaClient,
+  actor: Actor,
+  target: ThreadTarget,
+  unread: boolean,
+) {
+  return setThreadUnreadFor(
+    prisma,
+    { threadId: target.threadId, spaceId: actor.spaceId, userId: actor.userId },
+    unread,
+  );
+}
+
+export function markThreadRead(
+  prisma: PrismaClient,
+  actor: Actor,
+  target: ThreadTarget,
+): Promise<number | null> {
+  return markThreadReadFor(prisma, {
+    threadId: target.threadId,
+    spaceId: actor.spaceId,
+    userId: actor.userId,
+  });
+}
+
+export async function markThreadUnreadFrom(
+  prisma: PrismaClient,
+  actor: Actor,
+  target: ThreadTarget,
+  messageId: string,
+) {
+  if (
+    !(await markThreadUnreadFromFor(
+      prisma,
+      { threadId: target.threadId, spaceId: actor.spaceId, userId: actor.userId },
+      messageId,
+    ))
+  )
+    throw new ORPCError("NOT_FOUND");
 }

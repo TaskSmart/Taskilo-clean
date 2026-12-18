@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { builtinAgentTools } from "../tools/builtin.tool-definition.js";
 import {
   attachedImageArtifactIds,
   encodeBotAvatarImage,
@@ -81,5 +82,37 @@ describe("bot avatar encoding", () => {
     ).resolves.toEqual({
       error: "Image is not in this space or is not an attached picture.",
     });
+  });
+});
+
+describe("update_bot tool schema", () => {
+  it("exposes avatar and notifyOnFinish fields the executor applies", () => {
+    const tool = builtinAgentTools.find((entry) => entry.name === "update_bot");
+    if (!tool) throw new Error("missing update_bot");
+    const properties =
+      (tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
+    expect(Object.keys(properties).sort()).toEqual([
+      "artifact_id",
+      "bot_id",
+      "color",
+      "computer",
+      "dailyCheckIns",
+      "description",
+      "disableTools",
+      "instructions",
+      "instructions_offset",
+      "memoryScope",
+      "model",
+      "name",
+      "notifyOnFinish",
+      "readAloud",
+      "replyMode",
+      "teamChatAmbientEnabled",
+      "teamChatRules",
+      "thinkingLevel",
+      "title",
+      "use_attached_image",
+      "voice",
+    ]);
   });
 });

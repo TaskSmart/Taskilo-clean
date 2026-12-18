@@ -78,7 +78,7 @@ describePostgres("unread inbox chat count (PostgreSQL)", () => {
     if (!unread) return {};
     const members = spaceId === spaceIds[3] ? [otherUserId] : [userId, otherUserId];
     return {
-      reads: { create: members.map((member) => ({ spaceId, userId: member, unread: true })) },
+      reads: { create: members.map((member) => ({ userId: member, unread: true })) },
     };
   }
 

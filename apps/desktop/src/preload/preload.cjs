@@ -58,6 +58,10 @@ contextBridge.exposeInMainWorld("rakazoDesktop", {
   passkeys: {
     rpIds: () => ipcRenderer.invoke("desktop.passkeys.rpIds"),
   },
+  phoneAccess: {
+    state: () => ipcRenderer.invoke("desktop.phoneAccess.state"),
+    update: (config) => ipcRenderer.invoke("desktop.phoneAccess.update", config),
+  },
   // Only macOS ships a system recognizer helper; elsewhere dictation keeps its provider path.
   ...(process.platform === "darwin"
     ? {
@@ -75,6 +79,12 @@ contextBridge.exposeInMainWorld("rakazoDesktop", {
         },
       }
     : {}),
+  localAgent: {
+    state: (spaceId) => ipcRenderer.invoke("desktop.localAgent.state", spaceId),
+    pair: (spaceId) => ipcRenderer.invoke("desktop.localAgent.pair", spaceId),
+    refresh: (spaceId) => ipcRenderer.invoke("desktop.localAgent.refresh", spaceId),
+    selectFolder: (input) => ipcRenderer.invoke("desktop.localAgent.selectFolder", input),
+  },
   window: {
     close: () => ipcRenderer.invoke("desktop.window.close"),
     minimize: () => ipcRenderer.invoke("desktop.window.minimize"),

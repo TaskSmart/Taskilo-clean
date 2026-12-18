@@ -33,7 +33,9 @@ import { useLingui } from "@lingui/react/macro";
 import { PlatformColor, StyleSheet } from "react-native";
 import { native, useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
 import { routineRowDetail, routineRowLabel } from "../../lib/routines/routine";
+
 import { NativeInsetList, useInsetListEdges } from "../native/native-inset-list";
+
 import type { RoutineListProps } from "./routine-list";
 
 /** A SwiftUI inset list, for the system switch and swipe to delete. */

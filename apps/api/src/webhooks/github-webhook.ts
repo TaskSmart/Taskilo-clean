@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
+import { runAsSystem } from "@rakazo/db";
 import type { Hono } from "hono";
 import { readBoundedBytes } from "../http/http-body.js";
 import { githubEventMetadataPrompt } from "../messaging/inbound-delivery.prompt.js";
@@ -160,6 +161,9 @@ export function mountGithubWebhookRoute(
   deps: WebhookDeps,
   secretCache: WebhookSecretCache,
 ) {
+  app.use("/api/v1/bots/:botId/github", (_c, next) =>
+    runAsSystem("verify and deliver signed repository webhook", next),
+  );
   app.post("/api/v1/bots/:botId/github", async (c) => {
     const unauthorized = () => c.json({ error: "Unauthorized" }, 401);
 

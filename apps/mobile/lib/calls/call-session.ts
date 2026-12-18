@@ -1,6 +1,6 @@
-import { ph, t } from "@lingui/core/macro";
+import { t } from "@lingui/core/macro";
 import type { BotAvatarSet } from "@rakazo/contracts";
-import type { CallExchange } from "@rakazo/core";
+import type { CallExchange, LiveVoiceCapability } from "@rakazo/core";
 import {
   AiConsentBlocked,
   abortableDelay,
@@ -24,14 +24,23 @@ import { configureSessionEndHangUp } from "../api/api-server";
 import type { MobileMessage, MobileSnapshot } from "../api/mobile-types";
 import { currentSessionGeneration, subscribeSessionGeneration } from "../api/session";
 import { errorText } from "../api/user-error";
+import { t as translate } from "../i18n/i18n";
 import { hapticImpact, hapticSuccess } from "../native/haptics";
+
 import { reportMobileError } from "../platform/monitoring";
+
 import type { DictationGiveUp } from "../voice/dictation";
+
 import type { VoiceClip } from "../voice/voice-clip";
+
 import { ExpectedTurnFailure } from "../voice/voice-clip";
+
 import { MAX_TURN_FAILURES, productionDeps } from "./call-deps";
+
 import { autoLanguageNeedsTranscription } from "./call-language-preference";
+
 import type { CallCue } from "./call-sounds";
+import { connectMobileLiveVoice } from "./live-voice-media";
 
 export type CallPhase = "listening" | "thinking" | "speaking";
 
@@ -70,7 +79,11 @@ export type CallDeps = {
   /** Answers the open question the bot's waiting run asked. */
   answer: (
     botId: string,
-    ask: { runId: string; messageId: string; answer: string },
+    ask: {
+      runId: string;
+      messageId: string;
+      answer: string;
+    },
     clientNonce: string,
   ) => Promise<void>;
   /** Steers the run that is still working. */
@@ -96,63 +109,106 @@ export type CallDeps = {
 };
 
 /** The bot a caller asked to be put through to, and how to ring it once this call hangs up. */
-export type CallSwitch = { name: string; ring: () => void };
+export type CallSwitch = {
+  name: string;
+  ring: () => void;
+};
 
 /** What the bot's own `end_call` carries: the call it ends and the goodbye to speak. */
-export type CallEnded = { callId?: string; farewell?: string };
+export type CallEnded = {
+  callId?: string;
+  farewell?: string;
+};
 
 let state: CallState | null = null;
+
 /** The session the call started in: a sign-out or an account or server change ends the call. */
 let callSessionGeneration = 0;
+
 /** Shared by every message this call sends, so the thread can group one call's exchange. */
 let callId = "";
+let liveVoice: ReturnType<typeof connectMobileLiveVoice> | undefined;
+
+const pendingHangUps = new Set<Promise<void>>();
+
 /** Requests for this call that must persist before its server-side hang-up. */
 const callSends = createCallSendTracker();
+
 /** Hang-ups this session still owes its server; a sign-out waits briefly for them to land. */
 const hangUps = new Set<Promise<void>>();
+
 /** The run this call's last turn started: replies to anything else are not spoken. */
 let callRunId: string | null = null;
+
 let deps: CallDeps = ownDeps();
+
 let turn: AbortController | null = null;
+
 let unwatch: (() => void) | null = null;
+
 let hangUpAfterReply = false;
+
 /** Caller farewell send already resolved; speech consent refuse can finish the hang-up. */
 let farewellSent = false;
+
 /** Disclosure was refused: do not start speech again until the caller unmutes. */
 let consentBlocked = false;
+
 /** The bot hung up itself: its farewell is the last thing this call speaks. */
 let botEndedCall = false;
+
 let hangUpTimer: ReturnType<typeof setTimeout> | null = null;
+
 let spokenMessageId: string | null = null;
+
 /** The reply's sentences already said while its run was still writing it. */
 const replySpeech = createCallReplySpeech();
+
 /** The run whose reply this turn says as it is written; null once that reply is whole. */
 let streamRunId: string | null = null;
+
 /** The call's thread as the live feed last reported it. */
 let thread: MobileSnapshot | null = null;
+
 /** The microphone stays shut while the bot waits on a code typed on screen. */
 let heldForCode = false;
+
 let failures = 0;
+
 /** Counts the caller's turns, so a closing cue that ends late starts no waiting sound for a newer turn. */
 let turnSeq = 0;
+
 /** Counts the bot's speeches, so one that settles late cannot act over a newer one. */
 let speechSeq = 0;
-/** Whether the provider can transcribe, so the fallback path is worth trying at all. */
+
 let canTranscribe = true;
 let autoLanguage = false;
 /** Whether this device does its own speech recognition; unknown until a turn tries it again. */
 let onDevice: boolean | null = null;
+
 let recognitionFailures = 0;
+
 /** A microphone session is starting or running. */
 let micOpen = false;
+
 /** True from ringing until the start cue ends: nothing may open the microphone before the greeting. */
 let opening = false;
+
 let guardTimer: ReturnType<typeof setTimeout> | null = null;
+
 let transcribing: AbortController | null = null;
-let pendingTranscript: string | { error: unknown } = "";
+
+let pendingTranscript:
+  | string
+  | {
+      error: unknown;
+    } = "";
+
 /** Takes over a turn that asks for another bot: the bot to hand over to, or nothing. */
 let switchBot: ((text: string) => CallSwitch | undefined) | undefined;
+
 let switching = false;
+
 const watchers = new Set<() => void>();
 
 subscribeSessionGeneration(() => {
@@ -197,8 +253,6 @@ function set(patch: Partial<CallState>) {
 }
 
 export function startCall(
-  // `transcribe` says whether the voice provider can turn audio into text; a speak-only
-  // provider is fine as long as the device recognises speech itself.
   call: {
     botId: string;
     botName: string;
@@ -206,9 +260,12 @@ export function startCall(
     botAvatarSet?: BotAvatarSet;
     transcribe?: boolean;
     autoLanguage?: boolean;
+    live?: LiveVoiceCapability;
     /** Spoken as the call connects, before the caller's first turn. */
     greeting?: string;
-    answered?: { callId: string };
+    answered?: {
+      callId: string;
+    };
     requestContext?: ApiRequestContext;
     /** Called with each finished turn; a target means the caller asked for that bot instead. */
     switchBot?: (text: string) => CallSwitch | undefined;
@@ -250,7 +307,25 @@ export function startCall(
     if (callId === watchedCallId) onThread(next, nextReply);
   });
   emit();
-  void openCall(callId, call.greeting);
+  const capability = call.live;
+  if (capability && call.requestContext) {
+    liveVoice = connectMobileLiveVoice(call.botId, callId, call.requestContext, {
+      capability,
+      greeting: call.greeting,
+      initialMute: () => !thread || Boolean(state?.muted) || Boolean(pendingCallSecretAsk(thread)),
+      onReady: () => set({ caption: capability.label }),
+      onCaption: (caption) => set({ caption }),
+      onTurn: (text) => {
+        void handleTranscript(text);
+      },
+      onFailure: (error) =>
+        set({
+          phase: "listening",
+          caption: errorText(error, t`Could not connect live voice. Hang up and try again.`),
+        }),
+      onClosed: endCall,
+    });
+  } else void openCall(callId, call.greeting);
   return callId;
 }
 
@@ -286,6 +361,8 @@ export function hangUp(): void {
 }
 
 export function endCall(): void {
+  liveVoice?.close();
+  liveVoice = undefined;
   // The bot's own end_call already closed the call server-side; only a caller hang-up
   // has to say so. Fire and forget: the card is going away either way.
   if (state && !botEndedCall) {
@@ -334,10 +411,14 @@ export function endCall(): void {
   emit();
 }
 
+/** Bound the wait before a password change replaces the session. */
+export const SESSION_END_HANG_UP_MS = 3000;
+
 /** Quiet gap between playback ending and opening an uncancelled microphone (speaker/reverb tail). */
 export const ECHO_GUARD_MS = 600;
+
 /** How long a sign-out or server switch waits for the hang-up before it continues anyway. */
-export const SIGN_OUT_HANG_UP_MS = 3_000;
+export const SIGN_OUT_HANG_UP_MS = 3000;
 
 function clearEchoGuard(): void {
   if (!guardTimer) return;
@@ -373,6 +454,10 @@ export function toggleMute(): void {
   if (!state) return;
   const muted = !state.muted;
   set({ muted, heard: "" });
+  if (liveVoice) {
+    liveVoice.mute(muted || !thread || Boolean(pendingCallSecretAsk(thread)));
+    return;
+  }
   if (muted) {
     pendingTranscript = "";
     turn?.abort();
@@ -418,6 +503,7 @@ async function listen(caption = ""): Promise<void> {
 
 /** Opens one microphone session, unless one is already running or the call is muted. */
 async function openMic(): Promise<void> {
+  if (liveVoice) return;
   if (state?.phase !== "listening" || micOpen || state.muted) return;
   // A code is typed on screen: the call must not hear or transcribe it. Until the thread's
   // first snapshot arrives, the call cannot tell, so it waits for that too.
@@ -516,7 +602,7 @@ async function handleTranscript(raw: string): Promise<void> {
   micOpen = false;
   failures = 0;
   const text = raw.trim();
-  if (botOwnsTurn()) {
+  if (!liveVoice && botOwnsTurn()) {
     pendingTranscript = text;
     return;
   }
@@ -685,6 +771,7 @@ function onReply(messageId: string, text: string, runId?: string): void {
  * marks that text as the reply. Without the mark, the reply is said once it is whole.
  */
 function speakAsWritten(nextReply: MobileMessage | undefined): void {
+  if (liveVoice) return;
   const runId = callRunId;
   if (!state || !thread || !runId || switching || botEndedCall || consentBlocked || opening) return;
   const status = callRunStatus(thread, runId);
@@ -731,6 +818,7 @@ function botOwnsTurn(): boolean {
 function onThread(next: MobileSnapshot, nextReply?: MobileMessage): void {
   thread = next;
   if (!state) return;
+  liveVoice?.mute(state.muted || Boolean(pendingCallSecretAsk(next)));
   if (pendingCallSecretAsk(next)) {
     pendingTranscript = "";
     // Also when the mic never opened (the thread loaded late): the caller still needs to know.
@@ -759,7 +847,7 @@ async function switchCall(target: CallSwitch, heard: string): Promise<void> {
   clearEchoGuard();
   const { botId } = state;
   const switchingCallId = callId;
-  const notice = t`OK, switching to ${ph({ name: target.name })}.`;
+  const notice = translate("OK, switching to {name}.", { name: target.name });
   turn?.abort();
   turn = null;
   micOpen = false;
@@ -814,6 +902,11 @@ function speakAndListen(text: string, { queue = false, continues = false } = {})
     return;
   }
   spokenMemory.remember(text);
+  if (liveVoice) {
+    liveVoice.reply(text);
+    set({ phase: "listening", heard: "" });
+    return;
+  }
   // Only a finished clip can outlive the start of playback.
   if (!autoLanguage || turn !== transcribing) {
     turn?.abort();
@@ -882,6 +975,9 @@ function onCallEnded(ended: CallEnded): void {
   }
   speakAndListen(farewell, { queue: afterReply });
 }
+
+/** Records one hands-free turn: wait for speech, stop once the speaker goes quiet. */
+let recordingOwner: AbortSignal | undefined;
 
 /** This call's production deps; a hang-up or a newer call leaves them inert. */
 function ownDeps(requestContext?: ApiRequestContext, autoLanguage = false): CallDeps {

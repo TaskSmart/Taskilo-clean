@@ -1,11 +1,13 @@
 import type { ClientCapabilities, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { ConnectorApp } from "@rakazo/adapter-kit";
+import type { McpAppData } from "@rakazo/contracts";
 import {
   MCP_APP_ARGUMENTS_MAX_BYTES,
   MCP_APP_EXTENSION,
   MCP_APP_HTML_MAX_BYTES,
   MCP_APP_MIME_TYPE,
   MCP_APP_RESULT_MAX_BYTES,
+  McpAppDataSchema,
 } from "@rakazo/contracts";
 import { mcpAppCsp, redactSecrets } from "@rakazo/core";
 
@@ -88,7 +90,7 @@ export async function readMcpApp(
   if ((result as { isError?: unknown }).isError === true) return undefined;
   try {
     const app = mcpAppFromResource(server, uri, await read(uri));
-    return app && { ...app, html: redactSecrets(app.html, secrets) };
+    return app && { ...app, html: redactSecrets(app.html, [...secrets]) };
   } catch {
     return undefined;
   }
@@ -98,27 +100,35 @@ export async function readMcpApp(
  * The tool result an app's view receives, within the card's budget: whole when it fits,
  * otherwise only its structured part, otherwise empty. The bot's copy is unaffected.
  */
-export function mcpAppViewResult(result: unknown): Record<string, unknown> {
+function appData(value: unknown, maxBytes: number): McpAppData | undefined {
+  try {
+    const encoded = JSON.stringify(value);
+    if (!encoded || Buffer.byteLength(encoded) > maxBytes) return undefined;
+    const parsed = McpAppDataSchema.safeParse(JSON.parse(encoded));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+export function mcpAppViewResult(result: unknown): McpAppData {
   if (!result || typeof result !== "object") return { content: [] };
-  const fits = (value: unknown) =>
-    Buffer.byteLength(JSON.stringify(value)) <= MCP_APP_RESULT_MAX_BYTES;
-  const whole = result as Record<string, unknown>;
-  const { content, structuredContent, isError, _meta } = whole;
+  const { content, structuredContent, isError, _meta } = result as Record<string, unknown>;
   const envelope = {
     content: Array.isArray(content) ? content : [],
     ...(structuredContent !== undefined ? { structuredContent } : {}),
     ...(isError === true ? { isError } : {}),
     ...(_meta !== undefined ? { _meta } : {}),
   };
-  if (fits(envelope)) return envelope;
-  const structured = {
-    content: [],
-    ...(structuredContent !== undefined ? { structuredContent } : {}),
-  };
-  return fits(structured) ? structured : { content: [] };
+  return (
+    appData(envelope, MCP_APP_RESULT_MAX_BYTES) ??
+    appData(
+      { content: [], ...(structuredContent !== undefined ? { structuredContent } : {}) },
+      MCP_APP_RESULT_MAX_BYTES,
+    ) ?? { content: [] }
+  );
 }
 
 /** The call's arguments as the view receives them: whole when small, otherwise left out. */
-export function mcpAppViewArguments(args: Record<string, unknown>): Record<string, unknown> {
-  return Buffer.byteLength(JSON.stringify(args)) <= MCP_APP_ARGUMENTS_MAX_BYTES ? args : {};
+export function mcpAppViewArguments(args: Record<string, unknown>): McpAppData {
+  return appData(args, MCP_APP_ARGUMENTS_MAX_BYTES) ?? {};
 }

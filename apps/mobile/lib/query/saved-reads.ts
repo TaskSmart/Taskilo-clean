@@ -35,6 +35,9 @@ const SAVED_PROCEDURES: ReadonlySet<RpcPath> = new Set<RpcPath>([
   "connections/list",
   "capabilities/sourcePresets",
   "marketplace/catalog",
+  // Whether Coach opens here, so a cold launch with no connection still reaches the workout kept
+  // on the phone. Coach's records stay off this disk: the phone keeps only its sealed copy.
+  "coach/status",
 ]);
 
 const ROOT = "saved-reads-v1";

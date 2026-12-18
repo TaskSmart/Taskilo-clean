@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { RoutineHandler } from "../routines/routine-handler.js";
 import {
   BOT_DESCRIPTION_MAX_LENGTH,
   BOT_INSTRUCTIONS_MAX_LENGTH,
@@ -46,6 +47,8 @@ export const BotTemplateSchema = z.strictObject({
         name: z.string().min(1).max(80),
         prompt: z.string().min(1).max(4000),
         crons: z.array(z.string().min(1)).min(1).max(5),
+        /** Runs a built-in check instead of the prompt, so its runs need no model. */
+        handler: RoutineHandler.optional(),
       }),
     )
     .max(5),

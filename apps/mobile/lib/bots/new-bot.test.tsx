@@ -85,7 +85,13 @@ vi.mock("react-native", () => {
   };
 });
 vi.mock("../../components/bots/bot-avatar", () => ({ BotAvatar: () => null }));
-vi.mock("../../components/bots/bot-look-picker", () => ({ BotLookPicker: () => null }));
+vi.mock("../../components/bots/bot-look-picker", () => ({
+  BotLookPicker: ({ onAvatarSetChange }: { onAvatarSetChange: (set: "organic") => void }) => (
+    <button type="button" onClick={() => onAvatarSetChange("organic")}>
+      Original
+    </button>
+  ),
+}));
 vi.mock("../../components/native/sheet-header", () => ({
   cancelHeaderOptions: (_label: string, cancel: () => void) => {
     header.cancel = cancel;
@@ -143,6 +149,18 @@ async function start() {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+
+it("sends the selected Original look even when the account uses Taskilo", async () => {
+  rpc.mockResolvedValue({ botAvatarSet: "rakazo" });
+  await start();
+  await act(async () => button("Original")!.click());
+  await act(async () => button("Create")!.click());
+  expect(createInboxBot.mock.calls[0]?.[0].input).toMatchObject({
+    chosenAvatarSet: "organic",
+    color: expect.stringMatching(/^#[0-9a-f]{6}$/i),
+  });
+  await act(async () => creating.resolve("created"));
+});
 
 it("creates once on a double tap, through the save's send, and holds the form meanwhile", async () => {
   params.current = { spaceId: "space-work" };

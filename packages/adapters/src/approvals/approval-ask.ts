@@ -1,11 +1,14 @@
 import type { ConnectorTool, ToolBatch } from "@rakazo/adapter-kit";
+
 import type { AskReceipt, MessageBlock, RoutineUpdateApproval } from "@rakazo/contracts";
+
 import {
   BOT_INSTRUCTIONS_MAX_LENGTH,
   draftBatchEntry,
   OutgoingDraft,
   TEAM_CHAT_RULES_MAX_LENGTH,
 } from "@rakazo/contracts";
+
 import {
   batchActions,
   CARD_TITLE_ESCAPED_CHARACTERS,
@@ -17,16 +20,20 @@ import {
   sliceWellFormed,
   toolRequiresExplicitApproval,
 } from "@rakazo/core";
+
 import { urlSite } from "@rakazo/core/egress";
+
 import {
   USER_COMPUTER_SCREEN_TOOLS,
   userComputerAppName,
 } from "../computers/host/user-computer-tools.js";
 
 export const MAX_APPROVAL_SUMMARY_LENGTH = 500;
-export const MAX_APPROVAL_DETAIL_LENGTH = 4_000;
+
+export const MAX_APPROVAL_DETAIL_LENGTH = 4000;
+
 /** Longer fetch URLs are refused, so an approval card always shows the whole URL it sends. */
-export const MAX_FETCH_URL_LENGTH = 2_048;
+export const MAX_FETCH_URL_LENGTH = 2048;
 
 /** A fleet card built from the resolved request: a title and the lines under it. */
 /** `onceOnly`: the card never offers Always allow, as for a purchase. */
@@ -65,6 +72,7 @@ function redactReceipt(receipt: AskReceipt, secrets: string[]): AskReceipt {
 
 export type ApprovalCardOptions = {
   reviewReason?: string;
+  reviewUnavailable?: true;
   summary?: FleetCardSummary;
   batch?: ToolBatch;
   /** The approval asks every time, so the card never offers Always allow. */
@@ -81,11 +89,11 @@ export function buildApprovalAskBlock(
   options?: ApprovalCardOptions,
 ): MessageBlock {
   const onceOnly = toolRequiresExplicitApproval(toolName) || Boolean(options?.onceOnly);
+  const reviewReason = options?.reviewUnavailable ? undefined : options?.reviewReason?.trim();
   const draft = options?.allowOutgoingDraft
     ? outgoingDraftForApproval(options, args, secrets)
     : undefined;
   if (draft) {
-    const reviewReason = options?.reviewReason?.trim();
     return {
       kind: "ask",
       approvalEffectId: effectId,
@@ -109,8 +117,8 @@ export function buildApprovalAskBlock(
     // the reason is long, never more, and no reason can push the detail past the limit.
     const { routineUpdate } = options.summary;
     const reason =
-      routineUpdate && options.reviewReason?.trim()
-        ? truncate(redactSecrets(options.reviewReason.trim(), secrets), MAX_APPROVAL_SUMMARY_LENGTH)
+      routineUpdate && reviewReason
+        ? truncate(redactSecrets(reviewReason, secrets), MAX_APPROVAL_SUMMARY_LENGTH)
         : undefined;
     const lines = truncate(
       redactSecrets(options.summary.lines.join("\n"), secrets),
@@ -124,6 +132,7 @@ export function buildApprovalAskBlock(
       text: truncate(redactSecrets(options.summary.title, secrets), MAX_APPROVAL_SUMMARY_LENGTH),
       detail: reason ? `${reason}\n${lines}` : lines,
       detailFormat: toolName === "set_child_instructions" ? "code" : "text",
+      ...(options.reviewUnavailable ? { approvalReviewUnavailable: true } : {}),
       ...(routineUpdate
         ? { routineUpdate: { changes: routineUpdate.changes, ...(reason ? { reason } : {}) } }
         : {}),
@@ -215,7 +224,8 @@ export function buildApprovalAskBlock(
         : {}),
       status: "pending",
       actions: [
-        { id: "allow", label: "Allow in this space" },
+        { id: "allow", label: "Allow once" },
+        ...(!onceOnly ? [{ id: "always", label: "Allow in this space" }] : []),
         { id: "deny", label: "Deny" },
       ],
     };
@@ -233,20 +243,15 @@ export function buildApprovalAskBlock(
       detailFormat: "code",
       status: "pending",
       actions: [
-        { id: "allow", label: "Allow in this space" },
+        { id: "allow", label: "Allow once" },
+        ...(!onceOnly ? [{ id: "always", label: "Allow in this space" }] : []),
         { id: "deny", label: "Deny" },
       ],
     };
   }
   const fetchSite = webFetchSite(toolName, args);
   const summary = describeApprovalAction(toolName, args, options?.batch, secrets);
-  const detail = formatApprovalDetail(
-    toolName,
-    args,
-    options?.reviewReason,
-    options?.batch,
-    secrets,
-  );
+  const detail = formatApprovalDetail(toolName, args, reviewReason, options?.batch, secrets);
   const safeDetail = detail ? redactSecrets(detail, secrets) : undefined;
   return {
     kind: "ask",
@@ -256,6 +261,7 @@ export function buildApprovalAskBlock(
       MAX_APPROVAL_SUMMARY_LENGTH,
     ),
     detail: safeDetail ? truncate(safeDetail, MAX_APPROVAL_DETAIL_LENGTH) : undefined,
+    ...(options?.reviewUnavailable ? { approvalReviewUnavailable: true } : {}),
     ...(fetchSite ? { site: fetchSite } : {}),
     status: "pending",
     actions:
@@ -417,7 +423,10 @@ function argumentLines(
   values: Record<string, unknown>,
   secrets: string[],
   keys = Object.keys(values),
-): { first: string[]; last: string[] } {
+): {
+  first: string[];
+  last: string[];
+} {
   const short: string[] = [];
   const structured: string[] = [];
   const last: string[] = [];
@@ -534,7 +543,10 @@ function screenActionLine(value: unknown): string {
 }
 
 function outgoingDraftForApproval(
-  options: { outgoingDraft?: ConnectorTool["outgoingDraft"]; batch?: ToolBatch },
+  options: {
+    outgoingDraft?: ConnectorTool["outgoingDraft"];
+    batch?: ToolBatch;
+  },
   args: Record<string, unknown>,
   secrets: string[],
 ) {

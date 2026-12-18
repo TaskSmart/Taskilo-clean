@@ -1,30 +1,12 @@
 import { createHmac } from "node:crypto";
 import type {
-  AgentContextStrategy,
-  AgentRuntime,
   BillingProvider,
-  BrowserProvider,
-  ConnectorProvider,
-  JobPublisher,
   ManagedConnectorProvider,
-  MessagingSurface,
-  NotificationProvider,
-  RealtimeFanout,
   SandboxProvider,
-  TransactionalEmailProvider,
-  WebProvider,
 } from "@rakazo/adapter-kit";
-import type {
-  ComposioProvider,
-  ConnectorRegistry,
-  createRunExecutor,
-  PluginRepoFetcher,
-  PluginTextReader,
-  RemoteConnectorDependencies,
-  RunRuntimeEnv,
-  UserDeviceGateway,
-} from "@rakazo/adapters";
+import type { ComposioProvider, RunRuntimeEnv } from "@rakazo/adapters";
 import {
+  availableModelCreditOfferings,
   BillingEmulator,
   CodexCatalogCache,
   closeServerFoundation,
@@ -32,6 +14,7 @@ import {
   contentKeyProviderFromEnv,
   createAgentHomeStore,
   createArtifactStore,
+  createBillingSandbox,
   createCloudAgentConnection,
   createConnectorRuntime,
   createDubPartnerProgram,
@@ -50,6 +33,9 @@ import {
   InMemoryRealtimeFanout,
   machineCleanupRecords,
   messagingAddresses,
+  modelCreditOfferings,
+  modelProviderAllowed,
+  modelProviderAllowlist,
   ObjectAgentHomeStore,
   PiAgentRuntime,
   PiOAuthLogins,
@@ -64,6 +50,7 @@ import {
   StripeBillingProvider,
   startServerFoundation,
   stripeBillingConfigFromEnv,
+  TurnstileChallengeProvider,
   UserDeviceHub,
   UserDevices,
   userDeviceForwardSecret,
@@ -71,7 +58,7 @@ import {
   verifyModelServesAgents,
   withHostComputerScreen,
 } from "@rakazo/adapters";
-import { createAuth, emailCopyAvailable, isBlockedAuthPath } from "@rakazo/auth";
+import { createAuth, emailCopyAvailable } from "@rakazo/auth";
 import type { ModelCredential } from "@rakazo/contracts";
 import {
   isLocalhostOrLoopbackIp,
@@ -79,7 +66,7 @@ import {
   SERVER_BUILD_HEADER,
 } from "@rakazo/contracts";
 import { encryptionKeyWarning } from "@rakazo/core/node/secrets-guard";
-import type { Pool, PrismaClient } from "@rakazo/db";
+import type { Pool } from "@rakazo/db";
 import {
   configureProviderTransactionPool,
   createBoardEvents,
@@ -88,7 +75,6 @@ import {
   parsePositiveInteger,
   runAsSystem,
 } from "@rakazo/db";
-import type { Logger } from "@rakazo/logging";
 import {
   bestEffort,
   createServiceLogger,
@@ -103,24 +89,28 @@ import { cors } from "hono/cors";
 import { finishStalledOrganizationDeletions } from "./account/account-deletion.js";
 import { mountAccountExportRoute } from "./account/account-export.js";
 import { mountAccountImportRoute } from "./account/account-import.js";
+import type { AccountStatusDeps } from "./account/account-status.js";
+import { setAccountActive } from "./account/account-status.js";
 import { mountAuditExportRoute } from "./account/audit-export.js";
+import { initializeSignupPolicy } from "./account/signup-policy.js";
+import type { AppServiceOverrides, AppServices } from "./app-types.js";
 import { mountAuthCapabilities } from "./auth/auth-capabilities.js";
-import {
-  authLibraryLogger,
-  emptyAuthBodyAsJson,
-  withAuthLibraryFailures,
-} from "./auth/auth-library-failures.js";
+import { mountAuthHandler } from "./auth/auth-handler.js";
+import { authLibraryLogger } from "./auth/auth-library-failures.js";
 import { scimDirectory } from "./auth/directory-route.js";
 import { requestSessions } from "./auth/request-session.js";
-import { createAuthResponseAudit } from "./auth/security-audit.js";
 import { accountLifecycleHooks } from "./auth/session-hooks.js";
 import { isTrustedOrigin, mobileAuthOrigins } from "./auth/trusted-origins.js";
 import { mountUserDeviceRoutes } from "./auth/user-devices.js";
+import { betaAccessRoutes } from "./beta-access.js";
+import { betaAccessStore } from "./beta-access-store.js";
 import { createBillingService } from "./billing/billing.js";
-import { mountBillingRoutes } from "./billing/billing-webhook.js";
+import { mountBillingRoutes, mountBillingSandboxReturn } from "./billing/billing-webhook.js";
 import { mountBotAccess } from "./bot-access/public-api-routes.js";
 import { createSpeechSummarizer } from "./calls/speech-summary.js";
 import { mountVoiceHttpRoutes } from "./calls/voice.js";
+import { createCoachModel } from "./coach/coach-model.js";
+import { createCoachMealEstimate } from "./coach/meal-estimate.js";
 import { homeRetentionSweep } from "./computers/home-retention.js";
 import { localSignupAdmitter, mountLocalComputerHost } from "./computers/local-settings.js";
 import { mountScreenTarget } from "./computers/screen-proxy.js";
@@ -131,17 +121,9 @@ import { mountEmailInboundRoute } from "./email/email-inbound.js";
 import { lifecycleEmailScheduler } from "./email/lifecycle-email.js";
 import { marketingEmailRoutes, sendWelcomeEmail } from "./email/marketing-email.js";
 import { sendReferralEmails } from "./email/referral-email.js";
-import type { AppEnv } from "./env.js";
 import { loadEnv, withEnvOverrides } from "./env.js";
 import { mountAppAssociation } from "./http/app-association.js";
-import type { AppLifecycle } from "./http/app-lifecycle.js";
-import {
-  clientIpMiddleware,
-  createClientIpResolver,
-  defaultTrustedProxies,
-  requestClientIp,
-  withClientIp,
-} from "./http/client-ip.js";
+import { appClientIpResolver, clientIpMiddleware, requestClientIp } from "./http/client-ip.js";
 import { databaseProbe, healthRoutes } from "./http/health.js";
 import { startHourlySweep } from "./http/hourly-sweep.js";
 import { trackInFlightRequests } from "./http/in-flight-requests.js";
@@ -151,6 +133,7 @@ import { mountScriptAssets } from "./http/script-assets.js";
 import { SYSTEM_CONTEXT_PATHS } from "./http/system-context-routes.js";
 import { moveMcpArgsIntoSecrets } from "./integrations/mcp-args-migration.js";
 import { pluginSubmissionRoutes } from "./integrations/plugin-submissions.js";
+import { mountLocalAgentRoutes } from "./local-agent/routes.js";
 import { mountMeetingCalendarHttp } from "./meetings/calendar/calendar-routes.js";
 import { createMeetingAnswers } from "./meetings/meeting-answers.js";
 import { mountMeetingWebhook } from "./meetings/meeting-routes.js";
@@ -166,22 +149,16 @@ import { cspReportRoutes } from "./telemetry/csp-report.js";
 import { monitoringRoutes } from "./telemetry/monitoring.js";
 import { mountWebhookHttpRoutes } from "./webhooks/webhook.js";
 
+export interface AppHandles extends AppServices {
+  composio?: ComposioProvider;
+}
+type CreateAppOverrides = AppServiceOverrides & {
+  composio?: ComposioProvider;
+  pipedream?: ManagedConnectorProvider;
+};
+
 // A stop that hands runs back is allowed 30 seconds before the process is killed.
 const REQUEST_DRAIN_MS = 20_000;
-
-export interface AppHandles extends AppLifecycle {
-  app: Hono;
-  prisma: PrismaClient;
-  jobs: JobPublisher;
-  sandbox: SandboxProvider;
-  composio?: ComposioProvider;
-  connectors: ConnectorRegistry;
-  messaging?: MessagingSurface;
-  email?: TransactionalEmailProvider;
-  notifications: NotificationProvider;
-  executor: ReturnType<typeof createRunExecutor>;
-  runtime: AgentRuntime;
-}
 
 // Startup and everything it schedules (pollers, team chat, the in-memory job
 // queue, retries) runs across tenants. Requests start without a context and get
@@ -189,35 +166,6 @@ export interface AppHandles extends AppLifecycle {
 export function createApp(overrides: CreateAppOverrides = {}): Promise<AppHandles> {
   return runAsSystem("api startup and background work", () => buildApp(overrides));
 }
-
-type CreateAppOverrides = Partial<AppEnv> & {
-  prisma?: PrismaClient;
-  realtime?: RealtimeFanout;
-  sandbox?: SandboxProvider;
-  composio?: ComposioProvider;
-  /** Test-only connector providers registered beside the configured ones. */
-  connectors?: ConnectorProvider[];
-  pipedream?: ManagedConnectorProvider;
-  messaging?: MessagingSurface;
-  email?: TransactionalEmailProvider;
-  notifications?: NotificationProvider;
-  billing?: BillingProvider;
-  remoteConnectors?: RemoteConnectorDependencies;
-  pluginRepoFetcher?: PluginRepoFetcher;
-  pluginMarketplaceRead?: PluginTextReader;
-  modelConnectionFetch?: typeof fetch;
-  logger?: Logger;
-  runtime?: AgentRuntime;
-  contextStrategy?: AgentContextStrategy;
-  /** Test-only stand-in for desktops connected to this server. */
-  userDevices?: UserDeviceGateway;
-  /** Test-only present moment the agent is told. */
-  now?: () => Date;
-  /** Test-only web search and fetch. */
-  web?: WebProvider;
-  /** Test-only page browser. */
-  browser?: BrowserProvider;
-};
 
 async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const {
@@ -231,6 +179,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     email: emailOverride,
     notifications: notificationsOverride,
     billing: billingOverride,
+    mediaGeneration: mediaGenerationOverride,
     remoteConnectors,
     modelConnectionFetch,
     pluginRepoFetcher,
@@ -258,13 +207,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
         keyProvider: contentKeyProviderFromEnv(),
         encryptContent: env.contentEncryption,
       });
-  // Built before anything listens, so a bad TRUSTED_PROXIES entry stops startup.
-  const clientIp = createClientIpResolver({
-    // Unset trusts the proxies a stack is built with: on loopback or on the API's own networks.
-    // Trusting none would make the web proxy every client, one sign-in rate-limit bucket for all.
-    trustedProxies: env.trustedProxies.length > 0 ? env.trustedProxies : defaultTrustedProxies(),
-    header: env.clientIpHeader,
-  });
+  const clientIp = appClientIpResolver(env);
   const weakEncryptionKey = encryptionKeyWarning(process.env);
   if (weakEncryptionKey) logger.warn(weakEncryptionKey);
   const foundation = await startServerFoundation({
@@ -366,7 +309,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     billingOverride ??
     (stripeBilling ? new StripeBillingProvider(stripeBilling) : localBillingEmulator);
   // One instance: chat runs submit videos and, in single-process mode, background polls finish them.
-  const mediaGeneration = createMediaGenerationProvider();
+  const mediaGeneration = mediaGenerationOverride ?? createMediaGenerationProvider();
   const billing = billingProvider
     ? createBillingService({
         prisma,
@@ -375,7 +318,22 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
         mediaGeneration,
         realtime,
         webOrigin: env.webOrigin,
-        managedModelsAvailable: resolveDeploymentModel().configured,
+        managedModelsAvailable: async () => {
+          const config = modelCreditOfferings();
+          if (!config) return resolveDeploymentModel().configured;
+          const defaultOffering = config.offerings.find(
+            ({ id }) => id === config.defaultOfferingId,
+          );
+          if (
+            !defaultOffering ||
+            !modelProviderAllowed(modelProviderAllowlist(), defaultOffering.provider)
+          )
+            return false;
+          const available = await availableModelCreditOfferings(prisma, secrets, {
+            offeringId: defaultOffering.id,
+          });
+          return available.length > 0;
+        },
         analytics,
         partnerProgram,
         scheduleLifecycleEmail:
@@ -392,6 +350,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       })
     : undefined;
   const modelCreditsEnabled = billing?.modelCreditsEnabled ?? false;
+  await initializeSignupPolicy(prisma, env);
   await prisma.deploymentSettings.upsert({
     where: { id: "default" },
     create: {
@@ -473,7 +432,12 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     webOrigin: env.webOrigin,
     signupsEnabled: env.signupsEnabled,
     signupAllowlist: env.signupAllowlist,
-    admitsSignup: env.desktopStackToken ? localSignupAdmitter(env.desktopStackToken) : undefined,
+    admitsSignup: env.desktopStackToken
+      ? localSignupAdmitter(env.desktopStackToken)
+      : env.adminDashboardOrigin
+        ? (headers) => headers?.get("origin") !== env.adminDashboardOrigin
+        : undefined,
+    phonePairingEnabled: env.desktopPhonePairing === true,
     email,
     logger: authLibraryLogger("auth.request.failed"),
     onEmailError,
@@ -662,12 +626,45 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       enabled: (spaceId) => meetings.enabled(spaceId),
     });
 
+  const billingSandbox = await createBillingSandbox(env);
+  const coachModel = createCoachModel({
+    prisma,
+    runtime,
+    resolveModel: executor.resolveModel,
+    billingEnabled: modelCreditsEnabled,
+  });
+  const accountStatus: AccountStatusDeps = {
+    prisma,
+    pushTokens,
+    devices: deviceSessions,
+    events,
+    meetingCalendar,
+    afterDeparture: (actor, departure) =>
+      afterSpaceDeparture(
+        { prisma, sandbox, jobs, events, meetings, meetingCalendar },
+        actor,
+        departure,
+      ),
+  };
   const router = createRouter({
+    dashboardPayments: billingProvider?.listPlanPayments?.bind(billingProvider),
+    dashboardAccountStatus: (userId, active) =>
+      setAccountActive(accountStatus, userId, active, true, true),
+    dashboardReset:
+      env.passwordAuth !== false && email
+        ? async (address) => {
+            await auth.api.requestPasswordReset({
+              body: { email: address, redirectTo: new URL("/reset-password", env.webOrigin).href },
+            });
+          }
+        : undefined,
     organizationLoginBrowser: await organizationLoginBrowser(env.encryptionKey),
     // Only computers people paired: nothing clears a routine's "Use my computer" when this
     // server's own screen is turned off and on again.
     userDevices: userDevicesOverride ?? userDevices,
     pageRevisions,
+    coachModel,
+    coachMealEstimate: createCoachMealEstimate(coachModel),
     meetings,
     meetingCalendar,
     meetingAnswers: createMeetingAnswers({
@@ -723,6 +720,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     onEmailError,
     dataDir: env.dataDir,
     billing,
+    billingSandbox,
     messagingInstallations,
     messagingDelivery,
     messaging: {
@@ -756,6 +754,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     }),
   );
   const { readSession, sendRenewedCookies, requestSession, sessionActor } = requestSessions({
+    operatorEmail: env.adminDashboardEmail,
     auth,
     prisma,
   });
@@ -769,6 +768,23 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   }
   mountAuthCapabilities(app, { env, auth, email, billing });
   mountAppAssociation(app, env);
+  app.route(
+    "/api/beta",
+    betaAccessRoutes({
+      enabled: env.betaAccessEnabled === true,
+      origin: env.webOrigin,
+      store: betaAccessStore(prisma),
+      email,
+      iosUrl: env.iosBetaUrl,
+      androidUrl: env.androidBetaUrl,
+      challengeRequired: env.betaChallengeRequired,
+      challenge: env.botChallengeSecret
+        ? new TurnstileChallengeProvider(env.botChallengeSecret)
+        : undefined,
+      onDeliveryError: () => getLogger().error("beta access email delivery failed"),
+    }),
+  );
+
   if (localEmailEmulator && env.nodeEnv === "development") {
     app.get(
       "/api/dev/emails",
@@ -803,35 +819,11 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   mountScreenTarget(app, prisma, env.screenProxySecret);
   mountScriptAssets(app);
   mountSharedPages(app, { prisma, artifacts }, requestClientIp);
-  const auditAuthResponse = createAuthResponseAudit();
   for (const [path, reason] of SYSTEM_CONTEXT_PATHS) {
     app.use(path, (_c, next) => runAsSystem(reason, next));
   }
-  directory?.mount(app, {
-    prisma,
-    pushTokens,
-    devices: deviceSessions,
-    events,
-    meetingCalendar,
-    afterDeparture: (actor, departure) =>
-      afterSpaceDeparture(
-        { prisma, sandbox, jobs, events, meetings, meetingCalendar },
-        actor,
-        departure,
-      ),
-  });
-  app.on(["GET", "POST"], "/api/auth/*", async (c) => {
-    const path = new URL(c.req.url).pathname.replace("/api/auth", "");
-    if (isBlockedAuthPath(path)) {
-      return c.json({ error: "Not available in version 1" }, 404);
-    }
-    const ip = requestClientIp(c);
-    const response = await withAuthLibraryFailures(() =>
-      auth.handler(withClientIp(emptyAuthBodyAsJson(c.req.raw), ip)),
-    );
-    await auditAuthResponse(path, ip, response);
-    return response;
-  });
+  directory?.mount(app, accountStatus);
+  mountAuthHandler(app, auth);
   mountLocalComputerHost(app, {
     token: env.desktopStackToken,
     sandboxProvider: env.sandboxProvider,
@@ -861,6 +853,15 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       return c.redirect(target.toString());
     });
   }
+  mountLocalAgentRoutes(app, {
+    prisma,
+    events,
+    actor: sessionActor,
+    publicOrigin: env.apiUrl,
+    trustedOrigin: (origin) => isTrustedOrigin(origin, env),
+    enabled: () => process.env.LOCAL_AGENT_ENABLED === "true",
+  });
+
   mountRpcRoute(app, router, requestSession, env);
   mountBotAccess(app, { prisma, auth, router, jobs, encryptionKey: env.encryptionKey });
   mountAccountExportRoute(app, { prisma, auth, artifacts, home });
@@ -896,6 +897,9 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       webOrigin: env.webOrigin,
       authenticate: sessionActor,
     });
+  }
+  if (billingSandbox) {
+    mountBillingSandboxReturn(app, billingSandbox);
   }
   const messagingRuntime =
     messaging && messagingDelivery && teamChat

@@ -157,9 +157,9 @@ async function executorHarness(server: ReturnType<typeof statefulMcpServer>) {
   });
   const events: AppendEventInput[] = [];
   const prisma = {
-    space: { findUnique: vi.fn(async () => null) },
+    space: { findUnique: vi.fn(async () => ({ deletingAt: null })) },
     spaceMember: { findUnique: vi.fn(async () => ({ id: "member-1" })) },
-    user: { findUnique: vi.fn(async () => null) },
+    user: { findUnique: vi.fn(async () => ({ deactivatedAt: null })) },
     run: {
       findUnique: vi.fn(async () => run),
       findUniqueOrThrow: vi.fn(async () => run),
@@ -187,6 +187,7 @@ async function executorHarness(server: ReturnType<typeof statefulMcpServer>) {
       findMany: vi.fn(async () => []),
     },
     attempt: {
+      findMany: vi.fn(async () => []),
       count: vi.fn(async () => 0),
       create: vi.fn(async () => ({ id: "attempt-1" })),
       update: vi.fn(),
@@ -223,7 +224,10 @@ async function executorHarness(server: ReturnType<typeof statefulMcpServer>) {
         prompt: "Pause and resume",
       })),
     },
-    computer: { updateMany: vi.fn(async () => ({ count: 1 })) },
+    computer: {
+      findUnique: vi.fn(async () => ({ id: "computer-1", scope: "dedicated" })),
+      updateMany: vi.fn(async () => ({ count: 1 })),
+    },
     connection: { findMany: vi.fn(async () => []) },
     userModelPreference: {
       findFirst: vi.fn<(...args: unknown[]) => Promise<Record<string, unknown> | null>>(
@@ -231,8 +235,9 @@ async function executorHarness(server: ReturnType<typeof statefulMcpServer>) {
       ),
     },
     secret: { findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null) },
-    userModelCredential: { findFirst: vi.fn(async () => null) },
+    userModelCredential: { findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null) },
     spaceSettingOverride: { findUnique: vi.fn(async () => null) },
+    spaceModelRoleChoice: { findMany: vi.fn(async () => []) },
     userModelRoleChoice: { findMany: vi.fn(async () => []) },
     deploymentSettings: {
       findUnique: vi.fn(async () => ({

@@ -4,7 +4,8 @@ import type {
   PluginMarketplaceEntry,
   PluginPart,
 } from "@rakazo/contracts";
-import { PluginPartSchema } from "@rakazo/contracts";
+import { PluginPartSchema, PluginPreviewSchema } from "@rakazo/contracts";
+
 import { catalogItemKey } from "./connection-catalog.js";
 
 export const PLUGIN_CATEGORIES = [
@@ -175,6 +176,7 @@ const RECOMMENDED = [
   "neon",
   "docusign",
 ];
+
 const RECOMMENDED_RANK = new Map(RECOMMENDED.map((name, index) => [name, index]));
 
 type CategorySource = Pick<PluginMarketplaceEntry, "name" | "category">;
@@ -244,6 +246,10 @@ export function matchesPluginQuery(
   );
 }
 
+export function skillPacks(entries: readonly PluginMarketplaceEntry[], query: string) {
+  return entries.filter((entry) => !entry.hasConnector && matchesPluginQuery(entry, query));
+}
+
 function brandKey(name: string): string {
   const key = name
     .normalize("NFC")
@@ -255,10 +261,12 @@ function brandKey(name: string): string {
 }
 
 /** The managed app a plugin is for, matched by name, so one brand is listed once. */
-export function managedAppFor<T extends { name: string; slug: string }>(
-  entry: Pick<PluginMarketplaceEntry, "name" | "displayName">,
-  apps: readonly T[],
-): T | undefined {
+export function managedAppFor<
+  T extends {
+    name: string;
+    slug: string;
+  },
+>(entry: Pick<PluginMarketplaceEntry, "name" | "displayName">, apps: readonly T[]): T | undefined {
   const keys = new Set([brandKey(entry.displayName), brandKey(entry.name)].filter(Boolean));
   return apps.find((app) => keys.has(brandKey(app.name)) || keys.has(brandKey(app.slug)));
 }
@@ -270,7 +278,10 @@ export function managedAppFor<T extends { name: string; slug: string }>(
 export function browsablePlugins(
   entries: readonly PluginMarketplaceEntry[],
   managed: readonly ConnectionCatalogItem[],
-): { plugins: PluginMarketplaceEntry[]; pluginForApp: Map<string, PluginMarketplaceEntry> } {
+): {
+  plugins: PluginMarketplaceEntry[];
+  pluginForApp: Map<string, PluginMarketplaceEntry>;
+} {
   const pluginForApp = new Map<string, PluginMarketplaceEntry>();
   const plugins: PluginMarketplaceEntry[] = [];
   for (const entry of entries) {
@@ -283,7 +294,10 @@ export function browsablePlugins(
   return { plugins, pluginForApp };
 }
 
-export type PluginBrand = { item: ConnectionCatalogItem; entry: PluginMarketplaceEntry };
+export type PluginBrand = {
+  item: ConnectionCatalogItem;
+  entry: PluginMarketplaceEntry;
+};
 
 /** Managed apps standing in for a plugin keep that plugin's category, so a category lists them too. */
 export function pluginBrands(
@@ -361,10 +375,22 @@ export function pluginSite(
   }
 }
 
+function savedPluginParts(config: CapabilityInstall["config"]): PluginPart[] | undefined {
+  return PluginPartSchema.array().safeParse(config.parts).data;
+}
+
 /** Installs from before parts could be chosen added everything they had. */
-export function installedPluginParts(config: Record<string, unknown>): PluginPart[] {
-  const parsed = PluginPartSchema.array().safeParse(config.parts);
-  return parsed.success ? parsed.data : ["connector", "skills"];
+export function installedPluginParts(config: CapabilityInstall["config"]): PluginPart[] {
+  return savedPluginParts(config) ?? ["connector", "skills"];
+}
+
+/** A missing count still leaves an explicitly enabled pack available to manage. */
+export function pluginSkillCount(install: CapabilityInstall): number | null {
+  if (install.kind !== "plugin") return 0;
+  const parts = savedPluginParts(install.config);
+  if (parts && !parts.includes("skills")) return 0;
+  const skills = PluginPreviewSchema.shape.skills.safeParse(install.config.skills).data;
+  return skills?.length ?? (parts ? null : 0);
 }
 
 export function selectPluginInstall(
