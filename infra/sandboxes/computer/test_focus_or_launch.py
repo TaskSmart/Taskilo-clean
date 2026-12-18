@@ -1116,7 +1116,7 @@ class IsolatedHelperTest(unittest.TestCase):
             # The control server would listen on 7070; holding the port makes it exit at once.
             held = socket.socket()
             try:
-                held.bind(("0.0.0.0", 7070))
+                held.bind(("127.0.0.1", 7070))
             except OSError:
                 pass  # Already taken, so the server exits all the same.
             try:

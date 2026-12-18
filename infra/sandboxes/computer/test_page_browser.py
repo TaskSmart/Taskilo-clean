@@ -66,6 +66,7 @@ class FakeAgentBrowser:
     """A scripted agent-browser session: answers each command, records what was sent."""
 
     def __init__(self, tree=PAGE, state=None, sources=None, requests=None, fail=None):
+        self.snapshot_refs = unittest.mock.Mock()
         self.tree = tree
         self.state = {"url": "https://portal.example.test/", "title": "Portal", "ready": "complete",
                       "text": "Portal\nWelcome back", "masked": [], "payToken": None,
@@ -85,6 +86,9 @@ class FakeAgentBrowser:
         # A JavaScript dialog the next click opens, then the one open on the page.
         self.opens = None
         self.dialog = None
+
+    def type_key(self, target, check, key):
+        self.batch([check, key])
 
     def batch(self, commands, *, timeout=20.0, bail=True):
         results = []
@@ -152,6 +156,8 @@ class FakeAgentBrowser:
             return box
         if name == "get" and command[1] == "attr" and command[3] == "aria-disabled":
             return {"value": self.aria_disabled.get(command[2].lstrip("@"))}
+        if command == ["get", "attr", "@e2", "type"]:
+            return {"value": "file"}
         if name == "get" and command[1] == "attr":
             return {"value": self.sources.get(command[2].lstrip("@"))}
         if name == "get" and command[1] == "value":
@@ -1169,8 +1175,8 @@ class ActTest(unittest.TestCase):
         browser = FakeAgentBrowser()
         browser.opens = {"type": "alert", "message": "Saved"}
         result, _ = self.act([{"kind": "click", "ref": "e8"}], browser)
-        self.assertEqual((result["ok"], result["completed"]), (True, 1))
-        self.assertEqual(result["note"], 'The page showed an alert, now closed: "Saved".')
+        self.assertEqual((result["ok"], result["completed"], result["uncertain"]), (False, 0, True))
+        self.assertEqual(result["error"], 'The page showed an alert, now closed: "Saved". Check whether the last step took effect.')
         self.assertIn("Welcome back", result["tree"])
         self.assertIn(["dialog", "dismiss"], browser.sent)
         self.assertNotIn(["dialog", "accept"], browser.sent)
@@ -1179,9 +1185,10 @@ class ActTest(unittest.TestCase):
         browser = FakeAgentBrowser()
         browser.opens = {"type": "alert", "message": "Name is required"}
         result, _ = self.act([{"kind": "click", "ref": "e8"}, {"kind": "fill", "ref": "e2", "text": "Grace"}], browser)
-        self.assertEqual((result["ok"], result["completed"], result["uncertain"]), (False, 1, False))
+        self.assertEqual((result["ok"], result["completed"], result["uncertain"]), (False, 0, True))
         self.assertEqual(result["error"],
-                         'The page showed an alert, now closed: "Name is required". The remaining steps did not run.')
+                         'The page showed an alert, now closed: "Name is required". '
+                         'Check whether the last step took effect. The remaining steps did not run.')
         self.assertNotIn("fallback", result)
         self.assertIn("tree", result)
         self.assertEqual(browser.actions(), [["click", "@e8"], ["dialog", "status"], ["dialog", "dismiss"]])
@@ -1205,7 +1212,8 @@ class ActTest(unittest.TestCase):
                 browser = FakeAgentBrowser()
                 browser.opens = dialog
                 result, _ = self.act([{"kind": "click", "ref": "e8"}, {"kind": "click", "ref": "e8"}], browser)
-                self.assertEqual(result, {"ok": False, "completed": 1, "uncertain": False, "error": error,
+                # The handler has not returned while the question is open.
+                self.assertEqual(result, {"ok": False, "completed": 0, "uncertain": True, "error": error,
                                           "dialog": dialog["type"], "fallback": "computer_act"})
                 # Never answered, and the page it blocks is not read.
                 self.assertEqual(browser.sent[-2:], [["click", "@e8"], ["dialog", "status"]])

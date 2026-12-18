@@ -11,6 +11,7 @@ import type {
   V1Status,
 } from "@kubernetes/client-node";
 import type { AdapterContext, ComputerRef } from "@rakazo/adapter-kit";
+import { trimEndChars, trimStartChars } from "@rakazo/contracts";
 import { COMPUTER_CACHE_ENV } from "@rakazo/core/node/desktop-runtime";
 import { bestEffort } from "@rakazo/logging";
 import type { RawExecEvent } from "../../../computers/sandbox/exec-computer.js";
@@ -516,11 +517,10 @@ function loadKubernetes(): Promise<typeof KubernetesClient> {
 }
 
 function podNameForBot(botId: string): string {
-  const normalized = botId
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9-]+/g, "-")
-    .replaceAll(/^-+|-+$/g, "")
-    .slice(0, 40);
+  const normalized = trimEndChars(
+    trimStartChars(botId.toLowerCase().replaceAll(/[^a-z0-9-]+/g, "-"), "-"),
+    "-",
+  ).slice(0, 40);
   const hash = createHash("sha256").update(botId).digest("hex").slice(0, 12);
   return `rakazo-${normalized || "bot"}-${hash}`;
 }

@@ -110,7 +110,13 @@ for (const mode of [
         const ref = first.elements.find((el: { name: string }) => el.name === "Field").ref;
         first = await command("act", {
           actions: [
-            { kind: "fill", ref, text: privatePrefix, origin: "https://typing.example.test" },
+            {
+              kind: "fill",
+              ref,
+              text: privatePrefix,
+              field: "username",
+              origin: "https://typing.example.test",
+            },
           ],
         });
         expect(first.ok).toBe(true);

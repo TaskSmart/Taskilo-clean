@@ -118,14 +118,23 @@ export function userErrorMessage(error: unknown, copy: UserErrorCopy): string {
 
 export type CredentialField = "email" | "password";
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function validEmail(value: string): boolean {
+  const [local, domain, extra] = value.split("@", 3);
+  return Boolean(
+    local &&
+      domain &&
+      extra === undefined &&
+      !/\s/.test(value) &&
+      domain.slice(1, -1).includes("."),
+  );
+}
 
 /** Catches empty or malformed credentials before they round-trip to the server. */
 export function credentialIssue(input: {
   email: string;
   password?: string;
 }): CredentialField | null {
-  if (!EMAIL.test(input.email.trim())) return "email";
+  if (!validEmail(input.email.trim())) return "email";
   if (input.password !== undefined && !input.password) return "password";
   return null;
 }

@@ -418,6 +418,25 @@ class AgentBrowser:
             raise AbError("agent-browser stopped early", len(results))
         return results
 
+    def type_key(self, target: str, check: list[str], key: list[str]) -> None:
+        # A synchronous input handler can open a modal and block the key command. Send keys
+        # separately so the existing page session remains free to report the question.
+        self.batch([check])
+        if key[0] != "press" or len(key[1]) != 1:
+            self.batch([key])
+            return
+        char = key[1]
+        code = ("Key" if char.isalpha() else "Digit") + char.upper()
+        with contextlib.closing(page_secrets.connect(self.port)) as client:
+            session = client.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
+            params = {"key": char, "code": code, "windowsVirtualKeyCode": ord(char.upper())}
+            client.call("Input.dispatchKeyEvent", {**params, "type": "keyDown", "text": char},
+                        session_id=session, timeout_s=2.0)
+            client.call("Input.dispatchKeyEvent", {**params, "type": "keyUp"}, session_id=session, timeout_s=2.0)
+
+    def snapshot_refs(self, target: str) -> "SnapshotRefs":
+        return SnapshotRefs(self, target)
+
     def session_tab(self) -> str | None:
         """The tab the session reads now; it also follows tabs opened while it was attached."""
         # One answer or none: a probe that hangs must leave the call's short budget to the work after it.
@@ -469,7 +488,7 @@ PAGE_LOAD = r"""({ href: location.href, ready: document.readyState, began: perfo
 # dropdowns, and the merchant account a pay token checkout names in the page itself.
 PAGE_STATE = r"""(() => {
   const masked = [...document.querySelectorAll("input, textarea")]
-    .filter((el) => el.value && (el.type === "password" || el.hasAttribute("data-rakazo-filled")
+    .filter((el) => el.value && (el.type === "password" || el.defaultValue || el.hasAttribute("data-rakazo-filled")
       || getComputedStyle(el).webkitTextSecurity !== "none"))
     .map((el) => el.value);
   const choices = [];
@@ -885,7 +904,7 @@ class PageBrowser:
                     if payment_frame_origin(site):
                         # Card details reach a payment provider's frame only through fill_card.
                         continue
-                    text = " ".join(n.name for n in walk(node.children) if n.role == "StaticText").strip()
+                    text = " ".join(n.name for n in walk(node.children) if n.role == "StaticText" and n.name not in masked).strip()
                     if text:
                         frame_text.append(f"[frame {site or 'unknown'}]\n{unframed(text)}")
                 if node.role == "option" and inside == "select":
@@ -894,7 +913,7 @@ class PageBrowser:
                 # agent-browser also hands refs to named text such as headings and table cells; the
                 # list is of what a click or a fill can mean something for.
                 if ref is None or not (node.role in CONTROL_ROLES or "clickable" in node.extra):
-                    if node.name:
+                    if node.name and node.name not in masked:
                         recent.append(node.name)
                     render(node.children, depth, inside)
                     continue
@@ -937,7 +956,7 @@ class PageBrowser:
                 "title": str(state.get("title") or ""), **({} if settled else {"loading": True})}
         if query:
             ranked = matching(controls, query)
-            shown = fit(ranked, TREE_BUDGET - sum(sent(h) + 1 for h in hints) - 200)
+            shown = fit(ranked, TREE_BUDGET - 12 * MAX_CONTROLS - sum(sent(h) + 1 for h in hints) - 200)
             label = json.dumps(query, ensure_ascii=False)
             if not ranked:
                 notice = f"[no controls match {label}]"
@@ -956,7 +975,7 @@ class PageBrowser:
         notices = (f"[controls: showing {len(shown)} of {len(controls)}. {CUT_CONTROLS}]\n"
                    if len(shown) < len(controls) else "")
         text = "\n".join([unframed(str(state.get("text") or "")), *frame_text])
-        room = max(MIN_TEXT, TREE_BUDGET - sent(listing) - sent(notices) - sum(sent(h) + 1 for h in hints) - 200)
+        room = max(MIN_TEXT, TREE_BUDGET - 12 * len(shown) - sent(listing) - sent(notices) - sum(sent(h) + 1 for h in hints) - 200)
         cut = len(text)
         while cut > 0 and sent(text[:cut]) > room:
             cut = int(cut * 0.9)
@@ -1013,6 +1032,7 @@ class PageBrowser:
     def close(self) -> None:
         if self._purchases:
             self._purchases.close()
+            self._purchases = None
 
     def click_purchase(self, ref: str, node: Node) -> tuple[str, dict[str, Any] | None]:
         """The top page's host, the site the user sees, and what a click on ref would buy, or None.
@@ -1122,6 +1142,9 @@ class PageBrowser:
                 raise RuntimeError("Navigation did not settle; inspect the screen before continuing")
             time.sleep(POLL_SECONDS)
         while True:
+            dialog = self.dialog()
+            if dialog:
+                return self.dialog_result(dialog, {"uncertain": False})
             (now,) = self.ab.batch([["eval", "({ timeOrigin: performance.timeOrigin, href: location.href, "
                                               "ready: document.readyState })"]])
             now = now.get("result") or {}
@@ -1260,7 +1283,18 @@ class PageBrowser:
             keys_per_command = 2
         try:
             if commands:
-                self.ab.batch(commands, timeout=60.0)
+                for start_at in range(0, len(commands), keys_per_command or 1):
+                    try:
+                        if keys_per_command:
+                            self.ab.type_key(self.target, commands[start_at], commands[start_at + 1])
+                            continue
+                        replies = self.ab.batch([commands[start_at]])
+                    except AbError as error:
+                        error.index += start_at
+                        raise
+                    if any(reply.get("dialogOpened") for reply in replies):
+                        self.dialog_opened = True
+                        return
         except AbError as error:
             if keys_per_command and error.index % keys_per_command == 0 and "Typing stopped" in str(error):
                 done, total = error.index // keys_per_command, len(chars)
@@ -1293,6 +1327,8 @@ class PageBrowser:
                     page_secrets.run_step(self.port, self.target, step)
                 elif kind == "click":
                     refused = purchase_refusal(step, *self.click_purchase(ref, node), completed)  # type: ignore[arg-type]
+                    # Detaching the purchase inspector during a dialog can dismiss the user's question.
+                    self.close()
                     if refused:
                         return refused
                     # agent-browser scrolls an element into view inside its frame, not the frame into view
@@ -1308,8 +1344,18 @@ class PageBrowser:
                     self.step([*([["scrollintoview", f"@{frame.ref}"]] if frame else []),
                                ["focus" if native_options(node) else "click", f"@{ref}"]])  # type: ignore[arg-type]
                 elif kind == "upload":
+                    attrs = self.step([["get", "attr", f"@{ref}", key] for key in ("type", "multiple")])
+                    if str(attrs[0].get("value")).lower() != "file":
+                        raise Settled("Choose a file input to upload files.")
+                    if len(step["files"]) > 1 and attrs[1].get("value") is None:
+                        raise Settled("This field accepts only one file.")
                     self.step([["upload", f"@{ref}", *step["files"]]])
-                elif kind == "fill" and native_options(node):  # type: ignore[arg-type]
+                elif node and native_options(node):
+                    if kind == "type":
+                        raise Settled("Use fill to choose a dropdown option.")
+                    matches = [opt for opt in native_options(node) if opt.name == step["text"]]
+                    if len(matches) > 1 or any("disabled" in opt.attrs.split(", ") for opt in matches):
+                        raise Settled("Choose a single enabled option.")
                     self.step([["select", f"@{ref}", step["text"]]])
                 elif kind == "fill":
                     self.fill(ref, step["text"])
@@ -1319,12 +1365,12 @@ class PageBrowser:
                     except KeysNotKept:
                         completed += 1
                         raise
-                completed += 1
-                uncertain = False
                 dialog = self.dialog() if self.dialog_opened else None
                 if dialog:
-                    return self.dialog_result(dialog, {"completed": completed, "uncertain": False},
-                                              remaining=completed < len(actions))
+                    return self.dialog_result(dialog, {"completed": completed, "uncertain": True},
+                                              remaining=completed + 1 < len(actions))
+                completed += 1
+                uncertain = False
             started = time.monotonic()
             quiet_from = time.time() + (TYPING_PAUSE_SECONDS if typed else 0.0)
             busy = not self.settle(ACTION_WAIT_SECONDS, quiet_from=quiet_from)
@@ -2687,6 +2733,50 @@ def tab_deadline() -> float:
     return min(time.monotonic() + TAB_WORK_SECONDS, STARTED + TABS_DONE_BY)
 
 
+class SnapshotRefs:
+    """Only controls shown by the latest snapshot may be targeted. Store no page text or field values."""
+
+    def __init__(self, browser: AgentBrowser, target: str) -> None:
+        self.home = browser.home
+        self.path = os.path.join(self.home, f"refs-{browser.port}.json")
+        self.target = target
+
+    def resolve(self, steps: list[Any]) -> None:
+        try:
+            with open(self.path, encoding="utf-8") as source:
+                saved = json.load(source)
+        except FileNotFoundError:
+            saved = {}
+        refs = saved.get("refs", {}) if saved.get("target") == self.target else {}
+        for step in steps:
+            if isinstance(step, dict) and isinstance(step.get("ref"), str):
+                ref = refs.get(step["ref"])
+                if not ref:
+                    raise Settled(STALE_REF)
+                step["ref"] = ref
+
+    def publish(self, result: dict[str, Any]) -> None:
+        if "elements" not in result or "tree" not in result:
+            return
+        refs = {}
+        visible = {}
+        base = int.from_bytes(os.urandom(5), "big")
+        for index, element in enumerate(result["elements"]):
+            old = element["ref"]
+            new = f"e{base + index}"
+            refs[new] = old
+            visible[old] = element["ref"] = new
+        result["tree"] = re.sub(r"\bref=(e\d+)\b", lambda m: "ref=" + visible.get(m[1], m[1]), result["tree"])
+        fd, staged = tempfile.mkstemp(dir=self.home, prefix=".refs-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                json.dump({"target": self.target, "refs": refs}, stream)
+            os.replace(staged, self.path)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(staged)
+
+
 def run(argv: list[str]) -> int:
     stdin_args = read_stdin_line() if os.environ.get("RAKAZO_BROWSER_ARGS_STDIN") == "1" else None
     if os.environ.get("RAKAZO_BROWSER_WATCH_STDIN") == "1":
@@ -2774,8 +2864,21 @@ def run(argv: list[str]) -> int:
         # a failed check asks. Only a click's ref needs agent-browser's session on the tab.
         refs = args.get("actions") if isinstance(args.get("actions"), list) else []
         if command != "purchase_check" or any(isinstance(step, dict) and step.get("kind") == "click" for step in refs):
-            browser.use_tab(target)
+            browser.deadline = time.monotonic() + 3.0
+            try:
+                browser.use_tab(target)
+            except RuntimeError as exc:
+                if str(exc) != NO_ANSWER:
+                    raise
+                print(json.dumps({"ok": False, "uncertain": False, "completed": 0,
+                                  "fallback": "computer_act", "error": "Page unavailable. An open dialog may require desktop tools."}))
+                return 0
+            finally:
+                browser.deadline = None
         page = PageBrowser(port, target, browser)
+        snapshot_refs = browser.snapshot_refs(target)
+        if command in ("act", "purchase_check"):
+            snapshot_refs.resolve(refs)
         if downloads:
             session = client.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
             frame = client.call("Page.getFrameTree", session_id=session)["frameTree"]["frame"]
@@ -2829,6 +2932,7 @@ def run(argv: list[str]) -> int:
             downloads = None
         if note:
             result["note"] = " ".join(filter(None, [result.get("note"), note]))
+        snapshot_refs.publish(result)
         if command == "snapshot" and result.get("ok") is True:
             result["protectedLoginFields"] = True
         print(json.dumps({**result, **({"downloads": saved} if saved else {})}))
@@ -2842,13 +2946,16 @@ def run(argv: list[str]) -> int:
                 saved = [{"error": DOWNLOAD_FAILED}]
         # A purchase check presses nothing, an alert's OK included. A failed one fails, unless a dialog open
         # on the page is why it could not read it: then it names the dialog's type for the caller to judge.
+        if isinstance(exc, Settled) and command == "act":
+            print(json.dumps({"ok": False, "uncertain": False, "completed": 0, "error": str(exc)}))
+            return 0
         if page and command == "purchase_check":
             dialog = page.open_dialog()
             if dialog:
                 print(json.dumps(dialog))
                 return 0
         dialog = page.dialog() if page and command != "purchase_check" else None
-        failure = page.dialog_result(dialog, {}) if page and dialog else {
+        failure = page.dialog_result(dialog, {"uncertain": False} if command != "snapshot" else {}) if page and dialog else {
             "ok": False, "error": str(exc), "fallback": "computer_act", "uncertain": command == "act" and connected}
         print(json.dumps({**failure, **({"downloads": saved} if saved else {})}))
         return 0

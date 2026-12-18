@@ -150,13 +150,21 @@ function stripHash(url: string): string {
 }
 
 function ensureTitle(html: string, title: string): string {
-  if (/<title[\s>]/i.test(html)) {
-    return html.replace(/<title[^>]*>[\s\S]*?<\/title>/i, `<title>${escapeHtml(title)}</title>`);
+  const tag = `<title>${escapeHtml(title)}</title>`;
+  const titleStart = html.search(/<title[\s>]/i);
+  if (titleStart >= 0) {
+    const start = html.indexOf(">", titleStart);
+    if (start === -1) return html;
+    const end = html.slice(start + 1).search(/<\/title>/i);
+    if (end === -1) return html;
+    return html.slice(0, titleStart) + tag + html.slice(start + 1 + end + "</title>".length);
   }
-  if (/<head[\s>]/i.test(html)) {
-    return html.replace(/<head([^>]*)>/i, `<head$1><title>${escapeHtml(title)}</title>`);
+  const head = html.search(/<head[\s>]/i);
+  if (head >= 0) {
+    const end = html.indexOf(">", head);
+    return end === -1 ? html : html.slice(0, end + 1) + tag + html.slice(end + 1);
   }
-  return `<!doctype html><html><head><title>${escapeHtml(title)}</title></head><body>${html}</body></html>`;
+  return `<!doctype html><html><head>${tag}</head><body>${html}</body></html>`;
 }
 
 function escapeHtml(value: string): string {
