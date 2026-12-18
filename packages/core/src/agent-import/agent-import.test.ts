@@ -214,6 +214,24 @@ describe("any other agent document", () => {
     expect(result.skipped).toEqual([{ path: "Skills/no-description", reason: "invalid_skill" }]);
   });
 
+  it("keeps section headings inside a fence when a nested opener has an info string", () => {
+    const content = [
+      "# Name",
+      "Helper",
+      "",
+      "# Instructions",
+      "````markdown",
+      "````json",
+      "# Memory",
+      "- should stay inside instructions",
+      "````",
+    ].join("\n");
+
+    const result = plan([{ path: "agent.md", content }]);
+    expect(result.instructions[0]?.content).toContain("# Memory");
+    expect(result.memory).toEqual([]);
+  });
+
   it("accepts a document with only some sections and no fence", () => {
     const result = plan([{ path: "reply.md", content: "# Memory\nLikes tea.\n" }]);
     expect(result.suggestedName).toBe("");
