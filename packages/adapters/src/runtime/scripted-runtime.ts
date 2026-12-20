@@ -254,7 +254,9 @@ export function inferScript(
     return [{ assistant: `Here's what ${report.from} found: ${report.gist}`, complete: true }];
   }
   // Before every content-based intent so payload text cannot steal the branch.
-  const shellCommand = /run the shell command\s([\s\S]+)$/i.exec(prompt)?.[1]?.trim();
+  const shellPrefix = /run the shell command\s/i.exec(prompt);
+  const shellCommand =
+    shellPrefix && prompt.slice(shellPrefix.index + shellPrefix[0].length).trim();
   if (shellCommand) {
     return [
       {
@@ -307,10 +309,10 @@ export function inferScript(
   }
   if (lower.includes("message the bot named") || lower.includes("message bot named")) {
     const name = namedBot(prompt) ?? "Peer";
+    const prefix = /named\s+[A-Za-z0-9][A-Za-z0-9_-]{0,39}\s+(?:saying|with|:)/i.exec(prompt);
     const message =
-      /named\s+[A-Za-z0-9][A-Za-z0-9_-]{0,39}\s+(?:saying|with|:)([\s\S]+)$/i
-        .exec(prompt)?.[1]
-        ?.trim() ?? `Please help with: ${prompt}`;
+      (prefix && prompt.slice(prefix.index + prefix[0].length).trim()) ||
+      `Please help with: ${prompt}`;
     return [
       {
         assistant: "messaging that bot now.",

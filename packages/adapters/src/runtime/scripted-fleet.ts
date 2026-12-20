@@ -11,7 +11,7 @@ export function fleetCall(prompt: string):
   });
   const listed = /\blist the bots you manage(?: with bot\s+([A-Za-z0-9_-]+))?/i.exec(prompt);
   if (listed) return { name: "list_fleet", args: listed[1] ? { bot_id: listed[1] } : {} };
-  const created = /create a group named\s([^\n<&]+?)\swith\s+([^\n<&]+)/i.exec(prompt);
+  const created = /create a group named\s([^\n<&]{1,256}?)\swith\s+([^\n<&]+)/i.exec(prompt);
   if (created) {
     const names = clean(created[2]!)
       .split(/,|\sand\s/)
@@ -28,14 +28,16 @@ export function fleetCall(prompt: string):
     const key = membership[1]!.toLowerCase() === "add" ? "add_bot_ids" : "remove_bot_ids";
     return { name: "update_group", args: { group_name: clean(membership[3]!), [key]: ids } };
   }
-  const renamed = /rename the group named\s([^\n<&]+?)\sto\s+([^\n<&]+)/i.exec(prompt);
+  const renamed = /rename the group named\s([^\n<&]{1,256}?)\sto\s+([^\n<&]+)/i.exec(prompt);
   if (renamed) {
     return {
       name: "update_group",
       args: { group_name: clean(renamed[1]!), name: clean(renamed[2]!) },
     };
   }
-  const moved = /move the (bot|group) named\s([^\n<&]+?)\sto section\s+([^\n<&]+)/i.exec(prompt);
+  const moved = /move the (bot|group) named\s([^\n<&]{1,256}?)\sto section\s+([^\n<&]+)/i.exec(
+    prompt,
+  );
   if (moved) {
     return {
       name: "organize_bot",
@@ -60,7 +62,7 @@ export function fleetCall(prompt: string):
   const reset = /reset the model of bot\s+([A-Za-z0-9_-]+)/i.exec(prompt);
   if (reset) return { name: "set_child_bot_model", args: { bot_id: reset[1], clear: true } };
   const routine =
-    /schedule bot\s+([A-Za-z0-9_-]+)\s+routine\s([^\n<&]+?)\severy\s+(\d+)\s+(minutes|hours|days)\s+saying\s+([^\n<&]+)/i.exec(
+    /schedule bot\s+([A-Za-z0-9_-]+)\s+routine\s([^\n<&]{1,256}?)\severy\s+(\d+)\s+(minutes|hours|days)\s+saying\s+([^\n<&]+)/i.exec(
       prompt,
     );
   if (routine) {
@@ -111,7 +113,9 @@ export function childEditCalls(prompt: string):
   if (renamed)
     return [{ name: "update_bot", args: { bot_id: renamed[1], name: clean(renamed[2]!) } }];
   // Some providers send every omitted optional field as an empty string.
-  const blank = /rename yourself to\s([^\n<&]+?)\swith blank bot management fields/i.exec(prompt);
+  const blank = /rename yourself to\s([^\n<&]{1,256}?)\swith blank bot management fields/i.exec(
+    prompt,
+  );
   if (blank) return [{ name: "update_bot", args: { name: clean(blank[1]!), bot_id: "" } }];
   return undefined;
 }
