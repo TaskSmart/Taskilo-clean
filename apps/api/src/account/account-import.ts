@@ -450,12 +450,6 @@ class AccountImporter implements ArchiveSink {
 
   private lines: AccountImportLines | null = null;
 
-  private decoder = new TextDecoder();
-
-  private lineParts: string[] = [];
-
-  private lineLength = 0;
-
   private readonly repos;
 
   constructor(
@@ -565,20 +559,14 @@ class AccountImporter implements ArchiveSink {
     const pending: string[] = [];
     for (const created of [...this.created].reverse()) {
       try {
-        await deleteSpaceWithContent(this.deps, { ...this.actor, spaceId: created.id }, created.id);
+        const actor = { userId: this.actor.userId, spaceId: created.id };
+        await runAsTenant(actor, () => deleteSpaceWithContent(this.deps, actor, created.id));
       } catch (error) {
         pending.push(created.id);
         getLogger().error("account import rollback pending", error);
       }
     }
     return pending;
-  }
-
-  private takeLine() {
-    const line = this.lineParts.join("");
-    this.lineParts = [];
-    this.lineLength = 0;
-    return line;
   }
 
   private tenant<T>(fn: () => Promise<T>): Promise<T> {
@@ -961,6 +949,16 @@ class AccountImporter implements ArchiveSink {
             // What a watch read is not the owner's words, so it never runs as a turn in the chat.
             inChat: record.inChat && !record.watch,
             messageProvider: record.messageProvider,
+            // The chat trigger and the watch are the only events an import carries, so only their
+            // conditions come.
+            eventFilters: {
+              ...(record.messageProvider && record.eventFilters.chat
+                ? { chat: record.eventFilters.chat }
+                : {}),
+              ...(record.watch && record.eventFilters.watch
+                ? { watch: record.eventFilters.watch }
+                : {}),
+            },
             ...carriedRoutineModelPin(record),
             watch: jsonValue(record.watch),
             handler: record.handler,
@@ -1095,7 +1093,10 @@ class AccountImporter implements ArchiveSink {
             teamChatAmbientEnabled: record.teamChatAmbientEnabled,
             teamChatRules: record.teamChatRules,
             crossSpaceCommunication: record.crossSpaceCommunication,
-            dailyCheckIns: record.dailyCheckIns,
+            title: record.title,
+            selfUpdateInstructions: record.selfUpdateInstructions,
+            // Imported automation stays paused until the owner opts in.
+            dailyCheckIns: false,
             replyMode: record.replyMode,
             createdAt: new Date(record.createdAt),
           },

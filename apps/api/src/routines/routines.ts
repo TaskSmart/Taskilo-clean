@@ -13,7 +13,11 @@ import {
   routineRunModelPin,
 } from "@rakazo/adapters";
 import type { Actor, CreateRoutineInput, Routine, RoutineHandler } from "@rakazo/contracts";
-import { canonicalPiProviderId, RoutineEmailSendersSchema } from "@rakazo/contracts";
+import {
+  canonicalPiProviderId,
+  RoutineEmailSendersSchema,
+  RoutineEventFiltersSchema,
+} from "@rakazo/contracts";
 import {
   ClientError,
   displayName,
@@ -23,7 +27,7 @@ import {
   routineScheduleDelayed,
 } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
-import { IsolationError, routineOpenTo, routinesOpenTo } from "@rakazo/db";
+import { IsolationError, readJsonColumn, routineOpenTo, routinesOpenTo } from "@rakazo/db";
 import type { RouterDeps } from "../router.js";
 import type { RouterContext } from "../routes/context.js";
 
@@ -74,6 +78,7 @@ export function routineRowData(
     githubEnabled: input.githubEnabled,
     messageProvider: input.messageProvider,
     emailSenders: input.emailSenders,
+    eventFilters: input.eventFilters as Prisma.InputJsonValue,
     modelProvider: input.modelProvider,
     modelId: input.modelId,
     modelCredentialId: input.modelCredentialId ?? null,
@@ -110,6 +115,7 @@ export function mapRoutine(row: {
   githubEnabled: boolean;
   messageProvider: string | null;
   emailSenders: string | null;
+  eventFilters: unknown;
   modelProvider: string | null;
   modelId: string | null;
   modelCredentialId?: string | null;
@@ -137,6 +143,12 @@ export function mapRoutine(row: {
     githubEnabled: row.githubEnabled,
     messageProvider: row.messageProvider,
     emailSenders: RoutineEmailSendersSchema.safeParse(row.emailSenders).data ?? null,
+    eventFilters: readJsonColumn(
+      RoutineEventFiltersSchema,
+      row.eventFilters,
+      { table: "routines", column: "eventFilters", id: row.id },
+      { fallback: {} },
+    ),
     modelProvider: row.modelProvider ? canonicalPiProviderId(row.modelProvider) : null,
     modelId: row.modelId ?? null,
     modelCredentialId: row.modelCredentialId ?? null,

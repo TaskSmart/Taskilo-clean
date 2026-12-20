@@ -4,6 +4,7 @@ import {
   CoachPreferences,
   CoachReportSelector,
   InstructionVersionSchema,
+  RoutineEventFiltersSchema,
   RoutineHandler,
 } from "@rakazo/contracts";
 import { parseSkillReferenceFiles } from "@rakazo/core";
@@ -468,6 +469,14 @@ async function* spaceRecords(
       notify: routine.notify,
       inChat: routine.inChat,
       messageProvider: routine.messageProvider,
+      // An import brings routines in paused, so a condition that cannot be read is left for the
+      // owner to set again rather than stopping the archive.
+      eventFilters: readJsonColumn(
+        RoutineEventFiltersSchema,
+        routine.eventFilters,
+        { table: "routines", column: "eventFilters", id: routine.id },
+        { fallback: {} },
+      ),
       modelProvider: routine.modelProvider,
       modelId: routine.modelId,
       thinkingLevel: routine.thinkingLevel,

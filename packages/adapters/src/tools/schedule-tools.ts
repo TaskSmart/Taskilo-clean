@@ -1,11 +1,10 @@
 import type { ConnectorProvider, JobPublisher, SecretStore } from "@rakazo/adapter-kit";
 import { routineJobKey, routineWakeupJob } from "@rakazo/adapter-kit";
-import type { ChatPreferencesPatch, RoutineWatch } from "@rakazo/contracts";
+import type { ChatPreferencesPatch, RoutineEventFilter, RoutineWatch } from "@rakazo/contracts";
 import {
   McpRoutineEventSchema,
   ROUTINE_NAME_MAX_LENGTH,
   ROUTINE_WATCH_MIN_MINUTES,
-  RoutineEmailSendersSchema,
   RoutineWatchSchema,
   TimeZoneSchema,
   WATCH_EVENT_CONFLICT,
@@ -45,8 +44,12 @@ import {
   NO_ROUTINE_EVENTS,
   resolveRoutineEvents,
   routineEventsView,
+  routineTriggerListView,
   storeBotWebhookKey,
+  storedRoutineEvents,
   toolEventsFromArg,
+  toolWatchFilter,
+  withStoredWatchFilter,
 } from "../routines/routine-triggers.js";
 
 import {
@@ -916,15 +919,11 @@ export async function scheduleCreateError(
 }
 
 /** The watch of a `schedule_create` call, which takes no other timing. */
-function scheduleWatch(schedule: Record<string, unknown>):
-  | {
-      success: true;
-      data: RoutineWatch;
-    }
-  | {
-      success: false;
-      error: string;
-    } {
+function scheduleWatch(
+  schedule: Record<string, unknown>,
+):
+  | { success: true; data: RoutineWatch; filter?: RoutineEventFilter }
+  | { success: false; error: string } {
   const others = Object.keys(schedule).filter((key) => key !== "watch");
   if (others.length) {
     const named =
@@ -950,7 +949,9 @@ function scheduleWatch(schedule: Record<string, unknown>):
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues.map((issue) => issue.message).join("; ") };
   }
-  return { success: true, data: parsed.data };
+  const condition = toolWatchFilter(raw, parsed.data);
+  if ("error" in condition) return { success: false, error: condition.error };
+  return { success: true, data: parsed.data, ...condition };
 }
 
 /** A routine that runs when something changes, from `schedule_create` with `watch`. */
@@ -1026,6 +1027,10 @@ async function createWatchFromTool(
         active: true,
         watch: parsed.data as Prisma.InputJsonValue,
         ...input.events,
+        eventFilters: {
+          ...input.events.eventFilters,
+          ...(parsed.filter ? { watch: parsed.filter } : {}),
+        },
         nextRunAt,
         endsAt: end.endsAt,
       },
@@ -1071,7 +1076,7 @@ async function createWatchFromTool(
     ok: true as const,
     routineId: row.id,
     name: row.name,
-    watch: parsed.data,
+    watch: { ...parsed.data, ...parsed.filter },
     ...(row.endsAt ? { endAt: describeRoutineTiming(row).endAt } : {}),
     note: `Takes a first reading now, then checks every ${parsed.data.everyMinutes} minutes and runs only when it changes.`,
     ...eventsResult(input.events),
@@ -1107,8 +1112,8 @@ export async function listSchedulesFromTool(
       nextRunAt: row.nextRunAt?.toISOString() ?? null,
       oneShot: isOneShotRoutineCrons(row.crons),
       ...describeRoutineTiming(row),
-      ...(row.watch ? { watch: row.watch, lastCheck: parseRoutineWatchState(row.watchState) } : {}),
-      ...(hasRoutineEvents(row) ? { on: routineEventsView(row) } : {}),
+      ...routineTriggerListView(row),
+      ...(row.watch ? { lastCheck: parseRoutineWatchState(row.watchState) } : {}),
       ...(input.groupThreadId ? { inThisChat: row.threadId === input.groupThreadId } : {}),
     })),
   };
@@ -1373,12 +1378,8 @@ export async function updateScheduleFromTool(
     }
   }
   if (!active) nextRunAt = null;
-  let events: RoutineEvents = {
-    webhookEnabled: existing.webhookEnabled,
-    githubEnabled: existing.githubEnabled,
-    messageProvider: existing.messageProvider,
-    emailSenders: RoutineEmailSendersSchema.safeParse(existing.emailSenders).data ?? null,
-  };
+
+  let events = storedRoutineEvents(existing);
   if (input.on !== undefined) {
     const resolved = await routineEventsFor(deps, {
       spaceId: input.spaceId,
@@ -1388,7 +1389,7 @@ export async function updateScheduleFromTool(
       oneShot: isOneShotRoutineCrons(crons),
     });
     if ("error" in resolved) return { error: resolved.error };
-    events = resolved.events;
+    events = withStoredWatchFilter(resolved.events, events);
     if (watch && hasRoutineEvents(events)) return { error: WATCH_EVENT_CONFLICT };
   } else if (isOneShotRoutineCrons(crons) && hasRoutineEvents(events)) {
     return { error: "A one-time schedule takes no events; remove them with on {} first." };

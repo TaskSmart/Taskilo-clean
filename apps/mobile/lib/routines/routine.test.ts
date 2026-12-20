@@ -23,6 +23,7 @@ function routine(partial: Partial<Routine>): Routine {
     githubEnabled: false,
     messageProvider: null,
     emailSenders: null,
+    eventFilters: {},
     modelProvider: null,
     modelId: null,
     thinkingLevel: null,
@@ -109,6 +110,22 @@ describe("routineTriggerRows", () => {
       "When something changes",
     ]);
   });
+
+  it("says what each event trigger waits for", () => {
+    expect(
+      routineTriggerRows(
+        routine({
+          webhookEnabled: true,
+          githubEnabled: true,
+          eventFilters: {
+            webhook: { contains: ["invoice", "past due"], where: { "data.status": ["open"] } },
+          },
+        }),
+        "UTC",
+      ),
+    ).toEqual(['Webhook with "invoice" or "past due"; data.status has "open"', "Git event"]);
+  });
+
   it("names the routine's zone on schedules when it isn't the device's", () => {
     expect(
       routineTriggerRows(routine({ crons: ["0 9 * * 1"], timezone: "Europe/Berlin" }), "UTC"),

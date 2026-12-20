@@ -10,11 +10,7 @@ import {
   skillReadFromTool,
 } from "@rakazo/adapters";
 import type { AccountExportRecord, Actor } from "@rakazo/contracts";
-import {
-  AccountExportRecordSchema,
-  FLEET_TOOL_NAMES,
-  PAGE_SOURCE_MAX_BYTES,
-} from "@rakazo/contracts";
+import { AccountExportRecordSchema, PAGE_SOURCE_MAX_BYTES } from "@rakazo/contracts";
 import {
   asSystem,
   createDb,
@@ -219,11 +215,16 @@ function fullRecords(): AccountExportRecord[] {
       active: true,
       notify: true,
       inChat: false,
-      messageProvider: null,
+      messageProvider: "slack",
+      eventFilters: {
+        chat: { contains: ["invoice"] },
+        webhook: { contains: ["deploy"] },
+        watch: { where: { status: ["urgent"] } },
+      },
       modelProvider: null,
       modelId: null,
       thinkingLevel: null,
-      watch: null,
+      watch: { kind: "tool", tool: "list_tickets", args: {}, track: ["id", "status"] },
       endsAt: null,
       createdAt: at,
     },
@@ -412,9 +413,9 @@ describe.skipIf(!url)("account import and rollback (PostgreSQL)", () => {
       instructions: "Private instructions",
       modelCredentialId: null,
     });
-    expect(b1.disabledBuiltinTools).toEqual(
-      expect.arrayContaining([...FLEET_TOOL_NAMES, "spawn_bot"]),
-    );
+    expect(b1.fleetManagement).toBe(false);
+    expect(b1.disabledBuiltinTools).toEqual(["spawn_bot"]);
+    expect(b2.fleetManagement).toBe(true);
     expect(b2.disabledBuiltinTools).toEqual(["spawn_bot"]);
     const rows = await system.artifact.findMany({
       where: { spaceId },
@@ -449,6 +450,8 @@ describe.skipIf(!url)("account import and rollback (PostgreSQL)", () => {
     expect(b1.thread!.nextMessageSeq).toBe(9);
     expect(await system.routine.findFirstOrThrow({ where: { spaceId } })).toMatchObject({
       active: false,
+      messageProvider: "slack",
+      eventFilters: { chat: { contains: ["invoice"] }, watch: { where: { status: ["urgent"] } } },
       webhookEnabled: false,
       githubEnabled: false,
     });
@@ -524,7 +527,9 @@ describe.skipIf(!url)("account import and rollback (PostgreSQL)", () => {
     ).toMatch(/^space-content-deletion:/);
     expect(await system.spaceKey.count({ where: { spaceId: importedSpace } })).toBeGreaterThan(0);
     f.artifacts.remove = remove;
-    await finishStalledSpaceDeletions(f.deps, new AbortController().signal);
+    await runAsSystem("recover stalled fixture deletion", () =>
+      finishStalledSpaceDeletions(f.deps, new AbortController().signal),
+    );
     expect(await system.space.findUnique({ where: { id: importedSpace } })).toBeNull();
     expect(await system.spaceKey.count({ where: { spaceId: importedSpace } })).toBe(0);
     expect(await readdir(path.join(f.deps.dataDir, "artifacts", importedSpace))).toEqual([]);
@@ -719,16 +724,17 @@ describe.skipIf(!url)("account import and rollback (PostgreSQL)", () => {
     const result = await importAccount(
       f.deps,
       f.actor,
-      chunked(f.archive([bot("b1", { dailyCheckIns: true })])),
+      chunked(f.archive([bot("b1", { dailyCheckIns: true, replyMode: "messages" })])),
     );
     const imported = await system.bot.findFirstOrThrow({
       where: { spaceId: result.spaces[0]!.id },
     });
     expect(imported.dailyCheckIns).toBe(false);
+    expect(imported.replyMode).toBe("messages");
     expect(await system.run.count({ where: { botId: imported.id } })).toBe(0);
   });
   it.each([
-    ["future bot mode", () => [bot("b1", { replyMode: "messages" })]],
+    ["future bot mode", () => [{ ...bot("b1"), replyMode: "unknown-mode" }]],
     [
       "executable skill files",
       () => [
@@ -869,11 +875,13 @@ describe.skipIf(!url)("account import and rollback (PostgreSQL)", () => {
   it("keeps the destination quota intact and removes Spaces created before hitting it", async () => {
     const f = await fixture();
     for (let index = 0; index < 30; index++)
-      await createSpaceForMember(db.prisma, {
-        currentSpaceId: f.actor.spaceId,
-        userId: f.actor.userId,
-        name: `Existing ${index}`,
-      });
+      await runAsSystem("create fixture Space", () =>
+        createSpaceForMember(db.prisma, {
+          currentSpaceId: f.actor.spaceId,
+          userId: f.actor.userId,
+          name: `Existing ${index}`,
+        }),
+      );
     const before = (await f.spaces()).map((space) => space.id).sort();
     const archive = buildArchive([
       [
@@ -910,11 +918,13 @@ describe.skipIf(!url)("account import and rollback (PostgreSQL)", () => {
   });
   it("uses ownership of the created Space for rollback after the original membership changes", async () => {
     const f = await fixture();
-    const fallback = await createSpaceForMember(db.prisma, {
-      currentSpaceId: f.actor.spaceId,
-      userId: f.actor.userId,
-      name: "Keep joined",
-    });
+    const fallback = await runAsSystem("create fixture Space", () =>
+      createSpaceForMember(db.prisma, {
+        currentSpaceId: f.actor.spaceId,
+        userId: f.actor.userId,
+        name: "Keep joined",
+      }),
+    );
     const controller = new AbortController(),
       put = f.artifacts.putReserved.bind(f.artifacts);
     f.artifacts.putReserved = async (id, item, context) => {

@@ -1,5 +1,5 @@
 import type { Routine, RpcInput } from "@rakazo/contracts";
-
+import { filtersForActiveTriggers, routineEventTriggers } from "@rakazo/contracts";
 import type { RoutineDraft } from "@rakazo/core";
 
 import {
@@ -166,6 +166,11 @@ export function routineSaveRequest(
               messageProvider: kept.messageProvider,
               watch: kept.watch,
               inChat: kept.inChat,
+              // A copy starts on the same events as its original, so it keeps what narrows them.
+              eventFilters: filtersForActiveTriggers(
+                kept.eventFilters,
+                routineEventTriggers({ ...kept, emailSenders: draft.emailSenders }),
+              ),
             }
           : {}),
       },
