@@ -48,6 +48,7 @@ function emptySummary(): RpcOutput<"coach/today"> {
     meals: 0,
     completedWorkouts: 0,
     cardioMinutes: 0,
+    cardio: { sessions: 0, kilometers: null, longestKm: null, incomplete: false },
     steps: null,
     stepSource: null,
     weightKg: null,
@@ -112,6 +113,7 @@ export async function readCoachDays(
     const entry = record?.entry;
     if (!entry && row.kind === "meal") summary.unreadableMeals = (summary.unreadableMeals ?? 0) + 1;
     if (entry && healthKinds.has(entry.kind)) health.get(row.date)!.push(entry);
+    if (!entry && row.kind === "cardio" && summary.cardio) summary.cardio.incomplete = true;
     switch (entry?.kind) {
       case "meal": {
         summary.meals++;
@@ -149,6 +151,13 @@ export async function readCoachDays(
         break;
       case "cardio":
         summary.cardioMinutes += entry.minutes;
+        if (summary.cardio) {
+          summary.cardio.sessions++;
+          if (entry.kilometers !== null) {
+            summary.cardio.kilometers = (summary.cardio.kilometers ?? 0) + entry.kilometers;
+            summary.cardio.longestKm = Math.max(summary.cardio.longestKm ?? 0, entry.kilometers);
+          }
+        }
         break;
     }
   }

@@ -6,25 +6,56 @@ import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 import { currentApiBase, rpc, selectedSpaceId } from "../api/api";
 import { currentSessionGeneration, loadSessionToken } from "../api/session";
-import { resumeLiveNotifications } from "./live-notifications";
+import { localOnly, remoteRegistration } from "./delivery";
+import {
+  getLiveNotificationSettings,
+  mutedCategories,
+  resumeLiveNotifications,
+} from "./live-notifications";
 
 async function notificationsAllowed() {
   // On iOS getPermissionsAsync holds Expo's shared native queue until the system answers,
   // which can take minutes after a restart, and SecureStore waits behind it. The request
   // does not hold the queue and only prompts while the user hasn't chosen yet.
   if (Platform.OS === "ios") return (await Notifications.requestPermissionsAsync()).granted;
+  // Android 13+ needs a channel before it can present the permission prompt.
+  if (Platform.OS === "android") {
+    const android = requireOptionalNativeModule<{
+      prepareNotificationChannels?: () => Promise<void>;
+    }>("RakazoNotifications");
+    await android?.prepareNotificationChannels?.();
+  }
   const existing = await Notifications.getPermissionsAsync();
   return existing.granted || (await Notifications.requestPermissionsAsync()).granted;
 }
 
+export async function stopRemoteAlerts(unregister: () => Promise<unknown>) {
+  await Promise.all([Notifications.setAutoServerRegistrationEnabledAsync(false), unregister()]);
+}
+
+export function resetCallRegistration() {
+  registeredKey = undefined;
+  callTokens = {};
+}
+
+let savingRegistration = Promise.resolve();
+
 export async function registerPushToken() {
-  if (!(await notificationsAllowed())) return;
+  const generation = currentSessionGeneration();
+  if (localOnly()) {
+    resetCallRegistration();
+    await stopRemoteAlerts(() => rpc("notifications/unregisterPush"));
+    return;
+  }
   try {
+    if (!(await notificationsAllowed()) || localOnly() || generation !== currentSessionGeneration())
+      return;
     const projectId = Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
     if (!projectId) return;
-    const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+    const token = (
+      await remoteRegistration(() => Notifications.getExpoPushTokenAsync({ projectId }))
+    )?.data;
     if (!token) return;
-    const generation = currentSessionGeneration();
     const apiBase = currentApiBase();
     const sessionToken = await loadSessionToken();
     // A sign-in still saving its token registers again once the session lands.
@@ -43,16 +74,32 @@ export async function registerPushToken() {
     } catch {
       return;
     }
-    await rpc("notifications/registerPush", {
-      token,
-      ...(Platform.OS === "android" &&
-      nativeSession &&
-      requireOptionalNativeModule<{ supportsSenderAvatars?: boolean }>("RakazoNotifications")
-        ?.supportsSenderAvatars
-        ? { presentation: "android_sender" as const }
-        : {}),
-    });
+    if (generation !== currentSessionGeneration() || localOnly()) return;
+    // Read device preferences in write order, including a token refresh racing a settings change.
+    const sendRegistration = async () => {
+      if (localOnly() || generation !== currentSessionGeneration()) return;
+      const muted = mutedCategories(await getLiveNotificationSettings());
+      if (localOnly() || generation !== currentSessionGeneration()) return;
+      const result = await remoteRegistration(() =>
+        rpc("notifications/registerPush", {
+          token,
+          ...(muted.length ? { mutedCategories: muted } : {}),
+          ...(Platform.OS === "android" &&
+          nativeSession &&
+          requireOptionalNativeModule<{ supportsSenderAvatars?: boolean }>("RakazoNotifications")
+            ?.supportsSenderAvatars
+            ? { presentation: "android_sender" as const }
+            : {}),
+        }),
+      );
+      if (!result || (muted.length && !result.categoriesApplied)) return;
+      return true;
+    };
+    const pending = savingRegistration.then(sendRegistration);
+    savingRegistration = Promise.allSettled([pending]).then(() => undefined);
+    if (!(await pending) || localOnly() || generation !== currentSessionGeneration()) return;
     await registerCallPushToken({ expoToken: token });
+    return true;
   } catch {
     // Expo Go without an EAS project id and Android builds without a Firebase config
     // cannot mint an Expo push token.
@@ -89,7 +136,7 @@ const nativeCalls = Boolean(
 );
 
 export async function registerCallPushToken(tokens: { expoToken?: string; voipToken?: string }) {
-  if (!nativeCalls) return;
+  if (!nativeCalls || localOnly()) return;
   const generation = currentSessionGeneration();
   if (generation !== tokenGeneration) {
     callTokens = {};
@@ -102,7 +149,10 @@ export async function registerCallPushToken(tokens: { expoToken?: string; voipTo
   callTokens = registration;
   const deviceId = await installationId();
   if (generation !== currentSessionGeneration()) return;
-  if (Platform.OS !== "ios" && Platform.OS !== "android") return;
-  await rpc("notifications/registerCallPush", { deviceId, platform: Platform.OS, ...registration });
-  if (generation === currentSessionGeneration()) registeredKey = key;
+  const platform = Platform.OS;
+  if (platform !== "ios" && platform !== "android") return;
+  await remoteRegistration(() =>
+    rpc("notifications/registerCallPush", { deviceId, platform, ...registration }),
+  );
+  if (generation === currentSessionGeneration() && !localOnly()) registeredKey = key;
 }

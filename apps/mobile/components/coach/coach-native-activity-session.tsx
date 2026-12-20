@@ -3,6 +3,7 @@ import { useCoachActivity } from "@rakazo/chat-ui/hooks";
 import type { CoachCustomExercise } from "@rakazo/core";
 import { ScrollView } from "react-native";
 import { useScreenHeader } from "../../lib/navigation/screen-header";
+import { NativeActionButton } from "../native/native-action-button";
 import { SettingsGroup, SettingsRow } from "../settings/settings-group";
 import { CoachNumber } from "./coach-native-fields";
 
@@ -49,22 +50,25 @@ export function NativeCoachActivitySession({
           }
         >
           <SettingsRow title={t`Time`} value={time} />
-          {!progress.finished ? (
-            <SettingsRow
-              title={session.running ? t`Pause` : session.elapsed ? t`Resume` : t`Start`}
-              onPress={session.toggle}
-            />
-          ) : null}
         </SettingsGroup>
       )}
-      <SettingsGroup>
-        <SettingsRow
-          title={t`Review activity`}
-          prominent
+      {target.mode !== "reps" && !progress.finished ? (
+        <NativeActionButton
+          label={session.running ? t`Pause` : session.elapsed ? t`Resume` : t`Start`}
+          tone="brand"
+          prominence={ready && !session.running ? "secondary" : "primary"}
+          onPress={session.toggle}
+        />
+      ) : null}
+      {ready || target.mode === "reps" ? (
+        <NativeActionButton
+          label={t`Review activity`}
+          tone="brand"
+          prominence={session.running ? "secondary" : "primary"}
           disabled={!ready}
           onPress={() => onReview(session.secondsNow(), session.reps)}
         />
-      </SettingsGroup>
+      ) : null}
     </ScrollView>
   );
 }

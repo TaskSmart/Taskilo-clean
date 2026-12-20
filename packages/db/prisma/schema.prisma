@@ -167,6 +167,7 @@ model PushRegistration {
   ciphertext String
   /// "android_sender" when the installed Android build renders data-only sender pushes.
   presentation String?
+  mutedCategories String[] @default([])
   updatedAt DateTime @updatedAt
   @@id([userId, tokenDigest])
   @@index([sessionId])

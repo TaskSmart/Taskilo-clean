@@ -21,7 +21,12 @@ import {
 } from "./external-conversations.js";
 import { MessageReactionSchema } from "./reactions.js";
 import { SEARCH_QUERY_MAX_LENGTH, SearchQueryOutputSchema } from "./search.js";
-import { ChatAlertSchema, ThreadMessagePageSchema, ThreadSnapshotSchema } from "./thread.js";
+import {
+  ChatAlertSchema,
+  PushCategorySchema,
+  ThreadMessagePageSchema,
+  ThreadSnapshotSchema,
+} from "./thread.js";
 import {
   threadSendInput,
   threadSendOutput,
@@ -281,9 +286,10 @@ export const threadsRpc = {
         z.object({
           token: z.string().min(8).max(512).regex(/^\S+$/),
           presentation: z.literal("android_sender").optional(),
+          mutedCategories: z.array(PushCategorySchema).max(3).optional(),
         }),
       )
-      .output(z.object({ ok: z.literal(true) })),
+      .output(z.object({ ok: z.literal(true), categoriesApplied: z.literal(true).optional() })),
     unregisterPush: oc.output(z.object({ ok: z.literal(true) })),
     /**
      * Keeps this phone's live status card of the user's bots at work up to date. `following` is

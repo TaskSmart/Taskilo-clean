@@ -10,10 +10,12 @@ import { Checkmark } from "../ui/row-accessories";
  */
 export function NativeWeekdayPicker({
   sessionName,
+  emptyLabel,
   value,
   onChange,
 }: {
   sessionName: string;
+  emptyLabel?: string;
   value: readonly number[];
   onChange: (weekdays: number[]) => void;
 }) {
@@ -28,7 +30,9 @@ export function NativeWeekdayPicker({
         title={t`Days`}
         accessibilityLabel={t`Days for ${sessionName || t`this session`}`}
         value={
-          chosen.length ? chosen.map((weekday) => name(weekday, "short")).join(", ") : t`Any day`
+          chosen.length
+            ? chosen.map((weekday) => name(weekday, "short")).join(", ")
+            : (emptyLabel ?? t`Any day`)
         }
         chevron={open ? "down" : "right"}
         onPress={() => setOpen(!open)}

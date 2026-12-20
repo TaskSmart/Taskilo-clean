@@ -1,5 +1,6 @@
 import { useLingui } from "@lingui/react/macro";
 import { shownWeight } from "@rakazo/core";
+import { coachDurationText } from "@rakazo/i18n/coach-units";
 import { StyleSheet, Text, View } from "react-native";
 import { useCoachUnits } from "../../lib/coach/units";
 import { useMobileTokens } from "../../lib/native/native";
@@ -10,7 +11,7 @@ export function NativeCoachProgressChart({
 }: {
   /** `id` tells apart points on the same date, such as two workouts in a day. */
   points: readonly { date: string; value: number | null; id?: string }[];
-  metric: "workouts" | "steps" | "kg" | "volume";
+  metric: "workouts" | "steps" | "kg" | "volume" | "cardio" | "cardioWeek";
 }) {
   const { i18n, t } = useLingui();
   const shown = useCoachUnits();
@@ -28,13 +29,17 @@ export function NativeCoachProgressChart({
         const description =
           value === null
             ? t`${label}, no steps recorded`
-            : metric === "steps"
-              ? t`${label}, ${value} steps`
-              : metric === "kg"
-                ? t`${label}, ${shown.weight(value)}`
-                : metric === "volume"
-                  ? t`${label}, ${Math.round(shownWeight(value, shown.units))} ${shown.weightUnit} volume`
-                  : t`${label}, ${value} workouts`;
+            : metric === "cardio"
+              ? t`${label}, ${coachDurationText(value)}`
+              : metric === "cardioWeek"
+                ? t`Week of ${label}, ${coachDurationText(value)}`
+                : metric === "steps"
+                  ? t`${label}, ${value} steps`
+                  : metric === "kg"
+                    ? t`${label}, ${shown.weight(value)}`
+                    : metric === "volume"
+                      ? t`${label}, ${Math.round(shownWeight(value, shown.units))} ${shown.weightUnit} volume`
+                      : t`${label}, ${value} workouts`;
         return (
           <View accessible accessibilityLabel={description} key={id ?? date} style={styles.column}>
             <View style={styles.barFrame}>

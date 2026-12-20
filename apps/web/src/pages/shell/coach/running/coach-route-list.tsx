@@ -78,8 +78,17 @@ export function CoachRoutes({
         </Button>
       </div>
       {routes.isPending ? <Spinner aria-label={t`Loading…`} /> : null}
-      {routes.error ? <Notice tone="error">{routes.error.message}</Notice> : null}
-      {routes.data && !routes.data.routes.length ? (
+      {routes.error ? (
+        <Notice tone="error">
+          {routes.error.message}{" "}
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => void routes.refetch()}
+          >{t`Retry`}</Button>
+        </Notice>
+      ) : null}
+      {routes.isSuccess && !routes.data.routes.length ? (
         <Empty>
           <EmptyHeader>
             <EmptyTitle>{t`No saved routes`}</EmptyTitle>
@@ -237,8 +246,17 @@ function RecordedRoutes({ botId, onSaved }: { botId: string; onSaved: (id: strin
     <section className="grid gap-3">
       <SectionHeading>{t`Recorded runs`}</SectionHeading>
       {cardio.isPending ? <Spinner aria-label={t`Loading…`} /> : null}
-      {cardio.error ? <Notice tone="error">{cardio.error.message}</Notice> : null}
-      {cardio.data && !recorded.length ? (
+      {cardio.error ? (
+        <Notice tone="error">
+          {cardio.error.message}{" "}
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => void cardio.refetch()}
+          >{t`Retry`}</Button>
+        </Notice>
+      ) : null}
+      {cardio.isSuccess && !recorded.length ? (
         <p className="text-body text-muted-foreground">{t`No recorded routes on this page.`}</p>
       ) : null}
       {recorded.map((record) => (

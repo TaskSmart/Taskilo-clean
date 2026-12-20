@@ -157,3 +157,30 @@ test("Coach keeps the selected day through Nutrition and returns to today", asyn
     await page.evaluate(() => new Date().toLocaleDateString("sv-SE")),
   );
 });
+
+test("Coach shows saved cardio sessions by day and week", async ({ page }, testInfo) => {
+  const { today, botId } = await openCoach(page);
+  const date = await page.evaluate(() => new Date().toLocaleDateString("sv-SE"));
+  await rpc(page, "coach/save", {
+    botId,
+    id: crypto.randomUUID(),
+    expectedRevision: 0,
+    date,
+    entry: {
+      kind: "cardio",
+      name: "Morning run",
+      minutes: 30,
+      kilometers: 5,
+      intervals: [],
+      notes: "",
+    },
+  });
+  await today.getByRole("button", { name: /^Cardio/ }).click();
+  const cardio = page.getByRole("dialog", { name: "Cardio", exact: true });
+  await expect(cardio.getByText("Morning run", { exact: true })).toBeVisible();
+  await expect(cardio.getByText("30 min", { exact: true })).toBeVisible();
+  await expect(cardio.getByRole("list", { name: "Cardio by day" })).toBeVisible();
+  await cardio.getByText("28 days", { exact: true }).click();
+  await expect(cardio.getByRole("list", { name: "Cardio by week" })).toBeVisible();
+  await captureScreenshot(page, testInfo, "coach-cardio");
+});

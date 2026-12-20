@@ -18,10 +18,12 @@ export function CoachField({
 }
 
 export function CoachNumber({
+  testID,
   label,
   value,
   onChange,
 }: {
+  testID?: string;
   label: string;
   value: number | null;
   onChange: (value: number | null) => void;
@@ -30,6 +32,7 @@ export function CoachNumber({
   return (
     <CoachField
       label={label}
+      testID={testID}
       keyboardType="decimal-pad"
       value={typing ?? value?.toString() ?? ""}
       onBlur={() => setTyping(undefined)}

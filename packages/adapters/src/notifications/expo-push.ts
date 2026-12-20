@@ -10,7 +10,7 @@ import type {
 
 import { pushReceiptJob } from "@rakazo/adapter-kit";
 
-import { chatAlertNeedsAttention } from "@rakazo/contracts";
+import { chatAlertNeedsAttention, pushCategory } from "@rakazo/contracts";
 
 import { ResponseTooLargeError, readResponseWithin } from "@rakazo/core";
 
@@ -369,7 +369,10 @@ export class ExpoPushProvider implements NotificationProvider {
    * device took the push, so a retry never repeats it on a device that already has it.
    */
   async deliver(message: NotificationMessage, context: AdapterContext): Promise<ExpoPushDelivery> {
-    const registrations = await this.deliverableTokens(context.userId);
+    const category = pushCategory(message);
+    const registrations = (await this.deliverableTokens(context.userId)).filter(
+      (device) => !device.mutedCategories?.includes(category),
+    );
     const urgent = chatAlertNeedsAttention(message.kind);
     const sound =
       urgent &&

@@ -1,19 +1,24 @@
-import { DateTimePicker } from "@expo/ui/community/datetime-picker";
 import { useLingui } from "@lingui/react/macro";
 import type { CoachReminderChoices, CoachReminderSettings, Routine } from "@rakazo/contracts";
 import { useState } from "react";
-import { ActivityIndicator, Platform, ScrollView, Text } from "react-native";
+import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import { refreshCoachReads } from "../../lib/api/roster-signals";
 import { useMobileTokens } from "../../lib/native/native";
 import { useScreenHeader } from "../../lib/navigation/screen-header";
 import { rpcQuery, useSave } from "../../lib/query/query";
 import { useScreenQuery } from "../../lib/query/screen-query";
 import { NativeActionButton } from "../native/native-action-button";
-import { SettingsGroup, SettingsRow, SettingsSwitch } from "../settings/settings-group";
+import { SettingsGroup, SettingsSwitch } from "../settings/settings-group";
+
+import { PhoneReminders } from "./reminders/phone-reminders";
+import { CoachTimeRow } from "./reminders/time-row";
+
+export { CoachTimeRow } from "./reminders/time-row";
 
 export function NativeCoachReminders({ botId, onDone }: { botId: string; onDone: () => void }) {
   const { t } = useLingui();
   const tokens = useMobileTokens();
+  const [editing, setEditing] = useState(false);
   const result = useScreenQuery(rpcQuery("coach/reminders", { botId }));
   const routines = useScreenQuery(rpcQuery("routines/list", { botId }));
   useScreenHeader({
@@ -21,19 +26,29 @@ export function NativeCoachReminders({ botId, onDone }: { botId: string; onDone:
     action: { label: t`Overview`, prominence: "secondary", onPress: onDone },
   });
   const error = result.error ?? routines.error;
-  return error ? (
-    <Text accessibilityRole="alert" style={{ color: tokens.destructive }}>
-      {error.message}
-    </Text>
-  ) : result.data && routines.data ? (
-    <ReminderForm
-      botId={botId}
-      initial={result.data}
-      checks={routines.data.filter((routine) => routine.builtIn)}
-      onDone={onDone}
-    />
-  ) : (
-    <ActivityIndicator accessibilityLabel={t`Loading…`} />
+  return (
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 32 }}
+    >
+      <PhoneReminders key={botId} botId={botId} onEditing={setEditing} />
+      <View style={{ display: editing ? "none" : "flex", gap: 16 }}>
+        {error ? (
+          <Text accessibilityRole="alert" style={{ color: tokens.destructive }}>
+            {error.message}
+          </Text>
+        ) : result.data && routines.data ? (
+          <ReminderForm
+            botId={botId}
+            initial={result.data}
+            checks={routines.data.filter((routine) => routine.builtIn)}
+            onDone={onDone}
+          />
+        ) : (
+          <ActivityIndicator accessibilityLabel={t`Loading…`} />
+        )}
+      </View>
+    </ScrollView>
   );
 }
 
@@ -76,11 +91,8 @@ function ReminderForm({
     },
   });
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 32 }}
-    >
-      <SettingsGroup>
+    <>
+      <SettingsGroup label={t`Coach check-ins`}>
         {checks.map((routine) => (
           <CheckSwitch key={routine.id} routine={routine} />
         ))}
@@ -123,49 +135,12 @@ function ReminderForm({
           {save.error.message}
         </Text>
       ) : null}
-      <NativeActionButton label={t`Save`} disabled={save.pending} onPress={() => save.run(draft)} />
-    </ScrollView>
-  );
-}
-
-export function CoachTimeRow({
-  title,
-  value,
-  onChange,
-}: {
-  title: string;
-  value: string;
-  onChange: (time: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [hours, minutes] = value.split(":").map(Number);
-  const date = new Date(2024, 0, 15, hours, minutes);
-  const inline = Platform.OS === "ios";
-  const picker =
-    inline || open ? (
-      <DateTimePicker
-        value={date}
-        mode="time"
-        presentation={inline ? "inline" : "dialog"}
-        display={inline ? "compact" : "default"}
-        onDismiss={() => setOpen(false)}
-        onValueChange={(_event, updated) => {
-          setOpen(false);
-          const pad = (part: number) => String(part).padStart(2, "0");
-          onChange(`${pad(updated.getHours())}:${pad(updated.getMinutes())}`);
-        }}
+      <NativeActionButton
+        tone="brand"
+        label={t`Save`}
+        busy={save.pending}
+        onPress={() => save.run(draft)}
       />
-    ) : null;
-  return (
-    <SettingsRow
-      title={title}
-      value={
-        inline
-          ? undefined
-          : new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "numeric" }).format(date)
-      }
-      onPress={inline ? undefined : () => setOpen(true)}
-      trailing={picker}
-    />
+    </>
   );
 }

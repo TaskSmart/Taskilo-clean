@@ -214,7 +214,10 @@ final class IncomingCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate,
   /// Calls the server with the saved session, from the background too. `done` gets the output on
   /// the main queue, or nil when the call did not go through.
   func send(_ procedure: String, _ input: [String: String], done: (([String: Any]?) -> Void)? = nil) {
+    // Background card updates may arrive without a JavaScript runtime.
     guard let saved = savedSession(),
+      procedure == "notifications/declineIncomingCall" ||
+        UserDefaults.standard.string(forKey: "workActivityServer") == saved.base,
       let url = URL(string: saved.base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/rpc/" + procedure)
     else { done?(nil); return }
     var request = URLRequest(url: url)
@@ -288,6 +291,9 @@ public class RakazoNotificationsModule: Module {
         WorkActivities.shared.start(.init(
           status: .working, title: name, line: "", spaceId: spaceId, botId: botId, groupId: groupId))
       }
+    }.runOnQueue(.main)
+    AsyncFunction("setWorkActivityServer") { (base: String?) in
+      UserDefaults.standard.set(base, forKey: "workActivityServer")
     }.runOnQueue(.main)
     AsyncFunction("refreshWorkActivity") {
       if #available(iOS 18.0, *) {

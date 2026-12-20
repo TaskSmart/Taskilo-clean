@@ -1,4 +1,11 @@
-import { configureForegroundNotifications } from "./live-notifications";
+import {
+  configureForegroundNotifications,
+  DEFAULT_LIVE_NOTIFICATION_SETTINGS,
+  getLiveNotificationSettings,
+  mutedCategories,
+  openLiveNotificationSettings,
+  setLiveNotificationSettings,
+} from "./live-notifications";
 import { dismissThreadNotifications } from "./live-notifications.js";
 
 vi.mock("../api/server-headers", () => ({ serverHeaders: () => ({}) }));
@@ -12,7 +19,34 @@ vi.mock("expo-notifications", () => ({
   dismissNotificationAsync: vi.fn(async () => undefined),
   dismissAllNotificationsAsync: vi.fn(async () => undefined),
 }));
-vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+vi.mock("react-native", () => ({ Platform: { OS: "ios" }, Linking: { openSettings: vi.fn() } }));
+vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn() }));
+
+import * as SecureStore from "expo-secure-store";
+import { Linking } from "react-native";
+
+it("persists iPhone alert categories without enabling the Android connection", async () => {
+  vi.mocked(SecureStore.getItemAsync).mockResolvedValueOnce(null);
+  const initial = await getLiveNotificationSettings();
+  expect(initial).toEqual(DEFAULT_LIVE_NOTIFICATION_SETTINGS);
+  await setLiveNotificationSettings(
+    { ...initial, scheduledTasks: false, needsAttention: false },
+    "",
+    "",
+    "",
+  );
+  const [key, value] = vi.mocked(SecureStore.setItemAsync).mock.calls[0]!;
+  vi.mocked(SecureStore.getItemAsync).mockResolvedValueOnce(value);
+  const restored = await getLiveNotificationSettings();
+  expect(SecureStore.getItemAsync).toHaveBeenLastCalledWith(key);
+  expect(mutedCategories(restored)).toEqual(["scheduledTasks", "needsAttention"]);
+  expect(restored.liveConnection).toBe(false);
+});
+
+it("opens native app settings on iOS", async () => {
+  await openLiveNotificationSettings();
+  expect(Linking.openSettings).toHaveBeenCalledOnce();
+});
 
 import * as Notifications from "expo-notifications";
 import { notificationTargetsThread, setOpenNotificationThread } from "./live-notifications";
@@ -49,6 +83,14 @@ describe("notification thread targeting", () => {
       true,
     );
     expect(notificationTargetsThread({ botId: "bot-1" }, { groupId: "group-1" })).toBe(false);
+  });
+  it("shows a scheduled reminder even when the Coach conversation is open", async () => {
+    await setOpenNotificationThread({ botId: "coach" });
+    await expect(
+      foregroundHandler()?.handleNotification({
+        request: { content: { data: { kind: "coach_reminder", botId: "coach" } } },
+      } as never),
+    ).resolves.toMatchObject({ shouldShowBanner: true, shouldShowList: true });
   });
   it("keeps finished-work pushes silent while the app is open, for every chat", async () => {
     await setOpenNotificationThread({ botId: "bot-1" });
@@ -111,8 +153,6 @@ describe("notification thread targeting", () => {
     ).resolves.toMatchObject({ shouldShowBanner: true, shouldShowList: true });
   });
 });
-
-vi.mock("expo-secure-store", () => ({}));
 
 function foregroundHandler() {
   configureForegroundNotifications();

@@ -87,6 +87,28 @@ Revoke paired phones from **Mobile Connect** before disabling the setting.
 
 ## Mobile push notifications
 
+Self-hosted phone builds start with **Settings → General → Notifications → Local only** on.
+Managed builds can register automatically when the build supports remote alerts and the user
+allows notifications. Turn on Local only to stop remote messages, calls and live cards for
+that phone session. Stay online until the server confirms removal. If removal fails, retry
+from Settings. Already dispatched notifications may still arrive. Enabling remote delivery
+on a self-hosted phone applies to the current server only.
+
+To block remote mobile delivery for the entire installation, set `MOBILE_PUSH=off` in
+both the API and worker environments and restart both processes. This also blocks new
+mobile push registrations. It leaves stored registrations in place, so turning delivery back
+on can resume alerts for sessions that are still valid. Direct in-app updates remain available.
+Android's optional **Live working status** uses a direct connection during active work.
+The operating system can delay background updates.
+
+Under **Coach → Today → Reminders → On this phone**, choose water, meals, workouts or
+shopping, set the time and weekdays, and allow notifications. The phone repeats these
+reminders in local time even offline. A reminder opens the Coach conversation. Each phone
+has its own schedule, cleared on sign-out. These are fixed reminders, independent of
+server-side check-ins, quiet hours and shopping list conditions.
+
+### Optional remote delivery
+
 The API and worker send iOS and Android notifications through Expo's push service. If the Expo
 project has [enhanced security for push notifications](https://docs.expo.dev/push-notifications/sending-notifications/#additional-security)
 enabled, every send needs an access token; without one Expo rejects all pushes. Create an access

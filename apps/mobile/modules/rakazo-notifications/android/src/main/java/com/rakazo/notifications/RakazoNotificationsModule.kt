@@ -45,6 +45,10 @@ class RakazoNotificationsModule : Module() {
     AsyncFunction("clearIncomingCalls") { IncomingCalls.clear(context()) }
     AsyncFunction("incomingState") { mapOf("token" to "", "actions" to IncomingCalls.take(context()), "ringing" to IncomingCalls.ringing(context())) }
 
+    AsyncFunction("prepareNotificationChannels") {
+      createRakazoChannels(context())
+    }
+
     AsyncFunction("getSettings") {
       NotificationStorage(context()).settings.toMap()
     }

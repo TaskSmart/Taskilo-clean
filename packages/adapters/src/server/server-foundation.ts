@@ -155,6 +155,20 @@ export async function startServerFoundation(input: {
   };
 }
 
+export function mobilePushEnabled() {
+  return process.env.MOBILE_PUSH?.trim().toLowerCase() !== "off";
+}
+
+const localNotifications: NotificationProvider = {
+  describe: () => ({
+    id: "local-only",
+    contractVersion: "1",
+    adapterVersion: "1.0.0",
+    capabilities: { push: false, email: false },
+  }),
+  async send() {},
+};
+
 /** Phone push, VoIP calls and live status cards, built alike in the API and the worker. */
 export async function createPushDelivery(input: {
   prisma: PrismaClient;
@@ -167,6 +181,9 @@ export async function createPushDelivery(input: {
 }) {
   const { prisma, encryptionKey, apnsVoip } = input;
   const pushTokens = new PrismaPushTokenStore(prisma, encryptionKey);
+  if (!mobilePushEnabled()) {
+    return { pushTokens, notifications: localNotifications, workActivities: undefined };
+  }
   const notifications =
     input.notifications ??
     new ExpoPushProvider(pushTokens, {

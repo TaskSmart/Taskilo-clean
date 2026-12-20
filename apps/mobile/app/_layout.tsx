@@ -84,6 +84,7 @@ import { AvatarScreenFocus } from "../lib/bots/avatar-life";
 import { CallKeyboardContext } from "../lib/calls/call-keyboard-context";
 import { useCallActive } from "../lib/calls/call-session";
 import { startIncomingCalls } from "../lib/calls/incoming-calls";
+import { clearPhoneReminders } from "../lib/coach/phone-reminders";
 import { supportsCoachRun } from "../lib/coach/run-availability";
 import { loadComposerEnterToSendPreference } from "../lib/composer/composer-enter-to-send-preference";
 import { loadComposerModelPickerPreference } from "../lib/composer/composer-model-picker-preference";
@@ -137,6 +138,7 @@ import { InboxPane } from "./index";
 // Before anything renders: text grows with the iOS text size only up to a fixed maximum.
 capTextScaling();
 configureForegroundNotifications();
+registerSessionDiskCache((sameAccount) => (sameAccount ? undefined : clearPhoneReminders()));
 registerSessionDiskCache(clearSavedChats);
 registerSessionDiskCache(clearQueries);
 keepSavedReads(queryClient);

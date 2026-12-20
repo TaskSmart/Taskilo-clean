@@ -65,6 +65,7 @@ export function CoachNativeRunSchedule({
     <RunList
       runs={runs.data?.runs}
       error={runs.error?.message}
+      retry={() => void runs.refetch()}
       tab={tab}
       onTab={setTab}
       onPlan={() => setView({ kind: "plan" })}
@@ -76,6 +77,7 @@ export function CoachNativeRunSchedule({
 function RunList({
   runs,
   error,
+  retry,
   tab,
   onTab,
   onPlan,
@@ -83,6 +85,7 @@ function RunList({
 }: {
   runs: CoachRunRecord[] | undefined;
   error: string | undefined;
+  retry: () => void;
   tab: "planned" | "history";
   onTab: (tab: "planned" | "history") => void;
   onPlan: () => void;
@@ -128,10 +131,10 @@ function RunList({
       {!runs && !error ? <ActivityIndicator accessibilityLabel={t`Loading…`} /> : null}
       {error ? (
         <SettingsGroup footer={error}>
-          <SettingsRow title={t`Could not load runs`} />
+          <SettingsRow title={t`Retry loading runs`} onPress={retry} />
         </SettingsGroup>
       ) : null}
-      {runs && tab === "planned" ? (
+      {runs && (!error || runs.length > 0) && tab === "planned" ? (
         <>
           <SettingsGroup>
             {schedule.upcoming.length ? (

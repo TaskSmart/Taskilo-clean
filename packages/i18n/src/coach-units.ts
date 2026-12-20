@@ -1,5 +1,10 @@
 import { t } from "@lingui/core/macro";
-import type { CoachDeviceSource, CoachHealthMetric, CoachUnits } from "@rakazo/contracts";
+import type {
+  CoachDeviceSource,
+  CoachHealthMetric,
+  CoachPayload,
+  CoachUnits,
+} from "@rakazo/contracts";
 import {
   shownDistance,
   shownLength,
@@ -107,4 +112,38 @@ export function coachHealthValueText(
     case "resting_heart_rate":
       return t`${number(0)} bpm`;
   }
+}
+
+export function coachDurationText(minutes: number) {
+  const seconds = Math.round(minutes * 60);
+  if (seconds < 60) return t`${seconds} sec`;
+  const whole = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return rest ? t`${whole} min ${rest} sec` : t`${whole} min`;
+}
+
+export function coachCardioDetail(
+  entry: Extract<CoachPayload, { kind: "cardio" }>,
+  shown: CoachUnitText,
+) {
+  const labels: string[] = [];
+  if (entry.minutes > 0) labels.push(coachDurationText(entry.minutes));
+  if (entry.reps) labels.push(t`${entry.reps} reps`);
+  if (entry.kilometers !== null) {
+    labels.push(shown.distance(entry.kilometers));
+    if (entry.kilometers > 0 && entry.minutes > 0 && entry.exerciseId !== "cycle") {
+      const seconds = Math.round(
+        (entry.minutes * 60) / shownDistance(entry.kilometers, shown.units),
+      );
+      const pace = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+      labels.push(t`${pace} /${shown.distanceUnit}`);
+    }
+  }
+  if (entry.energy)
+    labels.push(
+      entry.energy.source === "manual"
+        ? t`${entry.energy.kcal} kcal`
+        : t`~${entry.energy.kcal} kcal`,
+    );
+  return labels.join(" · ");
 }

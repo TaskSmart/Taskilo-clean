@@ -249,6 +249,15 @@ const coachSummary = z.object({
   meals: z.number().int().nonnegative(),
   completedWorkouts: z.number().int().nonnegative(),
   cardioMinutes: z.number().nonnegative(),
+  /** Session totals only. Device-wide distance and energy are separate readings. */
+  cardio: z
+    .object({
+      sessions: z.number().int().nonnegative(),
+      kilometers: z.number().nonnegative().nullable(),
+      longestKm: z.number().nonnegative().nullable(),
+      incomplete: z.boolean(),
+    })
+    .optional(),
   steps: z.number().int().nonnegative().nullable(),
   stepSource: CoachDeviceSource.nullable(),
   weightKg: z.number().positive().nullable(),

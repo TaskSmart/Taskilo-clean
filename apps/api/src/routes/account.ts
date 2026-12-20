@@ -7,6 +7,7 @@ import {
   isAutoReviewCheckerConfigured,
   loadUserIncomingCalls,
   meetingCalendarScope,
+  mobilePushEnabled,
   nativeCalendarScope,
   PushSessionEndedError,
   settleCallRequest,
@@ -624,6 +625,8 @@ export function accountRoutes(ctx: RouterContext) {
       registerCallPush: authed.notifications.registerCallPush.handler(
         async ({ context, input }) => {
           if (!context.sessionId) throw new ORPCError("UNAUTHORIZED");
+          if (!mobilePushEnabled())
+            throw new ClientError("FORBIDDEN", "Remote notifications are disabled on this server.");
           try {
             await deps.pushTokens.saveDevice?.(context.actor.userId, input, context.sessionId);
           } catch (error) {
@@ -637,19 +640,25 @@ export function accountRoutes(ctx: RouterContext) {
       registerPush: authed.notifications.registerPush.handler(async ({ context, input }) => {
         const sessionId = context.sessionId;
         if (!sessionId) throw new ORPCError("UNAUTHORIZED");
+        if (!mobilePushEnabled())
+          throw new ClientError("FORBIDDEN", "Remote notifications are disabled on this server.");
         try {
           await deps.pushTokens.save(
             context.actor.userId,
             input.token,
             sessionId,
             input.presentation,
+            input.mutedCategories,
           );
         } catch (error) {
           if (error instanceof PushSessionEndedError)
             throw new ClientError("UNAUTHORIZED", "Unauthorized");
           throw error;
         }
-        return { ok: true as const };
+        return {
+          ok: true as const,
+          ...(input.mutedCategories ? { categoriesApplied: true as const } : {}),
+        };
       }),
       unregisterPush: authed.notifications.unregisterPush.handler(async ({ context }) => {
         if (context.sessionId) {

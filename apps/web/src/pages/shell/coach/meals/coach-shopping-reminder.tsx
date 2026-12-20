@@ -68,7 +68,12 @@ function ScheduleEditor({ botId, schedule }: { botId: string; schedule: Schedule
             />
           </Field>
           <p className="text-muted-foreground">{t`Only for items left to buy.`}</p>
-          <Button type="button" disabled={save.pending || !time} onClick={() => save.run(true)}>
+          <Button
+            type="button"
+            variant="brand"
+            disabled={save.pending || !time}
+            onClick={() => save.run(true)}
+          >
             {saveText}
           </Button>
         </FieldGroup>

@@ -359,6 +359,11 @@ vi.mock("../native/haptics", () => ({
     return () => haptics.listeners.delete(listener);
   },
 }));
+vi.mock("../notifications/delivery", () => ({
+  localOnly: () => true,
+  remotePushAvailable: () => true,
+}));
+vi.mock("../notifications/work-activity", () => ({ syncWorkActivityDelivery: vi.fn() }));
 vi.mock("../notifications/live-notifications", () => ({
   canPostPromotedNotifications: vi.fn(async () => false),
   DEFAULT_LIVE_NOTIFICATION_SETTINGS: {},
@@ -476,6 +481,18 @@ it("keeps bot style visible when the account has no saved style", async () => {
   expect(container.textContent).not.toContain("Avatars");
   expect(container.textContent).not.toContain("Robot");
   expect(container.textContent).not.toContain("Organic");
+});
+
+it("offers alert categories on iOS without the Android background service", async () => {
+  const { screen } = await renderAccount(General);
+  const names = [...screen.querySelectorAll('[role="switch"]')].map((toggle) =>
+    toggle.getAttribute("aria-label"),
+  );
+  expect(names).toEqual(
+    expect.arrayContaining(["Agent messages", "Scheduled tasks", "Needs attention"]),
+  );
+  expect(names).not.toContain("Live working status");
+  expect(screen.textContent).toContain("Notification settings");
 });
 
 it("puts Language at the top of General and opens its picker", async () => {

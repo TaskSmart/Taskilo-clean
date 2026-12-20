@@ -29,6 +29,7 @@ import { useScreenHeader } from "../../lib/navigation/screen-header";
 import { useAppForeground } from "../../lib/platform/app-foreground";
 import { rpcQuery, useSave } from "../../lib/query/query";
 import { useScreenQuery } from "../../lib/query/screen-query";
+import { NativeActionButton } from "../native/native-action-button";
 import { SettingsGroup, SettingsRow } from "../settings/settings-group";
 import { MenuPicker } from "../ui/menu-picker";
 import { NativeCardioEnergy } from "./cardio-energy";
@@ -251,13 +252,20 @@ export default function CoachRunScreen({
                 onPress={() => setShowPlans(!showPlans)}
               />
             ) : null}
-            <SettingsRow
-              title={t`Start recording`}
-              prominent
-              disabled={save.pending}
-              onPress={() => save.run("start")}
-            />
           </SettingsGroup>
+          {setups.error && !planned ? (
+            <SettingsGroup>
+              <SettingsRow
+                title={t`Retry loading intervals`}
+                onPress={() => void setups.refetch()}
+              />
+            </SettingsGroup>
+          ) : null}
+          {guide.error && plannedRun?.entry.routeId ? (
+            <SettingsGroup>
+              <SettingsRow title={t`Retry loading route`} onPress={() => void guide.refetch()} />
+            </SettingsGroup>
+          ) : null}
           {showPlans && hasPlans ? (
             <SettingsGroup>
               <SettingsRow
@@ -290,6 +298,12 @@ export default function CoachRunScreen({
               ) : null}
             </SettingsGroup>
           ) : null}
+          <NativeActionButton
+            label={t`Start recording`}
+            tone="brand"
+            busy={save.pending}
+            onPress={() => save.run("start")}
+          />
         </>
       ) : null}
       {draft ? (
@@ -377,21 +391,30 @@ export default function CoachRunScreen({
               onChange={(value) => setReviewEnergy({ id: draft.id, value })}
             />
           ) : null}
-          <SettingsGroup footer={save.error?.message ?? issue}>
-            {draft.finished ? (
+          {draft.finished && plannedRunId && !plannedRun && runs.error ? (
+            <SettingsGroup>
               <SettingsRow
-                title={
-                  save.pending && save.input === "save"
-                    ? t`Saving…`
-                    : walking
-                      ? t`Save walk`
-                      : t`Save run`
-                }
-                prominent
-                disabled={save.pending || !draft.activeMs || !runName.trim()}
-                onPress={() => save.run("save")}
+                title={t`Retry loading scheduled run`}
+                onPress={() => void runs.refetch()}
               />
-            ) : (
+            </SettingsGroup>
+          ) : null}
+          {draft.finished ? (
+            <NativeActionButton
+              label={walking ? t`Save walk` : t`Save run`}
+              tone="brand"
+              busy={save.pending && save.input === "save"}
+              disabled={
+                save.pending ||
+                !draft.activeMs ||
+                !runName.trim() ||
+                Boolean(plannedRunId && !plannedRun && !runs.isSuccess)
+              }
+              onPress={() => save.run("save")}
+            />
+          ) : null}
+          <SettingsGroup footer={save.error?.message ?? issue}>
+            {!draft.finished ? (
               <>
                 <SettingsRow
                   title={draft.activeSince ? t`Pause` : t`Resume`}
@@ -404,10 +427,11 @@ export default function CoachRunScreen({
                   onPress={() => save.run("finish")}
                 />
               </>
-            )}
+            ) : null}
             {!draft.activeSince ? (
               <SettingsRow
                 title={t`Discard recording`}
+                destructive
                 disabled={save.pending}
                 onPress={() =>
                   Alert.alert(walking ? t`Discard this walk?` : t`Discard this run?`, undefined, [

@@ -136,6 +136,14 @@ describe("mobile app config", () => {
     expect(appConfig(context(config))).toBe(config);
   });
 
+  it("advertises remote alerts on Android only with a configured build", () => {
+    const base = { ...config, extra: { eas: { projectId: "fixture" } } };
+    vi.stubEnv("GOOGLE_SERVICES_JSON", undefined);
+    expect(appConfig(context(base)).extra?.androidRemoteNotifications).toBeUndefined();
+    vi.stubEnv("GOOGLE_SERVICES_JSON", "/build/google-services.json");
+    expect(appConfig(context(base)).extra?.androidRemoteNotifications).toBe(true);
+  });
+
   it("adds Android config when none exists", () => {
     vi.stubEnv("GOOGLE_SERVICES_JSON", "/build/google-services.json");
     const { android: _android, ...withoutAndroid } = config;

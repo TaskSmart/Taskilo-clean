@@ -1330,6 +1330,7 @@ export interface NotificationMessage {
    */
   sender?: { botId: string; name: string; avatar?: string; avatarLarge?: string };
   kind: ChatAlert["kind"];
+  scheduled?: boolean;
   title: string;
   body: string;
   botId: string;

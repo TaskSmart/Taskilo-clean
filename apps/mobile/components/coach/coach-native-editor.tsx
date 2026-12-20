@@ -750,12 +750,14 @@ function NativeCardioFields({
           : null}
       </SettingsGroup>
       <CoachField
+        testID="coach-cardio-name"
         label={t`Activity name`}
         value={entry.name}
         maxLength={120}
         onChangeText={(name) => change({ ...entry, name })}
       />
       <CoachNumber
+        testID="coach-cardio-duration"
         label={t`Duration (minutes)`}
         value={entry.minutes ? Number(entry.minutes.toFixed(2)) : null}
         onChange={(minutes) => change(changeCoachCardio(entry, { minutes: minutes ?? 0 }))}
@@ -769,6 +771,7 @@ function NativeCardioFields({
         </>
       ) : (
         <CoachNumber
+          testID="coach-cardio-distance"
           label={t`Distance (${shown.distanceUnit})`}
           value={entry.kilometers === null ? null : shown.distanceField(entry.kilometers)}
           onChange={(distance) =>

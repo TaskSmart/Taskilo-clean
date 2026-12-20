@@ -47,11 +47,15 @@ export function CoachActivitySession({
       )}
       <div className="flex flex-wrap gap-2">
         {target.mode !== "reps" && !progress.finished ? (
-          <Button variant={ready ? "secondary" : "default"} onClick={session.toggle}>
+          <Button
+            variant={ready && !session.running ? "secondary" : "brand"}
+            onClick={session.toggle}
+          >
             {session.running ? t`Pause` : session.elapsed ? t`Resume` : t`Start`}
           </Button>
         ) : null}
         <Button
+          variant={session.running ? "secondary" : "brand"}
           disabled={!ready}
           onClick={() => onReview(session.secondsNow(), session.reps)}
         >{t`Review activity`}</Button>

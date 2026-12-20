@@ -1,6 +1,8 @@
+import { PushCategorySchema } from "@rakazo/contracts";
 import { requireNativeModule } from "expo-modules-core";
 import * as Notifications from "expo-notifications";
-import { Platform } from "react-native";
+import * as SecureStore from "expo-secure-store";
+import { Linking, Platform } from "react-native";
 import { apiBaseWarning, normalizeApiBase } from "../api/endpoint";
 import { serverHeaders } from "../api/server-headers";
 import { getActiveUiLocale, t as translate } from "../i18n/i18n";
@@ -113,10 +115,11 @@ export function configureForegroundNotifications(): void {
   foregroundHandlerConfigured = true;
   Notifications.setNotificationHandler({
     handleNotification: async ({ request }) => {
-      // Finished work is already on screen while the app is open; only questions and failures alert.
+      // A phone alarm has no matching chat message, even with the thread on screen.
       const show =
-        request.content.data?.kind !== "completion" &&
-        !notificationTargetsThread(request.content.data, openThread);
+        request.content.data?.kind === "coach_reminder" ||
+        (request.content.data?.kind !== "completion" &&
+          !notificationTargetsThread(request.content.data, openThread));
       return {
         shouldShowBanner: show,
         shouldShowList: show,
@@ -127,8 +130,22 @@ export function configureForegroundNotifications(): void {
   });
 }
 
+const categoryKey = "taskilo.notification-categories";
+const categoryList = PushCategorySchema.array().max(3);
+
+export function mutedCategories(settings: LiveNotificationSettings) {
+  return PushCategorySchema.options.filter((key) => !settings[key]);
+}
+
 export async function getLiveNotificationSettings(): Promise<LiveNotificationSettings> {
-  return nativeNotifications?.getSettings() ?? DEFAULT_LIVE_NOTIFICATION_SETTINGS;
+  if (nativeNotifications) return nativeNotifications.getSettings();
+  if (Platform.OS !== "ios") return DEFAULT_LIVE_NOTIFICATION_SETTINGS;
+  const value = await SecureStore.getItemAsync(categoryKey);
+  const settings = { ...DEFAULT_LIVE_NOTIFICATION_SETTINGS };
+  if (value !== null) {
+    for (const key of categoryList.parse(JSON.parse(value))) settings[key] = false;
+  }
+  return settings;
 }
 
 export async function setLiveNotificationSettings(
@@ -137,6 +154,10 @@ export async function setLiveNotificationSettings(
   token: string,
   spaceId: string,
 ): Promise<void> {
+  if (Platform.OS === "ios") {
+    await SecureStore.setItemAsync(categoryKey, JSON.stringify(mutedCategories(settings)));
+    return;
+  }
   if (!nativeNotifications) return;
   const parsed = normalizeApiBase(endpoint);
   if (!parsed.ok) throw new Error(parsed.error);
@@ -286,6 +307,7 @@ export async function afterChatNotifyChange(
 }
 
 export async function openLiveNotificationSettings(): Promise<void> {
+  if (Platform.OS === "ios") return Linking.openSettings();
   await nativeNotifications?.openSettings();
 }
 

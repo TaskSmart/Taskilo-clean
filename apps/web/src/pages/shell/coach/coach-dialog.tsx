@@ -10,6 +10,7 @@ import type { CoachCustomExercise, CoachEditorKind } from "@rakazo/core";
 import {
   coachActivityEntry,
   coachCalorieAverage,
+  coachCardioReads,
   coachDate,
   coachDaysWithEntries,
   coachEntryTitle,
@@ -28,6 +29,7 @@ import {
   startCoachExercise,
   startCoachWorkout,
 } from "@rakazo/core";
+import { coachCardioDetail } from "@rakazo/i18n/coach-units";
 import {
   Button,
   Dialog,
@@ -68,6 +70,7 @@ import { CoachShoppingRow } from "./meals/coach-shopping-row";
 import { CoachTemplates } from "./meals/coach-template-list";
 import { CoachTrips } from "./meals/coach-trip-list";
 import { CoachTripRecipes } from "./meals/coach-trip-recipes";
+import { CoachCardio, CoachCardioSetups } from "./running/coach-cardio";
 import { CoachRoutes } from "./running/coach-route-list";
 import { CoachRunSchedule } from "./running/coach-run-schedule";
 import { CoachWorkoutTrends } from "./workouts/coach-workout-trends";
@@ -129,6 +132,8 @@ function CoachToday({ botId, shopping, summary, logMeal = false, onClose }: Coac
   // A workstream page with an inner view gives the way back to its own list.
   const [nestedBack, setNestedBack] = useState<() => void>();
   const onNested = (next: (() => void) | undefined) => setNestedBack(() => next);
+  const [fromCardio, setFromCardio] = useState(false);
+  const [cardioRange, setCardioRange] = useState<7 | 28>(7);
   const [setupCursor, setSetupCursor] = useState<string>();
   const [workoutCursor, setWorkoutCursor] = useState<string>();
   const representations = useCoachKinds();
@@ -169,11 +174,16 @@ function CoachToday({ botId, shopping, summary, logMeal = false, onClose }: Coac
     ({ entry }) => entry.kind === "workout" && entry.status === "in_progress",
   );
   const active = useQuery(queries.coach.activePlan.queryOptions({ input: { botId } }));
+  const cardioPage = page === "cardio" && !edit && !activity;
+  const runs = useQuery({
+    ...queries.coach.training.runs.queryOptions({ input: { botId } }),
+    enabled: cardioPage,
+  });
   const week = useQuery({
     ...queries.coach.progress.queryOptions({
-      input: { botId, through: date, days: progress ? range : 7 },
+      input: { botId, through: date, days: progress ? range : cardioPage ? cardioRange : 7 },
     }),
-    enabled: progress || (page === "steps" && weeklySteps),
+    enabled: (cardioPage && Boolean(date)) || progress || (page === "steps" && weeklySteps),
   });
   const training = week.data ? coachTrainingTotals(week.data) : null;
   const average = week.data ? coachCalorieAverage(week.data) : null;
@@ -193,6 +203,7 @@ function CoachToday({ botId, shopping, summary, logMeal = false, onClose }: Coac
     setCursor(undefined);
     setNestedBack(undefined);
     setNutrition(false);
+    setFromCardio(page === "cardio" && (next === "route" || next === "run_session"));
     setFromNutrition(nutrition || fromNutrition);
     setPage(next);
   };
@@ -318,6 +329,7 @@ function CoachToday({ botId, shopping, summary, logMeal = false, onClose }: Coac
     else if (progress) setProgress(false);
     else if (activity) setActivity(undefined);
     else if (nutrition) setNutrition(false);
+    else if (fromCardio) open("cardio");
     else {
       setNutrition(fromNutrition);
       setFromNutrition(false);
@@ -326,7 +338,12 @@ function CoachToday({ botId, shopping, summary, logMeal = false, onClose }: Coac
       setNestedBack(undefined);
     }
   };
-  const error = page ? (records.error ?? (page === "steps" ? today.error : null)) : today.error;
+  const error =
+    page === "cardio"
+      ? null
+      : page
+        ? (records.error ?? (page === "steps" ? today.error : null))
+        : today.error;
   const activePlan = active.data?.entry.kind === "plan" ? active.data : null;
   const plan = activePlan?.entry.kind === "plan" ? activePlan.entry : null;
   const stat = today.data;
@@ -743,101 +760,53 @@ function CoachToday({ botId, shopping, summary, logMeal = false, onClose }: Coac
                   onDraft={reviewNew}
                 />
               ) : null}
-              <div className="flex flex-wrap gap-2">
-                {isCoachEditorKind(page) ? (
-                  <Button
-                    variant={page === "recipe" ? "secondary" : "default"}
-                    onClick={() => (page === "plan" ? setBuildingPlan(true) : add(page))}
-                  >
-                    <Plus />
-                    {representations[page].add}
-                  </Button>
-                ) : null}
-                {page === "planned_meal" ? (
-                  <Button onClick={() => open("recipe")}>{t`Choose a recipe`}</Button>
-                ) : null}
-                {page === "cardio" ? (
-                  <>
+              {page === "cardio" ? (
+                <CoachCardio
+                  log={() => add("cardio")}
+                  create={createActivity}
+                  open={open}
+                  date={date}
+                  progress={week.data}
+                  range={cardioRange}
+                  setRange={setCardioRange}
+                  runs={runs.data}
+                  {...coachCardioReads([records, setups, week, runs])}
+                  loading={week.isLoading}
+                />
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {isCoachEditorKind(page) ? (
+                    <Button
+                      variant={page === "recipe" ? "secondary" : "default"}
+                      onClick={() => (page === "plan" ? setBuildingPlan(true) : add(page))}
+                    >
+                      <Plus />
+                      {representations[page].add}
+                    </Button>
+                  ) : null}
+                  {page === "planned_meal" ? (
+                    <Button onClick={() => open("recipe")}>{t`Choose a recipe`}</Button>
+                  ) : null}
+                  {page === "workout" ? (
                     <Button
                       variant="secondary"
-                      onClick={() => createActivity("stopwatch")}
-                    >{t`Create activity`}</Button>
-                    <Button
-                      variant="secondary"
-                      onClick={() => createActivity("intervals")}
-                    >{t`Build run intervals`}</Button>
-                    <Button
-                      variant="secondary"
-                      onClick={() => open("route")}
-                    >{t`Saved routes`}</Button>
-                  </>
-                ) : null}
-                {page === "workout" ? (
-                  <Button
-                    variant="secondary"
-                    onClick={() => open("plan")}
-                  >{t`Open training plan`}</Button>
-                ) : null}
-              </div>
+                      onClick={() => open("plan")}
+                    >{t`Open training plan`}</Button>
+                  ) : null}
+                </div>
+              )}
               {page === "cardio" ? (
                 <>
-                  <p className="text-body-sm text-muted-foreground">{t`Record GPS runs in the Taskilo mobile app.`}</p>
-                  {setupCursor ||
-                  setups.data?.cursor ||
-                  setups.data?.entries.some(
-                    ({ entry }) => entry.kind === "exercise" && entry.category === "cardio",
-                  ) ? (
-                    <section className="grid gap-2">
-                      <SectionHeading>{t`Saved setups`}</SectionHeading>
-                      {setups.data?.entries.map((record) => {
-                        const { entry } = record;
-                        if (entry.kind !== "exercise" || entry.category !== "cardio") return null;
-                        return (
-                          <div
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3"
-                            key={record.id}
-                          >
-                            <span className="text-label font-medium">{entry.name}</span>
-                            <div className="flex gap-2">
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => setActivity({ id: record.id, entry })}
-                              >{t`Start activity`}</Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => editRecord(record)}
-                              >{t`Edit`}</Button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                      {setupCursor || setups.data?.cursor ? (
-                        <div className="flex gap-2">
-                          {setupCursor ? (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => setSetupCursor(undefined)}
-                            >
-                              {t`Latest setups`}
-                            </Button>
-                          ) : null}
-                          {setups.data?.cursor ? (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => setSetupCursor(setups.data?.cursor ?? undefined)}
-                            >
-                              {t`Older setups`}
-                            </Button>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </section>
+                  <CoachCardioSetups
+                    data={setups.data}
+                    setupCursor={setupCursor}
+                    setSetupCursor={setSetupCursor}
+                    setActivity={setActivity}
+                    editRecord={editRecord}
+                  />
+                  {records.data?.entries.length || cursor || records.data?.cursor ? (
+                    <SectionHeading>{t`Cardio history`}</SectionHeading>
                   ) : null}
-                  <SectionHeading>{t`Cardio history`}</SectionHeading>
                 </>
               ) : null}
               {page === "exercise" ? (
@@ -868,7 +837,8 @@ function CoachToday({ botId, shopping, summary, logMeal = false, onClose }: Coac
                   {page === "recipe" && records.data?.entries.length ? (
                     <SectionHeading>{t`Saved recipes`}</SectionHeading>
                   ) : null}
-                  {!["recipe", "exercise", "steps", "food"].includes(page) &&
+                  {!["recipe", "exercise", "steps", "food", "cardio"].includes(page) &&
+                  records.isSuccess &&
                   records.data?.entries.length === 0 ? (
                     <p className="text-body-sm text-muted-foreground">{t`No entries yet.`}</p>
                   ) : null}
@@ -923,16 +893,7 @@ function CoachToday({ botId, shopping, summary, logMeal = false, onClose }: Coac
                               ) : null}
                               {record.entry.kind === "cardio" ? (
                                 <span className="text-body-sm text-muted-foreground">
-                                  {record.entry.reps
-                                    ? t`${record.entry.reps} reps`
-                                    : record.entry.minutes < 1
-                                      ? t`${Math.round(record.entry.minutes * 60)} sec`
-                                      : t`${Math.round(record.entry.minutes)} min`}
-                                  {record.entry.kilometers === null ? null : (
-                                    <span className="ms-2">
-                                      {shown.distance(record.entry.kilometers)}
-                                    </span>
-                                  )}
+                                  {coachCardioDetail(record.entry, shown)}
                                 </span>
                               ) : null}
                             </span>

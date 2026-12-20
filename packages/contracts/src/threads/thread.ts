@@ -5,6 +5,17 @@ import { RunSchema } from "../runs/runs.js";
 import { GroupMemberSchema } from "../spaces/groups.js";
 import { ThreadMessageSchema } from "./thread-message.js";
 
+export const PushCategorySchema = z.enum(["messages", "scheduledTasks", "needsAttention"]);
+export type PushCategory = z.infer<typeof PushCategorySchema>;
+
+export function pushCategory(message: {
+  kind: ChatAlert["kind"];
+  scheduled?: boolean;
+}): PushCategory {
+  if (chatAlertNeedsAttention(message.kind)) return "needsAttention";
+  return message.scheduled ? "scheduledTasks" : "messages";
+}
+
 /** A run alert the server also pushes to phones, already filtered by the chat's mute settings. */
 export const ChatAlertSchema = z.object({
   kind: z.enum(["completion", "failure", "help", "takeover"]),

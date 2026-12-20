@@ -3,6 +3,8 @@ import {
   changeCoachCardio,
   coachActivityEntry,
   coachActivityProgress,
+  coachCardioPeriod,
+  coachCardioReads,
   coachWalkKcal,
 } from "./activity.js";
 
@@ -68,4 +70,56 @@ describe("Coach walking energy", () => {
       manual,
     );
   });
+});
+
+describe("Cardio history", () => {
+  it("groups sessions by week in chronological order and keeps distance separate from duration", () => {
+    const days = Array.from({ length: 28 }, (_, i) => ({
+      date: `2026-02-${String(28 - i).padStart(2, "0")}`,
+      cardioMinutes: i === 0 ? 0.5 : i === 27 ? 30 : 0,
+      cardio: {
+        sessions: i === 0 ? 1 : i === 27 ? 2 : 0,
+        kilometers: i === 27 ? 5 : null,
+        longestKm: i === 27 ? 3 : null,
+        incomplete: i === 2,
+      },
+    }));
+    const period = coachCardioPeriod(days);
+    expect(period).toMatchObject({
+      minutes: 30.5,
+      sessions: 3,
+      kilometers: 5,
+      longestKm: 3,
+      incomplete: true,
+    });
+    expect(period.points.map((p) => p.value)).toEqual([30, 0, 0, 0.5]);
+    expect(period.points[0].date).toBe("2026-02-01");
+  });
+  it("does not manufacture missing distances or counts on older servers", () => {
+    expect(coachCardioPeriod([{ date: "2026-01-01", cardioMinutes: 5 }])).toMatchObject({
+      minutes: 5,
+      sessions: null,
+      kilometers: null,
+    });
+  });
+});
+
+it("retries only failed and paused Cardio queries, including cached refresh failures", () => {
+  const calls: string[] = [];
+  const query = (key: string, error: unknown = null, isPaused = false) => ({
+    error,
+    isPaused,
+    isFetching: false,
+    refetch: async () => {
+      calls.push(key);
+    },
+  });
+  const reads = coachCardioReads([
+    query("history", new Error("offline")),
+    query("schedule"),
+    query("period", null, true),
+  ]);
+  expect(reads.failed).toBe(true);
+  reads.retry();
+  expect(calls).toEqual(["history", "period"]);
 });

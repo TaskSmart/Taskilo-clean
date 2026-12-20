@@ -53,6 +53,7 @@ export function CoachNativeRoutes({
     <RouteList
       routes={routes.data?.routes}
       error={routes.error?.message}
+      retry={() => void routes.refetch()}
       onSave={() => setView({ kind: "save" })}
       onOpen={(id) => setView({ kind: "route", id })}
     />
@@ -62,11 +63,13 @@ export function CoachNativeRoutes({
 function RouteList({
   routes,
   error,
+  retry,
   onSave,
   onOpen,
 }: {
   routes: CoachRouteSummary[] | undefined;
   error: string | undefined;
+  retry: () => void;
   onSave: () => void;
   onOpen: (id: string) => void;
 }) {
@@ -83,8 +86,8 @@ function RouteList({
     >
       {!routes && !error ? <ActivityIndicator accessibilityLabel={t`Loading…`} /> : null}
       <SettingsGroup footer={error}>
-        {error ? <SettingsRow title={t`Could not load routes`} /> : null}
-        {routes?.length === 0 ? (
+        {error ? <SettingsRow title={t`Retry loading routes`} onPress={retry} /> : null}
+        {!error && routes?.length === 0 ? (
           <SettingsRow title={t`Save a route`} prominent onPress={onSave} />
         ) : null}
         {routes?.map((route) => (
@@ -155,6 +158,11 @@ function RouteDetail({
       <SettingsGroup>
         <SettingsRow title={t`Distance`} value={shown.distance(route.kilometers)} />
       </SettingsGroup>
+      {full.error ? (
+        <SettingsGroup>
+          <SettingsRow title={t`Retry loading route`} onPress={() => void full.refetch()} />
+        </SettingsGroup>
+      ) : null}
       {full.data ? <CoachRoutePreview points={full.data.entry.route.points} /> : null}
       <SettingsGroup>
         <SettingsRow title={t`Plan a run here`} prominent onPress={onPlan} />
@@ -224,8 +232,10 @@ function RecordedRoutes({ botId, onSaved }: { botId: string; onSaved: (id: strin
         </View>
       ))}
       <SettingsGroup footer={cardio.error?.message}>
-        {cardio.error ? <SettingsRow title={t`Could not load cardio`} /> : null}
-        {cardio.data && !recorded.length ? (
+        {cardio.error ? (
+          <SettingsRow title={t`Retry loading cardio`} onPress={() => void cardio.refetch()} />
+        ) : null}
+        {cardio.isSuccess && !recorded.length ? (
           <SettingsRow title={t`No recorded routes on this page`} />
         ) : null}
         {cursor ? (

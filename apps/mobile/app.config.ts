@@ -162,6 +162,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   if (googleServicesFile) {
     result = { ...result, android: { ...result.android, googleServicesFile } };
   }
+  if (result.android?.googleServicesFile && result.extra?.eas?.projectId) {
+    result = { ...result, extra: { ...result.extra, androidRemoteNotifications: true } };
+  }
   // Native crash handling autolinks; upload build hooks are optional and require credentials.
   if (process.env.SENTRY_AUTH_TOKEN) {
     result = {

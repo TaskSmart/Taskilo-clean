@@ -1,4 +1,4 @@
-import type { CoachActivityTarget, CoachPayload } from "@rakazo/contracts";
+import type { CoachActivityTarget, CoachPayload, RpcOutput } from "@rakazo/contracts";
 
 export type CoachCustomExercise = Extract<CoachPayload, { kind: "exercise" }>;
 
@@ -128,4 +128,58 @@ export function changeCoachCardio(
     delete next.energy;
   }
   return next;
+}
+
+type CardioDay = Pick<RpcOutput<"coach/today">, "cardioMinutes" | "cardio"> & { date: string };
+
+/** Progress reads newest first. Never infer a period total from a page of GPS records. */
+export function coachCardioPeriod(days: readonly CardioDay[]) {
+  const ordered = [...days].reverse();
+  const width = days.length > 7 ? 7 : 1;
+  const points: { date: string; value: number }[] = [];
+  let minutes = 0;
+  let sessions = 0;
+  let kilometers: number | null = null;
+  let longestKm: number | null = null;
+  let incomplete = false;
+  const detailed = days.every((day) => day.cardio !== undefined);
+  for (const [i, day] of ordered.entries()) {
+    const value = day.cardioMinutes;
+    minutes += value;
+    if (i % width === 0) points.push({ date: day.date, value });
+    else points[points.length - 1]!.value += value;
+    const detail = day.cardio;
+    if (!detail) continue;
+    sessions += detail.sessions;
+    incomplete ||= detail.incomplete;
+    if (detail.kilometers !== null) kilometers = (kilometers ?? 0) + detail.kilometers;
+    if (detail.longestKm !== null) longestKm = Math.max(longestKm ?? 0, detail.longestKm);
+  }
+  return {
+    minutes,
+    points,
+    incomplete,
+    sessions: detailed ? sessions : null,
+    kilometers: detailed ? kilometers : null,
+    longestKm: detailed ? longestKm : null,
+  };
+}
+
+/** Keep a stale result visible on refresh failure, but never claim a failed read is empty. */
+export function coachCardioReads(
+  reads: readonly {
+    error: unknown;
+    isPaused: boolean;
+    isFetching: boolean;
+    refetch: () => Promise<unknown>;
+  }[],
+) {
+  const failed = reads.filter((read) => read.error || read.isPaused);
+  return {
+    failed: failed.length > 0,
+    retrying: failed.some((read) => read.isFetching),
+    retry: () => {
+      for (const read of failed) void read.refetch();
+    },
+  };
 }

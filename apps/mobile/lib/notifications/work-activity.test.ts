@@ -24,6 +24,10 @@ const app = vi.hoisted(() => ({
 }));
 const rpc = vi.hoisted(() => vi.fn());
 
+vi.mock("./delivery", () => ({
+  localOnly: () => false,
+  remoteRegistration: (work: () => Promise<unknown>) => work(),
+}));
 vi.mock("expo-modules-core", () => ({ requireOptionalNativeModule: () => native }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },

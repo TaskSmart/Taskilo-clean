@@ -78,8 +78,17 @@ export function CoachRunSchedule({
           </Button>
         </div>
         {runs.isPending ? <Spinner aria-label={t`Loading…`} /> : null}
-        {runs.error ? <Notice tone="error">{runs.error.message}</Notice> : null}
-        {runs.data && !schedule.upcoming.length && !schedule.missed.length ? (
+        {runs.error ? (
+          <Notice tone="error">
+            {runs.error.message}{" "}
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void runs.refetch()}
+            >{t`Retry`}</Button>
+          </Notice>
+        ) : null}
+        {runs.isSuccess && !schedule.upcoming.length && !schedule.missed.length ? (
           <Empty>
             <EmptyHeader>
               <EmptyTitle>{t`No runs planned`}</EmptyTitle>

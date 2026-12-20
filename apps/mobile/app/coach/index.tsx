@@ -11,6 +11,7 @@ import type { CoachCustomExercise } from "@rakazo/core";
 import {
   coachActivityEntry,
   coachCalorieAverage,
+  coachCardioReads,
   coachDate,
   coachDaysWithEntries,
   coachEntryTitle,
@@ -57,6 +58,10 @@ import { NativeRecipeBuilder } from "../../components/coach/meals/coach-native-r
 import { NativeTemplates } from "../../components/coach/meals/coach-native-template-list";
 import { NativeTrips } from "../../components/coach/meals/coach-native-trip-list";
 import { NativeTripRecipes } from "../../components/coach/meals/coach-native-trip-recipes";
+import {
+  NativeCardio,
+  NativeCardioSetups,
+} from "../../components/coach/running/coach-native-cardio";
 import { CoachNativeRoutes } from "../../components/coach/running/coach-native-route-list";
 import { CoachNativeRunSchedule } from "../../components/coach/running/coach-native-run-schedule";
 import { useCoachDayReadings } from "../../components/coach/use-device-health";
@@ -171,6 +176,8 @@ function CoachScreen({
   const [nestedBack, setNestedBack] = useState<() => void>();
   const onNested = (next: (() => void) | undefined) => setNestedBack(() => next);
   const [cursor, setCursor] = useState<string>();
+  const [fromCardio, setFromCardio] = useState(false);
+  const [cardioRange, setCardioRange] = useState<7 | 28>(7);
   const [setupCursor, setSetupCursor] = useState<string>();
   const [workoutCursor, setWorkoutCursor] = useState<string>();
   const [edit, setEdit] = useState<NativeCoachDraft | undefined>(() =>
@@ -218,9 +225,15 @@ function CoachScreen({
   const showHealth = allowed && !run && (!inside || kind === "steps");
   const stats = useCoachDayReadings(botId, date, today.data, showHealth);
   const active = useScreenQuery(rpcQuery("coach/activePlan", { botId }), { enabled: allowed });
+  const cardioPage = allowed && kind === "cardio" && !edit && !activity && !run;
+  const runs = useScreenQuery(rpcQuery("coach/training/runs", { botId }), { enabled: cardioPage });
   const week = useScreenQuery(
-    rpcQuery("coach/progress", { botId, through: date, days: progress ? range : 7 }),
-    { enabled: allowed && (progress || (kind === "steps" && weeklySteps)) },
+    rpcQuery("coach/progress", {
+      botId,
+      through: date,
+      days: progress ? range : cardioPage ? cardioRange : 7,
+    }),
+    { enabled: cardioPage || (allowed && (progress || (kind === "steps" && weeklySteps))) },
   );
   const exerciseRecords = useScreenQuery(rpcQuery("coach/exerciseRecords", { botId }), {
     enabled: allowed && kind === "plan",
@@ -256,9 +269,10 @@ function CoachScreen({
   const setups = useScreenQuery(
     rpcQuery("coach/entries", { botId, kind: "exercise", cursor: setupCursor }),
     {
-      enabled: allowed && kind === "cardio" && !edit && !activity && !run,
+      enabled: cardioPage,
     },
   );
+  const cardioReads = coachCardioReads([available, history, setups, week, runs]);
   const recentWorkouts = useScreenQuery(rpcQuery("coach/entries", { botId, kind: "workout" }), {
     enabled: allowed && !kind && !nutrition && !progress && !edit,
   });
@@ -291,6 +305,7 @@ function CoachScreen({
       setReminders(false);
       setImporting(false);
     } else if (buildingPlan) setBuildingPlan(false);
+    else if (fromCardio) choose("cardio");
     else if (kind && fromNutrition) {
       choose(undefined);
       setNutrition(true);
@@ -308,6 +323,7 @@ function CoachScreen({
   }
   function choose(next?: CoachKind, fromNutritionPage = false) {
     setNestedBack(undefined);
+    setFromCardio(kind === "cardio" && (next === "run_session" || next === "route"));
     setFromNutrition(fromNutritionPage);
     setNutrition(false);
     setKind(next);
@@ -358,6 +374,8 @@ function CoachScreen({
           planned={plannedRun}
           onDone={() => {
             setRun(false);
+            setNestedBack(undefined);
+            setFromCardio(false);
             setKind("cardio");
             setPlannedRun(undefined);
           }}
@@ -460,7 +478,12 @@ function CoachScreen({
         />
       )}
       {available.isPending && botId ? <ActivityIndicator accessibilityLabel={t`Loading…`} /> : null}
-      {!allowed && !available.isPending ? (
+      {!allowed && available.error ? (
+        <SettingsGroup>
+          <SettingsRow title={t`Retry loading Coach`} onPress={() => void available.refetch()} />
+        </SettingsGroup>
+      ) : null}
+      {!allowed && !available.isPending && !available.error ? (
         <Text
           style={{ color: tokens.mutedForeground }}
         >{t`Coach is unavailable in this Space.`}</Text>
@@ -802,51 +825,44 @@ function CoachScreen({
               onDraft={(recipe) => add(recipe)}
             />
           ) : null}
-          <SettingsGroup footer={save.error?.message}>
-            {kind === "plan" ? (
-              <SettingsRow title={t`New plan`} onPress={() => setBuildingPlan(true)} />
-            ) : null}
-            {kind === "planned_meal" ? (
-              <SettingsRow
-                title={t`Choose a recipe`}
-                chevron="right"
-                onPress={() => choose("recipe", fromNutrition)}
-              />
-            ) : null}
-            {addLabel && isCoachEditorKind(kind) ? (
-              <SettingsRow title={addLabel} onPress={() => add(newCoachEntry(kind))} />
-            ) : null}
-            {kind === "cardio" && supportsCoachRun() ? (
-              <SettingsRow
-                title={t`Record a run or walk`}
-                chevron="right"
-                onPress={() => setRun(true)}
-              />
-            ) : null}
-            {kind === "cardio" ? (
-              <SettingsRow
-                title={t`Create activity`}
-                chevron="right"
-                onPress={() => createActivity("stopwatch")}
-              />
-            ) : null}
-            {kind === "cardio" ? (
-              <SettingsRow
-                title={t`Build run intervals`}
-                chevron="right"
-                onPress={() => createActivity("intervals")}
-              />
-            ) : null}
-            {kind === "cardio" ? (
-              <SettingsRow title={names.route} chevron="right" onPress={() => choose("route")} />
-            ) : null}
-            {kind === "workout" ? (
-              <SettingsRow title={t`Log workout`} onPress={() => add(newCoachEntry(kind))} />
-            ) : null}
-            {kind === "workout" ? (
-              <SettingsRow title={t`Open training plan`} onPress={() => choose("plan")} />
-            ) : null}
-          </SettingsGroup>
+          {kind === "cardio" ? (
+            <NativeCardio
+              record={supportsCoachRun() ? () => setRun(true) : undefined}
+              log={() => add(newCoachEntry("cardio"))}
+              schedule={() => choose("run_session")}
+              routes={() => choose("route")}
+              create={createActivity}
+              date={date}
+              range={cardioRange}
+              setRange={setCardioRange}
+              progress={week.data}
+              runs={runs.data}
+              {...cardioReads}
+              loading={week.isLoading || history.isLoading}
+            />
+          ) : (
+            <SettingsGroup footer={save.error?.message}>
+              {kind === "plan" ? (
+                <SettingsRow title={t`New plan`} onPress={() => setBuildingPlan(true)} />
+              ) : null}
+              {kind === "planned_meal" ? (
+                <SettingsRow
+                  title={t`Choose a recipe`}
+                  chevron="right"
+                  onPress={() => choose("recipe", fromNutrition)}
+                />
+              ) : null}
+              {addLabel && isCoachEditorKind(kind) ? (
+                <SettingsRow title={addLabel} onPress={() => add(newCoachEntry(kind))} />
+              ) : null}
+              {kind === "workout" ? (
+                <SettingsRow title={t`Log workout`} onPress={() => add(newCoachEntry(kind))} />
+              ) : null}
+              {kind === "workout" ? (
+                <SettingsRow title={t`Open training plan`} onPress={() => choose("plan")} />
+              ) : null}
+            </SettingsGroup>
+          )}
           {kind === "steps" ? <NativeCoachHealth botId={botId} date={date} /> : null}
           {kind === "workout" ? <CoachNativeWorkoutTrends botId={botId} /> : null}
           {kind === "check_in" ? (
@@ -859,7 +875,12 @@ function CoachScreen({
           ) : (
             <SettingsGroup
               label={
-                kind === "recipe" && history.data?.entries.length ? t`Saved recipes` : undefined
+                kind === "cardio" &&
+                (history.data?.entries.length || cursor || history.data?.cursor)
+                  ? t`Activity history`
+                  : kind === "recipe" && history.data?.entries.length
+                    ? t`Saved recipes`
+                    : undefined
               }
             >
               {history.data?.entries
@@ -914,6 +935,8 @@ function CoachScreen({
                 })}
               {kind !== "exercise" &&
               kind !== "steps" &&
+              kind !== "cardio" &&
+              history.isSuccess &&
               kind !== "recipe" &&
               kind !== "food" &&
               history.data?.entries.length === 0 ? (
@@ -937,34 +960,13 @@ function CoachScreen({
             <NativePantryRecipes botId={botId} date={date || coachDate()} onOpen={setEdit} />
           ) : null}
           {kind === "cardio" ? (
-            <SettingsGroup label={t`Saved setups`}>
-              {setups.data?.entries.flatMap((record) => {
-                const { entry } = record;
-                if (entry.kind !== "exercise" || entry.category !== "cardio") return [];
-                return [
-                  <SettingsRow
-                    key={record.id}
-                    title={entry.name}
-                    value={t`Start`}
-                    onPress={() => setActivity({ id: record.id, entry })}
-                  />,
-                  <SettingsRow
-                    key={`${record.id}:edit`}
-                    title={t`Edit ${entry.name}`}
-                    onPress={() => setEdit(record)}
-                  />,
-                ];
-              })}
-              {setupCursor ? (
-                <SettingsRow title={t`Latest setups`} onPress={() => setSetupCursor(undefined)} />
-              ) : null}
-              {setups.data?.cursor ? (
-                <SettingsRow
-                  title={t`Older setups`}
-                  onPress={() => setSetupCursor(setups.data?.cursor ?? undefined)}
-                />
-              ) : null}
-            </SettingsGroup>
+            <NativeCardioSetups
+              data={setups.data}
+              setupCursor={setupCursor}
+              setSetupCursor={setSetupCursor}
+              setActivity={setActivity}
+              setEdit={setEdit}
+            />
           ) : null}
           {kind === "exercise" ? (
             <ExerciseSearch
@@ -978,10 +980,13 @@ function CoachScreen({
               }
             />
           ) : null}
-          {history.isLoading ? <ActivityIndicator accessibilityLabel={t`Loading…`} /> : null}
+          {history.isLoading && kind !== "cardio" ? (
+            <ActivityIndicator accessibilityLabel={t`Loading…`} />
+          ) : null}
         </>
       ) : null}
-      {available.error || (kind ? history.error : today.error) ? (
+      {!(allowed && kind === "cardio") &&
+      (available.error || (kind ? history.error : today.error)) ? (
         <Text accessibilityRole="alert" style={{ color: tokens.destructive }}>
           {(available.error ?? (kind ? history.error : today.error))?.message}
         </Text>

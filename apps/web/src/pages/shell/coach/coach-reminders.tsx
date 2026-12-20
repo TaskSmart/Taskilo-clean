@@ -114,7 +114,12 @@ function ReminderForm({
         ) : null}
       </FieldGroup>
       {save.error ? <Notice tone="error">{save.error.message}</Notice> : null}
-      <Button type="submit" disabled={save.pending} className="justify-self-end">{t`Save`}</Button>
+      <Button
+        type="submit"
+        variant="brand"
+        disabled={save.pending}
+        className="justify-self-end"
+      >{t`Save`}</Button>
     </form>
   );
 }

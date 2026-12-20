@@ -4,6 +4,7 @@ import { useState } from "react";
 import { refreshCoachReads } from "../../../lib/api/roster-signals";
 import { rpcQuery, useSave } from "../../../lib/query/query";
 import { useScreenQuery } from "../../../lib/query/screen-query";
+import { NativeActionButton } from "../../native/native-action-button";
 import { SettingsGroup, SettingsRow } from "../../settings/settings-group";
 import { MenuPicker } from "../../ui/menu-picker";
 import { CoachTimeRow } from "../coach-reminders";
@@ -48,38 +49,50 @@ function ScheduleEditor({ botId, schedule }: { botId: string; schedule: Schedule
     },
   });
   return (
-    <SettingsGroup
-      footer={
-        open && !schedule.custom ? t`Only for items left to buy. ${schedule.timezone}` : undefined
-      }
-    >
-      <SettingsRow
-        title={t`Shopping reminder`}
-        value={status}
-        onPress={() => setOpen(!open)}
-        chevron={open ? undefined : "right"}
-      />
-      {open && !schedule.custom ? (
-        <>
-          <MenuPicker
-            label={t`Reminder day`}
-            value={String(weekday)}
-            disabled={save.pending}
-            choices={days.map((label, id) => ({ key: String(id), label }))}
-            onChange={(id) => setWeekday(Number(id))}
-          />
-          <CoachTimeRow title={t`Time`} value={time} onChange={setTime} />
-          <SettingsRow title={saveText} disabled={save.pending} onPress={() => save.run(true)} />
-        </>
-      ) : null}
-      {open && schedule.active ? (
+    <>
+      <SettingsGroup
+        footer={
+          open && !schedule.custom ? t`Only for items left to buy. ${schedule.timezone}` : undefined
+        }
+      >
         <SettingsRow
-          title={t`Turn off reminder`}
-          disabled={save.pending}
-          onPress={() => save.run(false)}
+          title={t`Shopping reminder`}
+          value={status}
+          onPress={() => setOpen(!open)}
+          chevron={open ? undefined : "right"}
+        />
+        {open && !schedule.custom ? (
+          <>
+            <MenuPicker
+              label={t`Reminder day`}
+              value={String(weekday)}
+              disabled={save.pending}
+              choices={days.map((label, id) => ({ key: String(id), label }))}
+              onChange={(id) => setWeekday(Number(id))}
+            />
+            <CoachTimeRow title={t`Time`} value={time} onChange={setTime} />
+          </>
+        ) : null}
+        {save.error ? <SettingsRow title={save.error.message} /> : null}
+      </SettingsGroup>
+      {open && !schedule.custom ? (
+        <NativeActionButton
+          label={saveText}
+          tone="brand"
+          busy={save.pending && save.input === true}
+          disabled={save.pending || !time}
+          onPress={() => save.run(true)}
         />
       ) : null}
-      {save.error ? <SettingsRow title={save.error.message} /> : null}
-    </SettingsGroup>
+      {open && schedule.active ? (
+        <SettingsGroup>
+          <SettingsRow
+            title={t`Turn off reminder`}
+            disabled={save.pending}
+            onPress={() => save.run(false)}
+          />
+        </SettingsGroup>
+      ) : null}
+    </>
   );
 }

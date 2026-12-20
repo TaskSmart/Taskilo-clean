@@ -1,6 +1,7 @@
 import { useLingui } from "@lingui/react/macro";
 import type { CoachPayload } from "@rakazo/contracts";
 import { coachFoodSummary, coachWorkoutVolume, shownWeight } from "@rakazo/core";
+import { coachCardioDetail } from "@rakazo/i18n/coach-units";
 import { coachCheckInDetail } from "./health-labels";
 import { useCoachUnits } from "./units";
 
@@ -35,11 +36,7 @@ export function useRecordDetail() {
         : entry.kind === "steps"
           ? t`${entry.steps} steps`
           : entry.kind === "cardio"
-            ? entry.reps
-              ? t`${entry.reps} reps`
-              : entry.minutes < 1
-                ? t`${Math.round(entry.minutes * 60)} sec`
-                : t`${Math.round(entry.minutes)} min`
+            ? coachCardioDetail(entry, shown)
             : entry.kind === "check_in"
               ? coachCheckInDetail(entry, shown)
               : undefined;

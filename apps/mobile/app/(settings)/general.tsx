@@ -10,6 +10,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { BotAvatar } from "../../components/bots/bot-avatar";
 import { supportsComposerHardwareEnter } from "../../components/composer/composer-keyboard";
 import { NativeSegmentedControl } from "../../components/native/native-segmented-control";
+import { NotificationDelivery } from "../../components/settings/notification-delivery";
 import {
   SettingsGroup,
   SettingsLabel,
@@ -45,6 +46,7 @@ import {
   subscribeHaptics,
 } from "../../lib/native/haptics";
 import { useThemedStyles } from "../../lib/native/native";
+import { localOnly } from "../../lib/notifications/delivery";
 import type { LiveNotificationSettings } from "../../lib/notifications/live-notifications";
 import {
   canPostPromotedNotifications,
@@ -133,7 +135,7 @@ export default function General() {
   const [notifications, setNotifications] = useState<LiveNotificationSettings>(
     DEFAULT_LIVE_NOTIFICATION_SETTINGS,
   );
-  const [notificationsReady, setNotificationsReady] = useState(Platform.OS !== "android");
+  const [notificationsReady, setNotificationsReady] = useState(false);
   const notificationQueue = useRef<ReturnType<
     typeof createQueuedSave<LiveNotificationSettings>
   > | null>(null);
@@ -158,12 +160,20 @@ export default function General() {
   }
 
   useEffect(() => {
-    if (Platform.OS === "android") {
-      void getLiveNotificationSettings()
-        .then(setNotifications)
-        .catch(() => undefined)
-        .finally(() => setNotificationsReady(true));
-    }
+    let active = true;
+    void getLiveNotificationSettings().then(
+      (value) => {
+        if (!active) return;
+        setNotifications(value);
+        setNotificationsReady(true);
+      },
+      () => {
+        if (active) setNotificationError(t`Could not load notification settings`);
+      },
+    );
+    return () => {
+      active = false;
+    };
   }, []);
 
   useFocusEffect(
@@ -216,7 +226,11 @@ export default function General() {
         if (settings.liveConnection && !(await canPostPromotedNotifications())) {
           await openPromotedNotificationSettings();
         }
-        await registerPushToken();
+        if (!localOnly() && !(await registerPushToken())) {
+          setNotificationError(
+            t`Saved on this phone. Check permissions and reconnect to sync alerts.`,
+          );
+        }
       },
       onError: (cause) => setNotificationError(errorText(cause, t`Could not update notifications`)),
     });
@@ -313,16 +327,17 @@ export default function General() {
           <SettingsSwitch label={t`Haptics`} value={hapticsEnabled} onChange={updateHaptics} />
         </SettingsGroup>
 
-        {Platform.OS === "android" ? (
-          <SettingsGroup accessibilityLabel={t`Notifications`} label={t`Notifications`}>
-            {notificationPermission === "denied" ? (
-              <SettingsRow
-                accessibilityRole="button"
-                detail={t`Android blocked notifications.`}
-                onPress={() => void openLiveNotificationSettings()}
-                title={t`Notifications`}
-              />
-            ) : null}
+        <SettingsGroup accessibilityLabel={t`Notifications`} label={t`Notifications`}>
+          <NotificationDelivery />
+          {notificationPermission === "denied" ? (
+            <SettingsRow
+              accessibilityRole="button"
+              detail={t`Android blocked notifications.`}
+              onPress={() => void openLiveNotificationSettings()}
+              title={t`Notifications`}
+            />
+          ) : null}
+          {Platform.OS === "android" ? (
             <SettingsSwitch
               label={t`Live working status`}
               value={notifications.liveConnection}
@@ -331,50 +346,46 @@ export default function General() {
                 void updateNotifications({ ...notifications, liveConnection })
               }
             />
-            <SettingsSwitch
-              label={t`Agent messages`}
-              detail={t`Replies and completed work`}
-              value={notifications.messages}
-              disabled={!notificationsReady}
-              onChange={(messages) => void updateNotifications({ ...notifications, messages })}
-            />
-            <SettingsSwitch
-              label={t`Scheduled tasks`}
-              value={notifications.scheduledTasks}
-              disabled={!notificationsReady}
-              onChange={(scheduledTasks) =>
-                void updateNotifications({ ...notifications, scheduledTasks })
-              }
-            />
-            <SettingsSwitch
-              label={t`Needs attention`}
-              detail={t`Questions, approvals, takeover`}
-              value={notifications.needsAttention}
-              disabled={!notificationsReady}
-              onChange={(needsAttention) =>
-                void updateNotifications({ ...notifications, needsAttention })
-              }
-            />
-            {soundSwitch}
-            {hasLiveUpdateSettings() ? (
-              <SettingsRow
-                accessibilityRole="button"
-                onPress={() => void openPromotedNotificationSettings()}
-                title={t`Live update settings`}
-              />
-            ) : null}
+          ) : null}
+          <SettingsSwitch
+            label={t`Agent messages`}
+            detail={t`Replies and completed work`}
+            value={notifications.messages}
+            disabled={!notificationsReady}
+            onChange={(messages) => void updateNotifications({ ...notifications, messages })}
+          />
+          <SettingsSwitch
+            label={t`Scheduled tasks`}
+            value={notifications.scheduledTasks}
+            disabled={!notificationsReady}
+            onChange={(scheduledTasks) =>
+              void updateNotifications({ ...notifications, scheduledTasks })
+            }
+          />
+          <SettingsSwitch
+            label={t`Needs attention`}
+            detail={t`Questions, approvals, takeover`}
+            value={notifications.needsAttention}
+            disabled={!notificationsReady}
+            onChange={(needsAttention) =>
+              void updateNotifications({ ...notifications, needsAttention })
+            }
+          />
+          {soundSwitch}
+          {hasLiveUpdateSettings() ? (
             <SettingsRow
               accessibilityRole="button"
-              onPress={() => void openLiveNotificationSettings()}
-              title={t`Notification settings`}
+              onPress={() => void openPromotedNotificationSettings()}
+              title={t`Live update settings`}
             />
-            {notificationError ? <Text style={styles.error}>{notificationError}</Text> : null}
-          </SettingsGroup>
-        ) : soundSwitch ? (
-          <SettingsGroup accessibilityLabel={t`Notifications`} label={t`Notifications`}>
-            {soundSwitch}
-          </SettingsGroup>
-        ) : null}
+          ) : null}
+          <SettingsRow
+            accessibilityRole="button"
+            onPress={() => void openLiveNotificationSettings()}
+            title={t`Notification settings`}
+          />
+          {notificationError ? <Text style={styles.error}>{notificationError}</Text> : null}
+        </SettingsGroup>
 
         <SettingsGroup>
           <SettingsSwitch
