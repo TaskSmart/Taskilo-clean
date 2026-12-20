@@ -54,7 +54,9 @@ for (const viewport of [
       }
       if (failRefresh) return route.fulfill({ status: 503 });
       return route.fulfill({
-        json: { devices: removed ? [] : [{ id: "device_1", name: "Studio Mac", connected: true }] },
+        json: {
+          devices: removed ? [] : [{ deviceId: "device_1", name: "Studio Mac", connected: true }],
+        },
       });
     });
     await page.goto(`/e2e/fixtures/paired-computers.html?desktop=1&theme=${viewport.theme}`);

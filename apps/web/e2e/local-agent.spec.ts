@@ -54,7 +54,7 @@ test("local coding agents show paired hosts, explicit grants, and offline recove
   const settings = await openUserSettings(page, "models");
   await settings.getByText("Local coding agent", { exact: true }).click();
   await chooseOption(settings.getByLabel("Connected computer"), "Fixture desktop (Offline)");
-  await expect(settings.getByText("Fixture desktop · linux", { exact: false })).toBeVisible();
+  await expect(settings.getByText("Fixture desktop (linux)", { exact: false })).toBeVisible();
   await expect(
     settings.getByText(
       "Open Taskilo desktop on Fixture desktop and reconnect it to run local tasks.",

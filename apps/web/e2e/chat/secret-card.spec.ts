@@ -33,13 +33,7 @@ test("renders masked secret card and saves without putting the value in chat", a
     )
     .toBe("waiting_input");
 
-  // threads/get can observe waiting_input before the shell realtime feed paints the ask card.
-  const card = page.getByTestId("secret-ask-card");
-  if ((await card.count()) === 0) {
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(page.getByPlaceholder(/Message/)).toBeVisible({ timeout: 15_000 });
-  }
-  await expect(card).toBeVisible({ timeout: 15_000 });
+  const card = await approveSecretRequest(page);
   await expect(card.getByText("API key", { exact: true }).first()).toBeVisible();
   await expect(card.getByText("https://api.example.test", { exact: true })).toBeVisible();
   const secretField = card.getByLabel("API key");
@@ -173,6 +167,15 @@ test("renders masked secret card and saves without putting the value in chat", a
   await captureScreenshot(page, testInfo, "secret-card-saved");
 });
 
+async function approveSecretRequest(page: Page) {
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.getByText("Allow Request secret?", { exact: true })).toBeVisible();
+  await transcript.getByRole("button", { name: "Allow once", exact: true }).click();
+  const card = page.getByTestId("secret-ask-card");
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  return card;
+}
+
 async function openSecretCard(page: Page, name: string, prompt: string) {
   const stamp = Date.now();
   await signup(page, `secret-${name}-${stamp}@rakazo.test`, "password12", "Secret Lines");
@@ -191,12 +194,7 @@ async function openSecretCard(page: Page, name: string, prompt: string) {
       { timeout: 60_000 },
     )
     .toBe("waiting_input");
-  const card = page.getByTestId("secret-ask-card");
-  if ((await card.count()) === 0) {
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(page.getByPlaceholder(/Message/)).toBeVisible({ timeout: 15_000 });
-  }
-  await expect(card).toBeVisible({ timeout: 15_000 });
+  const card = await approveSecretRequest(page);
   // Every save is rejected, so one card takes many answers; each is recorded as sent.
   const answers: string[] = [];
   const loginAnswers: Array<{ label: string; value: string; hidden: boolean }[]> = [];
@@ -426,12 +424,7 @@ test("uses a login for this run only when Save to Vault is turned off on its car
     )
     .toBe("waiting_input");
 
-  const card = page.getByTestId("secret-ask-card");
-  if ((await card.count()) === 0) {
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(page.getByPlaceholder(/Message/)).toBeVisible({ timeout: 15_000 });
-  }
-  await expect(card).toBeVisible({ timeout: 15_000 });
+  const card = await approveSecretRequest(page);
   await card.getByRole("button", { name: "Continue", exact: true }).click();
   const form = page.getByTestId("vault-editor");
   const saveToVault = form.getByRole("switch", { name: "Save to Vault" });

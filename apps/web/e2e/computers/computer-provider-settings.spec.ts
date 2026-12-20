@@ -82,7 +82,9 @@ for (const enabled of [undefined, false]) {
     await page.route("**/rpc/bootstrap", disabledComputers);
     await page.reload();
     const settings = await openUserSettings(page, "computer");
-    await expect(settings.getByText("Open Taskilo Desktop to connect a computer.")).toBeVisible();
+    await expect(
+      settings.getByRole("button", { name: "Connect a phone", exact: true }),
+    ).toBeVisible();
     await expect(settings.getByTestId("computer-provider-settings")).toHaveCount(0);
     await captureScreenshot(page, testInfo, "computer-settings-hidden");
   });

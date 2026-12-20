@@ -527,7 +527,7 @@ test("sign-in, spawn, and stop work in the shell", async ({ page }, testInfo) =>
   await page.goto("/sign-in");
   await page.getByPlaceholder("Your email address").fill(email);
   await page.getByPlaceholder("Password").fill("password12");
-  await page.getByRole("button", { name: "Continue with email" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.waitForURL(/\/app/, { timeout: 20000 });
   await expect(sidebarBotButton(page, /^Steve/)).toBeVisible();
   await expect(sidebarBotButton(page, /Scout/)).toBeVisible();
@@ -568,7 +568,8 @@ test("bot context menu pins, duplicates, edits, and confirms deletion", async ({
   await page.getByRole("button", { name: "Cancel" }).click();
   await steve.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Edit Profile" }).click();
-  await expect(page.locator("label:has-text('Name') input")).toHaveValue("Steve");
+  await page.getByRole("button", { name: "Edit name", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Steve");
   await captureScreenshot(page, testInfo, "19-edit-profile");
 });
 

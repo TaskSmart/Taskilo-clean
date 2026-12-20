@@ -35,7 +35,7 @@ for (const variant of ["desktop", "narrow-dark"] as const) {
       expect(await options.evaluate((element) => element.clientHeight <= 256)).toBe(true);
       await options.getByRole("option", { name, exact: true }).click();
       await expect(picker).toHaveText(name);
-      await expect(settings.getByRole("heading", { name: language, exact: true })).toBeVisible();
+      await expect(settings.getByRole("combobox", { name: language, exact: true })).toBeVisible();
       await expect(page.locator("html")).toHaveAttribute("lang", locale);
       await expect(page.locator("html")).toHaveAttribute("dir", locale === "he" ? "rtl" : "ltr");
     }

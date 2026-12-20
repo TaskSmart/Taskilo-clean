@@ -17,7 +17,9 @@ for (const mode of [
       app = page.getByTestId("approval-1");
     await expect(shell.getByText("Run on your computer?", { exact: true })).toBeVisible();
     await expect(shell.getByText("printf 'approved command'", { exact: false })).toBeVisible();
-    await expect(app.getByText("com.apple.Safari", { exact: true })).toBeVisible();
+    await expect(
+      app.getByText("Use com.apple.Safari on your computer?", { exact: true }),
+    ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Allow in this space", exact: true }),
     ).toHaveCount(2);

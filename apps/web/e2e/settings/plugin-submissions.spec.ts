@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { PluginSubmission, PluginSubmissionReview } from "@rakazo/contracts";
+import { chooseOption } from "../helpers/helpers";
 
 for (const viewport of [
   { width: 1440, height: 1000, theme: "light" },
@@ -94,7 +95,7 @@ for (const viewport of [
         reason: "Please document the requested permissions.",
       },
     ]);
-    await page.getByRole("combobox", { name: "Plugin submissions" }).selectOption("rejected");
+    await chooseOption(page.getByRole("combobox", { name: "Plugin submissions" }), "Rejected");
     await expect(page.getByText(row.reason!, { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(

@@ -1,13 +1,13 @@
 import { expect, test } from "@playwright/test";
 import type { AccessGrant } from "@rakazo/contracts";
-import { captureScreenshot, completeOnboarding, makeAdmin, signup } from "../helpers/helpers";
+import { captureScreenshot } from "../helpers/helpers";
 
 test("an admin grants free access to an email", async ({ page }, testInfo) => {
-  const stamp = Date.now();
-  const admin = `access-admin-${stamp}@rakazo.test`;
-  await signup(page, admin, "password12", `Access Admin ${stamp}`);
-  await completeOnboarding(page);
-
+  const admin = "owner@example.test";
+  await page.route("**/api/auth/get-session*", (route) =>
+    route.fulfill({ json: { user: { id: "access-owner", email: admin }, session: {} } }),
+  );
+  await page.route("**/rpc/me", (route) => route.fulfill({ json: { json: { isAdmin: true } } }));
   let grants: AccessGrant[] = [
     {
       id: "grant-qa",
@@ -22,8 +22,6 @@ test("an admin grants free access to an email", async ({ page }, testInfo) => {
     },
   ];
   const created: unknown[] = [];
-  await page.route("**/rpc/me", (route) => makeAdmin(route, "me"));
-  await page.route("**/rpc/bootstrap", (route) => makeAdmin(route, "bootstrap"));
   await page.route("**/rpc/accessGrants/list", (route) =>
     route.fulfill({ json: { json: grants } }),
   );
@@ -51,7 +49,7 @@ test("an admin grants free access to an email", async ({ page }, testInfo) => {
     await route.fulfill({ json: { json: grants[0] } });
   });
 
-  await page.goto("/admin/access");
+  await page.goto("http://localhost:5174/admin/access");
   const list = page.getByTestId("access-grants");
   await expect(list.getByRole("listitem")).toHaveCount(1);
   await expect(list.getByRole("listitem", { name: "qa@example.test" })).toContainText("Max");

@@ -1,11 +1,13 @@
 import { I18nProvider } from "@lingui/react";
 import { buildApprovalAskBlock } from "@rakazo/adapters/approval-ask";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { AskBlock } from "../../src/components/messages/AskCard";
 import { AskCard } from "../../src/components/messages/AskCard";
 import { bootstrapI18n, i18n } from "../../src/lib/locale/i18n";
 import { applyResolvedAppearance } from "../../src/lib/preferences/ui-appearance";
+import { queryClient } from "../../src/lib/query/query";
 import "../../src/styles.css";
 
 applyResolvedAppearance(
@@ -50,8 +52,10 @@ function Fixture() {
 }
 void bootstrapI18n("en").then(() =>
   createRoot(document.getElementById("root")!).render(
-    <I18nProvider i18n={i18n}>
-      <Fixture />
-    </I18nProvider>,
+    <QueryClientProvider client={queryClient}>
+      <I18nProvider i18n={i18n}>
+        <Fixture />
+      </I18nProvider>
+    </QueryClientProvider>,
   ),
 );
