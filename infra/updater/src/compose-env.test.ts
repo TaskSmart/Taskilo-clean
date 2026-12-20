@@ -102,6 +102,9 @@ const DENIED = {
   // Sandbox billing belongs to the API and its operator CLI.
   worker: [
     "BETTER_AUTH_SECRET",
+    "COACH_FOOD_CATALOG",
+    "COACH_RECIPE_CATALOG_KEY",
+    "RAKAZO_MAPS_SERVER_KEY",
     "DATABASE_MIGRATION_URL",
     "PAYPAL_SANDBOX_CLIENT_ID",
     "PAYPAL_SANDBOX_CLIENT_SECRET",
