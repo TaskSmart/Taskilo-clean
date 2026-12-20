@@ -1,5 +1,4 @@
-const REDACTED = "[Redacted]";
-
+export const REDACTED = "[Redacted]";
 const USER = "[user]";
 
 const REDACT_KEYS = new Set([
@@ -408,7 +407,7 @@ export function redactSensitiveText(text: string): string {
   return redacted.replace(MARK, (mark) => (mark === REDACTED_MARK ? REDACTED : USER));
 }
 
-function shouldRedactKey(key: string, value: unknown): boolean {
+export function shouldRedactKey(key: string, value: unknown): boolean {
   const normalized = key.toLowerCase().replace(/[^a-z0-9_]/g, "");
   // Only known numeric counters bypass token redaction; strings and containers may be secrets.
   if (

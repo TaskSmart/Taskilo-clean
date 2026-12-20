@@ -61,6 +61,16 @@ describe("client monitoring contract", () => {
     expect(source.stack).toContain(path);
   });
 
+  it("redacts secret-named error metadata entries inside arrays", () => {
+    const source = Object.assign(new Error("Request failed"), {
+      meta: [{ password: "example-password", nested: { token: "example-token", code: "P2002" } }],
+    });
+
+    expect(sanitizedError(source)).toHaveProperty("meta", [
+      { password: "[Redacted]", nested: { token: "[Redacted]", code: "P2002" } },
+    ]);
+  });
+
   it("scrubs spaced Windows profiles from monitoring messages and frames", () => {
     const path = "C:\\Users\\Example User\\app.js";
     const result = sanitizeMonitoringEvent({
