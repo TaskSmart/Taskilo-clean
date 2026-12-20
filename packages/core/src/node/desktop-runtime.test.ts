@@ -123,6 +123,12 @@ function fixture() {
 }
 
 describe("shared Linux desktop lifecycle", () => {
+  it("keeps quotes and line breaks in a single shell argument", () => {
+    const value = 'editor\'s notes\n$HOME * "sample"';
+    const result = fixture().run(`set -- ${shellQuote(value)}; printf '%s:%s' "$#" "$1"`);
+    expect(result.stdout).toBe(`1:${value}`);
+  });
+
   it("runs work on the matching assignment without changing its lease and preserves stdin", () => {
     const f = fixture();
     expect(f.ensure("a").status).toBe(0);

@@ -53,7 +53,7 @@ import { dispatcherFetch, fetchPairedWithDispatcher } from "../network/undici-fe
 
 import { composioMcpToolFields } from "../providers/integration/composio/composio-batch.js";
 
-import { credentialDigest } from "../secrets/credential-digest.js";
+import { cachedCredentialFingerprint } from "../secrets/credential-digest.js";
 
 import { mcpToolAppResourceUri, mcpToolVisibleToModel, readMcpApp } from "./mcp-app.js";
 
@@ -619,7 +619,7 @@ function remoteMcpSessionKey(
     options.endpoint,
     options.allowPrivateEndpoint === true,
     options.elicitation === true,
-    credentialDigest(JSON.stringify(options.headers ?? {})),
+    cachedCredentialFingerprint(JSON.stringify(options.headers ?? {})),
   ]);
 }
 
