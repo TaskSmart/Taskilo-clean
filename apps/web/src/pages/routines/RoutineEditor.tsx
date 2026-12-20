@@ -33,11 +33,9 @@ import {
   routineDraftEventTriggered,
   routineNeedsOneShotArm,
 } from "../../lib/routines/routine-draft";
-import { WatchTriggerCard } from "../RoutineWatchCard";
-
 import { RoutineRunHistory } from "./RoutineRunHistory";
-
 import { RoutineSchedule } from "./RoutineSchedule";
+import { WatchTriggerCard } from "./routine-editor/trigger-cards";
 
 export {
   draftStateFromRoutine as draftFromRoutine,
@@ -327,7 +325,10 @@ export function RoutineEditor({
 
             {draft.watch ? (
               <WatchTriggerCard
+                key={editing?.id ?? "draft"}
+                botId={bot.id}
                 watch={draft.watch}
+                savedMcp={editing?.watch?.kind === "mcp"}
                 state={editing?.watch ? editing.watchState : null}
                 onChange={(watch) => onChange({ ...draft, watch })}
                 onRemove={() => onChange({ ...draft, watch: null })}

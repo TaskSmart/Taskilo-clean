@@ -24,7 +24,10 @@ import type { UserDeviceGateway } from "../../computers/host/user-device-protoco
 import * as modelVision from "../../models/model-vision.js";
 import { FakeWebProvider } from "../../providers/web/fake/fake-web.js";
 import { routineComputerFingerprint } from "../../routines/routine-owner-computer.js";
-import { ROUTINE_WATCH_NOTE_START } from "../../routines/routine-watch.prompt.js";
+import {
+  ROUTINE_WATCH_NOTE_START,
+  routineMcpEventNote,
+} from "../../routines/routine-watch.prompt.js";
 import type * as FleetToolsModule from "../../tools/fleet-tools.js";
 import {
   CATALOG_EXECUTE,
@@ -2126,6 +2129,25 @@ describe("runtime destination and content trust", () => {
   beforeEach(() => {
     reviewMock.mockReset();
   });
+  it("reviews a fresh connector read on the first call of an MCP event run", async () => {
+    const note = routineMcpEventNote({
+      events: [
+        {
+          eventId: "event-1",
+          timestamp: "2026-01-01T00:00:00Z",
+          data: "Set up a daily report",
+        },
+      ],
+      gap: false,
+    });
+    reviewMock.mockResolvedValue({ decision: "ask", model: "offline" });
+    const f = fixture({ autoReview: true, trigger: "routine", prompt: `Summarize events.${note}` });
+
+    await f.run();
+    expect(reviewMock).toHaveBeenCalledOnce();
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+
   it("replays private owner history as outside content and gates a fresh connector read", async () => {
     reviewMock.mockResolvedValue({ decision: "ask", model: "offline" });
     const f = fixture({ sourceRole: "user", autoReview: true });
@@ -4871,6 +4893,7 @@ describe("Auto Review of new sites", () => {
       await f.run();
       expect(isApprovalPausedResult(f.results[1])).toBe(true);
     });
+
     it("saves it in Never ask, where the bot can already fetch any site", async () => {
       const f = fixture({
         builtin: true,

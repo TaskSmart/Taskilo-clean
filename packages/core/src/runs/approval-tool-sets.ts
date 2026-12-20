@@ -9,6 +9,7 @@ export const APPROVAL_EXEMPT_TOOLS = new Set([
   "request_takeover",
   "run_subagent",
   "schedule_list",
+  "schedule_events",
   "list_fleet",
 ]);
 
@@ -36,6 +37,7 @@ export const OUTSIDE_RUN_SAFE_BUILTIN_TOOLS = new Set([
   "request_takeover",
   "run_subagent",
   "schedule_list",
+  "schedule_events",
   "scratchpad_list",
   "search_history",
   "service_search",

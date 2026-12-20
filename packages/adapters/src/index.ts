@@ -105,6 +105,7 @@ export * from "./local-agent/events.js";
 export * from "./local-agent/lifecycle.js";
 export * from "./local-agent/protocol.js";
 export * from "./locks/advisory-lock.js";
+export * from "./mcp/events/event-client.js";
 export * from "./mcp/mcp-app.js";
 export * from "./mcp/mcp-connector.js";
 export * from "./mcp/mcp-emulator.js";
