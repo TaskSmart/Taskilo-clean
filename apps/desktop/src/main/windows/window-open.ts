@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { hash } from "node:crypto";
 import { MCP_SIGNIN_WINDOW_PREFIX, PAGE_WEB_APP_WINDOW } from "@rakazo/contracts";
 
 const OAUTH_POPUP_NAMES = new Set([
@@ -22,10 +22,17 @@ export function isMcpOAuthServerId(value: unknown): value is string {
 
 /** One persistent cookie jar per connected instance and server. */
 export function mcpOAuthPartition(appUrl: string, serverId: string) {
-  const digest = createHash("sha256")
-    .update(JSON.stringify([new URL(appUrl).origin, serverId]))
-    .digest("hex")
-    .slice(0, 24);
+  const url = new URL(appUrl);
+  if (
+    !["https:", "http:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    !isMcpOAuthServerId(serverId)
+  ) {
+    throw new Error("Invalid sign-in partition");
+  }
+  // Only public identifiers belong in this stable directory name. Keep the existing cookie jars.
+  const digest = hash("sha256", JSON.stringify([url.origin, serverId])).slice(0, 24);
   return `persist:rakazo-mcp-${digest}`;
 }
 

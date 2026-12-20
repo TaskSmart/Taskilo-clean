@@ -107,6 +107,25 @@ describe("user device client", () => {
     expect(upgrades).toHaveLength(0);
   });
 
+  it("refuses a remote search path before launching a command", async () => {
+    start();
+    const ws = await connection();
+    const received = frames(ws);
+    ws.send(
+      JSON.stringify({
+        type: "request",
+        id: "path",
+        request: {
+          method: "execute",
+          botId: "bot",
+          command: { argv: [path.basename(process.execPath)], env: { Path: root } },
+        },
+      }),
+    );
+    await until(() => received.length > 0);
+    expect(received[0]?.frame).toEqual({ error: "Not allowed on this computer" });
+  });
+
   it("authenticates outbound and streams request frames back by id", async () => {
     start();
     const ws = await connection();

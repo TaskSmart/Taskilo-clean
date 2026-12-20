@@ -2,7 +2,8 @@ import type { ScryptOptions } from "node:crypto";
 import {
   createCipheriv,
   createDecipheriv,
-  createHash,
+  createSecretKey,
+  hash,
   randomBytes,
   scrypt,
   scryptSync,
@@ -22,10 +23,6 @@ const VERSION_PREFIX = "v2:";
 const SALT_BYTES = 16;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
-
-function legacyKeyFrom(secret: string): Buffer {
-  return createHash("sha256").update(secret).digest();
-}
 
 const SCRYPT_OPTIONS: ScryptOptions = { N: 16_384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 /**
@@ -83,8 +80,13 @@ export class EncryptedSecretStore extends SecretChanges implements SecretStore {
   private warnedRemoteRef = false;
   private readonly derivedKeys = new Map<string, Promise<Buffer>>();
 
+  // Only the configured application key can open pre-v2 records. Keep that compatibility
+  // key in a private native key object, separate from the salted per-record write path.
+  readonly #legacyReadKey;
+
   constructor(private readonly encryptionKey: string) {
     super();
+    this.#legacyReadKey = createSecretKey(hash("sha256", encryptionKey, "buffer"));
   }
 
   describe() {
@@ -124,13 +126,13 @@ export class EncryptedSecretStore extends SecretChanges implements SecretStore {
     // every subsequent write uses the stronger versioned format above.
     const buf = Buffer.from(ciphertext, "base64");
     // Too short for its fixed parts: malformed, not a cipher error to retry.
-    if (buf.length < IV_BYTES + TAG_BYTES) {
+    if (buf.length < IV_BYTES + TAG_BYTES || buf.toString("base64") !== ciphertext) {
       throw new Error("Encrypted secret is malformed");
     }
     const iv = buf.subarray(0, IV_BYTES);
     const tag = buf.subarray(IV_BYTES, IV_BYTES + TAG_BYTES);
     const enc = buf.subarray(IV_BYTES + TAG_BYTES);
-    const decipher = createDecipheriv("aes-256-gcm", legacyKeyFrom(this.encryptionKey), iv);
+    const decipher = createDecipheriv("aes-256-gcm", this.#legacyReadKey, iv);
     decipher.setAuthTag(tag);
     return Buffer.concat([decipher.update(enc), decipher.final()]).toString("utf8");
   }

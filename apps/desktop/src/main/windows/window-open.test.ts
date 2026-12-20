@@ -64,9 +64,15 @@ describe("MCP sign-in browsers", () => {
     expect(mcpOAuthPopupServerId("_blank")).toBeNull();
   });
 
+  it("rejects credential-bearing origins and invalid server IDs before opening a persistent jar", () => {
+    expect(() => mcpOAuthPartition("https://user@example.test", "server")).toThrow();
+    expect(() => mcpOAuthPartition("https://example.test", "bad/id")).toThrow();
+    expect(() => mcpOAuthPartition("file:///tmp/local", "server")).toThrow();
+  });
+
   it("gives every server a persistent, opaque jar of its own", () => {
     const first = mcpOAuthPartition("https://first.example.test", "clx123abc");
-    expect(first).toMatch(/^persist:rakazo-mcp-[0-9a-f]{24}$/);
+    expect(first).toBe("persist:rakazo-mcp-fd3a2e028872e976f7c4a78c");
     expect(mcpOAuthPartition("https://first.example.test", "clx123abc")).toBe(first);
     expect(mcpOAuthPartition("https://first.example.test", "clx999xyz")).not.toBe(first);
     expect(mcpOAuthPartition("https://second.example.test", "clx123abc")).not.toBe(first);

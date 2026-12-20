@@ -53,7 +53,7 @@ import { dispatcherFetch, fetchPairedWithDispatcher } from "../network/undici-fe
 
 import { composioMcpToolFields } from "../providers/integration/composio/composio-batch.js";
 
-import { cachedCredentialFingerprint } from "../secrets/credential-digest.js";
+import { createCredentialTagger } from "../secrets/credential-digest.js";
 
 import { mcpToolAppResourceUri, mcpToolVisibleToModel, readMcpApp } from "./mcp-app.js";
 
@@ -394,6 +394,7 @@ type ScopedMcpSession = {
  * (`endRun`), after the idle bound, or when the transport breaks. A cache
  * belongs to the process: a run that resumes elsewhere just opens a new session. */
 export class RemoteMcpSessionCache {
+  private readonly credentialTag = createCredentialTagger();
   private readonly sessions = new Map<string, ScopedMcpSession>();
   private readonly connecting = new Map<string, Promise<ScopedMcpSession>>();
   /** Sessions already dropped from reuse whose last call is still running; the
@@ -413,7 +414,7 @@ export class RemoteMcpSessionCache {
     run: McpRun<T>,
     deadlineMs: number | null = MCP_TIMEOUT_MS,
   ): Promise<T> {
-    const key = remoteMcpSessionKey(options);
+    const key = remoteMcpSessionKey(options, this.credentialTag);
     for (let attempt = 0; ; attempt += 1) {
       const session = await this.sessionFor(key, options);
       session.inFlight += 1;
@@ -613,13 +614,14 @@ function remoteMcpSessionKey(
   options: RemoteMcpOptions & {
     sessionScope: string;
   },
+  credentialTag: (value: string) => string,
 ): string {
   return JSON.stringify([
     options.sessionScope,
     options.endpoint,
     options.allowPrivateEndpoint === true,
     options.elicitation === true,
-    cachedCredentialFingerprint(JSON.stringify(options.headers ?? {})),
+    credentialTag(JSON.stringify(options.headers ?? {})),
   ]);
 }
 

@@ -12,7 +12,7 @@ import { USER_CLOUD_AGENT_KEY_PREFIX } from "../../../cloud-agents/cloud-agent-f
 import type { McpOAuthBroker } from "../../../mcp/mcp-oauth.js";
 import { TOKEN_REFRESH_SKEW_MS } from "../../../mcp/mcp-oauth.js";
 import { listRemoteMcpTools } from "../../../mcp/remote-mcp.js";
-import { cachedCredentialFingerprint } from "../../../secrets/credential-digest.js";
+import { createCredentialTagger } from "../../../secrets/credential-digest.js";
 import type { T3CodeCloudAgentOptions } from "./t3code-cloud-agent.js";
 import { T3CodeCloudAgentProvider } from "./t3code-cloud-agent.js";
 
@@ -21,6 +21,7 @@ import { T3CodeCloudAgentProvider } from "./t3code-cloud-agent.js";
  * New launches require its OAuth and orchestrator protocol, independently of display labels.
  */
 export class T3CodeConnections implements UserCloudAgents {
+  private readonly credentialTag = createCredentialTagger();
   private readonly fingerprints = new Map<string, { until: number; result: Promise<boolean> }>();
 
   constructor(
@@ -205,7 +206,7 @@ export class T3CodeConnections implements UserCloudAgents {
   }
 
   private fingerprint(server: McpServer, token: string): Promise<boolean> {
-    const key = cachedCredentialFingerprint(
+    const key = this.credentialTag(
       JSON.stringify([server.id, server.revision, server.endpoint, token]),
     );
     const cached = this.fingerprints.get(key);

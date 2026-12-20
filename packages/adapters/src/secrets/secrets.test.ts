@@ -1,5 +1,6 @@
 import * as crypto from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { createCredentialTagger } from "./credential-digest.js";
 import { EncryptedSecretStore, isPermanentDecryptFailure } from "./secrets.js";
 
 vi.mock("node:crypto", async (importOriginal) => {
@@ -14,6 +15,13 @@ const context = {
   spaceId: "space",
   signal: new AbortController().signal,
 };
+
+it("keeps a credential tag stable only within its own cache", () => {
+  const tag = createCredentialTagger();
+  const value = tag("fixture");
+  expect(tag("fixture")).toBe(value);
+  expect(createCredentialTagger()("fixture")).not.toBe(value);
+});
 
 describe("EncryptedSecretStore", () => {
   it("derives each record's key once however often it is read", async () => {

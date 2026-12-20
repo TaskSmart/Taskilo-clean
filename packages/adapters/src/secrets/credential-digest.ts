@@ -1,10 +1,9 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, generateKeySync } from "node:crypto";
 
-const cacheKey = randomBytes(32);
-
-/** Compare secrets inside this process without leaving a reusable verifier in a cache. */
-export function cachedCredentialFingerprint(value: string): string {
-  return createHmac("sha256", cacheKey).update(value).digest("hex");
+/** Each cache has its own ephemeral MAC key. Tags cannot be correlated across cache instances. */
+export function createCredentialTagger() {
+  const key = generateKeySync("hmac", { length: 256 });
+  return (value: string) => createHmac("sha256", key).update(value).digest("hex");
 }
 
 /** Stable identifiers for persisted records and lookups shared by multiple processes. */

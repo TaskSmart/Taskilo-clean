@@ -9,10 +9,7 @@ import type {
 import { SecretNotFoundError, SecretStoreUnavailableError } from "@rakazo/adapter-kit";
 import { parseRetryAfter, readBoundedJsonResponse, retry } from "@rakazo/core";
 import { getLogger } from "@rakazo/logging";
-import {
-  cachedCredentialFingerprint,
-  credentialDigest,
-} from "../../../secrets/credential-digest.js";
+import { createCredentialTagger, credentialDigest } from "../../../secrets/credential-digest.js";
 import { SecretChanges } from "../../../secrets/secret-changes.js";
 
 export { SecretNotFoundError, SecretStoreUnavailableError } from "@rakazo/adapter-kit";
@@ -44,6 +41,7 @@ export class InfisicalSecretStore extends SecretChanges implements SecretStore {
   private token?: { value: string; expires: number };
   private login?: Promise<string>;
   private readonly cache = new Map<string, CacheEntry>();
+  private readonly credentialTag = createCredentialTagger();
   private readonly lastSeen = new Map<string, string>();
   private readonly pendingReads = new Map<string, Promise<string>>();
   private readonly reads = new Map<string, Set<{ invalidated: boolean }>>();
@@ -110,7 +108,7 @@ export class InfisicalSecretStore extends SecretChanges implements SecretStore {
     this.cache.delete(ref);
   }
   private observe(ref: string, value: string): boolean {
-    const digest = cachedCredentialFingerprint(value);
+    const digest = this.credentialTag(value);
     const previous = this.lastSeen.get(ref);
     this.lastSeen.delete(ref);
     while (this.lastSeen.size >= (this.options.cacheMaxEntries ?? 256)) {
