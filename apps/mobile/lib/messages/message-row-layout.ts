@@ -31,6 +31,7 @@ export function messageRowLayout(
       block.kind === "coach_plan" ||
       block.kind === "coach_log" ||
       block.kind === "skill_draft" ||
+      block.kind === "products" ||
       (block.kind === "ask" &&
         block.status !== "answered" &&
         Boolean(block.actions?.length) &&

@@ -11,6 +11,7 @@ import type { ChildBotBlock, PeerExchange } from "@rakazo/core";
 import {
   canMarkMessageUnread,
   copyableMessageText,
+  isMidTurnCardMessage,
   isPeerReceiptBlocks,
   liveMessageComposing,
   selectableMessageText,
@@ -219,7 +220,9 @@ export const MessageRow = memo(function MessageRow({
     const speakMessage = () => actions.speak(message);
     const select = () =>
       actions.select(
-        message.role === "user" ? messageText : selectableTextFromMarkdown(messageText),
+        message.role === "user" || isMidTurnCardMessage(message.blocks)
+          ? messageText
+          : selectableTextFromMarkdown(messageText),
       );
     const selectMessages = () => actions.startSelection(message);
     const copy = () => {

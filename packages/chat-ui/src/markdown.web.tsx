@@ -939,7 +939,9 @@ export type { ChatMarkdownProps, LinkFavicons } from "./markdown";
 export {
   LinkFaviconsContext,
   MarkdownPageLinksProvider,
+  markRemoteImageLoaded,
   RemoteImagesContext,
+  remoteImageRenders,
   useLinkFavicon,
   withBlockMentions,
 } from "./markdown";

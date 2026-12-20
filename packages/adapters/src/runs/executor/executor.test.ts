@@ -1573,6 +1573,7 @@ describe("userTurnInstructions", () => {
 
   const stableTail = [
     'For charts and data visualization, use the render_plot tool: it renders bar, line, scatter, histogram, heatmap, faceted and many more chart types from a JSON spec and attaches the PNG to the chat. Call render_plot with {"help": true} before your first chart to read the full guide.',
+    expect.stringContaining("Use show_products"),
     'For a dashboard, report, tracker or comparison, build a page with save_page (call it with {"help": true} first for the kit guide). To change a page, pass its pageId with edits or new source instead of making a new page. In your reply, mention the page by its title; never paste its source.',
     "When the user asks you to add or connect an MCP server (and gives you its details), use add_mcp_server. When add_mcp_server posts an approval card, end with one short sentence asking the user to approve it. You will be told when they connect it.",
     "Never print API keys, access tokens, or secret values. Prefer tools over claiming you already did the work.",
@@ -1875,6 +1876,7 @@ describe("userTurnInstructions", () => {
         "run_subagent",
         "archive_bot",
         "render_plot",
+        "show_products",
         "add_mcp_server",
         "message_user",
         "schedule_create",
@@ -1887,6 +1889,7 @@ describe("userTurnInstructions", () => {
     expect(text).not.toContain("request_secret");
     expect(text).not.toContain("fill_secret");
     expect(text).not.toContain("browser_act");
+    expect(text).not.toContain("show_products");
     expect(text).not.toContain("Use remember");
     expect(text).not.toContain("scratchpad_");
     expect(text).not.toContain("schedule_");
