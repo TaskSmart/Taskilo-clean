@@ -29,7 +29,7 @@ test("live page helper preserves identity, masks passwords, and reports partial 
     res.end(`<!doctype html><title>Fixture</title><p>Readable article content</p>
       <label>Name <input id="name"></label><input aria-label="Password" type="password" value="fake-test-password">
       <button id="save" onclick="this.dataset.clicks=Number(this.dataset.clicks||0)+1">Save</button>
-      <label><input type="checkbox">Agree</label><button disabled>Disabled</button>
+      <label><input type="checkbox">Agree</label><input aria-label="Disabled" disabled>
       <script>window.__rakazoPageBrowser={snapshot:()=>({title:'spoofed'})};</script>`);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -62,11 +62,23 @@ test("live page helper preserves identity, masks passwords, and reports partial 
     expect(JSON.stringify(snapshot)).not.toContain("fake-test-password");
     const ref = (snapshot: { elements: { name: string; ref: string }[] }, name: string) =>
       snapshot.elements.find((element) => element.name === name)!.ref;
-    const result = await command("act", {
+    // Unknown references reject the entire batch before it touches the page.
+    const invalid = await command("act", {
       actions: [
-        { kind: "fill", ref: ref(snapshot, "Name"), text: "Example" },
         { kind: "click", ref: ref(snapshot, "Save") },
         { kind: "click", ref: "e999999999" },
+      ],
+    });
+    expect(invalid).toMatchObject({ ok: false, completed: 0, uncertain: false });
+    await expect(page.locator("#save")).not.toHaveAttribute("data-clicks", /.+/);
+
+    // A valid reference to a disabled input fails only when the helper reaches it.
+    const current = await command("snapshot");
+    const result = await command("act", {
+      actions: [
+        { kind: "fill", ref: ref(current, "Name"), text: "Example" },
+        { kind: "click", ref: ref(current, "Save") },
+        { kind: "fill", ref: ref(current, "Disabled"), text: "Blocked" },
       ],
     });
     expect(result).toMatchObject({ ok: false, completed: 2, uncertain: false });

@@ -44,7 +44,9 @@ for (const language of [
       settings.getByRole("heading", { name: language.general, exact: true }),
     ).toBeVisible();
     await expect(
-      settings.getByRole("heading", { name: language.account, exact: true }),
+      settings
+        .getByTestId("account-card")
+        .getByRole("heading", { name: language.account, exact: true }),
     ).toBeVisible();
     await expect(settings.getByText(language.label, { exact: true })).toBeVisible();
     await expect(settings.getByRole("heading", { name: "聊天", exact: true })).toBeVisible();
