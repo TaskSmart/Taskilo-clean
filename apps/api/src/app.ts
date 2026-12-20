@@ -98,7 +98,7 @@ import { mountAuthCapabilities } from "./auth/auth-capabilities.js";
 import { mountAuthHandler } from "./auth/auth-handler.js";
 import { authLibraryLogger } from "./auth/auth-library-failures.js";
 import { scimDirectory } from "./auth/directory-route.js";
-import { requestSessions } from "./auth/request-session.js";
+import { mountPrivateResponseHeaders, requestSessions } from "./auth/request-session.js";
 import { accountLifecycleHooks } from "./auth/session-hooks.js";
 import { isTrustedOrigin, mobileAuthOrigins } from "./auth/trusted-origins.js";
 import { mountUserDeviceRoutes } from "./auth/user-devices.js";
@@ -115,6 +115,7 @@ import { homeRetentionSweep } from "./computers/home-retention.js";
 import { localSignupAdmitter, mountLocalComputerHost } from "./computers/local-settings.js";
 import { mountScreenTarget } from "./computers/screen-proxy.js";
 import { storeInboundAttachment } from "./content/artifacts.js";
+import { mountPageWebApp } from "./content/page-web-app.js";
 import { mountSharedPages } from "./content/shared-pages.js";
 import { apiEmail, emailErrorLogger } from "./email/email.js";
 import { mountEmailInboundRoute } from "./email/email-inbound.js";
@@ -760,13 +761,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     prisma,
   });
   app.use("*", sendRenewedCookies);
-  // Session and account replies must never be stored by a client or an HTTP cache.
-  for (const path of ["/api/auth/*", "/rpc/*"]) {
-    app.use(path, async (c, next) => {
-      await next();
-      c.header("cache-control", "no-store");
-    });
-  }
+  mountPrivateResponseHeaders(app);
   mountAuthCapabilities(app, { env, auth, email, billing });
   mountAppAssociation(app, env);
   app.route(
@@ -820,6 +815,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   mountScreenTarget(app, prisma, env.screenProxySecret);
   mountScriptAssets(app);
   mountSharedPages(app, { prisma, artifacts }, requestClientIp);
+  mountPageWebApp(app, { prisma, sessionActor });
   for (const [path, reason] of SYSTEM_CONTEXT_PATHS) {
     app.use(path, (_c, next) => runAsSystem(reason, next));
   }

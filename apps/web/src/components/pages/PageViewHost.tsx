@@ -30,6 +30,7 @@ import { useSave, useSpaceQueries } from "../../lib/query/query";
 
 import { errorCode } from "../../lib/query/user-error";
 import { CoachReportEntries } from "../../pages/shell/coach/coach-report-entries";
+import { PageAppButton } from "./PageAppButton";
 import { PageNotice } from "./PageNotice";
 import { PagePeople } from "./PagePeople";
 import { PageView } from "./PageView";
@@ -207,11 +208,12 @@ function OpenPage({
             }
       }
       composer={<div ref={setDockNode} />}
-      onReply={session.offerReply}
+      onReply={reply ? session.offerReply : undefined}
       onSaveState={savedState ? readerState.save : undefined}
       share={
         data && !data.ownerOnly ? (
           <>
+            <PageAppButton pageId={data.id} />
             <SharePopover
               compact={compact}
               title={data.title}

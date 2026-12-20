@@ -4,7 +4,7 @@ import type { PrismaClient } from "@rakazo/db";
 import { IsolationError, requireMembership, runAsSystem } from "@rakazo/db";
 import { enrichLogContext } from "@rakazo/logging";
 import { bestEffort } from "@rakazo/logging/best-effort";
-import type { MiddlewareHandler } from "hono";
+import type { Hono, MiddlewareHandler } from "hono";
 
 /**
  * No membership is no actor, which the RPC layer answers as 401. A database
@@ -73,22 +73,19 @@ export function requestSessions({
       c.header("set-cookie", cookie, { append: true });
     }
   };
-  const requestSession = async (request: Request, disableRefresh = false) => {
+  const requestSession = async (
+    request: Request,
+    disableRefresh = false,
+    spaceId = request.headers.get("x-rakazo-space-id"),
+  ) => {
     // The bearer plugin turns a signed `Authorization: Bearer` into the session cookie.
     const session = await readSession(request, disableRefresh);
     if (!session?.user) return null;
     const actor = await actorFromMembership(
-      requireMembership(
-        prisma,
-        session.user,
-        request.headers.get("x-rakazo-space-id"),
-        session.session,
-        operatorEmail,
-      ),
+      requireMembership(prisma, session.user, spaceId, session.session, operatorEmail),
     );
     if (operatorEmail && actor && !disableRefresh) recordRequest(session.session.id, actor.userId);
     if (actor) return { actor, sessionId: session.session.id };
-    const spaceId = request.headers.get("x-rakazo-space-id");
     if (!spaceId || disableRefresh) return null;
     // A deletion claim ends ordinary access. Only the RPC recovery paths
     // may use this separate membership, never HTTP handlers or streams.
@@ -104,11 +101,24 @@ export function requestSessions({
       }
     );
   };
-  /** The signed-in member, added to the request's log context; null answers 401. */
-  const sessionActor = async (request: Request) => {
-    const actor = (await requestSession(request))?.actor ?? null;
+  /**
+   * The signed-in member, added to the request's log context; null answers 401. A request the
+   * browser makes itself carries no Space header, so its route may name the Space instead.
+   */
+  const sessionActor = async (request: Request, spaceId?: string | null) => {
+    const actor = (await requestSession(request, false, spaceId ?? undefined))?.actor ?? null;
     if (actor) enrichLogContext({ "user.id": actor.userId, "space.id": actor.spaceId });
     return actor;
   };
   return { readSession, sendRenewedCookies, requestSession, sessionActor };
+}
+
+export function mountPrivateResponseHeaders(app: Hono) {
+  // Session and account replies must never be stored by a client or an HTTP cache.
+  for (const path of ["/api/auth/*", "/rpc/*"]) {
+    app.use(path, async (c, next) => {
+      await next();
+      c.header("cache-control", "no-store");
+    });
+  }
 }
