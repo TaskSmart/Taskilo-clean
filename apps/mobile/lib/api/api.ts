@@ -325,28 +325,28 @@ async function sendRpc<T>(
             ),
           options.timeoutMs ?? RPC_TIMEOUT_MS,
         );
-  // Bind recovery to the Space + selection epoch this request was sent with:
-  // a 401 arriving after the user switched Spaces — including A → B → A —
-  // belongs to a stale request and must not touch the current selection.
-  const requestHeaders = recoveringSpace
-    ? await authHeaders(null)
-    : (consentContext?.headers ?? (await authHeaders()));
-  const requestSpaceId = requestHeaders["x-rakazo-space-id"];
-  const endpointCurrent = () =>
-    endpointChanges === 0 &&
-    requestApiBase === currentApiBase() &&
-    requestEndpointGeneration === endpointGeneration &&
-    (consentContext?.endpointGeneration === undefined ||
-      consentContext.endpointGeneration === endpointGeneration);
-  // The outgoing call is closed before its credentials and server are replaced.
-  // Allow only the pinned hang-up to leave. Its response stays subject to the usual checks.
-  const closingPinnedCall =
-    proc === "threads/endCall" &&
-    endpointChanges > 0 &&
-    requestApiBase === currentApiBase() &&
-    options.requestContext?.sessionGeneration === currentSessionGeneration() &&
-    Boolean(options.requestContext.headers.authorization);
   try {
+    // Bind recovery to the Space + selection epoch this request was sent with:
+    // a 401 arriving after the user switched Spaces — including A → B → A —
+    // belongs to a stale request and must not touch the current selection.
+    const requestHeaders = recoveringSpace
+      ? await authHeaders(null)
+      : (consentContext?.headers ?? (await authHeaders()));
+    const requestSpaceId = requestHeaders["x-rakazo-space-id"];
+    const endpointCurrent = () =>
+      endpointChanges === 0 &&
+      requestApiBase === currentApiBase() &&
+      requestEndpointGeneration === endpointGeneration &&
+      (consentContext?.endpointGeneration === undefined ||
+        consentContext.endpointGeneration === endpointGeneration);
+    // The outgoing call is closed before its credentials and server are replaced.
+    // Allow only the pinned hang-up to leave. Its response stays subject to the usual checks.
+    const closingPinnedCall =
+      proc === "threads/endCall" &&
+      endpointChanges > 0 &&
+      requestApiBase === currentApiBase() &&
+      options.requestContext?.sessionGeneration === currentSessionGeneration() &&
+      Boolean(options.requestContext.headers.authorization);
     if (!endpointCurrent() && !closingPinnedCall)
       throw new Error(translate("The server changed while starting the request"));
     if (

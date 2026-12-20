@@ -47,6 +47,7 @@ import { configureUnsentSends } from "../thread/send/thread-feedback.js";
 import {
   authHeaders,
   captureApiRequestContext,
+  configureClientBuild,
   confirmIdentity,
   currentApiBase,
   fetchAccountSecurity,
@@ -3386,6 +3387,27 @@ describe("mobile API requests", () => {
     vi.mocked(resumeLiveNotifications).mockClear();
     await restoreSessionToken("");
   });
+
+  it("cleans up the RPC when building auth headers fails", async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const removeAbortListener = vi.spyOn(controller.signal, "removeEventListener");
+    const failure = new Error("build headers unavailable");
+    configureClientBuild({
+      headers: () => {
+        throw failure;
+      },
+      onUpdateRequired: () => {},
+    });
+    try {
+      await expect(rpc("bots/list", {}, { signal: controller.signal })).rejects.toBe(failure);
+      expect(removeAbortListener).toHaveBeenCalledWith("abort", expect.any(Function));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      configureClientBuild({ headers: () => ({}), onUpdateRequired: () => {} });
+    }
+  });
+
   it("rejects an expired account session without sending the selected Space", async () => {
     const store = new Map<string, string>([
       ["rakazo.session_token", "expired-token"],
