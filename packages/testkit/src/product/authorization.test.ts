@@ -253,9 +253,9 @@ describeWithDatabase("API authorization and resource isolation", () => {
     expect(await rpc(app, owner, "routines/listForMentions", { botIds }, space.id)).toEqual(
       ownerShared,
     );
-    expect(await rpc(app, peer, "routines/listForMentions", { botIds }, space.id)).toEqual(
-      peerShared,
-    );
+    expect(
+      await rpc(app, peer, "routines/listForMentions", { botIds: [other.id, ...botIds] }, space.id),
+    ).toEqual([...peerShared].reverse());
     const crossRows = await rpc<unknown[]>(
       app,
       owner,

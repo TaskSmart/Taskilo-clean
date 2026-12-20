@@ -187,10 +187,12 @@ export function routinesRoutes(ctx: RouterContext) {
           where: { botId: { in: bots.map((bot) => bot.id) }, spaceId: actor.spaceId },
         });
         const views = await routineViews(deps, actor, rows);
-        return bots.map((bot) => ({
-          botId: bot.id,
-          routines: views.filter((routine) => routine.botId === bot.id),
-        }));
+        const byBot = new Map(bots.map(({ id }) => [id, [] as typeof views]));
+        for (const routine of views) byBot.get(routine.botId)?.push(routine);
+        return [...new Set(input.botIds)].flatMap((botId) => {
+          const routines = byBot.get(botId);
+          return routines ? [{ botId, routines }] : [];
+        });
       }),
       history: authed.routines.history.handler(async ({ context, input }) =>
         listRoutineRuns(deps.prisma, context.actor, input.routineId, input.before, input.limit),
