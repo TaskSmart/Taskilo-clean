@@ -555,7 +555,10 @@ test("bot context menu pins, duplicates, edits, and confirms deletion", async ({
   await page.getByRole("menuitem", { name: "Mark as Read" }).click();
   await steve.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Pin", exact: true }).click();
-  await steve.click({ button: "right" });
+  const tile = page
+    .locator('[data-sidebar-group$="pinned"]')
+    .getByRole("button", { name: "Steve", exact: true });
+  await tile.click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Unpin", exact: true })).toBeVisible();
   await page.getByRole("menuitem", { name: "Duplicate" }).click();
   await expect(page.getByText("Steve copy").first()).toBeVisible();

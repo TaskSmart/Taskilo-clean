@@ -1,6 +1,7 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Button, Disclosure, Input, Label, OptionSelect, Switch } from "@rakazo/ui-web";
 import { useEffect, useState } from "react";
+import { ModelConnectionTest } from "../../components/ModelConnectionPreflightNotice";
 import { SubscriptionSignInSteps } from "../../components/models/SubscriptionSignInSteps";
 import { CompatibleKeyField } from "./compatible-key-field";
 
@@ -261,6 +262,16 @@ export function ConnectionControls({
         </div>
       ) : null}
 
+      {selected && !oauth ? (
+        <ModelConnectionTest
+          provider={selected.provider}
+          modelId={modelId || selected.id}
+          apiKey={keyFolded ? "" : apiKey}
+          subscription={subscriptionSignIn}
+          catalogProbe={selected.catalogProbe}
+          disabled={busy}
+        />
+      ) : null}
       {selected?.auth === "oauth" && !subscriptionSignIn ? (
         <p className="mt-5 text-body-sm leading-[1.5] text-muted-foreground first:mt-0">
           <Trans>

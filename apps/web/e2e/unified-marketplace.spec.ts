@@ -62,6 +62,9 @@ for (const viewport of [
         input = route.request().postDataJSON()?.json;
       let result: unknown;
       switch (procedure) {
+        case "spaces/list":
+          result = [];
+          break;
         case "marketplace/catalog":
           result = { entries, unavailableRegistries: [], skippedEntries: 0 };
           break;
@@ -79,6 +82,7 @@ for (const viewport of [
           break;
         case "connections/list":
         case "connections/tools":
+        case "capabilities/sourcePresets":
         case "capabilities/list":
         case "mcp/servers/list":
         case "mcp/assignments/list":
@@ -150,19 +154,18 @@ for (const viewport of [
     });
     await page.goto(`/e2e/fixtures/unified-marketplace.html?theme=${viewport.theme}`);
     await expect(page.getByRole("button", { name: "Fixture App", exact: true })).toHaveCount(1);
-    await expect(page.getByRole("button", { name: /Planning notes/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Planning notes/ })).toBeVisible();
     await expect(page.getByText("Writing pack", { exact: true })).toHaveCount(0);
     await captureScreenshot(page, testInfo, `combined-browse-${viewport.name}`);
     await page.getByRole("button", { name: "Fixture App", exact: true }).click();
     await expect(page.getByRole("button", { name: "Uninstall", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "View skills", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Add skills", exact: true })).toBeVisible();
     await expect(page.getByText("fixture-recipe", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Connect tools", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Back", exact: true }).click();
-    await expect(page.getByTestId("connection-detail")).toBeVisible();
-    await page.getByRole("button", { name: "Back", exact: true }).click();
-    await page.getByRole("button", { name: /Planning notes/ }).click();
-    await expect(page.getByRole("button", { name: "Connect tools", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: /^Planning notes/ }).click();
+    await expect(page.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Close integrations", exact: true }).click();
     await page.getByRole("button", { name: "Open skills", exact: true }).click();
     await page.getByRole("button", { name: /Built-in recipe/ }).click();

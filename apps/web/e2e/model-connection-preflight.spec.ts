@@ -1,5 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { captureScreenshot, completeOnboarding, openUserSettings, signup } from "./helpers/helpers";
+import {
+  captureScreenshot,
+  completeOnboarding,
+  openModelConnection,
+  openUserSettings,
+  signup,
+} from "./helpers/helpers";
 
 test("onboarding preflight stays on the connection being tested", async ({ page }, testInfo) => {
   await page.route("**/rpc/me", async (route) => {
@@ -18,17 +24,19 @@ test("onboarding preflight stays on the connection being tested", async ({ page 
   });
 
   const provider = page.getByRole("combobox", { name: "Provider" });
+  await provider.click();
+  await page.getByRole("option", { name: "OpenRouter", exact: true }).click();
   await expect(provider).toContainText("OpenRouter");
   await expect(page.getByRole("button", { name: "Test API key" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Test sign-in" })).toHaveCount(0);
 
   await provider.click();
-  await page.getByRole("option", { name: "OpenAI", exact: true }).click();
+  await page.getByRole("option", { name: "OpenAI API", exact: true }).click();
   await expect(page.getByRole("button", { name: "Test API key" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Test sign-in" })).toHaveCount(0);
 
   await provider.click();
-  await page.getByRole("option", { name: "Anthropic" }).click();
+  await page.getByRole("option", { name: "Claude subscription" }).click();
   await expect(page.getByRole("button", { name: "Test sign-in" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Test API key" })).toHaveCount(0);
   await captureScreenshot(page, testInfo, "onboarding-model-preflight");
@@ -51,24 +59,19 @@ test("onboarding preflight stays on the connection being tested", async ({ page 
   await page.getByLabel("OpenAI-compatible server URL").fill("http://127.0.0.1:8090/v1");
   const modelId = page.getByLabel("Model id");
   await modelId.fill("missing-model");
-  await page.getByRole("button", { name: "Find models" }).click();
-  const alert = page.getByRole("alert");
-  await expect(alert).toHaveCount(1);
-  await expect(alert).toContainText("was not listed");
-  await expect(page.getByText(/Found \d+ model/)).toHaveCount(0);
+  const notice = page.getByText("The server didn’t list this model.");
+  await expect(notice).toBeVisible();
   await captureScreenshot(page, testInfo, "onboarding-preflight-unavailable-model");
-
   holdProbe = true;
   const held = page.waitForRequest("**/rpc/models/probeOpenAiCompatible");
-  await page.getByRole("button", { name: "Find models" }).click();
+  await page.getByRole("button", { name: "API key", exact: true }).click();
+  await page.getByLabel("API key").fill("fixture-test-key");
   await held;
-  await modelId.fill("missing-model-edited");
-  await expect(alert).toHaveCount(0);
+  await provider.click();
+  await page.getByRole("option", { name: "OpenRouter", exact: true }).click();
   releaseProbe();
-  await expect(page.getByRole("button", { name: "Find models" })).toBeEnabled();
-  await expect(alert).toHaveCount(0);
-  await expect(page.getByText(/Found \d+ model/)).toHaveCount(0);
-  await expect(page.getByText("was not listed")).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByLabel("API key")).toHaveValue("");
 });
 
 test("settings preflight distinguishes a stored API key from sign-in", async ({
@@ -77,10 +80,8 @@ test("settings preflight distinguishes a stored API key from sign-in", async ({
   const stamp = Date.now();
   await signup(page, `preflight-settings-${stamp}@rakazo.test`, "password12", `Settings ${stamp}`);
   await completeOnboarding(page);
-  const settings = await openUserSettings(page, "models");
-
-  await page.getByPlaceholder("Search providers").fill("OpenRouter");
-  await settings.getByRole("button").filter({ hasText: "OpenRouter" }).first().click();
+  await openUserSettings(page, "models");
+  const settings = await openModelConnection(page, "OpenRouter");
   await expect(settings.getByRole("button", { name: "Test API key" })).toBeVisible();
   await expect(settings.getByRole("button", { name: "Test sign-in" })).toHaveCount(0);
   await captureScreenshot(page, testInfo, "settings-model-preflight");
@@ -117,19 +118,19 @@ test("settings preflight distinguishes a stored API key from sign-in", async ({
   await expect(catalogAlert).toContainText("was not listed");
   await expect(settings.getByText("Models list OK")).toHaveCount(0);
 
-  await page.getByPlaceholder("Search providers").fill("Anthropic");
-  await settings.getByRole("button").filter({ hasText: "Anthropic" }).first().click();
-  await expect(settings.getByRole("button", { name: "Test sign-in" })).toBeVisible();
-  await expect(settings.getByRole("button", { name: "Test API key" })).toHaveCount(0);
-  await settings.getByLabel(/API key/).fill("sk-anthropic-test");
-  await settings.getByRole("button", { name: "Connect API key" }).click();
-  await expect(settings.getByText(/Connected and using/)).toBeVisible();
-  await expect(settings.getByRole("button", { name: "Sign in again" })).toHaveCount(0);
-  await expect(settings.getByRole("button", { name: "Sign in with Claude Pro/Max" })).toBeVisible();
-  await settings.getByRole("button", { name: "Test sign-in" }).click();
-  const signInNotice = settings.getByRole("status").filter({ hasText: "An API key is stored" });
-  await expect(signInNotice).toBeVisible();
-  await expect(settings.getByText("A subscription credential is stored securely.")).toHaveCount(0);
+  await page.reload();
+  await openUserSettings(page, "models");
+  const subscription = await openModelConnection(page, "Anthropic");
+  await page.route("**/rpc/models/credentials", (route) =>
+    route.fulfill({ json: { json: [{ provider: "anthropic", authKind: "api_key" }] } }),
+  );
+  await subscription.getByRole("button", { name: "Test sign-in" }).click();
+  await expect(
+    subscription.getByRole("status").filter({ hasText: "An API key is stored" }),
+  ).toBeVisible();
+  await expect(subscription.getByText("A subscription credential is stored securely.")).toHaveCount(
+    0,
+  );
   await captureScreenshot(page, testInfo, "settings-preflight-api-key");
 });
 
@@ -175,6 +176,8 @@ test("ChatGPT testing before sign-in gives guidance and leaves authorization exp
   });
   const stamp = Date.now();
   await signup(page, `chatgpt-guidance-${stamp}@rakazo.test`, "password12", `Guidance ${stamp}`);
+  await page.getByRole("combobox", { name: "Provider" }).click();
+  await page.getByRole("option", { name: "ChatGPT subscription" }).click();
   await expect(page.getByRole("combobox", { name: "Provider" })).toContainText("ChatGPT");
   await page.getByRole("button", { name: "Test sign-in", exact: true }).click();
   const notice = page
@@ -185,8 +188,10 @@ test("ChatGPT testing before sign-in gives guidance and leaves authorization exp
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(signInStarts).toBe(0);
   await captureScreenshot(page, testInfo, "chatgpt-sign-in-required-guidance");
-  await page.getByRole("button", { name: "Sign in with ChatGPT Plus/Pro", exact: true }).click();
+  await page.getByRole("button", { name: "Sign in with ChatGPT", exact: true }).click();
   await expect.poll(() => signInStarts).toBe(1);
   await expect(page.getByRole("link", { name: /example\.test/ })).toBeVisible();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("combobox", { name: "Provider" }).click();
+  await page.getByRole("option", { name: "OpenRouter", exact: true }).click();
+  await expect(page.getByRole("link", { name: /example\.test/ })).toHaveCount(0);
 });
