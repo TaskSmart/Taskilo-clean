@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Actor, RpcInput, RpcOutput } from "@rakazo/contracts";
 import { CoachPlanProposal } from "@rakazo/contracts";
+import { coachWeeklySchedule } from "@rakazo/core";
 import type { CoachModel } from "./coach-model.js";
 import { coachGeneratePlanInstructions } from "./generate-plan.prompt.js";
 import { draftCoachPlan } from "./review-plan.js";
@@ -22,7 +23,15 @@ export function generateCoachPlan(
     ),
     failure: "Coach couldn’t prepare a plan. Try again or build one manually.",
     signal,
-  }).then((proposal) => draftCoachPlan(randomUUID(), proposal));
+  }).then((proposal) => {
+    if (preferences.weekdays?.length) {
+      const schedule = coachWeeklySchedule(proposal.days.length, preferences.weekdays);
+      proposal.days.forEach((day, i) => {
+        day.weekdays = schedule[i];
+      });
+    }
+    return draftCoachPlan(randomUUID(), proposal);
+  });
 }
 
 export function starterCoachPlan(): Promise<RpcOutput<"coach/starterPlan">> {

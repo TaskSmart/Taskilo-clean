@@ -3,7 +3,16 @@ import { BOT_TEMPLATE_IMPORT_KEY_PREFIX, COACH_TEMPLATE_ID } from "@rakazo/contr
 import { ClientError } from "@rakazo/core";
 import type { PrismaClient } from "../database/client.js";
 
-const coachImportKey = `${BOT_TEMPLATE_IMPORT_KEY_PREFIX}${COACH_TEMPLATE_ID}`;
+export const coachImportKey = `${BOT_TEMPLATE_IMPORT_KEY_PREFIX}${COACH_TEMPLATE_ID}`;
+
+/** Cross-Space rosters read as system, so filter before loading chat previews too. */
+export function visibleCoachFilter(userId: string) {
+  return {
+    agentImports: {
+      none: { source: "template", importKey: coachImportKey, userId: { not: userId } },
+    },
+  };
+}
 type CoachOwner = Pick<Actor, "spaceId" | "userId">;
 type CoachAccessDb = Pick<PrismaClient, "space" | "agentImport">;
 

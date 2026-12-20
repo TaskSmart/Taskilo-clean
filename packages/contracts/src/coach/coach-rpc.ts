@@ -2,6 +2,7 @@ import { oc } from "@orpc/contract";
 import * as z from "zod";
 import { CoachActivityTarget } from "./coach-activity.js";
 import { CoachImportFile, CoachImportKind, CoachImportPreview } from "./coach-import.js";
+import { CoachMapLookup, CoachMapResult } from "./coach-location.js";
 import {
   CoachBarcode,
   CoachDraftStatus,
@@ -9,6 +10,7 @@ import {
   CoachMealEntry,
   CoachMealEstimate,
   CoachPlannedMealEntry,
+  CoachRecipeDraft,
   CoachRecipeEntry,
   CoachWorkoutEntry,
 } from "./coach-log.js";
@@ -39,6 +41,49 @@ const identifier = z.string().min(1).max(120);
 const date = z.iso.date();
 const quantity = z.number().min(0).max(100_000);
 export const COACH_PHOTO_MAX_BASE64 = 950_000;
+export const CoachIngredientScan = z.object({ ingredients: z.array(title).max(40) });
+export const CoachGeneratedRecipe = CoachRecipeDraft.extend({
+  instructions: z.string().trim().min(1).max(2000),
+  servings: z.number().int().min(1).max(12),
+});
+const point = z.tuple([z.number().int().min(4).max(96), z.number().int().min(4).max(96)]);
+const pose = z.object({
+  head: point,
+  neck: point,
+  hip: point,
+  elbow: point,
+  hand: point,
+  knee: point,
+  foot: point,
+});
+export const CoachDiagram = z.object({ start: pose, end: pose });
+export type CoachDiagram = z.infer<typeof CoachDiagram>;
+export const CoachVideo = z
+  .string()
+  .trim()
+  .max(2048)
+  .url()
+  .refine((value) => {
+    try {
+      const url = new URL(value);
+      return url.protocol === "https:" && !url.username && !url.password;
+    } catch {
+      return false;
+    }
+  });
+export const CoachGuide = z.object({
+  video: CoachVideo.optional(),
+  picture: z
+    .discriminatedUnion("kind", [
+      z.object({
+        kind: z.literal("photo"),
+        jpeg: z.string().max(COACH_PHOTO_MAX_BASE64).startsWith("/9j/").base64(),
+      }),
+      z.object({ kind: z.literal("diagram"), drawing: CoachDiagram }),
+    ])
+    .optional(),
+});
+export type CoachGuide = z.infer<typeof CoachGuide>;
 export const COACH_ACTIVE_PLAN_ID = "86a18bad-5437-431c-91d7-acc94200af23";
 export const COACH_PREFERENCES_RECORD_ID = "preferences";
 
@@ -213,6 +258,7 @@ const coachSummary = z.object({
   sleepMinutes: z.number().int().nonnegative().nullable().optional(),
   distanceMeters: z.number().int().nonnegative().nullable().optional(),
   activeKcal: z.number().int().nonnegative().nullable().optional(),
+  restingHeartRate: z.number().int().min(25).max(220).nullable().optional(),
   /** The phone each shown health value came from; a manual value has none. */
   healthSources: z.partialRecord(CoachHealthMetric, CoachDeviceSource).optional(),
   /** The daily target in effect on the date: the latest one set on or before it. */
@@ -304,6 +350,19 @@ export const coachRpc = {
       .input(context.extend({ query: z.string().trim().min(1).max(120) }))
       .output(z.object({ foods: z.array(CoachEntry) })),
     activePlan: oc.input(context).output(CoachEntry.nullable()),
+    guide: oc
+      .input(context.extend({ exerciseId: identifier }))
+      .output(z.object({ revision: z.number().int().nonnegative(), guide: CoachGuide })),
+    saveGuide: oc
+      .input(
+        context.extend({
+          exerciseId: identifier,
+          expectedRevision: z.number().int().nonnegative(),
+          guide: CoachGuide,
+        }),
+      )
+      .output(z.object({ revision: z.number().int().positive(), guide: CoachGuide })),
+    drawExercise: oc.input(context.extend({ name: title })).output(CoachDiagram),
     preferences: oc.input(context).output(CoachPreferenceRecord.nullable()),
     savePreferences: oc
       .input(
@@ -332,6 +391,7 @@ export const coachRpc = {
         }),
       )
       .output(z.object({ imported: z.number().int().nonnegative() })),
+    location: oc.input(context.extend(CoachMapLookup.shape)).output(CoachMapResult),
     today: oc.input(context.extend({ date })).output(coachSummary),
     progress: oc
       .input(context.extend({ through: date, days: z.literal([7, 28]).optional() }))
@@ -392,6 +452,26 @@ export const coachRpc = {
         }),
       )
       .output(z.object({ ok: z.literal(true) })),
+    scanIngredients: oc
+      .input(
+        context.extend({
+          photo: z.string().min(1).max(COACH_PHOTO_MAX_BASE64),
+        }),
+      )
+      .output(CoachIngredientScan),
+    generateRecipe: oc
+      .input(
+        context.extend({
+          ingredients: z.string().trim().min(1).max(2400),
+          cuisine: z.string().trim().max(80),
+          meal: z.enum(["any", "breakfast", "lunch", "dinner", "snack"]),
+          diet: z.enum(["any", "vegetarian", "vegan"]),
+          highProtein: z.boolean(),
+          servings: z.number().int().min(1).max(12),
+          notes: z.string().trim().max(600),
+        }),
+      )
+      .output(CoachGeneratedRecipe),
     mealEstimate: oc
       .input(
         context

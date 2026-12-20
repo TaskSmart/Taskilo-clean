@@ -80,7 +80,7 @@ export function CoachSaveReport({
     <div className="grid gap-2">
       <div className="flex items-end gap-2">
         <Field className="flex-1">
-          <FieldLabel htmlFor={id}>{t`Report`}</FieldLabel>
+          <FieldLabel htmlFor={id}>{t`Metric`}</FieldLabel>
           <OptionSelect
             id={id}
             value={metric}

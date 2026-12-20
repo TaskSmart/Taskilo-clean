@@ -1,7 +1,7 @@
 import { useLingui } from "@lingui/react/macro";
 import type { CoachPlanReview, CoachPreferenceRecord, CoachUnits } from "@rakazo/contracts";
 import { CoachPlanPreferences, CoachPreferences } from "@rakazo/contracts";
-import { ensureAiDataConsent } from "@rakazo/core";
+import { coachWeeklySchedule, ensureAiDataConsent } from "@rakazo/core";
 import { useState } from "react";
 import { ActivityIndicator } from "react-native";
 import { refreshCoachReads } from "../../lib/api/roster-signals";
@@ -12,6 +12,7 @@ import { SettingsGroup, SettingsRow } from "../settings/settings-group";
 import { MenuPicker } from "../ui/menu-picker";
 import { CoachField, CoachNumber } from "./coach-native-fields";
 import { NativeProgramImport } from "./coach-native-program-import";
+import { NativeWeekdayPicker } from "./coach-native-weekdays";
 
 type PlanBuilderProps = {
   botId: string;
@@ -45,6 +46,7 @@ function PlanForm(props: PlanBuilderProps & { initial: CoachPreferenceRecord | n
     goal: saved?.goal ?? "",
     equipment: saved?.equipment ?? "",
     days: saved?.days ?? 3,
+    weekdays: saved?.weekdays ?? [],
     minutes: saved?.minutes ?? 30,
   });
   const [units, setUnits] = useState<CoachUnits>(saved?.units ?? "metric");
@@ -55,6 +57,7 @@ function PlanForm(props: PlanBuilderProps & { initial: CoachPreferenceRecord | n
     goal: input.goal,
     equipment: input.equipment.trim() || undefined,
     days: input.days || undefined,
+    weekdays: input.weekdays.length ? input.weekdays : undefined,
     minutes: input.minutes || undefined,
     units,
   });
@@ -80,7 +83,20 @@ function PlanForm(props: PlanBuilderProps & { initial: CoachPreferenceRecord | n
       });
       return send("coach/generatePlan", { botId, preferences }, { timeoutMs: 95_000 });
     },
-    onSaved: mode === "build" ? props.onReview : undefined,
+    onSaved:
+      mode === "build"
+        ? (draft) => {
+            if (!input.weekdays.length) return props.onReview(draft);
+            const schedule = coachWeeklySchedule(draft.entry.days.length, input.weekdays);
+            props.onReview({
+              ...draft,
+              entry: {
+                ...draft.entry,
+                days: draft.entry.days.map((day, i) => ({ ...day, weekdays: schedule[i] })),
+              },
+            });
+          }
+        : undefined,
   });
   return (
     <>
@@ -99,8 +115,23 @@ function PlanForm(props: PlanBuilderProps & { initial: CoachPreferenceRecord | n
       <CoachNumber
         label={t`Days per week`}
         value={input.days || null}
-        onChange={(days) => setInput({ ...input, days: days ?? 0 })}
+        onChange={(days) =>
+          setInput({
+            ...input,
+            weekdays: days === input.weekdays.length ? input.weekdays : [],
+            days: days ?? 0,
+          })
+        }
       />
+
+      <NativeWeekdayPicker
+        sessionName={t`weekly training`}
+        value={input.weekdays}
+        onChange={(weekdays) =>
+          setInput({ ...input, weekdays, days: weekdays.length || input.days })
+        }
+      />
+
       <CoachNumber
         label={t`Minutes per session`}
         value={input.minutes || null}

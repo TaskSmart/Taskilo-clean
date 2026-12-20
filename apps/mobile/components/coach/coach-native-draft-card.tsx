@@ -7,7 +7,7 @@ import { useScreenQuery } from "../../lib/query/screen-query";
 import type { NativeReviewCardState } from "../review/native-review-card";
 import { NativeReviewCard } from "../review/native-review-card";
 
-export type CoachDraftKind = "plan" | "meal" | "workout" | "recipe" | "menu";
+export type CoachDraftKind = "plan" | "water" | "meal" | "workout" | "recipe" | "menu";
 
 /** One card in a Coach message. Without `draftId` the server answers only a single-card message. */
 export type CoachDraftCardRef = { messageId: string; draftId?: string };
@@ -86,14 +86,16 @@ export function NativeCoachDraftCard({
                 ? entry?.kind === "plan" && entry.active
                   ? t`Plan activated`
                   : t`Plan saved`
-                : kind === "meal"
-                  ? t`Meal saved`
-                  : kind === "recipe"
-                    ? t`Recipe saved`
-                    : kind === "menu"
-                      ? t`Menu saved`
-                      : t`Workout saved`,
-            detail: entry?.name ?? name,
+                : kind === "water"
+                  ? t`Water saved`
+                  : kind === "meal"
+                    ? t`Meal saved`
+                    : kind === "recipe"
+                      ? t`Recipe saved`
+                      : kind === "menu"
+                        ? t`Menu saved`
+                        : t`Workout saved`,
+            detail: entry?.kind === "water" ? t`${entry.ml} mL` : (entry?.name ?? name),
             note: status === "superseded" ? t`The active plan has changed since.` : undefined,
             action:
               kind === "menu"
@@ -112,13 +114,15 @@ export function NativeCoachDraftCard({
               action:
                 kind === "plan"
                   ? t`Review plan`
-                  : kind === "meal"
-                    ? t`Review meal`
-                    : kind === "recipe"
-                      ? t`Review recipe`
-                      : kind === "menu"
-                        ? t`Review menu`
-                        : t`Review workout`,
+                  : kind === "water"
+                    ? t`Review water`
+                    : kind === "meal"
+                      ? t`Review meal`
+                      : kind === "recipe"
+                        ? t`Review recipe`
+                        : kind === "menu"
+                          ? t`Review menu`
+                          : t`Review workout`,
             };
   return <NativeReviewCard state={state} onOpen={open} />;
 }

@@ -65,6 +65,9 @@ export function NativeTripEditor({
       ...entry,
       items: entry.items.map((item, at) => (at === index ? { ...item, ...patch } : item)),
     });
+  const [expanded, setExpanded] = useState<number | null>(() =>
+    entry.items.length === 1 && !entry.items[0]?.name ? 0 : null,
+  );
   const total = coachTripTotal(entry.items);
   return (
     <>
@@ -87,38 +90,58 @@ export function NativeTripEditor({
       />
       {entry.items.map((item, index) => (
         <View key={index} style={{ gap: 8 }}>
-          <CoachField
-            label={t`Item`}
-            maxLength={120}
-            value={item.name}
-            onChangeText={(name) => changeItem(index, { name })}
-          />
-          <CoachNumber
-            label={t`Quantity`}
-            value={item.quantity || null}
-            onChange={(quantity) => changeItem(index, { quantity: quantity ?? 0 })}
-          />
-          <CoachField
-            label={t`Unit`}
-            maxLength={48}
-            value={item.unit}
-            onChangeText={(unit) => changeItem(index, { unit })}
-          />
-          <CoachNumber
-            label={t`Price`}
-            value={item.price}
-            onChange={(price) => changeItem(index, { price })}
-          />
-          {entry.items.length > 1 ? (
-            <SettingsGroup>
-              <SettingsRow
-                destructive
-                title={t`Remove item`}
-                onPress={() =>
-                  edit({ ...entry, items: entry.items.filter((_, at) => at !== index) })
-                }
+          <SettingsGroup>
+            <SettingsRow
+              title={item.name.trim() || t`Item ${index + 1}`}
+              detail={
+                item.quantity > 0
+                  ? [item.quantity, item.unit].join(" ").trim()
+                  : t`Enter a quantity`
+              }
+              value={item.price === null ? undefined : String(item.price)}
+              chevron={expanded === index ? "down" : "right"}
+              accessibilityState={{ expanded: expanded === index }}
+              onPress={() => setExpanded(expanded === index ? null : index)}
+            />
+          </SettingsGroup>
+          {expanded === index ? (
+            <>
+              <CoachField
+                label={t`Item`}
+                maxLength={120}
+                value={item.name}
+                onChangeText={(name) => changeItem(index, { name })}
               />
-            </SettingsGroup>
+              <CoachNumber
+                label={t`Quantity`}
+                value={item.quantity || null}
+                onChange={(quantity) => changeItem(index, { quantity: quantity ?? 0 })}
+              />
+              <CoachField
+                label={t`Unit`}
+                maxLength={48}
+                value={item.unit}
+                onChangeText={(unit) => changeItem(index, { unit })}
+              />
+              <CoachNumber
+                label={t`Price`}
+                value={item.price}
+                onChange={(price) => changeItem(index, { price })}
+              />
+              {entry.items.length > 1 ? (
+                <SettingsGroup>
+                  <SettingsRow
+                    destructive
+                    title={t`Remove item`}
+                    disabled={write.pending}
+                    onPress={() => {
+                      setExpanded(null);
+                      edit({ ...entry, items: entry.items.filter((_, at) => at !== index) });
+                    }}
+                  />
+                </SettingsGroup>
+              ) : null}
+            </>
           ) : null}
         </View>
       ))}
@@ -134,12 +157,14 @@ export function NativeTripEditor({
         {entry.items.length < 200 ? (
           <SettingsRow
             title={t`Add item`}
-            onPress={() =>
+            disabled={write.pending}
+            onPress={() => {
+              setExpanded(entry.items.length);
               edit({
                 ...entry,
                 items: [...entry.items, { name: "", quantity: 1, unit: "", price: null }],
-              })
-            }
+              });
+            }}
           />
         ) : null}
         <SettingsRow

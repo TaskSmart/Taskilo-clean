@@ -24,6 +24,22 @@ export function CoachCheckInCard({
   messageId: string;
 }) {
   const { t, i18n } = useLingui();
+  const [shopping, setShopping] = useState(false);
+  if (block.check === "shopping")
+    return (
+      <>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => setShopping(true)}
+        >{t`View shopping list`}</Button>
+        {shopping ? (
+          <Suspense fallback={<Spinner />}>
+            <CoachDialog botId={botId} shopping onClose={() => setShopping(false)} />
+          </Suspense>
+        ) : null}
+      </>
+    );
   const weekly = block.check === "weekly";
   const day = (date: string) => i18n.date(`${date}T00:00:00`, { month: "short", day: "numeric" });
   return (

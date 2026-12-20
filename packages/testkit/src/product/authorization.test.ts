@@ -302,18 +302,27 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["coach/addRecipeShopping"],
       ["coach/cancelDraft"],
       ["coach/catalog"],
+      ["coach/drawExercise"],
       ["coach/entries"],
       ["coach/entry"],
       ["coach/exerciseRecords"],
       ["coach/foods"],
       ["coach/generatePlan"],
+      ["coach/generateRecipe"],
+      ["coach/guide"],
       ["coach/health/day"],
       ["coach/health/forget"],
       ["coach/health/import"],
       ["coach/health/trends"],
       ["coach/importHistory"],
+      ["coach/location"],
       ["coach/mealEstimate"],
+      ["coach/scanIngredients"],
       ["coach/nutrition/addShopping"],
+      ["coach/nutrition/catalogs"],
+      ["coach/nutrition/lookup"],
+      ["coach/nutrition/shoppingReminder"],
+      ["coach/nutrition/saveShoppingReminder"],
       ["coach/nutrition/readReceipt"],
       ["coach/nutrition/recipesShopping"],
       ["coach/nutrition/reviewMenu"],
@@ -331,6 +340,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["coach/reviewLog"],
       ["coach/reviewPlan"],
       ["coach/save"],
+      ["coach/saveGuide"],
       ["coach/savePreferences"],
       ["coach/saveReminders"],
       ["coach/saveReport"],
@@ -2853,7 +2863,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
     const connection = {
       provider: "openai-compatible",
       modelId: "arbitrary-model",
-      baseUrl: "http://localhost:8000/v1",
+      baseUrl: "https://models.example.test/v1",
     };
     const connected = await rpc<ModelCredential>(app, cookie, "models/connect", {
       ...connection,
@@ -2893,7 +2903,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
     const connection = {
       provider: "openai-compatible",
       modelId: "arbitrary-model",
-      baseUrl: "http://localhost:8000/v1",
+      baseUrl: "https://models.example.test/v1",
     };
     await rpc(app, cookie, "models/connect", {
       ...connection,

@@ -9,7 +9,8 @@ import {
   shownDistance,
 } from "@rakazo/core";
 import { bestEffort } from "@rakazo/logging/best-effort";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useFocusEffect } from "expo-router";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ActivityIndicator, Alert, ScrollView } from "react-native";
 import { refreshCoachReads } from "../../lib/api/roster-signals";
 import { currentSessionGeneration, subscribeSessionGeneration } from "../../lib/api/session";
@@ -21,6 +22,8 @@ import {
   openCoachRun,
   subscribeCoachRun,
 } from "../../lib/coach/run-draft";
+import { currentRunKph, runDuration as duration } from "../../lib/coach/run-metrics";
+import { showRunScreen } from "../../lib/coach/run-visibility";
 import { useCoachUnits } from "../../lib/coach/units";
 import { useScreenHeader } from "../../lib/navigation/screen-header";
 import { useAppForeground } from "../../lib/platform/app-foreground";
@@ -33,21 +36,20 @@ import { CoachField } from "./coach-native-fields";
 import { CoachRoutePreview } from "./coach-route-preview";
 import { useRunTargets } from "./running/coach-native-run-form";
 
-function duration(seconds: number) {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
 export default function CoachRunScreen({
   botId,
   planned,
+  existingOnly,
   onDone,
 }: {
   botId: string;
   /** The planned run to record; saving the recording completes it. */
   planned?: CoachRunRecord;
+  existingOnly?: boolean;
   onDone: () => void;
 }) {
   const { t } = useLingui();
+  useFocusEffect(showRunScreen);
   const shown = useCoachUnits();
   const targets = useRunTargets();
   const [scope, setScope] = useState<{ owner: string; generation: number }>();
@@ -71,7 +73,7 @@ export default function CoachRunScreen({
   const loaded = scope?.generation === generation;
   const draft = loaded && local?.owner === scope?.owner && local?.botId === botId ? local : null;
   const setups = useScreenQuery(rpcQuery("coach/entries", { botId, cursor, kind: "exercise" }), {
-    enabled: loaded && !draft && !planned,
+    enabled: loaded && !draft && !planned && !existingOnly,
   });
   const plannedRunId = draft ? draft.plannedRunId : planned?.id;
   const runs = useScreenQuery(rpcQuery("coach/training/runs", { botId }), {
@@ -99,8 +101,22 @@ export default function CoachRunScreen({
   const now = useNow(draft?.activeSince ? 1000 : null);
   const elapsed = draft ? coachRunActiveMs(draft, now) : 0;
   const minutes = Math.max(0.01, Math.round(elapsed / 600) / 100);
-  const km = draft ? coachRouteKilometers(draft.points) : 0;
+  const points = draft?.points;
+  const km = useMemo(() => (points ? coachRouteKilometers(points) : 0), [points]);
+  const kph = points ? currentRunKph(points, draft?.activeSince ?? null, now) : 0;
+  const speedValue = shownDistance(kph, shown.units).toLocaleString(undefined, {
+    maximumFractionDigits: 1,
+  });
+  const speed = points?.length
+    ? shown.units === "imperial"
+      ? t`${speedValue} mph`
+      : t`${speedValue} km/h`
+    : "—";
   const seconds = Math.floor(elapsed / 1000);
+  const pace =
+    km > 0
+      ? t`${duration(Math.round(seconds / shownDistance(km, shown.units)))} /${shown.distanceUnit}`
+      : "—";
   const progress = draft?.intervals && coachActivityProgress(draft.intervals.target, seconds);
   const runName =
     rename && rename.id === draft?.id
@@ -189,7 +205,12 @@ export default function CoachRunScreen({
           <SettingsRow title={t`Back to cardio`} onPress={onDone} />
         </SettingsGroup>
       ) : null}
-      {loaded && !draft ? (
+      {loaded && !draft && existingOnly ? (
+        <SettingsGroup>
+          <SettingsRow title={t`Back to cardio`} onPress={onDone} />
+        </SettingsGroup>
+      ) : null}
+      {loaded && !draft && !existingOnly ? (
         <>
           {plannedRun ? (
             <SettingsGroup>
@@ -290,12 +311,10 @@ export default function CoachRunScreen({
               title={t`Distance`}
               value={draft.points.length ? shown.distance(km) : t`Unavailable`}
             />
-            {km > 0 ? (
-              <SettingsRow
-                title={t`Average pace`}
-                value={t`${duration(Math.round(seconds / shownDistance(km, shown.units)))} /${shown.distanceUnit}`}
-              />
+            {!draft.finished && draft.activeSince ? (
+              <SettingsRow title={t`Speed`} value={speed} />
             ) : null}
+            {km > 0 ? <SettingsRow title={t`Average pace`} value={pace} /> : null}
           </SettingsGroup>
           {draft.intervals && progress && "round" in progress ? (
             <SettingsGroup label={draft.intervals.name}>
@@ -320,7 +339,25 @@ export default function CoachRunScreen({
               />
             </SettingsGroup>
           ) : null}
-          <CoachRoutePreview points={draft.points} />
+          <CoachRoutePreview
+            key={draft.finished ? "review" : "live"}
+            points={draft.points}
+            live={
+              draft.finished
+                ? undefined
+                : {
+                    time: duration(seconds),
+                    distance: points?.length ? shown.distance(km) : "—",
+                    speed,
+                    pace,
+                    active: !!draft.activeSince,
+                    pending: save.pending,
+                    error: save.error?.message,
+                    change: () => save.run(draft.activeSince ? "pause" : "resume"),
+                    finish: () => save.run("finish"),
+                  }
+            }
+          />
           {draft.finished ? (
             <CoachField
               label={walking ? t`Walk name` : t`Run name`}

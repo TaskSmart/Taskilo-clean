@@ -9,6 +9,9 @@ beforeEach(() => {
   vi.stubEnv("RAKAZO_APPLE_TEAM_ID", undefined);
   vi.stubEnv("RAKAZO_EXPO_PROJECT_ID", undefined);
   vi.stubEnv("RAKAZO_EXPO_OWNER", undefined);
+  vi.stubEnv("STAGING_GOOGLE_SERVICES_JSON", undefined);
+  vi.stubEnv("RAKAZO_ANDROID_MAPS_API_KEY", undefined);
+  vi.stubEnv("RAKAZO_IOS_MAPS_API_KEY", undefined);
 });
 
 afterEach(() => {
@@ -33,6 +36,14 @@ const passkeys = {
 };
 
 describe("mobile app config", () => {
+  it("passes native map setup to the build without exposing SDK keys in plugin options", () => {
+    vi.stubEnv("RAKAZO_ANDROID_MAPS_API_KEY", "example-android-key");
+    vi.stubEnv("RAKAZO_IOS_MAPS_API_KEY", "example-ios-key");
+    const build = appConfig(context(config));
+    expect(build.plugins).toContainEqual(["./plugins/with-street-map", { isolated: false }]);
+    expect(JSON.stringify(build)).not.toMatch(/example-(android|ios)-key/);
+  });
+
   it("rejects the Taskilo staging API for a production profile", () => {
     vi.stubEnv("EXPO_PUBLIC_API_URL", "https://staging.taskilo.ai");
 
@@ -72,6 +83,19 @@ describe("mobile app config", () => {
     },
   );
 
+  it("uses only the staging push file for an isolated Android install", () => {
+    vi.stubEnv("EAS_BUILD_PROFILE", "staging-device");
+    vi.stubEnv("EXPO_PUBLIC_API_URL", "https://staging.taskilo.ai");
+    vi.stubEnv("GOOGLE_SERVICES_JSON", "/build/release.json");
+    const base = context({
+      ...config,
+      android: { ...config.android, googleServicesFile: "/build/default.json" },
+    });
+    expect(appConfig(base).android?.googleServicesFile).toBeUndefined();
+    vi.stubEnv("STAGING_GOOGLE_SERVICES_JSON", "/build/staging.json");
+    expect(appConfig(base).android?.googleServicesFile).toBe("/build/staging.json");
+  });
+
   it("keeps a local staging build detached from the upstream project", () => {
     vi.stubEnv("EAS_BUILD_PROFILE", "staging-device");
     vi.stubEnv("EXPO_PUBLIC_API_URL", "https://staging.taskilo.ai");
@@ -89,6 +113,7 @@ describe("mobile app config", () => {
 
   it("loads the Firebase file path while preserving the existing config", () => {
     vi.stubEnv("GOOGLE_SERVICES_JSON", "/build/google-services.json");
+    vi.stubEnv("STAGING_GOOGLE_SERVICES_JSON", "/build/staging.json");
 
     expect(appConfig(context(config))).toEqual({
       ...config,

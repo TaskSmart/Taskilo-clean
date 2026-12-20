@@ -38,6 +38,7 @@ export const CoachPlanPreferences = z.object({
   goal: z.string().trim().max(500),
   equipment: z.string().trim().min(1).max(120),
   days: z.number().int().min(1).max(7),
+  weekdays: trainingDay.shape.weekdays,
   minutes: z.number().int().min(10).max(120),
 });
 export type CoachPlanPreferences = z.infer<typeof CoachPlanPreferences>;

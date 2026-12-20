@@ -22,7 +22,7 @@ async function openCoach(page: Page) {
 
 test("Coach shows readings imported while the health page is open", async ({ page }, testInfo) => {
   const { today, botId } = await openCoach(page);
-  await today.getByRole("button", { name: "Health & steps", exact: true }).click();
+  await today.getByRole("button", { name: /^Health & steps/ }).click();
   await expect(page.getByText("Import health data from Coach on your phone.")).toBeVisible();
   const date = await page.evaluate(() => new Date().toLocaleDateString("sv-SE"));
   await rpc(page, "coach/health/import", {
@@ -53,16 +53,40 @@ test("Coach shows readings imported while the health page is open", async ({ pag
   await expect(android.getByText("500 ml", { exact: true })).toBeVisible();
 });
 
+test("Coach shows a range summary before opening report controls", async ({ page }, testInfo) => {
+  const { today } = await openCoach(page);
+  await today.getByRole("button", { name: /Progress/ }).click();
+  const progress = page.getByRole("dialog", { name: "Progress", exact: true });
+  await expect(progress.getByText("Completed workouts", { exact: true })).toBeVisible();
+  await expect(progress.getByRole("button", { name: "Save report" })).toBeHidden();
+  await captureScreenshot(page, testInfo, "coach-progress");
+  await progress.getByText("Create report", { exact: true }).click();
+  await expect(progress.getByRole("button", { name: "Save report" })).toBeVisible();
+});
+
 test("Coach lets users review a recipe portion before logging the planned meal", async ({
   page,
 }, testInfo) => {
   const { today } = await openCoach(page);
-  await today.getByRole("button", { name: "Nutrition", exact: true }).click();
+  await today.getByRole("button", { name: /^Nutrition/ }).click();
   const nutrition = page.getByRole("dialog", { name: "Nutrition", exact: true });
+  await expect(nutrition.getByRole("button", { name: "Log water" })).toBeVisible();
+  await captureScreenshot(page, testInfo, "coach-nutrition");
+  await nutrition.getByText("Groceries", { exact: true }).click();
   await expect(nutrition.getByRole("button", { name: "Shopping list" })).toBeVisible();
   await expect(nutrition.getByRole("button", { name: "Pantry" })).toBeVisible();
   await nutrition.getByRole("button", { name: "Recipes", exact: true }).click();
   const recipes = page.getByRole("dialog", { name: "Recipes", exact: true });
+  await recipes.getByRole("button", { name: "Create with Coach" }).click();
+  await expect(recipes.getByRole("button", { name: "Generate recipe" })).toBeDisabled();
+  await recipes.getByLabel("Ingredients", { exact: true }).fill("Lentils, onions");
+  await expect(recipes.getByRole("button", { name: "Generate recipe" })).toBeEnabled();
+  await captureScreenshot(page, testInfo, "coach-recipe-builder");
+  await recipes.getByRole("button", { name: "Browse recipes" }).click();
+  await recipes.getByLabel("Dish, cuisine or ingredient").fill("Ethiopian");
+  await expect(recipes.getByRole("button", { name: /Misir wot/ })).toBeVisible();
+  await captureScreenshot(page, testInfo, "coach-recipe-library");
+  await recipes.getByRole("button", { name: "Browse recipes" }).click();
   await recipes.getByRole("button", { name: "New recipe" }).click();
   const recipe = page.getByRole("dialog", { name: "Recipe", exact: true });
   await recipe.getByLabel("Recipe name").fill("Lentil soup");
@@ -72,6 +96,16 @@ test("Coach lets users review a recipe portion before logging the planned meal",
   await recipe.getByLabel("Calories (kcal)").fill("640");
   await recipe.getByRole("button", { name: "Save", exact: true }).click();
   await recipes.getByRole("button", { name: /Lentil soup/ }).click();
+  await expect(recipe.getByText("160 kcal", { exact: true })).toBeVisible();
+  const lentils = recipe.getByRole("checkbox", { name: "Lentils" });
+  await lentils.click();
+  await expect(lentils).toBeChecked();
+  await captureScreenshot(page, testInfo, "coach-recipe");
+  await recipe.getByRole("button", { name: "Log one serving" }).click();
+  const serving = page.getByRole("dialog", { name: "Meal", exact: true });
+  await expect(serving.getByLabel("Meal name")).toHaveValue("Lentil soup");
+  await serving.getByRole("button", { name: "Cancel", exact: true }).click();
+  await recipes.getByRole("button", { name: /Lentil soup/ }).click();
   await recipe.getByRole("button", { name: "Plan a meal" }).click();
   const plan = page.getByRole("dialog", { name: "Planned meal", exact: true });
   await plan.getByLabel("Servings to eat").fill("1.5");
@@ -80,8 +114,46 @@ test("Coach lets users review a recipe portion before logging the planned meal",
   await planning.getByRole("button", { name: /Lentil soup.*Planned/ }).click();
   await plan.getByRole("button", { name: "Review and log meal" }).click();
   const review = page.getByRole("dialog", { name: "Review meal", exact: true });
+  await review.getByRole("button", { name: /Lentils/ }).click();
   await expect(review.getByLabel("Calories (kcal)")).toHaveValue("240");
   await captureScreenshot(page, testInfo, "coach-meal-review");
   await review.getByRole("button", { name: "Confirm and log" }).click();
   await expect(planning.getByRole("button", { name: /Lentil soup.*Logged/ })).toBeVisible();
+});
+
+test("Coach keeps the selected day through Nutrition and returns to today", async ({
+  page,
+}, testInfo) => {
+  const { today } = await openCoach(page);
+  const dialog = page.getByTestId("coach-today");
+  await today.getByLabel("Date", { exact: true }).fill("2020-01-05");
+  await dialog.getByRole("button", { name: /^Nutrition/ }).click();
+  await expect(dialog.getByLabel("Day", { exact: true })).toHaveValue("2020-01-05");
+  await dialog.getByRole("button", { name: "Previous week" }).click();
+  await expect(dialog.getByLabel("Day", { exact: true })).toHaveValue("2019-12-29");
+  await dialog.getByRole("button", { name: "Next week" }).click();
+  await dialog.getByRole("button", { name: "Weekly report" }).click();
+  await expect(dialog.getByRole("columnheader", { name: "Days logged" })).toBeVisible();
+  await captureScreenshot(page, testInfo, "coach-weekly-report");
+  await dialog.getByText("Groceries", { exact: true }).click();
+  await dialog.getByText(/Shopping reminder/).click();
+  await dialog.getByRole("button", { name: "Set reminder" }).click();
+  await expect(
+    dialog.locator("summary").filter({ hasText: /Shopping reminder.*Saturday/ }),
+  ).toBeVisible();
+  await dialog
+    .locator("summary")
+    .filter({ hasText: /Shopping reminder.*Saturday/ })
+    .click();
+  await captureScreenshot(page, testInfo, "coach-reminder");
+  await dialog.getByRole("button", { name: "Turn off reminder" }).click();
+  await expect(
+    dialog.locator("summary").filter({ hasText: /Shopping reminder.*Off/ }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(dialog.getByLabel("Date", { exact: true })).toHaveValue("2020-01-05");
+  await dialog.getByRole("button", { name: "Today", exact: true }).click();
+  await expect(today.getByLabel("Date", { exact: true })).toHaveValue(
+    await page.evaluate(() => new Date().toLocaleDateString("sv-SE")),
+  );
 });

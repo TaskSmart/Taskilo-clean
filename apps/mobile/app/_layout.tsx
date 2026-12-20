@@ -16,6 +16,7 @@ import {
   Stack,
   ThemeProvider,
   useGlobalSearchParams,
+  useIsFocused,
   usePathname,
   useRouter,
   useSegments,
@@ -27,7 +28,16 @@ import {
 } from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { I18nManager, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-controller";
@@ -74,6 +84,7 @@ import { AvatarScreenFocus } from "../lib/bots/avatar-life";
 import { CallKeyboardContext } from "../lib/calls/call-keyboard-context";
 import { useCallActive } from "../lib/calls/call-session";
 import { startIncomingCalls } from "../lib/calls/incoming-calls";
+import { supportsCoachRun } from "../lib/coach/run-availability";
 import { loadComposerEnterToSendPreference } from "../lib/composer/composer-enter-to-send-preference";
 import { loadComposerModelPickerPreference } from "../lib/composer/composer-model-picker-preference";
 import { bootstrapI18n, refreshDeviceDateFormat } from "../lib/i18n/i18n";
@@ -151,6 +162,8 @@ const FULL_WINDOW_ROUTES = new Set([
   "/computer",
   "/share",
 ]);
+
+const RunBar = lazy(() => import("../components/coach/running/run-bar"));
 
 /** On a wide window the chat list stays on the left and the stack shows the open chat beside it. */
 function SplitFrame({ children }: { children: ReactNode }) {
@@ -468,9 +481,9 @@ function LayoutContent() {
                 <KeyboardAvoidingView enabled={call} behavior="padding" style={{ flex: 1 }}>
                   <SplitFrame>
                     <Stack
-                      screenLayout={({ navigation, options, children }) => (
+                      screenLayout={({ options, children }) => (
                         <LaunchReady.Provider value={showSurface}>
-                          <AvatarScreenFocus navigation={navigation}>
+                          <FocusedScreen>
                             {/* Sheets and modals cover the window, so the chat list is not beside them. */}
                             {options.presentation && options.presentation !== "card" ? (
                               <InboxBesideContext.Provider value={false}>
@@ -483,7 +496,7 @@ function LayoutContent() {
                             ) : (
                               children
                             )}
-                          </AvatarScreenFocus>
+                          </FocusedScreen>
                         </LaunchReady.Provider>
                       )}
                       screenOptions={{
@@ -717,6 +730,11 @@ function LayoutContent() {
                     style={{ flexGrow: 0, flexShrink: 1, maxHeight: "50%" }}
                   >
                     <CallCard />
+                    {supportsCoachRun() ? (
+                      <Suspense fallback={null}>
+                        <RunBar key={callSession} />
+                      </Suspense>
+                    ) : null}
                     <VoicePlayerBar style={{ marginTop: 8, marginBottom: insets.bottom + 8 }} />
                   </ScrollView>
                 </KeyboardAvoidingView>
@@ -744,4 +762,9 @@ export default function Layout() {
       </AppErrorBoundary>
     </I18nProvider>
   );
+}
+
+function FocusedScreen({ children }: { children: ReactNode }) {
+  const focused = useIsFocused();
+  return <AvatarScreenFocus value={focused}>{children}</AvatarScreenFocus>;
 }

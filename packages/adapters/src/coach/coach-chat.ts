@@ -82,5 +82,8 @@ function fallbackText(blocks: MessageBlock[]): string | null {
   const summaries = blocks.filter((block) => block.kind === "coach_summary");
   const [summary, ...others] = summaries;
   if (!summary) return null;
-  return others.length ? "Your summaries are ready." : `Your ${summary.view} summary is ready.`;
+  if (summaries.some((s) => s.map)) return "Open the latest app to use the map.";
+  const subject =
+    summary.view === "nutrition" || summary.view === "training" ? summary.view : "health";
+  return others.length ? "Your summaries are ready." : `Your ${subject} summary is ready.`;
 }

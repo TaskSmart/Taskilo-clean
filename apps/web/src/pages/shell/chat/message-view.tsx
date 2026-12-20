@@ -393,6 +393,8 @@ export const MessageView = memo(function MessageView({
           }
           if (block.kind === "coach_plan" || block.kind === "coach_log") {
             const draftKind = block.kind === "coach_plan" ? "plan" : block.proposal.kind;
+            const name =
+              "name" in block.proposal ? block.proposal.name : t`${block.proposal.ml} mL`;
             if (isLive || message.role !== "bot" || !("botId" in artifactTarget)) return null;
             return draftKind === "menu" ? (
               <CoachMenuDraftCard
@@ -400,7 +402,7 @@ export const MessageView = memo(function MessageView({
                 botId={artifactTarget.botId}
                 messageId={message.id}
                 draftId={block.id}
-                name={block.proposal.name}
+                name={name}
               />
             ) : (
               <CoachDraftCard
@@ -408,7 +410,7 @@ export const MessageView = memo(function MessageView({
                 botId={artifactTarget.botId}
                 messageId={message.id}
                 draftId={block.id}
-                name={block.proposal.name}
+                name={name}
                 kind={draftKind}
               />
             );

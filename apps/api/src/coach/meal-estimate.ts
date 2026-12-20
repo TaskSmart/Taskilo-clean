@@ -11,7 +11,7 @@ export type CoachMealEstimate = (
   signal?: AbortSignal,
 ) => Promise<RpcOutput<"coach/mealEstimate">>;
 
-function mealPhoto(encoded: string): AgentInputImage {
+export function mealPhoto(encoded: string): AgentInputImage {
   const data = Buffer.from(encoded, "base64");
   if (
     data.toString("base64") !== encoded ||

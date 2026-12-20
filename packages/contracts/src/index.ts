@@ -69,6 +69,7 @@ export * from "./clients/server-updates.js";
 export * from "./clients/taskilo-site.js";
 export * from "./coach/coach-activity.js";
 export * from "./coach/coach-import.js";
+export * from "./coach/coach-location.js";
 export * from "./coach/coach-log.js";
 export * from "./coach/coach-nutrition.js";
 export * from "./coach/coach-plan.js";

@@ -4,23 +4,18 @@ import type {
   AgentToolCompletion,
   ArtifactStore,
 } from "@rakazo/adapter-kit";
-
 import type { MessageBlock, ToolHistory, ToolStepCall } from "@rakazo/contracts";
-
 import {
   STEP_SCREENSHOT_MIME_TYPES,
   storedImageMimeType,
   ToolHistorySchema,
 } from "@rakazo/contracts";
-
 import { isRecord, redactSecrets, TOOL_STEP_CALLS_KEPT, withToolHistory } from "@rakazo/core";
-
 import type { PrismaClient } from "@rakazo/db";
 import { isForeignKeyViolation } from "@rakazo/db";
-
 import { bestEffort, getLogger } from "@rakazo/logging";
-
 import { redactToolArgsForReview } from "../../approvals/auto-review.js";
+import { SHOW_COACH_SUMMARY } from "../../coach/coach-summary.tool-definition.js";
 
 import { sanitizeConnectorError } from "../../integrations/connector-safety.js";
 import { PICTURE_READING_TOOLS } from "../../media/tool-result-image.js";
@@ -133,6 +128,7 @@ export function keptToolResult(
   if (
     completion.paused ||
     SECRET_TOOL.test(completion.name) ||
+    completion.name === SHOW_COACH_SUMMARY ||
     completion.name === READ_MEETING_TRANSCRIPT
   )
     return undefined;
@@ -216,7 +212,7 @@ export function keptTurnTranscript(transcript: string, secrets: string[]): strin
       kind === "arguments" || kind === "result"
         ? cleanToolText(text, secrets)
         : redactSecrets(text, secrets),
-    (name) => !SECRET_TOOL.test(name),
+    (name) => name !== SHOW_COACH_SUMMARY && !SECRET_TOOL.test(name),
     (args) => redactToolArgsForReview(args, secrets),
   );
 }
@@ -460,6 +456,7 @@ function screenshotOf(completion: AgentToolCompletion) {
     completion.paused ||
     completion.error !== undefined ||
     SECRET_TOOL.test(completion.name) ||
+    completion.name === SHOW_COACH_SUMMARY ||
     PICTURE_READING_TOOLS.has(completion.name)
   )
     return undefined;

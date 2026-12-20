@@ -52,11 +52,13 @@ export default function CoachDraftReview({
       : t`Edit entry`
     : kind === "plan"
       ? t`Review plan`
-      : kind === "meal"
-        ? t`Review meal`
-        : kind === "recipe"
-          ? t`Review recipe`
-          : t`Review workout`;
+      : kind === "water"
+        ? t`Review water`
+        : kind === "meal"
+          ? t`Review meal`
+          : kind === "recipe"
+            ? t`Review recipe`
+            : t`Review workout`;
   return (
     <Dialog
       open

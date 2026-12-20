@@ -23,6 +23,7 @@ export function CoachNativeSaveReport({
 }) {
   const { t } = useLingui();
   const shown = useCoachUnits();
+  const [open, setOpen] = useState(false);
   const [metric, setMetric] = useState<CoachReportMetric>("kcal");
   const names: Record<CoachReportMetric, string> = {
     kcal: t`Calories`,
@@ -74,23 +75,33 @@ export function CoachNativeSaveReport({
   });
   return (
     <SettingsGroup footer={save.error?.message}>
-      <MenuPicker
-        label={t`Report`}
-        choices={(Object.keys(names) as CoachReportMetric[]).map((key) => ({
-          key,
-          label: names[key],
-        }))}
-        value={metric}
-        onChange={(key) => {
-          if (key in names) setMetric(key as CoachReportMetric);
-        }}
-      />
       <SettingsRow
-        title={t`Save report`}
-        chevron="right"
-        disabled={save.pending}
-        onPress={() => save.run(metric)}
+        title={t`Create report`}
+        chevron={open ? "down" : "right"}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
       />
+      {open ? (
+        <>
+          <MenuPicker
+            label={t`Metric`}
+            choices={(Object.keys(names) as CoachReportMetric[]).map((key) => ({
+              key,
+              label: names[key],
+            }))}
+            value={metric}
+            onChange={(key) => {
+              if (key in names) setMetric(key as CoachReportMetric);
+            }}
+          />
+          <SettingsRow
+            title={t`Save report`}
+            chevron="right"
+            disabled={save.pending}
+            onPress={() => save.run(metric)}
+          />
+        </>
+      ) : null}
     </SettingsGroup>
   );
 }

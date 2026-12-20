@@ -1,9 +1,11 @@
+import { coachCatalogs, searchCoachCatalog } from "@rakazo/adapters";
 import { ClientError } from "@rakazo/core";
 import { requireCoach } from "@rakazo/db";
 import { reviewCoachMenu, saveCoachMenu } from "../coach/nutrition-menus.js";
 import { addShopping, recipesShopping, saveTrip, stockTrip } from "../coach/nutrition-shopping.js";
 import { saveCoachTemplate } from "../coach/nutrition-templates.js";
 import { readCoachReceipt } from "../coach/receipt-import.js";
+import { saveShoppingReminder, shoppingReminder } from "../coach/shopping-reminder.js";
 import type { RouterContext } from "./context.js";
 
 /** Nutrition and shopping procedures under `coach.nutrition`. `signalChange` tells the owner's clients to re-read. */
@@ -14,6 +16,24 @@ export function coachNutritionRoutes(
   const { prisma } = deps;
   const routes = authed.coach.nutrition;
   return {
+    shoppingReminder: routes.shoppingReminder.handler(async ({ context, input }) => {
+      await requireCoach(prisma, context.actor, input.botId);
+      return shoppingReminder(prisma, context.actor, input.botId);
+    }),
+    saveShoppingReminder: routes.saveShoppingReminder.handler(async ({ context, input }) => {
+      await requireCoach(prisma, context.actor, input.botId);
+      const result = await saveShoppingReminder(deps, context.actor, input);
+      await signalChange(context.actor.userId);
+      return result;
+    }),
+    catalogs: routes.catalogs.handler(async ({ context, input }) => {
+      await requireCoach(prisma, context.actor, input.botId);
+      return coachCatalogs();
+    }),
+    lookup: routes.lookup.handler(async ({ context, input }) => {
+      await requireCoach(prisma, context.actor, input.botId);
+      return searchCoachCatalog(input.kind, input.query, context.signal);
+    }),
     saveTemplate: routes.saveTemplate.handler(async ({ context, input }) => {
       await requireCoach(prisma, context.actor, input.botId);
       const template = await saveCoachTemplate(prisma, context.actor, input, deps.jobs);

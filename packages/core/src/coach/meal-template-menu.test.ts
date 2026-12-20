@@ -10,6 +10,17 @@ const recipe = (name: string) => ({
 const saved = [{ id: "saved-curry", entry: { ...recipe("Curry"), kind: "recipe" as const } }];
 
 describe("coachMenuMatches", () => {
+  it("previews the same ingredients and yield that will be scheduled", () => {
+    const meals = coachMenuMatches(
+      ["Curry", "Soup", "soup"].map((name, index) => ({
+        date: "2026-12-12",
+        recipe: { ...recipe(name), servings: index + 4 },
+        servings: 1,
+      })),
+      saved,
+    );
+    expect(meals.map((meal) => meal.recipe.servings)).toEqual([2, 5, 5]);
+  });
   it("uses a saved recipe of the same name and marks others new", () => {
     const meals = coachMenuMatches(
       [

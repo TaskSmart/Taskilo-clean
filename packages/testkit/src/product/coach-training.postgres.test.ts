@@ -151,6 +151,24 @@ describeIntegration("Coach training", () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
+  it("keeps guides private, rejects stale changes and remembers a removed link", async () => {
+    const exerciseId = "press";
+    const input = { botId, exerciseId };
+    const guide = { video: "https://example.test/demo" };
+    const result = await rpc("coach/saveGuide", { ...input, expectedRevision: 0, guide });
+    expect(await rpc("coach/guide", input)).toEqual({ revision: 1, guide });
+    expect(await rpc("coach/guide", { exerciseId, botId: outsideBotId }, outsideCookie)).toEqual({
+      revision: 0,
+      guide: {},
+    });
+    expect((await raw("coach/guide", input, outsideCookie)).status).toBe(404);
+    expect(
+      (await raw("coach/saveGuide", { ...input, expectedRevision: 0, guide: {} })).status,
+    ).toBe(409);
+    await rpc("coach/saveGuide", { ...input, expectedRevision: result.revision, guide: {} });
+    expect(await rpc("coach/guide", input)).toEqual({ revision: 2, guide: {} });
+  });
+
   it("keeps the latest version of a replaced plan in the owner's library once", async () => {
     const input = { botId, id: COACH_ACTIVE_PLAN_ID, date: "2026-12-10" };
     const initial = await rpc("coach/save", { ...input, expectedRevision: 0, entry: trainingPlan });

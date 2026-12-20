@@ -69,7 +69,8 @@ public final class TaskiloCoachHealthModule: Module {
         guard start.isFinite, end.isFinite, end > start, end - start <= 26 * 3600 * 1000
         else { throw CoachHealthError.invalidRange }
       }
-      try await self.authorize(metrics)
+      // Passive reads must never present an authorization sheet. Only requestAccess may prompt.
+      guard HKHealthStore.isHealthDataAvailable() else { throw CoachHealthError.unavailable }
       let day = HKQuery.predicateForSamples(
         withStart: date(fromMs), end: date(untilMs), options: [.strictStartDate])
       var result: [String: Any] = ["denied": [String]()]
@@ -138,7 +139,12 @@ public final class TaskiloCoachHealthModule: Module {
   {
     let query = HKStatisticsQueryDescriptor(
       predicate: .quantitySample(type: type, predicate: day), options: .cumulativeSum)
-    return try await query.result(for: store)?.sumQuantity()?.doubleValue(for: unit)
+    do {
+      return try await query.result(for: store)?.sumQuantity()?.doubleValue(for: unit)
+    } catch let error as HKError where error.code == .errorNoData {
+      // A missing total (for example swimming distance) must not hide the other readings.
+      return nil
+    }
   }
 
   private func latest(_ type: HKQuantityType, _ unit: HKUnit, _ day: NSPredicate) async throws

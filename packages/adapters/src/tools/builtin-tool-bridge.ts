@@ -1,6 +1,10 @@
 import type { ConnectorTool, ToolSearchHit, ToolSearchRequest } from "@rakazo/adapter-kit";
 import { FLEET_TOOL_NAMES } from "@rakazo/contracts";
-import { PROPOSE_COACH_MEAL, PROPOSE_COACH_WORKOUT } from "../coach/coach-log.tool-definition.js";
+import {
+  PROPOSE_COACH_MEAL,
+  PROPOSE_COACH_WATER,
+  PROPOSE_COACH_WORKOUT,
+} from "../coach/coach-log.tool-definition.js";
 import { PROPOSE_COACH_PLAN } from "../coach/coach-plan.tool-definition.js";
 import { PROPOSE_COACH_MENU, PROPOSE_COACH_RECIPE } from "../coach/coach-recipe.tool-definition.js";
 import { SHOW_COACH_SUMMARY } from "../coach/coach-summary.tool-definition.js";
@@ -66,6 +70,7 @@ export const CORE_BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
   READ_MEETING_TRANSCRIPT,
   PROPOSE_COACH_PLAN,
   PROPOSE_COACH_MEAL,
+  PROPOSE_COACH_WATER,
   PROPOSE_COACH_WORKOUT,
   PROPOSE_COACH_RECIPE,
   PROPOSE_COACH_MENU,

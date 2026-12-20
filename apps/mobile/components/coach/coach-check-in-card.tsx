@@ -22,6 +22,17 @@ export function CoachCheckInCard({
   messageId: string;
 }) {
   const { t, i18n } = useLingui();
+  const router = useRouter();
+  if (block.check === "shopping")
+    return (
+      <SettingsGroup>
+        <SettingsRow
+          title={t`View shopping list`}
+          chevron="right"
+          onPress={() => router.push({ pathname: "/coach", params: { botId, view: "shopping" } })}
+        />
+      </SettingsGroup>
+    );
   const weekly = block.check === "weekly";
   const day = (date: string) => i18n.date(`${date}T00:00:00`, { month: "short", day: "numeric" });
   return (

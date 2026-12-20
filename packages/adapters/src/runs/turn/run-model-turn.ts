@@ -4,8 +4,10 @@ import { modelRoleConnectionId } from "@rakazo/contracts";
 import { BACKGROUND_HELPER_TRIGGER, redactSecrets } from "@rakazo/core";
 import { isDatabaseUnavailable, recordUsage } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
+import { privateCoachAnswer } from "../../coach/coach-answer.js";
 import { coachOwnerUnits } from "../../coach/coach-chat.js";
 import { coachChatInstructions, offersCoachTools } from "../../coach/coach-chat.prompt.js";
+import { SHOW_COACH_SUMMARY } from "../../coach/coach-summary.tool-definition.js";
 import { isStrategicInitiativeRun } from "../../routines/strategic-initiative.js";
 import { personSpeaker } from "../../runtime/context/history-speakers.js";
 import { backgroundHelpersAllowed } from "../../tasks/background-helpers.js";
@@ -125,6 +127,8 @@ function modelTurnRequest(
     turnBlocks,
   } = turn.turnContext;
   const { scripted } = turn.model;
+  let readPrivateRecords = false;
+  let onMainModel = true;
   const { currentTurnFiles, pendingTurnFiles } = turn.computer;
   const {
     botEmail,
@@ -307,6 +311,14 @@ function modelTurnRequest(
           }
         : undefined,
     onModelChange: async (provider, modelId, computerMode, connectionId) => {
+      const nextIsMainModel =
+        !computerMode &&
+        provider === mainRunModel.provider &&
+        modelId === mainRunModel.id &&
+        (!connectionId || connectionId === mainRunModel.connectionId);
+      if (readPrivateRecords && !nextIsMainModel) {
+        throw new Error("Private Coach records cannot be transferred to another model.");
+      }
       const roleModel =
         [mainRunModel, computerModel].some(
           (model) =>
@@ -358,6 +370,7 @@ function modelTurnRequest(
       if (!hasLease) {
         throw new Error("Run lease was lost before the backup model could be used");
       }
+      onMainModel = nextIsMainModel;
       activeModel["model.provider"] = provider;
       activeModel["model.id"] = modelId;
     },
@@ -376,8 +389,27 @@ function modelTurnRequest(
     emptyResponseText,
     executeTool: scripted
       ? undefined
-      : (name, args, executionId, route, observer) =>
-          applyTool(ctx, name, args, executionId, route, observer),
+      : async (name, args, executionId, route, observer) => {
+          if (readPrivateRecords && !offersCoachTools([{ name }])) {
+            return {
+              error: "Only private Coach tools are available after reading personal records.",
+            };
+          }
+          const result = await applyTool(ctx, name, args, executionId, route, observer);
+          if (
+            name !== SHOW_COACH_SUMMARY ||
+            !onMainModel ||
+            !result ||
+            typeof result !== "object" ||
+            !("shown" in result) ||
+            result.shown !== true
+          )
+            return result;
+          const saved = await privateCoachAnswer(ctx, args, mainRunModel);
+          if (!saved) return result;
+          readPrivateRecords = true;
+          return { shown: true, saved };
+        },
     searchTools: scripted ? undefined : (request) => searchRunTools(ctx, request),
     resolveModel: scripted
       ? undefined

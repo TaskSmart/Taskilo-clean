@@ -10,19 +10,29 @@ import { useScreenHeader } from "../../lib/navigation/screen-header";
 import { rpcQuery } from "../../lib/query/query";
 import { useScreenQuery } from "../../lib/query/screen-query";
 import { SettingsGroup, SettingsRow } from "../settings/settings-group";
-import type { CoachDraftCardRef, CoachDraftKind } from "./coach-native-draft-card";
+import type { CoachDraftCardRef } from "./coach-native-draft-card";
 import { useNativeCoachDraft } from "./coach-native-draft-card";
 import { NativeCoachEditor } from "./coach-native-editor";
+
+function coachReviewKind(draftKind: string | undefined) {
+  return draftKind === "water" ||
+    draftKind === "meal" ||
+    draftKind === "workout" ||
+    draftKind === "recipe"
+    ? draftKind
+    : "plan";
+}
 
 export function NativeCoachDraftReview({
   botId,
   card,
-  kind,
+  draftKind,
 }: {
   botId: string;
   card: CoachDraftCardRef;
-  kind: Exclude<CoachDraftKind, "menu">;
+  draftKind?: string;
 }) {
+  const kind = coachReviewKind(draftKind);
   const { t } = useLingui();
   const router = useRouter();
   const query = useNativeCoachDraft(botId, card, kind, { onForeground: false });
@@ -51,11 +61,13 @@ export function NativeCoachDraftReview({
       ? undefined
       : kind === "plan"
         ? t`Review plan`
-        : kind === "meal"
-          ? t`Review meal`
-          : kind === "recipe"
-            ? t`Review recipe`
-            : t`Review workout`,
+        : kind === "water"
+          ? t`Review water`
+          : kind === "meal"
+            ? t`Review meal`
+            : kind === "recipe"
+              ? t`Review recipe`
+              : t`Review workout`,
     action: draft ? undefined : null,
   });
   if (query.error || (loaded && !draft && (!activeReceipt || active.isSuccess)))

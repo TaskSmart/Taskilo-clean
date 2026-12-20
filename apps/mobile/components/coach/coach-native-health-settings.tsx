@@ -3,9 +3,7 @@ import { useLingui } from "@lingui/react/macro";
 import type { CoachHealthMetric } from "@rakazo/contracts";
 import { useRef, useState } from "react";
 import { Alert, Text } from "react-native";
-import { selectedSpaceId } from "../../lib/api/api";
 import { refreshCoachReads } from "../../lib/api/roster-signals";
-import { coachDeviceScope, coachOwnerKey } from "../../lib/coach/device-seal";
 import type { CoachHealthConsent } from "../../lib/coach/health-consent";
 import {
   loadCoachHealthConsent,
@@ -21,7 +19,7 @@ import {
 import { coachHealthEmpty } from "../../lib/coach/health-readings";
 import { useCoachUnits } from "../../lib/coach/units";
 import { useMobileTokens } from "../../lib/native/native";
-import { accountQuery, queryClient, rpcQuery, useSave } from "../../lib/query/query";
+import { queryClient, rpcQuery, useSave } from "../../lib/query/query";
 import { useScreenQuery } from "../../lib/query/screen-query";
 import {
   SettingsFooter,
@@ -36,6 +34,7 @@ import {
   readCoachHealth,
   requestCoachHealth,
 } from "./coach-health";
+import { consentQuery, useDeviceHealth } from "./use-device-health";
 
 /**
  * The Health & steps page's device section: one switch per metric this phone can supply, the
@@ -52,20 +51,14 @@ export function NativeCoachHealth({ botId, date }: { botId: string; date: string
   );
 }
 
-function consentQuery(botId: string) {
-  const scope = JSON.stringify([selectedSpaceId(), botId]);
-  return accountQuery(`coach-health-consent:${scope}`, async () => {
-    const owner = await coachOwnerKey(await coachDeviceScope(), botId);
-    return { owner, consent: await loadCoachHealthConsent(owner) };
-  });
-}
-
 function HealthImport({ botId, date }: { botId: string; date: string }) {
   const { t } = useLingui();
   const tokens = useMobileTokens();
   const source = coachHealthSource()!;
   const store = coachHealthStoreName();
   const read = consentQuery(botId);
+  const shown = useCoachUnits();
+  const device = useDeviceHealth(botId, date, true);
   const saved = useScreenQuery(read).data;
   const consent = saved?.consent;
   const dayKey = rpcQuery("coach/health/day", { botId, date }).queryKey;
@@ -140,7 +133,7 @@ function HealthImport({ botId, date }: { botId: string; date: string }) {
       ? []
       : [
           imported.empty.length
-            ? t`Nothing recorded in ${store} for ${imported.empty.map(coachHealthMetricLabel).join(", ")}.`
+            ? t`No readings available for ${imported.empty.map(coachHealthMetricLabel).join(", ")}. Check access in ${store}.`
             : null,
           imported.matched
             ? t`${plural(imported.matched, { one: "# workout was already logged.", other: "# workouts were already logged." })}`
@@ -151,7 +144,7 @@ function HealthImport({ botId, date }: { botId: string; date: string }) {
       <SettingsGroup>
         <SettingsRow
           title={importDay.pending ? t`Importing…` : t`Import from ${store}`}
-          detail={date}
+          detail={t`Save readings for ${date} to your account`}
           disabled={importDay.pending || toggle.pending || forget.pending || !metrics.length}
           // Refused metrics are asked about too, so access changed in system settings shows here.
           onPress={() => importDay.run(metrics)}
@@ -165,21 +158,35 @@ function HealthImport({ botId, date }: { botId: string; date: string }) {
         <SettingsFooter>{notes.join(" ")}</SettingsFooter>
       ) : null}
       <SettingsGroup label={t`Measurements`}>
-        {coachHealthMetrics().map((metric) => (
-          <SettingsSwitch
-            key={metric}
-            label={coachHealthMetricLabel(metric)}
-            detail={consent.denied.includes(metric) ? t`Not allowed in ${store}` : undefined}
-            value={
-              toggle.pending && toggle.input?.metric === metric
-                ? toggle.input.on
-                : consent.metrics.includes(metric)
-            }
-            disabled={toggle.pending}
-            onChange={(on) => toggle.run({ metric, on })}
-          />
-        ))}
+        {coachHealthMetrics().map((metric) => {
+          const reading = device.values.find((item) => item.metric === metric);
+          return (
+            <SettingsSwitch
+              key={metric}
+              label={coachHealthMetricLabel(metric)}
+              detail={
+                reading
+                  ? coachHealthValueText(metric, reading.value, shown)
+                  : consent.denied.includes(metric)
+                    ? t`Not allowed in ${store}`
+                    : undefined
+              }
+              value={
+                toggle.pending && toggle.input?.metric === metric
+                  ? toggle.input.on
+                  : consent.metrics.includes(metric)
+              }
+              disabled={toggle.pending}
+              onChange={(on) => toggle.run({ metric, on })}
+            />
+          );
+        })}
       </SettingsGroup>
+      {device.error ? (
+        <SettingsFooter>{t`Couldn’t read ${store}. Check access and try again.`}</SettingsFooter>
+      ) : device.enabled && !device.pending && !device.values.length && !notes.length ? (
+        <SettingsFooter>{t`No readings available for this day. Check access in ${store}.`}</SettingsFooter>
+      ) : null}
       {forget.error ? <SettingsFooter>{forget.error.message}</SettingsFooter> : null}
       {toggle.error ? <SettingsFooter>{toggle.error.message}</SettingsFooter> : null}
     </>

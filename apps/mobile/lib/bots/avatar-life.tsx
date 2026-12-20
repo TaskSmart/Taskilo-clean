@@ -35,32 +35,8 @@ import {
 } from "react-native-reanimated";
 import { useAppForeground } from "../platform/app-foreground";
 
-const ScreenFocused = createContext(true);
-
-/** Screens behind the visible one stop their avatars; avatars outside a screen count as shown. */
-export function AvatarScreenFocus({
-  navigation,
-  children,
-}: {
-  navigation: {
-    isFocused(): boolean;
-    addListener(event: "focus" | "blur", listener: () => void): () => void;
-  };
-  children: ReactNode;
-}) {
-  const focused = useSyncExternalStore(
-    (listener) => {
-      const offFocus = navigation.addListener("focus", listener);
-      const offBlur = navigation.addListener("blur", listener);
-      return () => {
-        offFocus();
-        offBlur();
-      };
-    },
-    () => navigation.isFocused(),
-  );
-  return <ScreenFocused value={focused}>{children}</ScreenFocused>;
-}
+/** Screens behind the visible one stop their avatars. Outside a screen they count as shown. */
+export const AvatarScreenFocus = createContext(true);
 
 /** Which list rows are on screen, fed by the list's viewability callback. */
 export function createAvatarViewport() {
@@ -109,7 +85,7 @@ const noViewport = () => () => undefined;
  */
 export function useAvatarOnScreen(): boolean {
   const foreground = useAppForeground();
-  const focused = useContext(ScreenFocused);
+  const focused = useContext(AvatarScreenFocus);
   const viewport = useContext(Viewport);
   const row = useContext(RowKey);
   const rowVisible = useSyncExternalStore(viewport?.subscribe ?? noViewport, () =>

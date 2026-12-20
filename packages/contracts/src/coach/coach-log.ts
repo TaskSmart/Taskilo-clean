@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { CoachWaterEntry } from "./coach-wellness.js";
 
 const title = z.string().trim().min(1).max(120);
 const identifier = z.string().min(1).max(120);
@@ -24,6 +25,9 @@ export const CoachWorkoutEntry = z
     kind: z.literal("workout"),
     name: title,
     status: z.enum(["in_progress", "complete"]),
+    minutes: z.number().positive().max(1440).optional(),
+    bodyWeightKg: z.number().positive().max(1000).optional(),
+    activity: z.enum(["strength", "bodyweight", "circuit", "vigorous"]).optional(),
     restUntil: z.number().int().nonnegative().max(8_640_000_000_000_000).optional(),
     trainingPlan: z
       .object({
@@ -102,7 +106,12 @@ export const CoachMenuDraft = z.object({
     .max(21),
 });
 
-export const CoachLogEntry = z.union([CoachMealEntry, CoachWorkoutEntry, CoachRecipeEntry]);
+export const CoachLogEntry = z.union([
+  CoachMealEntry,
+  CoachWorkoutEntry,
+  CoachRecipeEntry,
+  CoachWaterEntry,
+]);
 
 export const CoachPlannedMealEntry = CoachMealEstimate.extend({
   kind: z.literal("planned_meal"),
@@ -112,6 +121,11 @@ export const CoachPlannedMealEntry = CoachMealEstimate.extend({
   prepared: z.boolean(),
   instructions: z.string().trim().max(2000).optional(),
   loggedMealId: z.uuid().optional(),
+});
+
+export const CoachWaterDraft = z.object({
+  date: date.optional(),
+  ml: CoachWaterEntry.shape.ml.max(5000),
 });
 
 export const CoachMealDraft = CoachMealEstimate.extend({
@@ -134,6 +148,7 @@ export const CoachWorkoutDraft = z.object({
 });
 
 export const CoachLogProposal = z.discriminatedUnion("kind", [
+  CoachWaterDraft.extend({ kind: z.literal("water") }),
   CoachMealDraft.extend({ kind: z.literal("meal") }),
   CoachWorkoutDraft.extend({ kind: z.literal("workout") }),
   CoachRecipeDraft.extend({ kind: z.literal("recipe") }),

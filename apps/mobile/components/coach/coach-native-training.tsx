@@ -4,10 +4,11 @@ import {
   coachApplyLoad,
   coachExerciseMatches,
   coachLoadSuggestion,
+  coachSetAmount,
   coachSetBeatsRecord,
   coachWarmupSets,
+  coachWeekdayName,
   newCoachSet,
-  setCoachWorkoutCompletion,
 } from "@rakazo/core";
 import { useState } from "react";
 import { View } from "react-native";
@@ -21,7 +22,9 @@ import { CoachField, CoachNumber } from "./coach-native-fields";
 import { NativeWeekdayPicker } from "./coach-native-weekdays";
 import { CoachNativeGuidedSession } from "./workouts/coach-native-guided-session";
 import { CoachNativeRestTimer } from "./workouts/coach-native-rest-timer";
+import { NativeSession } from "./workouts/coach-native-session";
 import { CoachNativeSetTimer } from "./workouts/coach-native-set-timer";
+import { NativeGuide } from "./workouts/native-guide";
 
 /** The target a set gets when it is switched to timed. */
 const TIMED_SET_SECONDS = 30;
@@ -157,7 +160,9 @@ export function NativePlanFields({
   entry: CoachPlan;
   change: (entry: CoachPlan) => void;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
+  const [selectedDay, setSelectedDay] = useState(entry.days[0]?.name ? -1 : 0);
+  const [move, setMove] = useState(-1);
   const [searchDay, setSearchDay] = useState<number>();
   function updateDay(index: number, patch: Partial<CoachPlan["days"][number]>) {
     change({
@@ -185,105 +190,152 @@ export function NativePlanFields({
         maxLength={120}
         onChangeText={(equipment) => change({ ...entry, equipment })}
       />
-      {entry.days.map((day, index) => (
-        <View key={index} style={{ gap: 12 }}>
-          <CoachField
-            label={t`Training day`}
-            value={day.name}
-            maxLength={120}
-            onChangeText={(name) => updateDay(index, { name })}
-          />
-          <CoachNumber
-            label={t`Duration (minutes)`}
-            value={day.minutes || null}
-            onChange={(minutes) => updateDay(index, { minutes: minutes ?? 0 })}
-          />
-          <NativeWeekdayPicker
-            sessionName={day.name}
-            value={day.weekdays ?? []}
-            onChange={(weekdays) =>
-              updateDay(index, { weekdays: weekdays.length ? weekdays : undefined })
-            }
-          />
-          {day.exercises.map((exercise, exerciseIndex) => {
-            const adjust = (patch: Partial<typeof exercise>) =>
-              updateDay(index, {
-                exercises: day.exercises.map((item, at) =>
-                  at === exerciseIndex ? { ...item, ...patch } : item,
-                ),
-              });
-            return (
-              <View key={exerciseIndex}>
-                <SettingsGroup label={exercise.exerciseName}>
-                  <SettingsRow
-                    title={t`Remove exercise`}
-                    destructive
-                    onPress={() =>
-                      updateDay(index, {
-                        exercises: day.exercises.filter((_, at) => at !== exerciseIndex),
-                      })
-                    }
-                  />
-                </SettingsGroup>
-                <CoachNumber
-                  label={t`Sets`}
-                  value={exercise.sets || null}
-                  onChange={(sets) => adjust({ sets: sets ?? 0 })}
-                />
-                <CoachNumber
-                  label={t`Reps`}
-                  value={exercise.reps || null}
-                  onChange={(reps) => adjust({ reps: reps ?? 0 })}
-                />
-                <CoachNumber
-                  label={t`Rest (seconds)`}
-                  value={exercise.restSeconds}
-                  onChange={(restSeconds) => adjust({ restSeconds: restSeconds ?? 0 })}
-                />
-              </View>
-            );
-          })}
-          {searchDay === index ? (
-            <ExerciseSearch
-              botId={botId}
-              onPick={(exerciseId, exerciseName) => {
-                updateDay(index, {
-                  exercises: [
-                    ...day.exercises,
-                    { exerciseId, exerciseName, sets: 3, reps: 10, restSeconds: 60 },
-                  ],
-                });
-                setSearchDay(undefined);
-              }}
-            />
-          ) : null}
-          <SettingsGroup>
-            {searchDay !== index && day.exercises.length < 30 ? (
-              <SettingsRow title={t`Add exercise`} onPress={() => setSearchDay(index)} />
-            ) : null}
-            {searchDay === index ? (
-              <SettingsRow title={t`Cancel search`} onPress={() => setSearchDay(undefined)} />
-            ) : null}
-            {entry.days.length > 1 ? (
+      {entry.days.map((day, index) => {
+        const expanded = selectedDay === index;
+        const when = day.weekdays?.length
+          ? day.weekdays.map((day) => coachWeekdayName(day, i18n.locale, "short")).join(", ")
+          : t`Any day`;
+        const summary = t`${day.exercises.length} exercises, ${day.minutes} min`;
+        const toggle = () => {
+          setSelectedDay(expanded ? -1 : index);
+          setMove(-1);
+          setSearchDay(undefined);
+        };
+        return (
+          <View key={index} style={{ gap: 12 }}>
+            <SettingsGroup>
               <SettingsRow
-                title={t`Remove training day`}
-                destructive
-                onPress={() => {
-                  setSearchDay(undefined);
-                  change({ ...entry, days: entry.days.filter((_, at) => at !== index) });
-                }}
+                title={day.name || t`Day ${index + 1}`}
+                detail={summary}
+                value={when}
+                chevron={expanded ? "down" : "right"}
+                accessibilityState={{ expanded }}
+                onPress={toggle}
               />
+            </SettingsGroup>
+            {expanded ? (
+              <>
+                <CoachField
+                  label={t`Training day`}
+                  value={day.name}
+                  maxLength={120}
+                  onChangeText={(name) => updateDay(index, { name })}
+                />
+                <CoachNumber
+                  label={t`Duration (minutes)`}
+                  value={day.minutes || null}
+                  onChange={(minutes) => updateDay(index, { minutes: minutes ?? 0 })}
+                />
+                <NativeWeekdayPicker
+                  sessionName={day.name}
+                  value={day.weekdays ?? []}
+                  onChange={(weekdays) =>
+                    updateDay(index, { weekdays: weekdays.length ? weekdays : undefined })
+                  }
+                />
+                {day.exercises.map((exercise, exerciseIndex) => {
+                  const adjust = (patch: Partial<typeof exercise>) =>
+                    updateDay(index, {
+                      exercises: day.exercises.map((item, at) =>
+                        at === exerciseIndex ? { ...item, ...patch } : item,
+                      ),
+                    });
+                  return (
+                    <View key={exerciseIndex}>
+                      <SettingsGroup>
+                        <SettingsRow
+                          title={exercise.exerciseName}
+                          value={`${exercise.sets} × ${exercise.reps}`}
+                          chevron={move === exerciseIndex ? "down" : "right"}
+                          onPress={() => setMove(move === exerciseIndex ? -1 : exerciseIndex)}
+                        />
+                      </SettingsGroup>
+                      {move === exerciseIndex ? (
+                        <>
+                          <SettingsGroup>
+                            <SettingsRow
+                              title={t`Remove exercise`}
+                              destructive
+                              onPress={() => {
+                                setMove(-1);
+                                updateDay(index, {
+                                  exercises: day.exercises.filter((_, at) => at !== exerciseIndex),
+                                });
+                              }}
+                            />
+                          </SettingsGroup>
+                          <CoachNumber
+                            label={t`Sets`}
+                            value={exercise.sets || null}
+                            onChange={(sets) => adjust({ sets: sets ?? 0 })}
+                          />
+                          <CoachNumber
+                            label={t`Reps`}
+                            value={exercise.reps || null}
+                            onChange={(reps) => adjust({ reps: reps ?? 0 })}
+                          />
+                          <CoachNumber
+                            label={t`Rest (seconds)`}
+                            value={exercise.restSeconds}
+                            onChange={(restSeconds) => adjust({ restSeconds: restSeconds ?? 0 })}
+                          />
+                          <NativeGuide
+                            key={exercise.exerciseId}
+                            botId={botId}
+                            exerciseId={exercise.exerciseId}
+                            name={exercise.exerciseName}
+                          />
+                        </>
+                      ) : null}
+                    </View>
+                  );
+                })}
+                {searchDay === index ? (
+                  <ExerciseSearch
+                    botId={botId}
+                    onPick={(exerciseId, exerciseName) => {
+                      updateDay(index, {
+                        exercises: [
+                          ...day.exercises,
+                          { exerciseId, exerciseName, sets: 3, reps: 10, restSeconds: 60 },
+                        ],
+                      });
+                      setSearchDay(undefined);
+                    }}
+                  />
+                ) : null}
+                <SettingsGroup>
+                  {searchDay !== index && day.exercises.length < 30 ? (
+                    <SettingsRow title={t`Add exercise`} onPress={() => setSearchDay(index)} />
+                  ) : null}
+                  {searchDay === index ? (
+                    <SettingsRow title={t`Cancel search`} onPress={() => setSearchDay(undefined)} />
+                  ) : null}
+                  {entry.days.length > 1 ? (
+                    <SettingsRow
+                      title={t`Remove training day`}
+                      destructive
+                      onPress={() => {
+                        setSearchDay(undefined);
+                        change({ ...entry, days: entry.days.filter((_, at) => at !== index) });
+                      }}
+                    />
+                  ) : null}
+                </SettingsGroup>
+              </>
             ) : null}
-          </SettingsGroup>
-        </View>
-      ))}
+          </View>
+        );
+      })}
       {entry.days.length < 7 ? (
         <SettingsGroup>
           <SettingsRow
             title={t`Add training day`}
-            onPress={() =>
-              change({ ...entry, days: [...entry.days, { name: "", minutes: 0, exercises: [] }] })
-            }
+            onPress={() => {
+              setSelectedDay(entry.days.length);
+              setMove(-1);
+              change({ ...entry, days: [...entry.days, { name: "", minutes: 0, exercises: [] }] });
+            }}
           />
         </SettingsGroup>
       ) : null}
@@ -297,9 +349,13 @@ export function NativeWorkoutFields({
   change,
   checkpoint,
   pending,
+  date,
+  onDate,
 }: {
   botId: string;
   entry: CoachWorkout;
+  date: string;
+  onDate: (date: string) => void;
   change: (entry: CoachWorkout) => void;
   checkpoint: (entry: CoachWorkout) => void;
   pending: boolean;
@@ -323,162 +379,172 @@ export function NativeWorkoutFields({
     });
   return (
     <>
-      <CoachField
-        label={t`Workout name`}
-        value={entry.name}
-        maxLength={120}
-        onChangeText={(name) => change({ ...entry, name })}
-      />
-      {guided ? (
-        <CoachNativeGuidedSession kind={guided} onDone={() => setGuided(undefined)} />
-      ) : inProgress && entry.sets.length > 0 && doneSets === 0 ? (
-        <SettingsGroup>
-          <SettingsRow title={t`Warm up`} onPress={() => setGuided("warmup")} />
-          {withWarmups.sets.length > entry.sets.length ? (
-            <SettingsRow
-              title={t`Add warm-up sets`}
-              disabled={pending}
-              onPress={() => change(withWarmups)}
-            />
-          ) : null}
-        </SettingsGroup>
-      ) : inProgress && entry.sets.length > 0 && doneSets === entry.sets.length ? (
-        <SettingsGroup>
-          <SettingsRow title={t`Cool down`} onPress={() => setGuided("cooldown")} />
-        </SettingsGroup>
-      ) : null}
-      {inProgress && entry.restUntil ? (
-        <CoachNativeRestTimer
-          until={entry.restUntil}
-          pending={pending}
-          onChange={(restUntil) => checkpoint({ ...entry, restUntil })}
-        />
-      ) : null}
-      {entry.sets.map((set, index) => {
-        const record = inProgress ? recordFor(set.exerciseId) : undefined;
-        const suggested =
-          entry.sets.findIndex((item) => item.exerciseId === set.exerciseId) === index
-            ? coachLoadSuggestion(entry, record)
-            : null;
-        return (
-          <View key={index} style={{ gap: 10 }}>
-            <SettingsGroup label={t`Set ${index + 1}`}>
-              <SettingsRow
-                title={set.exerciseName}
-                value={records.data && coachSetBeatsRecord(set, record) ? t`New record` : undefined}
+      <NativeSession
+        botId={botId}
+        entry={entry}
+        change={change}
+        date={date}
+        onDate={onDate}
+        pending={pending}
+        submit={inProgress ? checkpoint : change}
+        tools={
+          <>
+            {guided ? (
+              <CoachNativeGuidedSession kind={guided} onDone={() => setGuided(undefined)} />
+            ) : inProgress && entry.sets.length > 0 && doneSets === 0 ? (
+              <SettingsGroup>
+                <SettingsRow title={t`Warm up`} onPress={() => setGuided("warmup")} />
+                {withWarmups.sets.length <= 600 && withWarmups.sets.length > entry.sets.length ? (
+                  <SettingsRow
+                    title={t`Add warm-up sets`}
+                    disabled={pending}
+                    onPress={() => change(withWarmups)}
+                  />
+                ) : null}
+              </SettingsGroup>
+            ) : inProgress && entry.sets.length > 0 && doneSets === entry.sets.length ? (
+              <SettingsGroup>
+                <SettingsRow title={t`Cool down`} onPress={() => setGuided("cooldown")} />
+              </SettingsGroup>
+            ) : null}
+            {inProgress && entry.restUntil ? (
+              <CoachNativeRestTimer
+                until={entry.restUntil}
+                pending={pending}
+                onChange={(restUntil) => checkpoint({ ...entry, restUntil })}
               />
-              {suggested ? (
+            ) : null}
+          </>
+        }
+        renderSet={(index, toggleDone) => {
+          const set = entry.sets[index];
+          if (!set) return null;
+          const record = inProgress ? recordFor(set.exerciseId) : undefined;
+          const suggested =
+            entry.sets.findIndex((item) => item.exerciseId === set.exerciseId) === index
+              ? coachLoadSuggestion(entry, record)
+              : null;
+          return (
+            <View key={index} style={{ gap: 10 }}>
+              <SettingsGroup label={t`Set ${index + 1}`}>
                 <SettingsRow
-                  title={t`Use suggested ${shown.weight(suggested)}`}
-                  disabled={pending}
-                  onPress={() => change(coachApplyLoad(entry, set.exerciseId, suggested))}
-                />
-              ) : null}
-              <SettingsRow
-                title={set.done ? t`Set completed` : t`Complete set`}
-                disabled={(!set.reps && set.seconds === undefined) || pending}
-                onPress={() => {
-                  const next = setCoachWorkoutCompletion(entry, index, !set.done, Date.now());
-                  if (entry.status === "in_progress") checkpoint(next);
-                  else change(next);
-                }}
-              />
-              {inProgress && timed(set) && !set.done ? (
-                <CoachNativeSetTimer
-                  plannedSeconds={set.plannedSeconds}
-                  disabled={pending}
-                  onStop={(seconds) => update(index, { seconds })}
-                />
-              ) : null}
-              {set.done && set.restSeconds && inProgress ? (
-                <SettingsRow
-                  title={t`Start ${set.restSeconds}s rest`}
-                  disabled={pending}
-                  onPress={() =>
-                    checkpoint({ ...entry, restUntil: Date.now() + (set.restSeconds ?? 0) * 1000 })
+                  title={set.exerciseName}
+                  value={
+                    records.data && coachSetBeatsRecord(set, record) ? t`New record` : undefined
                   }
                 />
-              ) : null}
-            </SettingsGroup>
-            {timed(set) ? (
-              <>
+                {suggested ? (
+                  <SettingsRow
+                    title={t`Use suggested ${shown.weight(suggested)}`}
+                    disabled={pending}
+                    onPress={() => change(coachApplyLoad(entry, set.exerciseId, suggested))}
+                  />
+                ) : null}
+                <SettingsRow
+                  title={set.done ? t`Set completed` : t`Complete set`}
+                  disabled={!coachSetAmount(set) || pending}
+                  onPress={toggleDone}
+                />
+                {inProgress && timed(set) && !set.done ? (
+                  <CoachNativeSetTimer
+                    plannedSeconds={set.plannedSeconds}
+                    disabled={pending}
+                    onStop={(seconds) => update(index, { seconds })}
+                  />
+                ) : null}
+                {set.done && set.restSeconds && inProgress ? (
+                  <SettingsRow
+                    title={t`Start ${set.restSeconds}s rest`}
+                    disabled={pending}
+                    onPress={() =>
+                      checkpoint({
+                        ...entry,
+                        restUntil: Date.now() + (set.restSeconds ?? 0) * 1000,
+                      })
+                    }
+                  />
+                ) : null}
+              </SettingsGroup>
+              {timed(set) ? (
+                <>
+                  <CoachNumber
+                    label={t`Seconds`}
+                    value={set.seconds ?? null}
+                    onChange={(seconds) =>
+                      update(index, {
+                        seconds: wholeSeconds(seconds),
+                        done: seconds ? set.done : false,
+                      })
+                    }
+                  />
+                  <CoachNumber
+                    label={t`Target seconds`}
+                    value={set.plannedSeconds ?? null}
+                    onChange={(seconds) => update(index, { plannedSeconds: wholeSeconds(seconds) })}
+                  />
+                </>
+              ) : (
                 <CoachNumber
-                  label={t`Seconds`}
-                  value={set.seconds ?? null}
-                  onChange={(seconds) =>
+                  label={
+                    set.plannedReps ? t`Actual reps (target ${set.plannedReps})` : t`Actual reps`
+                  }
+                  value={set.reps || null}
+                  onChange={(reps) =>
+                    update(index, { reps: reps ?? 0, done: reps ? set.done : false })
+                  }
+                />
+              )}
+              <CoachNumber
+                label={t`Load (${shown.weightUnit})`}
+                value={set.kg === null ? null : shown.weightField(set.kg)}
+                onChange={(load) => update(index, { kg: shown.storeWeight(load) })}
+              />
+              <SettingsGroup>
+                <SettingsSwitch
+                  label={t`Warm-up set`}
+                  value={Boolean(set.warmup)}
+                  disabled={pending}
+                  onChange={(warmup) => update(index, { warmup: warmup || undefined })}
+                />
+                <SettingsSwitch
+                  label={t`Timed set`}
+                  value={timed(set)}
+                  disabled={pending}
+                  onChange={(on) =>
+                    update(
+                      index,
+                      on
+                        ? { reps: 0, done: false, plannedSeconds: TIMED_SET_SECONDS }
+                        : { seconds: undefined, plannedSeconds: undefined, done: false },
+                    )
+                  }
+                />
+              </SettingsGroup>
+              {set.done && !set.warmup && !timed(set) ? (
+                <CoachNumber
+                  label={t`Reps left in reserve`}
+                  value={set.repsInReserve ?? null}
+                  onChange={(left) =>
                     update(index, {
-                      seconds: wholeSeconds(seconds),
-                      done: seconds ? set.done : false,
+                      repsInReserve:
+                        left === null ? null : Math.min(10, Math.max(0, Math.round(left))),
                     })
                   }
                 />
-                <CoachNumber
-                  label={t`Target seconds`}
-                  value={set.plannedSeconds ?? null}
-                  onChange={(seconds) => update(index, { plannedSeconds: wholeSeconds(seconds) })}
+              ) : null}
+              <SettingsGroup>
+                <SettingsRow
+                  title={t`Remove set`}
+                  destructive
+                  onPress={() =>
+                    change({ ...entry, sets: entry.sets.filter((_, at) => at !== index) })
+                  }
                 />
-              </>
-            ) : (
-              <CoachNumber
-                label={
-                  set.plannedReps ? t`Actual reps (target ${set.plannedReps})` : t`Actual reps`
-                }
-                value={set.reps || null}
-                onChange={(reps) =>
-                  update(index, { reps: reps ?? 0, done: reps ? set.done : false })
-                }
-              />
-            )}
-            <CoachNumber
-              label={t`Load (${shown.weightUnit})`}
-              value={set.kg === null ? null : shown.weightField(set.kg)}
-              onChange={(load) => update(index, { kg: shown.storeWeight(load) })}
-            />
-            <SettingsGroup>
-              <SettingsSwitch
-                label={t`Warm-up set`}
-                value={Boolean(set.warmup)}
-                disabled={pending}
-                onChange={(warmup) => update(index, { warmup: warmup || undefined })}
-              />
-              <SettingsSwitch
-                label={t`Timed set`}
-                value={timed(set)}
-                disabled={pending}
-                onChange={(on) =>
-                  update(
-                    index,
-                    on
-                      ? { reps: 0, done: false, plannedSeconds: TIMED_SET_SECONDS }
-                      : { seconds: undefined, plannedSeconds: undefined, done: false },
-                  )
-                }
-              />
-            </SettingsGroup>
-            {set.done && !set.warmup && !timed(set) ? (
-              <CoachNumber
-                label={t`Reps left in reserve`}
-                value={set.repsInReserve ?? null}
-                onChange={(left) =>
-                  update(index, {
-                    repsInReserve:
-                      left === null ? null : Math.min(10, Math.max(0, Math.round(left))),
-                  })
-                }
-              />
-            ) : null}
-            <SettingsGroup>
-              <SettingsRow
-                title={t`Remove set`}
-                destructive
-                onPress={() =>
-                  change({ ...entry, sets: entry.sets.filter((_, at) => at !== index) })
-                }
-              />
-            </SettingsGroup>
-          </View>
-        );
-      })}
+              </SettingsGroup>
+            </View>
+          );
+        }}
+      />
       {entry.sets.length < 600 ? (
         <SettingsGroup>
           <SettingsRow

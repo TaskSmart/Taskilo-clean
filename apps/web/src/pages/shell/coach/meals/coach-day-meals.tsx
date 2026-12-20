@@ -1,8 +1,9 @@
 import { useLingui } from "@lingui/react/macro";
 import type { CoachEntry } from "@rakazo/contracts";
-import { coachItemTotals } from "@rakazo/core";
-import { SectionHeading, Spinner } from "@rakazo/ui-web";
+import { coachDayMeals, coachServingKcal } from "@rakazo/core";
+import { Button, SectionHeading, Spinner } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
+import { CheckCircle2, Circle } from "lucide-react";
 import { Notice } from "../../../../components/Notice";
 import { useSpaceQueries } from "../../../../lib/query/query";
 import { errorText } from "../../../../lib/query/user-error";
@@ -13,9 +14,11 @@ export function CoachDayMeals({
   botId,
   date,
   onOpen,
+  onLog,
 }: {
   botId: string;
   date: string;
+  onLog: (record: CoachEntry) => void;
   onOpen: (record: CoachEntry) => void;
 }) {
   const { t } = useLingui();
@@ -26,56 +29,82 @@ export function CoachDayMeals({
       input: { botId, kind: "meal", from: date, through: date },
     }),
   );
-  const meals = (list.data?.entries ?? [])
-    .flatMap((record) => (record.entry.kind === "meal" ? [{ record, meal: record.entry }] : []))
-    .sort(
-      (a, b) =>
-        (a.meal.time ?? "99:99").localeCompare(b.meal.time ?? "99:99") ||
-        a.meal.name.localeCompare(b.meal.name),
-    );
-  if (list.isSuccess && !meals.length) return null;
+  const menu = useQuery(
+    queries.coach.entries.queryOptions({
+      input: { botId, kind: "planned_meal", from: date, through: date },
+    }),
+  );
+  const { planned, logged } = coachDayMeals(list.data?.entries ?? [], menu.data?.entries ?? []);
+  const energy = (meal: (typeof logged)[number]["meal"]) => {
+    const estimate = coachServingKcal(meal.items);
+    if (!estimate) return t`Calories unknown`;
+    const { kcal, missing } = estimate;
+    return missing
+      ? t`${kcal} kcal, some unknown`
+      : meal.source === "text_estimate" || meal.source === "photo_estimate"
+        ? t`≈ ${kcal} kcal`
+        : t`${kcal} kcal`;
+  };
+  const problem = list.error ?? menu.error;
+  const loading = list.isPending || menu.isPending;
+  const empty = !loading && !problem && !planned.length && !logged.length;
+  const label = t`Meals`;
   return (
     <section className="grid gap-2">
-      <SectionHeading>{t`Meals`}</SectionHeading>
-      {list.isPending ? <Spinner aria-label={t`Loading…`} /> : null}
-      {list.error ? <Notice tone="error">{errorText(list.error)}</Notice> : null}
-      <ul className="grid gap-2">
-        {meals.map(({ record, meal }) => {
-          const { value, missing } = coachItemTotals(meal.items).kcal;
-          const estimated = meal.source === "text_estimate" || meal.source === "photo_estimate";
-          const kcal = value === null ? null : Math.round(value);
-          return (
+      <SectionHeading>{label}</SectionHeading>
+      {loading ? <Spinner aria-label={t`Loading…`} /> : null}
+      {problem ? <Notice tone="error">{errorText(problem)}</Notice> : null}
+      {empty ? (
+        <p className="rounded-xl border border-border p-4 text-body-sm text-muted-foreground">{t`No meals planned or logged`}</p>
+      ) : null}
+      {planned.length || logged.length ? (
+        <ul className="divide-y divide-border rounded-xl border border-border">
+          {planned.map(({ record, plan, meal }) => (
+            <li key={record.id} className="flex items-center gap-2 pe-3">
+              <button
+                type="button"
+                onClick={() => onOpen(record)}
+                className="flex min-w-0 flex-1 items-center gap-3 rounded-xl p-3 text-start hover:bg-muted"
+              >
+                <Circle className="size-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 break-words font-medium">
+                  {meal.name}
+                  <span className="block font-normal text-body-sm text-muted-foreground">
+                    {[plan.prepared ? t`Cooked` : t`Planned`, energy(meal)].join(", ")}
+                  </span>
+                </span>
+              </button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                aria-label={t`Review and log ${meal.name}`}
+                onClick={() => onLog(record)}
+              >{t`Log`}</Button>
+            </li>
+          ))}
+          {logged.map(({ record, meal }) => (
             <li key={record.id}>
               <button
                 type="button"
-                className="flex w-full items-start justify-between gap-3 rounded-lg border border-border p-3 text-start hover:bg-muted"
+                className="flex w-full items-center gap-3 rounded-xl p-3 text-start hover:bg-muted"
                 onClick={() => onOpen(record)}
               >
-                <span className="min-w-0">
-                  <span className="block font-medium">
-                    {meal.time ? (
-                      <time className="me-2 text-muted-foreground tabular-nums">{meal.time}</time>
-                    ) : null}
-                    {meal.name}
-                  </span>
-                  <span className="block text-body-sm text-muted-foreground">
-                    {sourceLabel(meal)}
+                <CheckCircle2 className="size-4 shrink-0 text-success" />
+                <span className="min-w-0 flex-1 break-words font-medium">
+                  {meal.name}
+                  <span className="block font-normal text-body-sm text-muted-foreground">
+                    {[meal.time, sourceLabel(meal)].filter(Boolean).join(", ")}
                   </span>
                 </span>
-                <span className="shrink-0 text-body-sm text-muted-foreground tabular-nums">
-                  {kcal === null
-                    ? t`Calories unknown`
-                    : missing
-                      ? t`${kcal} kcal, some unknown`
-                      : estimated
-                        ? t`≈ ${kcal} kcal`
-                        : t`${kcal} kcal`}
+                <span className="text-end text-body-sm text-muted-foreground tabular-nums">
+                  {energy(meal)}
                 </span>
               </button>
             </li>
-          );
-        })}
-      </ul>
+          ))}
+        </ul>
+      ) : null}
     </section>
   );
 }

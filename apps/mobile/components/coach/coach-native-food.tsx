@@ -2,13 +2,14 @@ import { useLingui } from "@lingui/react/macro";
 import type { CoachPayload as CoachPayloadType } from "@rakazo/contracts";
 import { CoachPayload } from "@rakazo/contracts";
 import type { CoachFood } from "@rakazo/core";
-import { coachDate, newClientId, newCoachFood } from "@rakazo/core";
+import { coachDate, coachMealForReview, newClientId, newCoachFood } from "@rakazo/core";
 import { useState } from "react";
 import { errorText } from "../../lib/api/user-error";
 import { rpcQuery, useSave } from "../../lib/query/query";
 import { useScreenQuery } from "../../lib/query/screen-query";
 import { SettingsGroup, SettingsRow } from "../settings/settings-group";
 import { CoachField, CoachNumber } from "./coach-native-fields";
+import { CoachDirectory } from "./meals/coach-native-directory";
 import { ScanFoodBarcode } from "./scan-food-barcode";
 
 export function NativeFoodFields({
@@ -65,12 +66,30 @@ export function NativeFoodFields({
   );
 }
 
+export function NativeFindAndLog({
+  botId,
+  onLog,
+}: {
+  botId: string;
+  onLog: (meal: ReturnType<typeof coachMealForReview>) => void;
+}) {
+  return (
+    <NativeFoodSearch
+      inLibrary
+      botId={botId}
+      onAdd={(id, food) => onLog(coachMealForReview(id, food))}
+    />
+  );
+}
+
 /** Finds one of the owner's saved foods by name or barcode, or saves a new one, to add to a meal. */
 export function NativeFoodSearch({
+  inLibrary = false,
   botId,
   onAdd,
 }: {
   botId: string;
+  inLibrary?: boolean;
   onAdd: (id: string, food: CoachFood) => void;
 }) {
   const { t } = useLingui();
@@ -108,7 +127,7 @@ export function NativeFoodSearch({
   return (
     <>
       <CoachField
-        label={t`Saved foods`}
+        label={inLibrary ? t`Find food` : t`Saved foods`}
         placeholder={t`Name or barcode`}
         maxLength={120}
         returnKeyType="search"
@@ -151,12 +170,23 @@ export function NativeFoodSearch({
       {searched && results.isSuccess && !foods.length && !creating ? (
         <SettingsGroup>
           <SettingsRow title={t`No saved food matches.`} />
-          <SettingsRow
-            title={t`New food`}
-            chevron="right"
-            onPress={() => setCreating(newCoachFood(searched))}
-          />
+          {!inLibrary ? (
+            <SettingsRow
+              title={t`New food`}
+              chevron="right"
+              onPress={() => setCreating(newCoachFood(searched))}
+            />
+          ) : null}
         </SettingsGroup>
+      ) : null}
+      {searched && !creating ? (
+        <CoachDirectory
+          key={searched}
+          botId={botId}
+          kind="food"
+          query={searched}
+          select={setCreating}
+        />
       ) : null}
       {creating ? (
         <>

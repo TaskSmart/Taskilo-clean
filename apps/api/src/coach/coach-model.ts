@@ -9,7 +9,7 @@ import { memberHasModelAccess, recordUsage } from "@rakazo/db";
 
 type Scope = Pick<Actor, "userId" | "spaceId"> & { botId: string };
 interface ModelRequest<T> {
-  operation: "meal" | "plan";
+  operation: "meal" | "plan" | "diagram" | "ingredients" | "recipe";
   instructions: string;
   input: object;
   image?: AgentInputImage;

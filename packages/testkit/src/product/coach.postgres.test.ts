@@ -27,6 +27,7 @@ import {
   addCoachFood,
   coachMealFromPlan,
   coachPlanRecipe,
+  coachShoppingToggle,
   coachWorkoutVolume,
   defaultCoachReminders,
   emptyCoachMealItem,
@@ -34,7 +35,14 @@ import {
   wallClock,
 } from "@rakazo/core";
 import { deferred } from "@rakazo/core/test-async";
-import { createDb, runAsSystem, runAsTenant } from "@rakazo/db";
+import {
+  createDb,
+  createRepos,
+  readHistory,
+  runAsSystem,
+  runAsTenant,
+  searchHistory,
+} from "@rakazo/db";
 import { checkPageSource } from "@rakazo/page-kit/validate";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { sessionCookieHeader } from "../index.js";
@@ -348,13 +356,8 @@ describeIntegration("Coach", () => {
       expectedRevision: 0,
       entry: shopping,
     });
-    await rpc("coach/save", {
-      botId,
-      date,
-      id: purchase.id,
-      expectedRevision: purchase.revision,
-      entry: { ...shopping, purchased: true },
-    });
+    const checked = await rpc("coach/save", coachShoppingToggle(botId, purchase));
+    expect(checked.entry).toEqual({ ...shopping, purchased: true });
     expect(await rpc("coach/entries", { botId, kind: "pantry_item" })).toMatchObject({
       entries: [],
     });
@@ -1048,6 +1051,31 @@ describeIntegration("Coach", () => {
     });
   });
 
+  it("keeps private Coach messages out of another agent's history search and direct reads", async () => {
+    const db = asSystem(handles.prisma);
+    await askForSummary(bot.id);
+    const thread = await db.thread.findFirstOrThrow({
+      where: { botId: bot.id, userId: owner.userId },
+    });
+    const scope = {
+      spaceId: owner.spaceId,
+      threadId: thread.id,
+      botId: bot.id,
+      allowMyChats: true,
+    };
+    const query = "calories";
+    const own = await searchHistory(db, scope, { query });
+    expect(own.messages.length).toBeGreaterThan(0);
+    const ordinary = await rpc("bots/create", { name: "Helper", instructions: "Help with tasks." });
+    const other = { ...scope, botId: ordinary.id, threadId: randomUUID() };
+    expect(
+      (await searchHistory(db, other, { query, scope: "my_chats", botId: bot.id })).messages,
+    ).toEqual([]);
+    const anchor = { threadId: thread.id, messageId: own.messages[0]!.messageId };
+    expect((await readHistory(db, scope, anchor)).messages.length).toBeGreaterThan(0);
+    expect((await readHistory(db, other, anchor)).messages).toEqual([]);
+  });
+
   it("refuses a summary call emitted by the runtime in an ordinary bot chat", async () => {
     const ordinary = await rpc("bots/create", {
       name: "Ordinary bot",
@@ -1202,6 +1230,59 @@ describeIntegration("Coach", () => {
       });
       expect(rows.map(({ handler }) => handler).sort()).toEqual(["coach.food", "coach.weekly"]);
       expect(rows.every(({ nextRunAt }) => nextRunAt === null)).toBe(true);
+    });
+
+    it("schedules one private shopping check and only posts for items left to buy", async () => {
+      const botId = coach.id;
+      const schedule = { botId, active: true, weekday: 3, time: "11:15" };
+      await ask("coach/nutrition/saveShoppingReminder", schedule);
+      await ask("coach/nutrition/saveShoppingReminder", { ...schedule, time: "12:30" });
+      expect(await ask("coach/nutrition/shoppingReminder", { botId })).toMatchObject({
+        weekday: 3,
+        time: "12:30",
+        active: true,
+      });
+      const checks = (await ask("routines/list", { botId })).filter(
+        (row) => row.name === "Shopping reminder",
+      );
+      expect(checks).toHaveLength(1);
+      const routine = checks[0]!;
+      const id = randomUUID();
+      const entry = {
+        kind: "shopping_item",
+        name: "Lentils",
+        quantity: 1,
+        unit: "kg",
+        purchased: false,
+      } as const;
+      const saved = await ask("coach/save", {
+        botId,
+        id,
+        expectedRevision: 0,
+        date: today(),
+        entry,
+      });
+      try {
+        const [sent] = await fire(routine);
+        expect(sent!.messages).toHaveLength(1);
+        expect(shownMessageBlocks(sent!.messages[0]!.blocks)).toEqual([
+          { kind: "coach_check_in", check: "shopping", date: today() },
+        ]);
+        await ask("coach/save", {
+          botId,
+          id,
+          date: today(),
+          expectedRevision: saved.revision,
+          entry: { ...entry, purchased: true },
+        });
+        expect((await fire(routine))[0]!.messages).toHaveLength(0);
+      } finally {
+        await ask("coach/nutrition/saveShoppingReminder", { ...schedule, active: false });
+      }
+      expect(await db().routine.findUnique({ where: { id: routine.id } })).toMatchObject({
+        active: false,
+        nextRunAt: null,
+      });
     });
 
     it("keeps a built-in's own check when an edit sends other fields, and never runs it on demand", async () => {
@@ -1362,6 +1443,22 @@ describeIntegration("Coach", () => {
         });
       const asMember = (path: RpcPath, input: unknown) =>
         raw(path, input, memberCookie, me.spaceId);
+      expect((await asMember("coach/today", { botId: coach.id, date })).status).toBe(404);
+      expect((await asMember("threads/get", { botId: coach.id })).status).toBe(404);
+      const rosters = createRepos(db());
+      const previews = async (userId: string) =>
+        (await rosters.listSpaceBotsForSpaces([me.spaceId], userId)).map((row) => row.id);
+      expect(await previews(me.userId)).toContain(coach.id);
+      expect(await previews(member.userId)).not.toContain(coach.id);
+      if (process.env.DATABASE_MIGRATION_URL !== process.env.DATABASE_URL) {
+        const thread = await db().thread.findUniqueOrThrow({ where: { botId: coach.id } });
+        const countMessages = (userId: string) =>
+          runAsTenant({ spaceId: me.spaceId, userId }, () =>
+            handles.prisma.message.count({ where: { threadId: thread.id } }),
+          );
+        expect(await countMessages(me.userId)).toBeGreaterThan(0);
+        expect(await countMessages(member.userId)).toBe(0);
+      }
       const listed = await asMember("routines/listForMentions", { botIds: [coach.id] });
       expect(JSON.stringify(await listed.json())).not.toContain(weekly.id);
       for (const [path, input] of [
@@ -1378,6 +1475,12 @@ describeIntegration("Coach", () => {
       const [silent] = await fire(weekly);
       expect(silent!.run.status).toBe("completed");
       expect(await db().message.count({ where: { runId: silent!.run.id } })).toBe(0);
+      await db().member.update({
+        where: { id: `coach-member-${stamp}` },
+        data: { role: "admin" },
+      });
+      expect((await asMember("threads/get", { botId: coach.id })).status).toBe(404);
+      expect((await asMember("coach/today", { botId: coach.id, date })).status).toBe(404);
     });
   });
 
@@ -1725,6 +1828,20 @@ describeIntegration("Coach", () => {
       expiresOn: null,
     });
     const input = { botId: bot.id, recipeId: recipe.id };
+    const partial = await save({
+      kind: "pantry_item",
+      name: "Test red lentils",
+      quantity: 50,
+      unit: "g",
+      expiresOn: null,
+    });
+    const expired = await save({
+      kind: "pantry_item",
+      name: "Test red lentils",
+      quantity: 500,
+      unit: "g",
+      expiresOn: "2001-01-01",
+    });
     const ours = new Set(["Test red lentils", "Test shallot", "Test cumin"]);
     const listed = async () =>
       (await rpc("coach/entries", { botId: bot.id, kind: "shopping_item" })).entries.filter(
@@ -1732,7 +1849,7 @@ describeIntegration("Coach", () => {
       );
     try {
       expect((await rpc("coach/recipeShopping", input)).items).toEqual([
-        { name: "Test red lentils", quantity: 200, unit: "g", have: null },
+        { name: "Test red lentils", quantity: 150, unit: "g", have: null },
         { name: "Test shallot", quantity: 1, unit: "", have: "pantry" },
         { name: "Test cumin", quantity: 1, unit: "", have: null },
       ]);
@@ -1745,7 +1862,7 @@ describeIntegration("Coach", () => {
           {
             kind: "shopping_item",
             name: "Test red lentils",
-            quantity: 200,
+            quantity: 150,
             unit: "g",
             purchased: false,
           },
@@ -1758,7 +1875,7 @@ describeIntegration("Coach", () => {
         kcal: 0,
       });
     } finally {
-      for (const record of [...(await listed()), recipe, pantry])
+      for (const record of [...(await listed()), recipe, pantry, expired, partial])
         await rpc("coach/remove", {
           botId: bot.id,
           id: record.id,
@@ -2041,6 +2158,25 @@ describeIntegration("Coach", () => {
     }
   });
 
+  it("leaves recipes unsaved when a scan or recipe request fails", async () => {
+    const before = await rpc("coach/entries", { botId: bot.id, kind: "recipe" });
+    expect((await raw("coach/scanIngredients", { botId: bot.id, photo: "aGVsbG8=" })).status).toBe(
+      400,
+    );
+    const unavailable = await raw("coach/generateRecipe", {
+      botId: bot.id,
+      ingredients: "Lentils",
+      cuisine: "Ethiopian",
+      meal: "dinner",
+      servings: 2,
+      diet: "vegan",
+      highProtein: true,
+      notes: "",
+    });
+    expect(unavailable.status).toBe(400);
+    expect(await rpc("coach/entries", { botId: bot.id, kind: "recipe" })).toEqual(before);
+  });
+
   it("leaves nutrition untouched when an estimate cannot use a real model", async () => {
     expect(
       (await raw("coach/mealEstimate", { botId: bot.id, description: "", photo: "aGVsbG8=" }))
@@ -2228,20 +2364,21 @@ describeIntegration("Coach", () => {
     });
     expect(imported.status, await imported.clone().text()).toBe(200);
     const { spaces } = await imported.json();
-    const restored = await runAsTenant({ userId: outsider.userId, spaceId: spaces[0].id }, () =>
-      handles.prisma.coachRecord.findFirst({ where: { recordId: saved.id } }),
-    );
+    const target = { userId: outsider.userId, spaceId: spaces[0].id };
+    const restoredRecord = (recordId: string) =>
+      runAsTenant(target, () =>
+        handles.prisma.coachRecord.findUnique({
+          where: { spaceId_userId_recordId: { ...target, recordId } },
+        }),
+      );
+    const restored = await restoredRecord(saved.id);
     expect(restored).toMatchObject({
       userId: outsider.userId,
       date,
       content: entry,
       revision: saved.revision,
     });
-    const restoredPreferences = await runAsTenant(
-      { userId: outsider.userId, spaceId: spaces[0].id },
-      () =>
-        handles.prisma.coachRecord.findFirst({ where: { recordId: COACH_PREFERENCES_RECORD_ID } }),
-    );
+    const restoredPreferences = await restoredRecord(COACH_PREFERENCES_RECORD_ID);
     expect(restoredPreferences).toMatchObject({
       userId: outsider.userId,
       kind: "preferences",

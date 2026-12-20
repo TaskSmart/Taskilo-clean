@@ -8,6 +8,7 @@ import { argumentGiven } from "../../bots/update-bot-patch.js";
 import { proposeCoachLog } from "../../coach/coach-log.js";
 import {
   PROPOSE_COACH_MEAL,
+  PROPOSE_COACH_WATER,
   PROPOSE_COACH_WORKOUT,
 } from "../../coach/coach-log.tool-definition.js";
 import { proposeCoachPlan } from "../../coach/coach-plan.js";
@@ -77,6 +78,7 @@ const TOOL_HANDLERS = new Map<string, ToolHandler>([
   [SHOW_COACH_SUMMARY, showCoachSummary],
   [PROPOSE_COACH_PLAN, proposeCoachPlan],
   [PROPOSE_COACH_MEAL, proposeCoachLog],
+  [PROPOSE_COACH_WATER, proposeCoachLog],
   [PROPOSE_COACH_WORKOUT, proposeCoachLog],
   [PROPOSE_COACH_RECIPE, proposeCoachRecipe],
   [PROPOSE_COACH_MENU, proposeCoachRecipe],

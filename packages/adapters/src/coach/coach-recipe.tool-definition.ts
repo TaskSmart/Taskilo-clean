@@ -2,7 +2,11 @@ import type { ConnectorTool } from "@rakazo/adapter-kit";
 import type { CoachLogProposal } from "@rakazo/contracts";
 import { CoachMenuDraft, CoachRecipeDraft } from "@rakazo/contracts";
 import * as z from "zod";
-import { PROPOSE_COACH_MEAL, PROPOSE_COACH_WORKOUT } from "./coach-log.tool-definition.js";
+import {
+  PROPOSE_COACH_MEAL,
+  PROPOSE_COACH_WATER,
+  PROPOSE_COACH_WORKOUT,
+} from "./coach-log.tool-definition.js";
 
 export const PROPOSE_COACH_RECIPE = "propose_coach_recipe";
 export const PROPOSE_COACH_MENU = "propose_coach_menu";
@@ -27,6 +31,7 @@ type DraftKind = z.infer<typeof CoachLogProposal>["kind"];
 
 const DRAFT_TOOLS = {
   meal: PROPOSE_COACH_MEAL,
+  water: PROPOSE_COACH_WATER,
   workout: PROPOSE_COACH_WORKOUT,
   recipe: PROPOSE_COACH_RECIPE,
   menu: PROPOSE_COACH_MENU,

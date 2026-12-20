@@ -1,17 +1,14 @@
 import { createHash } from "node:crypto";
-
 import type { HistoryReadInput, HistorySearchInput } from "@rakazo/contracts";
-
 import { HISTORY_ATTACHMENTS_PER_RESPONSE, HistoryQueriesSchema } from "@rakazo/contracts";
-
 import {
   attachmentComputerPath,
   originalLowercaseOffset,
   shortenedTextLength,
   textBoundary,
 } from "@rakazo/core";
-
 import { LISTED_ARTIFACT } from "../artifacts/artifact-versions.js";
+import { coachImportKey } from "../coach/coach-access.js";
 
 import type { PrismaClient } from "../database/client.js";
 
@@ -183,6 +180,11 @@ function visible(scope: HistoryScope, myChats = false, targetThreadId?: string):
     AND ((t."groupId" IS NULL AND EXISTS (
       SELECT 1 FROM bots b WHERE b.id = t."botId" AND b."spaceId" = ${scope.spaceId}
         AND b."archivedAt" IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM agent_imports coach
+          WHERE coach."botId" = b.id AND coach.source = 'template'
+            AND coach."importKey" = ${coachImportKey}
+        )
     )) OR (t."botId" IS NULL AND EXISTS (
       SELECT 1 FROM chat_groups g WHERE g.id = t."groupId" AND g."spaceId" = ${scope.spaceId}
         AND g."archivedAt" IS NULL

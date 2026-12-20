@@ -101,6 +101,33 @@ describeIntegration("Coach chat drafts", () => {
     return { botId, messageId: message.id, draftId };
   }
 
+  it("saves a reviewed drink as hydration without counting a meal or stacking the phone total", async () => {
+    const date = "2026-12-08";
+    const card = await draftCard({ kind: "water", ml: 750, date });
+    const review = await rpc("coach/reviewLog", card);
+    expect(review).toMatchObject({ status: "open", date, entry: { kind: "water", ml: 750 } });
+    await rpc("coach/health/import", { botId, source: "ios", date, readings: { waterMl: 500 } });
+    expect(await rpc("coach/today", { botId, date })).toMatchObject({ waterMl: 500 });
+    await rpc("coach/save", {
+      botId,
+      id: review.id,
+      date,
+      entry: review.entry,
+      expectedRevision: 0,
+      draft: { messageId: card.messageId, draftId: card.draftId },
+    });
+    expect(await rpc("coach/reviewLog", card)).toMatchObject({
+      status: "saved",
+      entry: { kind: "water", ml: 750 },
+    });
+    expect(await rpc("coach/today", { botId, date })).toMatchObject({
+      waterMl: 750,
+      meals: 0,
+      knownItems: 0,
+      includesEstimates: false,
+    });
+  });
+
   async function plannedNamed(name: string) {
     const planned = await rpc("coach/entries", { botId, kind: "planned_meal" });
     return planned.entries.filter(

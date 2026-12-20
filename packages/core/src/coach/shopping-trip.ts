@@ -1,5 +1,6 @@
-import type { CoachPayload } from "@rakazo/contracts";
+import type { CoachEntry, CoachPayload, RpcInput } from "@rakazo/contracts";
 import { coachGroceryAmount } from "./coach.js";
+import { coachPantryAvailable } from "./pantry-recipes.js";
 import { coachAmount, coachConvert } from "./substitution.js";
 
 type Recipe = Extract<CoachPayload, { kind: "recipe" }>;
@@ -10,6 +11,18 @@ type TripItem = CoachShoppingTrip["items"][number];
 
 const key = (name: string) => name.trim().toLocaleLowerCase();
 const round = (value: number) => Math.round(value * 100) / 100;
+
+export function coachShoppingToggle(botId: string, record: CoachEntry): RpcInput<"coach/save"> {
+  const { entry, id, date, revision } = record;
+  if (entry.kind !== "shopping_item") throw new TypeError("Expected a shopping item");
+  return {
+    botId,
+    id,
+    date,
+    expectedRevision: revision,
+    entry: { ...entry, purchased: !entry.purchased },
+  };
+}
 
 export type CoachShoppingNeed = {
   name: string;
@@ -51,9 +64,7 @@ export function coachShoppingNeeds({
       else needs.push({ name: item.name.trim(), quantity, unit: amount.unit });
     }
   }
-  const stock = pantry.filter(
-    (item) => item.quantity > 0 && (item.expiresOn === null || item.expiresOn >= date),
-  );
+  const stock = pantry.filter((item) => coachPantryAvailable(item, date));
   const listed = new Set(list.filter((item) => !item.purchased).map((item) => key(item.name)));
   return needs.map((need) => {
     if (listed.has(key(need.name)))

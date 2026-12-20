@@ -87,7 +87,12 @@ export async function runBuiltInRoutine(
       botId: routine.botId,
       threadId,
       runId: run.id,
-      check: handler.data === "coach.weekly" ? "weekly" : "food",
+      check:
+        handler.data === "coach.shopping"
+          ? "shopping"
+          : handler.data === "coach.weekly"
+            ? "weekly"
+            : "food",
       timezone: routine.timezone,
       scheduledAt,
       now,

@@ -1,6 +1,8 @@
 import { oc } from "@orpc/contract";
 import * as z from "zod";
 import {
+  CoachBarcode,
+  CoachClockTime,
   CoachDraftStatus,
   CoachMealEstimate,
   CoachRecipeDraft,
@@ -71,7 +73,38 @@ const menuMeal = z.object({
 export const COACH_NUTRITION_PAYLOADS = [CoachMealTemplateEntry, CoachShoppingTripEntry] as const;
 
 /** Nutrition and shopping procedures, served under `coach.nutrition`. */
+const catalogContext = z.object({ botId: title });
+const source = z.object({ label: title, site: z.url() });
+export const CoachCatalogItem = z.object({
+  url: z.url(),
+  entry: z.discriminatedUnion("kind", [
+    CoachMealEstimate.shape.items.element.extend({
+      kind: z.literal("food"),
+      barcode: CoachBarcode.optional(),
+    }),
+    CoachRecipeDraft.extend({ kind: z.literal("recipe") }),
+  ]),
+});
+export type CoachCatalogItem = z.infer<typeof CoachCatalogItem>;
+const shoppingSchedule = z.object({
+  active: z.boolean(),
+  weekday: z.number().int().min(0).max(6),
+  time: CoachClockTime,
+});
 export const coachNutritionRpc = {
+  catalogs: oc
+    .input(catalogContext)
+    .output(z.object({ food: source.nullable(), recipe: source.nullable() })),
+  lookup: oc
+    .input(catalogContext.extend({ kind: z.enum(["food", "recipe"]), query: title.min(2) }))
+    .output(z.array(CoachCatalogItem).max(10)),
+  shoppingReminder: oc
+    .input(catalogContext)
+    .output(shoppingSchedule.extend({ timezone: title, custom: z.boolean() })),
+  saveShoppingReminder: oc
+    .input(catalogContext.extend(shoppingSchedule.shape))
+    .output(z.object({ active: z.boolean() })),
+
   /** Keeps one of the owner's saved meals or recipes as a template under the new `id`. */
   saveTemplate: oc
     .input(

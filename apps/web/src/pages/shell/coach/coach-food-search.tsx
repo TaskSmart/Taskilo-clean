@@ -1,7 +1,7 @@
 import { useLingui } from "@lingui/react/macro";
 import { CoachPayload } from "@rakazo/contracts";
 import type { CoachFood } from "@rakazo/core";
-import { coachDate, newCoachFood } from "@rakazo/core";
+import { coachDate, coachMealForReview, newCoachFood } from "@rakazo/core";
 import { Button, Field, FieldLabel, Input, Spinner } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
@@ -10,6 +10,7 @@ import { newClientId } from "../../../lib/platform/client-id";
 import { useSave, useSpaceQueries } from "../../../lib/query/query";
 import { errorText } from "../../../lib/query/user-error";
 import { CoachNumberField, CoachTextField } from "./coach-fields";
+import { CoachDirectory } from "./meals/coach-directory";
 
 export function CoachFoodFields({
   food,
@@ -67,12 +68,30 @@ export function CoachFoodFields({
   );
 }
 
+export function CoachFindAndLog({
+  botId,
+  onLog,
+}: {
+  botId: string;
+  onLog: (meal: ReturnType<typeof coachMealForReview>) => void;
+}) {
+  return (
+    <CoachFoodSearch
+      inLibrary
+      botId={botId}
+      onAdd={(id, food) => onLog(coachMealForReview(id, food))}
+    />
+  );
+}
+
 /** Finds one of the owner's saved foods by name or barcode, or saves a new one, to add to a meal. */
 export function CoachFoodSearch({
+  inLibrary = false,
   botId,
   onAdd,
 }: {
   botId: string;
+  inLibrary?: boolean;
   onAdd: (id: string, food: CoachFood) => void;
 }) {
   const { t } = useLingui();
@@ -114,7 +133,7 @@ export function CoachFoodSearch({
   return (
     <div className="grid gap-2">
       <Field>
-        <FieldLabel htmlFor={id}>{t`Saved foods`}</FieldLabel>
+        <FieldLabel htmlFor={id}>{inLibrary ? t`Find food` : t`Saved foods`}</FieldLabel>
         <div className="flex gap-2">
           <Input
             id={id}
@@ -174,14 +193,25 @@ export function CoachFoodSearch({
           <p role="status" className="text-body-sm text-muted-foreground">
             {t`No saved food matches.`}
           </p>
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={() => setCreating(newCoachFood(searched))}
-          >
-            {t`New food`}
-          </Button>
+          {!inLibrary ? (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setCreating(newCoachFood(searched))}
+            >
+              {t`New food`}
+            </Button>
+          ) : null}
         </div>
+      ) : null}
+      {searched && !creating ? (
+        <CoachDirectory
+          key={searched}
+          botId={botId}
+          kind="food"
+          query={searched}
+          select={setCreating}
+        />
       ) : null}
       {creating ? (
         <fieldset className="grid gap-3 rounded-lg border border-border p-3">

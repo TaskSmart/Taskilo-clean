@@ -1,7 +1,7 @@
 import { plural } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import type { CoachEntry, CoachKind, CoachPayload, RpcOutput } from "@rakazo/contracts";
-import { Button, SectionHeading } from "@rakazo/ui-web";
+import { Button, Input, Progress, SectionHeading } from "@rakazo/ui-web";
 import {
   Archive,
   Bookmark,
@@ -16,18 +16,28 @@ import {
 import { CoachNumberField } from "./coach-fields";
 import { CoachLinks } from "./coach-links";
 import { CoachDayMeals } from "./meals/coach-day-meals";
+import { ShoppingReminder } from "./meals/coach-shopping-reminder";
+import { CoachWeek } from "./meals/coach-week";
 
 export function CoachNutrition({
   summary,
   onLog,
+  onWater,
   onSetTarget,
   onOpen,
   day,
 }: {
   summary: RpcOutput<"coach/today"> | undefined;
   /** The day the total covers, so each meal behind it can be opened. */
-  day?: { botId: string; date: string; onEdit: (record: CoachEntry) => void };
+  day?: {
+    botId: string;
+    date: string;
+    onEdit: (record: CoachEntry) => void;
+    onLog: (record: CoachEntry) => void;
+    onDate: (date: string) => void;
+  };
   onLog: (estimate: boolean) => void;
+  onWater: () => void;
   onSetTarget: () => void;
   onOpen: (kind: CoachKind) => void;
 }) {
@@ -42,17 +52,40 @@ export function CoachNutrition({
   ];
   return (
     <div className="grid gap-4">
+      {day ? <CoachWeek {...day} /> : null}
       <section className="grid gap-2 rounded-xl border border-border bg-card p-4">
-        <SectionHeading>{t`Food calories`}</SectionHeading>
-        <p className="text-heading2 tabular-nums">
-          {summary?.knownItems
-            ? t`${summary.includesEstimates ? "≈ " : ""}${Math.round(summary.kcal)} kcal`
-            : "—"}
-        </p>
-        {target?.kcal != null ? (
-          <p className="text-body-sm text-muted-foreground tabular-nums">
-            {t`Target ${target.kcal} kcal`}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <SectionHeading>{t`Food calories`}</SectionHeading>
+          {day ? (
+            <div>
+              <Input
+                size="sm"
+                type="date"
+                aria-label={t`Day`}
+                value={day.date}
+                onChange={(event) => {
+                  const next = event.currentTarget.value;
+                  if (next) day.onDate(next);
+                }}
+              />
+            </div>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-baseline gap-x-3">
+          <p className="text-heading2 tabular-nums">
+            {summary?.knownItems
+              ? t`${summary.includesEstimates ? "≈ " : ""}${Math.round(summary.kcal)} kcal`
+              : "—"}
           </p>
+          {target?.kcal != null ? (
+            <p className="text-body-sm text-muted-foreground tabular-nums">{t`Target ${target.kcal} kcal`}</p>
+          ) : null}
+        </div>
+        {target?.kcal && summary?.knownItems ? (
+          <Progress
+            aria-label={t`Food calories`}
+            value={Math.min(100, (100 * summary.kcal) / target.kcal)}
+          />
         ) : null}
         {summary?.unknownItems ? (
           <p className="text-body-sm text-muted-foreground">{t`${plural(summary.unknownItems, { one: "Calories are missing for # food item.", other: "Calories are missing for # food items." })}`}</p>
@@ -83,33 +116,73 @@ export function CoachNutrition({
             ) : null}
           </>
         ) : null}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-border border-t pt-3">
+          <div>
+            <SectionHeading>{t`Water`}</SectionHeading>
+            <span className="tabular-nums">
+              {summary?.waterMl != null ? t`${summary.waterMl} ml` : "—"}
+            </span>
+            {target?.waterMl != null ? (
+              <span className="text-body-sm text-muted-foreground">{t` of ${target.waterMl} ml`}</span>
+            ) : null}
+          </div>
+          <Button variant="secondary" size="sm" onClick={onWater}>{t`Log water`}</Button>
+        </div>
       </section>
-      {day ? <CoachDayMeals botId={day.botId} date={day.date} onOpen={day.onEdit} /> : null}
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => onLog(true)}>{t`Estimate from text or photo`}</Button>
         <Button variant="secondary" onClick={() => onLog(false)}>{t`Enter manually`}</Button>
       </div>
-      <CoachLinks
-        links={[
-          { label: t`Food entries`, icon: List, onClick: () => onOpen("meal") },
-          { label: t`Saved foods`, icon: Bookmark, onClick: () => onOpen("food") },
-          {
-            label: t`Meal templates`,
-            icon: LayoutTemplate,
-            onClick: () => onOpen("meal_template"),
-          },
-          {
-            label: t`Daily targets`,
-            icon: Target,
-            onClick: () => (target ? onOpen("nutrition_target") : onSetTarget()),
-          },
-          { label: t`Recipes`, icon: BookOpen, onClick: () => onOpen("recipe") },
-          { label: t`Meal plan`, icon: CalendarDays, onClick: () => onOpen("planned_meal") },
-          { label: t`Shopping list`, icon: ShoppingCart, onClick: () => onOpen("shopping_item") },
-          { label: t`Pantry`, icon: Archive, onClick: () => onOpen("pantry_item") },
-          { label: t`Shopping trips`, icon: Receipt, onClick: () => onOpen("shopping_trip") },
-        ]}
-      />
+      {day ? (
+        <CoachDayMeals botId={day.botId} date={day.date} onOpen={day.onEdit} onLog={day.onLog} />
+      ) : null}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <section className="grid gap-2">
+          <SectionHeading>{t`Plan & cook`}</SectionHeading>
+          <CoachLinks
+            links={[
+              { label: t`Meal plan`, icon: CalendarDays, onClick: () => onOpen("planned_meal") },
+              { label: t`Recipes`, icon: BookOpen, onClick: () => onOpen("recipe") },
+              {
+                label: t`Meal templates`,
+                icon: LayoutTemplate,
+                onClick: () => onOpen("meal_template"),
+              },
+            ]}
+          />
+        </section>
+        <section className="grid gap-2">
+          <SectionHeading>{t`Food diary`}</SectionHeading>
+          <CoachLinks
+            links={[
+              { label: t`Food entries`, icon: List, onClick: () => onOpen("meal") },
+              { label: t`Saved foods`, icon: Bookmark, onClick: () => onOpen("food") },
+              {
+                label: t`Daily targets`,
+                icon: Target,
+                onClick: () => (target ? onOpen("nutrition_target") : onSetTarget()),
+              },
+            ]}
+          />
+        </section>
+      </div>
+      <details>
+        <summary className="cursor-pointer font-medium text-body-sm">{t`Groceries`}</summary>
+        <div className="pt-2">
+          <CoachLinks
+            links={[
+              {
+                label: t`Shopping list`,
+                icon: ShoppingCart,
+                onClick: () => onOpen("shopping_item"),
+              },
+              { label: t`Pantry`, icon: Archive, onClick: () => onOpen("pantry_item") },
+              { label: t`Shopping trips`, icon: Receipt, onClick: () => onOpen("shopping_trip") },
+            ]}
+          />
+        </div>
+        {day ? <ShoppingReminder botId={day.botId} /> : null}
+      </details>
     </div>
   );
 }

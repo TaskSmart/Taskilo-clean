@@ -16,6 +16,7 @@ import {
   resolveBotAvatarSet,
 } from "@rakazo/contracts";
 import { displayName, phoneCallSettings, ringingCall } from "@rakazo/core";
+import { visibleCoachFilter } from "../coach/coach-access.js";
 import type { ComputerMode } from "../computers/computers.js";
 import {
   ensureComputerRecord,
@@ -197,6 +198,7 @@ export function createRepos(
       where: {
         spaceId: { in: spaceIds },
         archivedAt: null,
+        ...visibleCoachFilter(userId),
       },
       select: {
         id: true,
@@ -251,6 +253,7 @@ export function createRepos(
         where: {
           id: options.botId,
           spaceId: actor.spaceId,
+          ...visibleCoachFilter(actor.userId),
           archivedAt: options.archived ? { not: null } : null,
         },
         omit: { instructionHistory: options.botId === undefined },
@@ -444,6 +447,7 @@ export function createRepos(
         where: {
           id: botId,
           spaceId: actor.spaceId,
+          ...visibleCoachFilter(actor.userId),
           ...(options.includeArchived ? {} : { archivedAt: null }),
         },
         include: { thread: true, computer: true },

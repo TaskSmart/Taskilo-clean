@@ -1,4 +1,5 @@
-import { coachSleepWindow } from "@rakazo/core";
+import { COACH_HEALTH_METRICS, CoachSummaryBlock } from "@rakazo/contracts";
+import { coachHealthRecords, coachHealthValues, coachSleepWindow } from "@rakazo/core";
 import { describe, expect, it } from "vitest";
 import { coachHealthEmpty, coachHealthReadings } from "./health-readings";
 
@@ -47,4 +48,43 @@ describe("Coach health readings", () => {
       workouts: [{ id: "watch-1", name: "Name running", minutes: 30, kilometers: 5.1 }],
     });
   });
+});
+
+it("can display every supported Apple Health measurement in a private card without storing readings in the message", () => {
+  const metrics = COACH_HEALTH_METRICS.ios;
+  const { fromMs } = coachSleepWindow(date);
+  const { readings } = coachHealthReadings(
+    {
+      steps: 1234,
+      distanceMeters: 987,
+      activeKcal: 230,
+      restingHeartRate: 62,
+      sleep: [fromMs, fromMs + 3600000],
+      weightKg: 77,
+      bodyFatPercent: 18,
+      waistCm: 85,
+      waterMl: 720,
+      workouts: [{ id: "sample", activity: "walking", startMs: 1000, endMs: 1201000, minutes: 20 }],
+    },
+    [...metrics],
+    date,
+    name,
+  );
+  const values = coachHealthValues(coachHealthRecords(readings, "ios", date, new Set(metrics)));
+  expect(Object.fromEntries(values.map(({ metric, value }) => [metric, value]))).toEqual({
+    steps: 1234,
+    distance: 987,
+    active_energy: 230,
+    resting_heart_rate: 62,
+    sleep: 60,
+    weight: 77,
+    body_fat: 18,
+    waist: 85,
+    hydration: 720,
+    workouts: 20,
+  });
+  for (const view of [...metrics, "health"]) {
+    const reference = { kind: "coach_summary", view, date };
+    expect(CoachSummaryBlock.parse({ ...reference, readings })).toEqual(reference);
+  }
 });

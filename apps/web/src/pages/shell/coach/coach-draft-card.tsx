@@ -10,7 +10,7 @@ import { errorText } from "../../../lib/query/user-error";
 const CoachDraftReview = lazy(() => import("./coach-draft-review"));
 const CoachMenuReview = lazy(() => import("./meals/coach-menu-review"));
 
-export type CoachDraftKind = "plan" | "meal" | "workout" | "recipe" | "menu";
+export type CoachDraftKind = "plan" | "water" | "meal" | "workout" | "recipe" | "menu";
 
 export function useCoachDraftReview(
   botId: string,
@@ -59,13 +59,15 @@ export function CoachDraftCard({
       ? entry?.kind === "plan" && entry.active
         ? t`Plan activated`
         : t`Plan saved`
-      : kind === "meal"
-        ? t`Meal saved`
-        : kind === "recipe"
-          ? t`Recipe saved`
-          : kind === "menu"
-            ? t`Menu saved`
-            : t`Workout saved`;
+      : kind === "water"
+        ? t`Water saved`
+        : kind === "meal"
+          ? t`Meal saved`
+          : kind === "recipe"
+            ? t`Recipe saved`
+            : kind === "menu"
+              ? t`Menu saved`
+              : t`Workout saved`;
   const closedNote =
     status === "cancelled"
       ? t`Draft discarded`
@@ -87,7 +89,7 @@ export function CoachDraftCard({
         ? {
             kind: "done",
             title: savedTitle,
-            detail: entry?.name ?? name,
+            detail: entry?.kind === "water" ? t`${entry.ml} mL` : (entry?.name ?? name),
             note: status === "superseded" ? t`The active plan has changed since.` : undefined,
             action:
               kind === "menu"
@@ -106,13 +108,15 @@ export function CoachDraftCard({
               action:
                 kind === "plan"
                   ? t`Review plan`
-                  : kind === "meal"
-                    ? t`Review meal`
-                    : kind === "recipe"
-                      ? t`Review recipe`
-                      : kind === "menu"
-                        ? t`Review menu`
-                        : t`Review workout`,
+                  : kind === "water"
+                    ? t`Review water`
+                    : kind === "meal"
+                      ? t`Review meal`
+                      : kind === "recipe"
+                        ? t`Review recipe`
+                        : kind === "menu"
+                          ? t`Review menu`
+                          : t`Review workout`,
             };
   return (
     <ReviewCard state={state} onOpen={() => setOpen(true)}>

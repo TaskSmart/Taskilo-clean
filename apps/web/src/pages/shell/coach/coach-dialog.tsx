@@ -1,8 +1,15 @@
 import { useLingui } from "@lingui/react/macro";
-import type { CoachEntry, CoachKind, CoachSummaryBlock, RpcInput } from "@rakazo/contracts";
+import type {
+  CoachEntry,
+  CoachKind,
+  CoachPayload,
+  CoachSummaryBlock,
+  RpcInput,
+} from "@rakazo/contracts";
 import type { CoachCustomExercise, CoachEditorKind } from "@rakazo/core";
 import {
   coachActivityEntry,
+  coachCalorieAverage,
   coachDate,
   coachDaysWithEntries,
   coachEntryTitle,
@@ -33,22 +40,7 @@ import {
   ToggleGroupItem,
 } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
-import {
-  Activity,
-  Apple,
-  BatteryMedium,
-  Bell,
-  CalendarDays,
-  ChevronLeft,
-  Download,
-  Dumbbell,
-  Footprints,
-  HeartPulse,
-  Library,
-  Plus,
-  Settings2,
-  TrendingUp,
-} from "lucide-react";
+import { ChevronLeft, Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { Notice } from "../../../components/Notice";
 import { newClientId } from "../../../lib/platform/client-id";
@@ -57,13 +49,13 @@ import { CoachActivitySession } from "./coach-activity-session";
 import type { CoachEditor } from "./coach-entry-form";
 import { CoachEntryForm } from "./coach-entry-form";
 import { CoachExerciseRecords } from "./coach-exercise-records";
-import { CoachTextField } from "./coach-fields";
+import { CoachFindAndLog } from "./coach-food-search";
 import { CoachMeasurementTrends } from "./coach-health-trends";
 import { CoachHealthSource, CoachHealthValues } from "./coach-health-values";
 import { CoachImport } from "./coach-import";
 import { OWN_LIST_PAGES, useCoachKinds, useEntrySummary, WorkoutVolume } from "./coach-kinds";
-import { CoachLinks } from "./coach-links";
 import { CoachNutrition } from "./coach-nutrition";
+import { CoachOverview } from "./coach-overview";
 import { CoachPantryRecipes } from "./coach-pantry-recipes";
 import { CoachPlanBuilder } from "./coach-plan-builder";
 import { CoachProgressChart } from "./coach-progress-chart";
@@ -71,6 +63,8 @@ import { CoachReminders } from "./coach-reminders";
 import { CoachSaveReport } from "./coach-save-report";
 import { SearchExercises } from "./coach-training-form";
 import { CoachUnitsProvider, useCoachUnits } from "./coach-units";
+import { CoachRecipeBuilder } from "./meals/coach-recipe-builder";
+import { CoachShoppingRow } from "./meals/coach-shopping-row";
 import { CoachTemplates } from "./meals/coach-template-list";
 import { CoachTrips } from "./meals/coach-trip-list";
 import { CoachTripRecipes } from "./meals/coach-trip-recipes";
@@ -80,6 +74,7 @@ import { CoachWorkoutTrends } from "./workouts/coach-workout-trends";
 
 type CoachDialogProps = {
   botId: string;
+  shopping?: boolean;
   summary?: CoachSummaryBlock;
   /** Opens straight into a new meal on the summary's date. */
   logMeal?: boolean;
@@ -94,14 +89,20 @@ export default function CoachDialog(props: CoachDialogProps) {
   );
 }
 
-function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogProps) {
+function CoachToday({ botId, shopping, summary, logMeal = false, onClose }: CoachDialogProps) {
   const { t, i18n } = useLingui();
   const shown = useCoachUnits();
   const popup = useRef<HTMLDivElement>(null);
   const queries = useSpaceQueries();
   const [date, setDate] = useState(() => summary?.date ?? coachDate());
   const [page, setPage] = useState<CoachKind | undefined>(
-    summary?.view === "nutrition" ? "meal" : undefined,
+    shopping
+      ? "shopping_item"
+      : summary?.view === "nutrition"
+        ? "meal"
+        : summary?.view === "hydration"
+          ? "water"
+          : undefined,
   );
   const [progress, setProgress] = useState(summary?.view === "training");
   const [range, setRange] = useState<7 | 28>(7);
@@ -121,6 +122,7 @@ function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogPro
   );
   const [estimateMeal, setEstimateMeal] = useState(false);
   const [nutrition, setNutrition] = useState(false);
+  const [fromNutrition, setFromNutrition] = useState(false);
   const [buildingPlan, setBuildingPlan] = useState(false);
   const [activity, setActivity] = useState<{ id: string; entry: CoachCustomExercise }>();
   const [cursor, setCursor] = useState<string>();
@@ -145,7 +147,10 @@ function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogPro
         botId,
         kind: page ?? "meal",
         cursor,
-        ...(page === "meal" && summary?.view === "nutrition" ? { from: date, through: date } : {}),
+        ...((page === "meal" && summary?.view === "nutrition") ||
+        (page === "water" && summary?.view === "hydration")
+          ? { from: date, through: date }
+          : {}),
       },
     }),
     enabled: page !== undefined && !OWN_LIST_PAGES.has(page),
@@ -170,6 +175,9 @@ function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogPro
     }),
     enabled: progress || (page === "steps" && weeklySteps),
   });
+  const training = week.data ? coachTrainingTotals(week.data) : null;
+  const average = week.data ? coachCalorieAverage(week.data) : null;
+  const periodSteps = week.data ? coachStepsTotal(week.data) : null;
   const workoutFrom = week.data?.days.at(-1)?.date;
   const workoutHistory = useQuery({
     ...queries.coach.entries.queryOptions({
@@ -185,6 +193,7 @@ function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogPro
     setCursor(undefined);
     setNestedBack(undefined);
     setNutrition(false);
+    setFromNutrition(nutrition || fromNutrition);
     setPage(next);
   };
   const editRecord = (record: CoachEntry) => {
@@ -212,13 +221,12 @@ function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogPro
   });
 
   function add(kind: CoachEditorKind, estimate = false) {
+    reviewNew(newCoachEntry(kind), estimate);
+  }
+
+  function reviewNew(entry: CoachPayload, estimate = false) {
     setEstimateMeal(estimate);
-    setEdit({
-      id: newClientId(),
-      date: date || coachDate(),
-      expectedRevision: 0,
-      entry: newCoachEntry(kind),
-    });
+    setEdit({ id: newClientId(), date: date || coachDate(), expectedRevision: 0, entry });
   }
 
   function scheduleRecipe(record: CoachEntry) {
@@ -270,15 +278,23 @@ function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogPro
             ? t`Review plan`
             : edit.fromPlan
               ? t`Review meal`
-              : edit.entry.kind === "recipe"
-                ? t`Recipe`
-                : edit.entry.kind === "planned_meal"
-                  ? t`Planned meal`
-                  : edit.entry.kind === "shopping_item" || edit.entry.kind === "pantry_item"
-                    ? t`Item`
-                    : edit.expectedRevision
-                      ? t`Edit entry`
-                      : t`New entry`
+              : edit.entry.kind === "water"
+                ? edit.expectedRevision
+                  ? t`Edit water`
+                  : t`Log water`
+                : edit.entry.kind === "meal"
+                  ? t`Meal`
+                  : edit.entry.kind === "food"
+                    ? t`Food`
+                    : edit.entry.kind === "recipe"
+                      ? t`Recipe`
+                      : edit.entry.kind === "planned_meal"
+                        ? t`Planned meal`
+                        : edit.entry.kind === "shopping_item" || edit.entry.kind === "pantry_item"
+                          ? t`Item`
+                          : edit.expectedRevision
+                            ? t`Edit entry`
+                            : t`New entry`
           : nutrition
             ? t`Nutrition`
             : importing
@@ -289,7 +305,9 @@ function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogPro
                   ? t`Progress`
                   : page
                     ? representations[page].name
-                    : t`Today`;
+                    : date === coachDate()
+                      ? t`Today`
+                      : t`Overview`;
   const back = () => {
     if (nestedBack) nestedBack();
     else if (preferences) setPreferences(false);
@@ -301,12 +319,14 @@ function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogPro
     else if (activity) setActivity(undefined);
     else if (nutrition) setNutrition(false);
     else {
+      setNutrition(fromNutrition);
+      setFromNutrition(false);
       setPage(undefined);
       setCursor(undefined);
       setNestedBack(undefined);
     }
   };
-  const error = page ? records.error : today.error;
+  const error = page ? (records.error ?? (page === "steps" ? today.error : null)) : today.error;
   const activePlan = active.data?.entry.kind === "plan" ? active.data : null;
   const plan = activePlan?.entry.kind === "plan" ? activePlan.entry : null;
   const stat = today.data;
@@ -335,6 +355,19 @@ function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogPro
           <DialogTitle>{heading}</DialogTitle>
         </DialogHeader>
         <div
+          key={
+            edit?.id ??
+            (buildingPlan ||
+            activity ||
+            page ||
+            nutrition ||
+            progress ||
+            preferences ||
+            reminders ||
+            importing
+              ? heading
+              : "overview")
+          }
           className={
             edit?.reviewPlan
               ? "flex min-h-0 flex-1 flex-col"
@@ -377,6 +410,7 @@ function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogPro
               activePlan={active.data}
               review={edit.reviewPlan}
               estimateMeal={estimateMeal}
+              onLogMeal={reviewNew}
               onSchedule={scheduleRecipe}
               onLogPlan={reviewPlannedMeal}
               onDone={() => setEdit(undefined)}
@@ -398,72 +432,117 @@ function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogPro
                 <ToggleGroupItem value="7">{t`7 days`}</ToggleGroupItem>
                 <ToggleGroupItem value="28">{t`28 days`}</ToggleGroupItem>
               </ToggleGroup>
-              <CoachSaveReport botId={botId} through={date} days={range} />
-              <CoachExerciseRecords botId={botId} />
-              {week.data ? (
-                <section className="grid gap-1 rounded-lg border border-border p-3">
-                  <SectionHeading>{t`Workouts`}</SectionHeading>
-                  <p className="text-heading2 tabular-nums">
-                    {coachTrainingTotals(week.data).workouts}
-                  </p>
-                  <CoachProgressChart
-                    points={coachWorkoutBuckets(week.data, range)}
-                    metric="workouts"
-                  />
+              {week.data && training ? (
+                <section className="grid gap-2">
+                  <SectionHeading>{t`Summary`}</SectionHeading>
+                  <dl className="grid grid-cols-2 gap-3 rounded-xl border border-border p-4 sm:grid-cols-[repeat(auto-fit,minmax(8rem,1fr))]">
+                    <div>
+                      <dt className="text-body-sm text-muted-foreground">{t`Days logged`}</dt>
+                      <dd className="text-heading2 tabular-nums">{t`${coachDaysWithEntries(week.data).length} of ${range}`}</dd>
+                    </div>
+                    {average ? (
+                      <div>
+                        <dt className="text-body-sm text-muted-foreground">{t`Average food calories`}</dt>
+                        <dd className="text-heading2 tabular-nums">
+                          {average.estimated ? t`≈ ${average.kcal} kcal` : t`${average.kcal} kcal`}
+                        </dd>
+                        <dd className="text-body-sm text-muted-foreground">
+                          {average.partial
+                            ? t`Logged days only. Some values are missing.`
+                            : t`On days with calories logged`}
+                        </dd>
+                      </div>
+                    ) : null}
+                    {periodSteps !== null ? (
+                      <div>
+                        <dt className="text-body-sm text-muted-foreground">{t`Total steps`}</dt>
+                        <dd className="text-heading2 tabular-nums">
+                          {periodSteps.toLocaleString()}
+                        </dd>
+                      </div>
+                    ) : null}
+                    <div>
+                      <dt className="text-body-sm text-muted-foreground">{t`Completed workouts`}</dt>
+                      <dd className="text-heading2 tabular-nums">{training.workouts}</dd>
+                    </div>
+                    {training.cardioMinutes ? (
+                      <div>
+                        <dt className="text-body-sm text-muted-foreground">{t`Cardio`}</dt>
+                        <dd className="text-heading2 tabular-nums">{t`${training.cardioMinutes} min`}</dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                  {training.workouts > 0 ? (
+                    <CoachProgressChart
+                      points={coachWorkoutBuckets(week.data, range)}
+                      metric="workouts"
+                    />
+                  ) : null}
                 </section>
               ) : null}
+              <details>
+                <summary className="cursor-pointer font-medium">{t`Create report`}</summary>
+                <CoachSaveReport botId={botId} through={date} days={range} />
+              </details>
+              <CoachExerciseRecords botId={botId} />
               {week.isPending ? <Spinner aria-label={t`Loading…`} /> : null}
               {week.error ? <Notice tone="error">{week.error.message}</Notice> : null}
               {workoutFrom ? (
-                <section aria-label={t`Workout history`} className="grid gap-2">
-                  <SectionHeading>{t`Workout history`}</SectionHeading>
-                  {workoutHistory.isPending ? <Spinner aria-label={t`Loading workouts…`} /> : null}
-                  {workoutHistory.error ? (
-                    <Notice tone="error">{workoutHistory.error.message}</Notice>
-                  ) : null}
-                  {workoutHistory.data?.entries.length === 0 ? (
-                    <p className="text-body-sm text-muted-foreground">{t`No workouts logged in this range.`}</p>
-                  ) : null}
-                  {workoutHistory.data?.entries.map((record) => (
-                    <button
-                      key={record.id}
-                      type="button"
-                      onClick={() => editRecord(record)}
-                      className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-border p-3 text-start hover:bg-muted"
-                    >
-                      <span className="grid min-w-0 gap-1">
-                        <span className="truncate font-medium">{coachEntryTitle(record)}</span>
-                        {record.entry.kind === "workout" ? (
-                          <WorkoutVolume entry={record.entry} />
-                        ) : null}
-                      </span>
-                      <time
-                        className="shrink-0 text-body-sm text-muted-foreground"
-                        dateTime={record.date}
+                <details>
+                  <summary className="cursor-pointer font-medium">{t`Workout history`}</summary>
+                  <div className="grid gap-2 pt-2">
+                    {workoutHistory.isPending ? (
+                      <Spinner aria-label={t`Loading workouts…`} />
+                    ) : null}
+                    {workoutHistory.error ? (
+                      <Notice tone="error">{workoutHistory.error.message}</Notice>
+                    ) : null}
+                    {workoutHistory.data?.entries.length === 0 ? (
+                      <p className="text-body-sm text-muted-foreground">{t`No workouts logged in this range.`}</p>
+                    ) : null}
+                    {workoutHistory.data?.entries.map((record) => (
+                      <button
+                        key={record.id}
+                        type="button"
+                        onClick={() => editRecord(record)}
+                        className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-border p-3 text-start hover:bg-muted"
                       >
-                        {record.date}
-                      </time>
-                    </button>
-                  ))}
-                  {workoutCursor || workoutHistory.data?.cursor ? (
-                    <div className="flex gap-2">
-                      {workoutCursor ? (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => setWorkoutCursor(undefined)}
-                        >{t`Latest`}</Button>
-                      ) : null}
-                      {workoutHistory.data?.cursor ? (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => setWorkoutCursor(workoutHistory.data?.cursor ?? undefined)}
-                        >{t`Older workouts`}</Button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </section>
+                        <span className="grid min-w-0 gap-1">
+                          <span className="truncate font-medium">{coachEntryTitle(record)}</span>
+                          {record.entry.kind === "workout" ? (
+                            <WorkoutVolume entry={record.entry} />
+                          ) : null}
+                        </span>
+                        <time
+                          className="shrink-0 text-body-sm text-muted-foreground"
+                          dateTime={record.date}
+                        >
+                          {record.date}
+                        </time>
+                      </button>
+                    ))}
+                    {workoutCursor || workoutHistory.data?.cursor ? (
+                      <div className="flex gap-2">
+                        {workoutCursor ? (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setWorkoutCursor(undefined)}
+                          >{t`Latest`}</Button>
+                        ) : null}
+                        {workoutHistory.data?.cursor ? (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() =>
+                              setWorkoutCursor(workoutHistory.data?.cursor ?? undefined)
+                            }
+                          >{t`Older workouts`}</Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                </details>
               ) : null}
               {week.data && coachDaysWithEntries(week.data).length ? (
                 <section className="grid gap-2">
@@ -522,120 +601,43 @@ function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogPro
           ) : null}
           {!edit && nutrition ? (
             <CoachNutrition
+              onWater={() => add("water")}
               summary={stat}
               onLog={(estimate) => add("meal", estimate)}
               onSetTarget={() => add("nutrition_target")}
               onOpen={open}
-              day={{ botId, date, onEdit: editRecord }}
+              day={{ botId, date, onEdit: editRecord, onLog: reviewPlannedMeal, onDate: setDate }}
             />
           ) : null}
           {!edit && !nutrition && !page && !progress && !reminders && !importing && !preferences ? (
-            <div className="grid gap-4">
-              <CoachTextField label={t`Date`} value={date} type="date" onChange={setDate} />
-              <section className="grid gap-3 rounded-xl border border-border bg-card p-4">
-                {resume || plan ? (
-                  <SectionHeading>{resume ? coachEntryTitle(resume) : plan?.name}</SectionHeading>
-                ) : null}
-                <Button
-                  className="justify-self-start"
-                  onClick={() => {
-                    if (resume) {
-                      open("workout");
-                      editRecord(resume);
-                    } else {
-                      open("plan");
-                      if (!plan) setBuildingPlan(true);
-                    }
-                  }}
-                >
-                  <Dumbbell />
-                  {resume
-                    ? t`Resume workout`
-                    : plan
-                      ? t`Open training plan`
-                      : t`Build your training plan`}
-                </Button>
-              </section>
-              {stat ? (
-                <div className="grid grid-cols-3 gap-2">
-                  <Summary
-                    label={t`Workouts`}
-                    value={String(stat.completedWorkouts)}
-                    onClick={() => open("workout")}
-                  />
-                  <Summary
-                    label={t`Food calories`}
-                    value={
-                      stat.knownItems
-                        ? t`${stat.includesEstimates ? "≈ " : ""}${Math.round(stat.kcal)} kcal`
-                        : "—"
-                    }
-                    onClick={() => setNutrition(true)}
-                  />
-                  <Summary
-                    label={t`Steps`}
-                    value={stat.steps === null ? "—" : new Intl.NumberFormat().format(stat.steps)}
-                    onClick={() => open("steps")}
-                  />
-                  <Summary
-                    label={t`Water`}
-                    value={
-                      stat.target?.waterMl
-                        ? t`${stat.waterMl ?? 0} of ${stat.target.waterMl} ml`
-                        : stat.waterMl
-                          ? t`${stat.waterMl} ml`
-                          : "—"
-                    }
-                    onClick={() => open("water")}
-                  />
-                  <Summary
-                    label={t`Sleep`}
-                    value={
-                      stat.sleepMinutes == null
-                        ? "—"
-                        : t`${Math.floor(stat.sleepMinutes / 60)} h ${stat.sleepMinutes % 60} min`
-                    }
-                    onClick={() => open("sleep")}
-                  />
-                </div>
-              ) : today.isFetching ? (
-                <Spinner aria-label={t`Loading…`} />
-              ) : null}
-              <CoachLinks
-                links={[
-                  ...(date
-                    ? [
-                        {
-                          label: t`Progress`,
-                          icon: TrendingUp,
-                          onClick: () => {
-                            setWorkoutCursor(undefined);
-                            setProgress(true);
-                          },
-                        },
-                      ]
-                    : []),
-                  { label: t`Exercise library`, icon: Library, onClick: () => open("exercise") },
-                  { label: t`Nutrition`, icon: Apple, onClick: () => setNutrition(true) },
-                  { label: t`Cardio`, icon: Activity, onClick: () => open("cardio") },
-                  {
-                    label: t`Scheduled runs`,
-                    icon: CalendarDays,
-                    onClick: () => open("run_session"),
-                  },
-                  { label: t`Health & steps`, icon: Footprints, onClick: () => open("steps") },
-                  { label: t`Check-ins`, icon: HeartPulse, onClick: () => open("check_in") },
-                  { label: t`Recovery`, icon: BatteryMedium, onClick: () => open("recovery") },
-                  { label: t`Reminders`, icon: Bell, onClick: () => setReminders(true) },
-                  {
-                    label: t`Coach preferences`,
-                    icon: Settings2,
-                    onClick: () => setPreferences(true),
-                  },
-                  { label: t`Import history`, icon: Download, onClick: () => setImporting(true) },
-                ]}
-              />
-            </div>
+            <CoachOverview
+              date={date}
+              setDate={setDate}
+              stat={stat}
+              loading={today.isPending}
+              planError={active.error}
+              planReady={active.isSuccess}
+              planName={plan?.name}
+              resume={resume}
+              open={open}
+              onWorkout={() => {
+                if (resume) {
+                  open("workout");
+                  editRecord(resume);
+                } else {
+                  open("plan");
+                  if (!plan) setBuildingPlan(true);
+                }
+              }}
+              onNutrition={() => setNutrition(true)}
+              onProgress={() => {
+                setWorkoutCursor(undefined);
+                setProgress(true);
+              }}
+              onPreferences={() => setPreferences(true)}
+              onImporting={() => setImporting(true)}
+              onReminders={() => setReminders(true)}
+            />
           ) : null}
           {activity ? (
             <CoachActivitySession
@@ -703,7 +705,9 @@ function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogPro
                       if (next) setWeeklySteps(next === "week");
                     }}
                   >
-                    <ToggleGroupItem value="day">{t`Today`}</ToggleGroupItem>
+                    <ToggleGroupItem value="day">
+                      {date === coachDate() ? t`Today` : date}
+                    </ToggleGroupItem>
                     <ToggleGroupItem value="week">{t`7 days`}</ToggleGroupItem>
                   </ToggleGroup>
                   {weeklySteps && week.isPending ? (
@@ -731,9 +735,20 @@ function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogPro
               {page === "check_in" ? (
                 <CoachMeasurementTrends botId={botId} through={date || coachDate()} />
               ) : null}
+              {page === "food" ? <CoachFindAndLog botId={botId} onLog={reviewNew} /> : null}
+              {page === "recipe" ? (
+                <CoachRecipeBuilder
+                  showIdeas={records.data?.entries.length === 0}
+                  botId={botId}
+                  onDraft={reviewNew}
+                />
+              ) : null}
               <div className="flex flex-wrap gap-2">
                 {isCoachEditorKind(page) ? (
-                  <Button onClick={() => (page === "plan" ? setBuildingPlan(true) : add(page))}>
+                  <Button
+                    variant={page === "recipe" ? "secondary" : "default"}
+                    onClick={() => (page === "plan" ? setBuildingPlan(true) : add(page))}
+                  >
                     <Plus />
                     {representations[page].add}
                   </Button>
@@ -844,99 +859,99 @@ function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogPro
               ) : page === "shopping_trip" ? (
                 <CoachTrips botId={botId} date={date || coachDate()} />
               ) : page === "meal_template" ? (
-                <CoachTemplates
-                  botId={botId}
-                  onLog={(meal) =>
-                    setEdit({
-                      id: newClientId(),
-                      date: date || coachDate(),
-                      expectedRevision: 0,
-                      entry: meal,
-                    })
-                  }
-                />
+                <CoachTemplates botId={botId} onLog={reviewNew} />
               ) : (
                 <>
                   {records.isFetching && !records.data ? (
                     <Spinner aria-label={t`Loading…`} />
                   ) : null}
-                  {page !== "exercise" && page !== "steps" && records.data?.entries.length === 0 ? (
+                  {page === "recipe" && records.data?.entries.length ? (
+                    <SectionHeading>{t`Saved recipes`}</SectionHeading>
+                  ) : null}
+                  {!["recipe", "exercise", "steps", "food"].includes(page) &&
+                  records.data?.entries.length === 0 ? (
                     <p className="text-body-sm text-muted-foreground">{t`No entries yet.`}</p>
                   ) : null}
                   <ul className="grid gap-2">
                     {records.data?.entries.map((record) => (
                       <li key={record.id}>
-                        <button
-                          type="button"
-                          className="flex w-full items-start justify-between gap-3 rounded-lg border border-border p-3 text-start hover:bg-muted"
-                          onClick={() => editRecord(record)}
-                        >
-                          <span className="min-w-0">
-                            <span className="block font-medium">{coachEntryTitle(record)}</span>
-                            <span className="block truncate text-body-sm text-muted-foreground">
-                              {entrySummary(record)}
+                        {record.entry.kind === "shopping_item" ? (
+                          <CoachShoppingRow
+                            botId={botId}
+                            record={record}
+                            onEdit={() => editRecord(record)}
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            className="flex w-full items-start justify-between gap-3 rounded-lg border border-border p-3 text-start hover:bg-muted"
+                            onClick={() => editRecord(record)}
+                          >
+                            <span className="min-w-0">
+                              <span className="block font-medium">{coachEntryTitle(record)}</span>
+                              <span className="block truncate text-body-sm text-muted-foreground">
+                                {entrySummary(record)}
+                              </span>
+                              {coachImportSource(record.entry) ? (
+                                <CoachHealthSource source={coachImportSource(record.entry)!} />
+                              ) : null}
+                              {record.entry.kind === "workout" ? (
+                                <WorkoutVolume entry={record.entry} />
+                              ) : null}
+                              {record.entry.kind === "planned_meal" ? (
+                                <span className="text-body-sm text-muted-foreground">
+                                  {record.entry.loggedMealId
+                                    ? t`Logged`
+                                    : record.entry.prepared
+                                      ? t`Cooked`
+                                      : t`Planned`}
+                                </span>
+                              ) : null}
+                              {record.entry.kind === "steps" ? (
+                                <span className="text-body-sm text-muted-foreground">{t`${record.entry.steps} steps`}</span>
+                              ) : null}
+                              {record.entry.kind === "check_in" ? (
+                                <span className="text-body-sm text-muted-foreground">
+                                  {record.entry.weightKg !== null
+                                    ? shown.weight(record.entry.weightKg)
+                                    : record.entry.bodyFatPercent != null
+                                      ? t`${record.entry.bodyFatPercent}% body fat`
+                                      : record.entry.waistCm != null
+                                        ? t`${shown.length(record.entry.waistCm)} waist`
+                                        : null}
+                                </span>
+                              ) : null}
+                              {record.entry.kind === "cardio" ? (
+                                <span className="text-body-sm text-muted-foreground">
+                                  {record.entry.reps
+                                    ? t`${record.entry.reps} reps`
+                                    : record.entry.minutes < 1
+                                      ? t`${Math.round(record.entry.minutes * 60)} sec`
+                                      : t`${Math.round(record.entry.minutes)} min`}
+                                  {record.entry.kilometers === null ? null : (
+                                    <span className="ms-2">
+                                      {shown.distance(record.entry.kilometers)}
+                                    </span>
+                                  )}
+                                </span>
+                              ) : null}
                             </span>
-                            {coachImportSource(record.entry) ? (
-                              <CoachHealthSource source={coachImportSource(record.entry)!} />
-                            ) : null}
-                            {record.entry.kind === "workout" ? (
-                              <WorkoutVolume entry={record.entry} />
-                            ) : null}
-                            {record.entry.kind === "planned_meal" ? (
-                              <span className="text-body-sm text-muted-foreground">
-                                {record.entry.loggedMealId
-                                  ? t`Logged`
-                                  : record.entry.prepared
-                                    ? t`Cooked`
-                                    : t`Planned`}
-                              </span>
-                            ) : null}
-                            {record.entry.kind === "steps" ? (
-                              <span className="text-body-sm text-muted-foreground">{t`${record.entry.steps} steps`}</span>
-                            ) : null}
-                            {record.entry.kind === "check_in" ? (
-                              <span className="text-body-sm text-muted-foreground">
-                                {record.entry.weightKg !== null
-                                  ? shown.weight(record.entry.weightKg)
-                                  : record.entry.bodyFatPercent != null
-                                    ? t`${record.entry.bodyFatPercent}% body fat`
-                                    : record.entry.waistCm != null
-                                      ? t`${shown.length(record.entry.waistCm)} waist`
-                                      : null}
-                              </span>
-                            ) : null}
-                            {record.entry.kind === "cardio" ? (
-                              <span className="text-body-sm text-muted-foreground">
-                                {record.entry.reps
-                                  ? t`${record.entry.reps} reps`
-                                  : record.entry.minutes < 1
-                                    ? t`${Math.round(record.entry.minutes * 60)} sec`
-                                    : t`${Math.round(record.entry.minutes)} min`}
-                                {record.entry.kilometers === null ? null : (
-                                  <span className="ms-2">
-                                    {shown.distance(record.entry.kilometers)}
-                                  </span>
-                                )}
-                              </span>
-                            ) : null}
-                          </span>
-                          {record.entry.kind === "shopping_item" ? (
-                            <span className="text-body-sm text-muted-foreground">
-                              {record.entry.purchased ? t`Purchased` : t`To buy`}
-                            </span>
-                          ) : record.entry.kind === "pantry_item" ? (
-                            record.entry.expiresOn ? (
-                              <span className="text-body-sm text-muted-foreground">{t`Expires ${record.entry.expiresOn}`}</span>
-                            ) : null
-                          ) : coachEntryTitle(record) === record.date ? null : (
-                            <time
-                              className="shrink-0 text-body-sm text-muted-foreground"
-                              dateTime={record.date}
-                            >
-                              {record.date}
-                            </time>
-                          )}
-                        </button>
+                            {record.entry.kind === "pantry_item" ? (
+                              record.entry.expiresOn ? (
+                                <span className="text-body-sm text-muted-foreground">{t`Expires ${record.entry.expiresOn}`}</span>
+                              ) : null
+                            ) : record.entry.kind === "food" ||
+                              record.entry.kind === "recipe" ||
+                              coachEntryTitle(record) === record.date ? null : (
+                              <time
+                                className="shrink-0 text-body-sm text-muted-foreground"
+                                dateTime={record.date}
+                              >
+                                {record.date}
+                              </time>
+                            )}
+                          </button>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -979,18 +994,5 @@ function CoachToday({ botId, summary, logMeal = false, onClose }: CoachDialogPro
         </div>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function Summary({ label, value, onClick }: { label: string; value: string; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="grid gap-1 rounded-lg border border-border bg-card p-3 text-start hover:bg-muted"
-    >
-      <span className="text-body-sm text-muted-foreground">{label}</span>
-      <span className="text-body-lg font-medium tabular-nums">{value}</span>
-    </button>
   );
 }

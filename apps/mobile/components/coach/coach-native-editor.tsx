@@ -30,6 +30,7 @@ import {
   NativeWaterFields,
 } from "./coach-native-wellness";
 import { CoachRoutePreview } from "./coach-route-preview";
+import { NativeFoodOverview } from "./meals/coach-native-food-overview";
 import { NativeRecipeScale } from "./meals/coach-native-recipe-scale";
 import { NativeTemplateSave } from "./meals/coach-native-template-save";
 import { CoachNativeRouteSave } from "./running/coach-native-route-save";
@@ -49,8 +50,9 @@ type NativeCoachEditorProps = {
   botId: string;
   draft: NativeCoachDraft;
   active?: CoachEntry | null;
-  review?: "plan" | "meal" | "workout" | "recipe";
+  review?: "plan" | "water" | "meal" | "workout" | "recipe";
   estimateMeal?: boolean;
+  onLogMeal?: (entry: Extract<CoachPayload, { kind: "meal" }>) => void;
   onSchedule?: (record: CoachEntry) => void;
   onLogPlan?: (record: CoachEntry) => void;
   onClose: () => void;
@@ -71,6 +73,7 @@ function Editor({
   active,
   review: reviewNow,
   estimateMeal = false,
+  onLogMeal,
   onSchedule,
   onLogPlan,
   onClose,
@@ -199,27 +202,56 @@ function Editor({
   }
   // A phone's value is changed on the phone: here it is only shown or deleted.
   const imported = coachImportSource(entry);
+  const [editingFood, setEditingFood] = useState(false);
+  const overview =
+    saved &&
+    !review &&
+    !editingFood &&
+    !imported &&
+    (entry.kind === "recipe" || entry.kind === "meal" || entry.kind === "food")
+      ? entry
+      : null;
   useScreenHeader({
     title:
-      review === "plan"
-        ? t`Review plan`
-        : review === "meal" || draft.fromPlan
-          ? t`Review meal`
-          : review === "workout"
-            ? t`Review workout`
-            : review === "recipe"
-              ? t`Review recipe`
-              : entry.kind === "recipe"
-                ? t`Recipe`
-                : entry.kind === "planned_meal"
-                  ? t`Planned meal`
-                  : grocery
-                    ? t`Item`
-                    : revision
-                      ? t`Edit entry`
-                      : t`New entry`,
-    action:
-      imported || estimatingMeal || logged
+      entry.kind === "water" && !review
+        ? revision
+          ? t`Edit water`
+          : t`Log water`
+        : overview?.kind === "food"
+          ? t`Saved food`
+          : overview?.kind === "meal"
+            ? t`Meal`
+            : unfinished
+              ? t`Workout`
+              : review === "plan"
+                ? t`Review plan`
+                : review === "water"
+                  ? t`Review water`
+                  : (entry.kind === "meal" &&
+                        (entry.source === "text_estimate" || entry.source === "photo_estimate")) ||
+                      review === "meal" ||
+                      draft.fromPlan
+                    ? t`Review meal`
+                    : entry.kind === "meal"
+                      ? revision
+                        ? t`Edit meal`
+                        : t`New meal`
+                      : review === "workout"
+                        ? t`Review workout`
+                        : review === "recipe"
+                          ? t`Review recipe`
+                          : entry.kind === "recipe"
+                            ? t`Recipe`
+                            : entry.kind === "planned_meal"
+                              ? t`Planned meal`
+                              : grocery
+                                ? t`Item`
+                                : revision
+                                  ? t`Edit entry`
+                                  : t`New entry`,
+    action: overview
+      ? { label: t`Edit`, onPress: () => setEditingFood(true) }
+      : imported || estimatingMeal || logged
         ? null
         : {
             label:
@@ -255,6 +287,7 @@ function Editor({
             <NativeRecipeScale recipe={entry} onScale={change} />
             <NativeFoodItems
               recipe
+              servings={entry.servings}
               botId={botId}
               items={entry.items}
               onChange={(items) => change({ ...entry, items })}
@@ -325,6 +358,7 @@ function Editor({
           <>
             <CoachField
               label={t`Item name`}
+              testID="coach-grocery-name"
               value={entry.name}
               maxLength={120}
               onChangeText={(name) => change({ ...entry, name })}
@@ -398,20 +432,15 @@ function Editor({
         return <NativePlanFields botId={botId} entry={entry} change={change} />;
       case "workout":
         return (
-          <>
-            {entry.trainingPlan ? (
-              <SettingsGroup label={t`Training plan`}>
-                <SettingsRow title={entry.trainingPlan.name} detail={entry.trainingPlan.day} />
-              </SettingsGroup>
-            ) : null}
-            <NativeWorkoutFields
-              botId={botId}
-              entry={entry}
-              change={change}
-              pending={save.pending}
-              checkpoint={(next) => commit(next, false, true)}
-            />
-          </>
+          <NativeWorkoutFields
+            date={date}
+            onDate={(date) => setDraft({ ...draft, date })}
+            botId={botId}
+            entry={entry}
+            change={change}
+            pending={save.pending}
+            checkpoint={(next) => commit(next, false, true)}
+          />
         );
       case "water":
         return <NativeWaterFields water={entry} change={change} />;
@@ -555,6 +584,17 @@ function Editor({
       {error}
     </Text>
   ) : null;
+  if (overview)
+    return (
+      <NativeFoodOverview
+        botId={botId}
+        id={id}
+        entry={overview}
+        date={date}
+        onLogMeal={onLogMeal}
+        onSchedule={onSchedule ? () => onSchedule({ ...initial, entry: overview }) : undefined}
+      />
+    );
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
@@ -562,7 +602,13 @@ function Editor({
       contentContainerStyle={{ padding: 16, paddingBottom: 48, gap: 12 }}
       style={{ backgroundColor: tokens.background }}
     >
-      {entry.kind === "planned_meal" || draft.fromPlan ? (
+      {entry.kind === "planned_meal" ||
+      entry.kind === "recipe" ||
+      entry.kind === "meal" ||
+      entry.kind === "food" ||
+      entry.kind === "nutrition_target" ||
+      entry.kind === "water" ||
+      draft.fromPlan ? (
         <SettingsGroup>
           <CoachDateRow
             label={entry.kind === "nutrition_target" ? t`Starts on` : t`Date`}
@@ -571,7 +617,11 @@ function Editor({
             onChange={(date) => setDraft({ ...draft, date })}
           />
         </SettingsGroup>
-      ) : !grocery && !imported && entry.kind !== "plan" && entry.kind !== "exercise" ? (
+      ) : !grocery &&
+        !imported &&
+        entry.kind !== "workout" &&
+        entry.kind !== "plan" &&
+        entry.kind !== "exercise" ? (
         <CoachField
           label={t`Date (YYYY-MM-DD)`}
           value={date}
@@ -609,7 +659,7 @@ function Editor({
           <SettingsRow
             title={t`Finish workout`}
             disabled={save.pending || !entry.sets.some((set) => set.done)}
-            onPress={() => commit({ ...entry, status: "complete" })}
+            onPress={() => commit({ ...entry, status: "complete", restUntil: undefined })}
           />
         ) : null}
         <SettingsRow title={t`Cancel`} disabled={save.pending} onPress={onClose} />

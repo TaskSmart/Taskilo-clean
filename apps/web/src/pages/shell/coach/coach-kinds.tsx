@@ -1,7 +1,7 @@
 import { useLingui } from "@lingui/react/macro";
 import type { CoachDrink, CoachEntry, CoachKind } from "@rakazo/contracts";
 import type { CoachWorkout } from "@rakazo/core";
-import { coachWorkoutVolume, shownWeight } from "@rakazo/core";
+import { coachFoodSummary, coachWorkoutVolume, shownWeight } from "@rakazo/core";
 import { useCoachUnits } from "./coach-units";
 import { useCoachDrinks } from "./coach-wellness";
 
@@ -32,6 +32,22 @@ export function useEntrySummary(): (record: CoachEntry) => string {
         entry.restingHeartRate === null ? null : t`${entry.restingHeartRate} bpm resting`,
       ].filter((part) => part !== null);
       return ratings.length ? ratings.join(", ") : entry.notes;
+    }
+    if (entry.kind === "recipe" || entry.kind === "food") {
+      const { kcal } = coachFoodSummary(entry);
+      const size =
+        entry.kind === "food"
+          ? entry.portion
+          : entry.servings === 1
+            ? t`1 serving`
+            : t`${entry.servings} servings`;
+      const energy =
+        kcal && !kcal.missing
+          ? entry.kind === "recipe"
+            ? t`${kcal.kcal} kcal per serving`
+            : t`${kcal.kcal} kcal`
+          : undefined;
+      return [size, energy].filter(Boolean).join(", ");
     }
     if (entry.kind === "distance") return shown.distance(entry.meters / 1000);
     return entrySummary(record);
@@ -113,4 +129,25 @@ export function WorkoutVolume({ entry }: { entry: CoachWorkout }) {
         ? null
         : t`${Math.round(shownWeight(volume, shown.units))} ${shown.weightUnit} logged volume`;
   return detail ? <span className="text-body-sm text-muted-foreground">{detail}</span> : null;
+}
+
+export function Summary({
+  label,
+  value,
+  onClick,
+}: {
+  label: string;
+  value: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="grid gap-1 rounded-lg border border-border bg-card p-3 text-start hover:bg-muted"
+    >
+      <span className="text-body-sm text-muted-foreground">{label}</span>
+      <span className="text-body-lg font-medium tabular-nums">{value}</span>
+    </button>
+  );
 }

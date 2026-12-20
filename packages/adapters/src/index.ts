@@ -46,6 +46,8 @@ export * from "./cloud-agents/cloud-agent-service.js";
 export * from "./cloud-agents/cloud-agent-tools.js";
 export * from "./cloud-agents/cloud-agent-tools-select.js";
 export * from "./coach/coach-reminders.js";
+export { lookupCoachMap } from "./coach/location.js";
+export { coachCatalogs, searchCoachCatalog } from "./coach/nutrition-directory.js";
 export * from "./computer-capabilities.js";
 export * from "./computers/bot-computer-switch.js";
 export * from "./computers/computer-disk.js";

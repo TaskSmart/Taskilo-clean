@@ -29,7 +29,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Taskilo uses your location to record a route when you start a run in Coach.",
+          "locationWhenInUsePermission": "Taskilo uses your location when you request a map in Coach or start recording a run or walk.",
           "locationAlwaysAndWhenInUsePermission": false,
           "locationAlwaysPermission": false,
           "isIosBackgroundLocationEnabled": true,

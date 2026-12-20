@@ -2,14 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { JobPublisher } from "@rakazo/adapter-kit";
 import { queueCoachFollowUp } from "@rakazo/adapters";
-import type {
-  Actor,
-  CoachEntry,
-  CoachKind,
-  CoachRunManualCardio,
-  RpcInput,
-  RpcOutput,
-} from "@rakazo/contracts";
+import type { Actor, CoachRunManualCardio, RpcInput } from "@rakazo/contracts";
 import {
   COACH_ACTIVE_PLAN_ID,
   COACH_PREFERENCES_RECORD_ID,
@@ -22,7 +15,6 @@ import {
   coachDate,
   coachEntryTitle,
   coachExerciseRecords,
-  coachHealthDay,
   coachPlanRecipe,
   coachRouteKilometers,
   coachRunCardio,
@@ -30,11 +22,13 @@ import {
 } from "@rakazo/core";
 import type { CoachRecord, PrismaClient } from "@rakazo/db";
 import {
-  JsonColumnMismatchError,
+  storedCoachEntry as asEntry,
+  coachDatesThrough,
   loadSpaceContentKeys,
   Prisma,
+  readableCoachEntry as readableEntry,
+  readCoachDays,
   readJsonColumn,
-  reportJsonColumnOnce,
 } from "@rakazo/db";
 import { confirmCoachDraft } from "./drafts.js";
 import { withNamedExercisesResolved } from "./exercise-ids.js";
@@ -46,34 +40,7 @@ function owner(actor: Actor) {
   return { spaceId: actor.spaceId, userId: actor.userId };
 }
 
-function asEntry(row: CoachRecord): CoachEntry {
-  return {
-    id: row.recordId,
-    date: row.date,
-    revision: row.revision,
-    entry: readJsonColumn(
-      CoachPayload,
-      row.content,
-      {
-        table: "CoachRecord",
-        column: "content",
-        id: row.id,
-      },
-      "reject",
-    ),
-  };
-}
-
-/** A stored row as an entry, or null after reporting a row that no longer reads. */
-export function readableEntry(row: CoachRecord) {
-  try {
-    return asEntry(row);
-  } catch (error) {
-    if (!(error instanceof JsonColumnMismatchError)) throw error;
-    reportJsonColumnOnce("A Coach entry cannot be read", error.row);
-    return null;
-  }
-}
+export { readableCoachEntry as readableEntry } from "@rakazo/db";
 
 export async function readCoachEntry(
   prisma: Pick<PrismaClient, "coachRecord">,
@@ -240,103 +207,8 @@ export async function searchCoachFoods(prisma: PrismaClient, actor: Actor, query
   };
 }
 
-function emptySummary(): RpcOutput<"coach/today"> {
-  return {
-    kcal: 0,
-    knownItems: 0,
-    unknownItems: 0,
-    includesEstimates: false,
-    estimatedKcal: 0,
-    unreadableMeals: 0,
-    meals: 0,
-    completedWorkouts: 0,
-    cardioMinutes: 0,
-    steps: null,
-    stepSource: null,
-    weightKg: null,
-    waistCm: null,
-    bodyFatPercent: null,
-    waterMl: 0,
-    sleepMinutes: null,
-    distanceMeters: null,
-    activeKcal: null,
-    healthSources: {},
-    target: null,
-  };
-}
-
-/** Kinds whose day value comes from `coachHealthDay`: device totals and body measurements. */
-const healthKinds = new Set<string>(["steps", "distance", "active_energy", "check_in", "sleep"]);
-
-/** Each date as Today and Progress show it; reports read the same totals. */
 export async function summarizeDates(prisma: PrismaClient, actor: Actor, dates: string[]) {
-  const kinds: CoachKind[] = [
-    "meal",
-    "workout",
-    "cardio",
-    "steps",
-    "distance",
-    "active_energy",
-    "check_in",
-    "water",
-    "sleep",
-  ];
-  const rows = await prisma.coachRecord.findMany({
-    where: { ...owner(actor), date: { in: dates }, kind: { in: kinds } },
-    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-  });
-  const summaries = new Map(dates.map((date) => [date, emptySummary()]));
-  const health = new Map(dates.map((date) => [date, [] as CoachPayload[]]));
-  for (const row of rows) {
-    const summary = summaries.get(row.date)!;
-    const entry = readableEntry(row)?.entry;
-    if (!entry && row.kind === "meal") summary.unreadableMeals = (summary.unreadableMeals ?? 0) + 1;
-    if (entry && healthKinds.has(entry.kind)) health.get(row.date)!.push(entry);
-    switch (entry?.kind) {
-      case "meal": {
-        summary.meals++;
-        summary.macros ??= {
-          protein: null,
-          carbs: null,
-          fat: null,
-          partial: false,
-          includesEstimates: false,
-        };
-        const estimated = entry.source === "text_estimate" || entry.source === "photo_estimate";
-        for (const item of entry.items) {
-          if (item.kcal === null) summary.unknownItems++;
-          else {
-            summary.knownItems++;
-            summary.kcal += item.kcal;
-            if (estimated) {
-              summary.includesEstimates = true;
-              summary.estimatedKcal = (summary.estimatedKcal ?? 0) + item.kcal;
-            }
-          }
-          for (const key of ["protein", "carbs", "fat"] as const) {
-            const grams = item[key];
-            if (grams == null) summary.macros.partial = true;
-            else {
-              summary.macros[key] = (summary.macros[key] ?? 0) + grams;
-              if (estimated) summary.macros.includesEstimates = true;
-            }
-          }
-        }
-        break;
-      }
-      case "workout":
-        if (entry.status === "complete") summary.completedWorkouts++;
-        break;
-      case "cardio":
-        summary.cardioMinutes += entry.minutes;
-        break;
-      case "water":
-        summary.waterMl = (summary.waterMl ?? 0) + entry.ml;
-        break;
-    }
-  }
-  for (const [date, entries] of health)
-    Object.assign(summaries.get(date)!, coachHealthDay(entries));
+  const { summaries } = await readCoachDays(prisma, actor, dates);
   const latest = [...dates].sort().at(-1) ?? "";
   const targets = (
     await prisma.coachRecord.findMany({
@@ -371,12 +243,7 @@ export async function getCoachProgress(
   actor: Actor,
   { through, days = 7 }: RpcInput<"coach/progress">,
 ) {
-  const day = new Date(`${through}T00:00:00Z`);
-  const dates: string[] = [];
-  for (let offset = 0; offset < days && day.getUTCFullYear() >= 0; offset++) {
-    dates.push(day.toISOString().slice(0, 10));
-    day.setUTCDate(day.getUTCDate() - 1);
-  }
+  const dates = coachDatesThrough(through, days);
   const summaries = await summarizeDates(prisma, actor, dates);
   return { days: dates.map((date) => ({ date, ...summaries.get(date)! })) };
 }

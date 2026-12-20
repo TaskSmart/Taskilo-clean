@@ -1,6 +1,6 @@
 import { useLingui } from "@lingui/react/macro";
 import type { RpcOutput } from "@rakazo/contracts";
-import { coachItemTotals } from "@rakazo/core";
+import { coachMenuDate, coachMenuDays, coachServingKcal } from "@rakazo/core";
 import { useRouter } from "expo-router";
 import { Fragment, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, Text } from "react-native";
@@ -15,14 +15,6 @@ import { CoachDateRow, CoachNumber } from "../coach-native-fields";
 
 type Meal = RpcOutput<"coach/nutrition/reviewMenu">["meals"][number];
 
-/** About what a meal of the drafted recipe holds at its servings, or null when unknown. */
-function mealKcal({ recipe, servings }: Meal) {
-  const { value, missing } = coachItemTotals(recipe.items).kcal;
-  return value === null
-    ? null
-    : { kcal: Math.round((value * servings) / recipe.servings), missing };
-}
-
 /** Reviews a drafted menu; confirming saves its new recipes and a planned meal per date. */
 export function NativeMenuReview({
   botId,
@@ -31,9 +23,10 @@ export function NativeMenuReview({
   botId: string;
   card: { messageId: string; draftId: string };
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
+  const [expanded, setExpanded] = useState<number>();
   const router = useRouter();
-  const kcalText = (estimate: ReturnType<typeof mealKcal>) =>
+  const kcalText = (estimate: ReturnType<typeof coachServingKcal>) =>
     estimate === null
       ? t`Calories unknown`
       : estimate.missing
@@ -46,6 +39,14 @@ export function NativeMenuReview({
   });
   const [edited, setEdited] = useState<Meal[]>();
   const meals = edited ?? review.data?.meals ?? [];
+  const detail = ({ recipe, recipeId, servings }: Meal) =>
+    [
+      servings === 1 ? t`1 serving` : t`${servings} servings`,
+      kcalText(coachServingKcal(recipe.items, recipe.servings, servings)),
+      recipeId ? t`Saved recipe` : undefined,
+    ]
+      .filter(Boolean)
+      .join(", ");
   const open = review.data?.status === "open";
   const close = () => {
     refreshCoachReads();
@@ -65,13 +66,14 @@ export function NativeMenuReview({
       ? {
           label: t`Save`,
           busy: save.pending,
-          disabled: meals.some(({ servings }) => !servings),
+          disabled: meals.some(({ servings }) => servings < 0.25 || servings > 100),
           onPress: () => save.run("save"),
         }
       : null,
   });
   const change = (index: number, meal: Meal | null) => {
     if (save.pending) return;
+    if (!meal) setExpanded(undefined);
     setEdited(meals.flatMap((current, at) => (at !== index ? [current] : meal ? [meal] : [])));
   };
   if (review.error || (review.data && !open))
@@ -93,35 +95,59 @@ export function NativeMenuReview({
           {errorText(save.error)}
         </Text>
       ) : null}
-      {meals.map((meal, index) => (
-        <Fragment key={index}>
-          <SettingsGroup label={meal.recipe.name}>
-            <SettingsRow
-              title={meal.recipeId ? t`Uses your saved recipe` : t`New recipe`}
-              value={meal.recipeId ? undefined : kcalText(mealKcal(meal))}
-              dimmed
-            />
-            <CoachDateRow
-              label={t`Date`}
-              value={meal.date}
-              disabled={save.pending}
-              onChange={(date) => change(index, { ...meal, date })}
-            />
-            {meals.length > 1 ? (
+      {coachMenuDays(meals).map(({ date, rows }) => (
+        <SettingsGroup key={date} label={coachMenuDate(date, i18n.locale)}>
+          {rows.map(({ meal, index }) => (
+            <Fragment key={index}>
               <SettingsRow
-                title={t`Remove meal`}
-                destructive
-                disabled={save.pending}
-                onPress={() => change(index, null)}
+                title={meal.recipe.name}
+                detail={detail(meal)}
+                accessibilityState={{ expanded: expanded === index }}
+                chevron={expanded === index ? "down" : "right"}
+                onPress={() => setExpanded(expanded === index ? undefined : index)}
               />
-            ) : null}
-          </SettingsGroup>
-          <CoachNumber
-            label={t`Servings`}
-            value={meal.servings || null}
-            onChange={(servings) => change(index, { ...meal, servings: servings ?? 0 })}
-          />
-        </Fragment>
+              {expanded === index ? (
+                <>
+                  <SettingsRow
+                    title={
+                      meal.recipe.servings === 1
+                        ? t`Ingredients for 1 serving`
+                        : t`Ingredients for ${meal.recipe.servings} servings`
+                    }
+                    detail={meal.recipe.items
+                      .map((item) => [item.name, item.portion].filter(Boolean).join(", "))
+                      .join("\n")}
+                  />
+                  {meal.recipe.instructions ? (
+                    <Text style={{ color: tokens.foreground, padding: 16 }}>
+                      {meal.recipe.instructions}
+                    </Text>
+                  ) : null}
+
+                  <CoachDateRow
+                    label={t`Date`}
+                    value={meal.date}
+                    disabled={save.pending}
+                    onChange={(date) => change(index, { ...meal, date })}
+                  />
+                  <CoachNumber
+                    label={t`Servings`}
+                    value={meal.servings || null}
+                    onChange={(servings) => change(index, { ...meal, servings: servings ?? 0 })}
+                  />
+                  {meals.length > 1 ? (
+                    <SettingsRow
+                      title={t`Remove meal`}
+                      destructive
+                      disabled={save.pending}
+                      onPress={() => change(index, null)}
+                    />
+                  ) : null}
+                </>
+              ) : null}
+            </Fragment>
+          ))}
+        </SettingsGroup>
       ))}
       <SettingsGroup>
         <SettingsRow title={t`Cancel`} disabled={save.pending} onPress={() => router.back()} />

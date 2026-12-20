@@ -242,15 +242,7 @@ describe("BotAvatar", () => {
     const avatar = (
       <BotAvatar color={color} avatarSet={avatarSet} identity="bot-1" size={42} {...props} />
     );
-    return mount(
-      focused ? (
-        avatar
-      ) : (
-        <AvatarScreenFocus navigation={{ isFocused: () => false, addListener: () => () => {} }}>
-          {avatar}
-        </AvatarScreenFocus>
-      ),
-    );
+    return mount(focused ? avatar : <AvatarScreenFocus value={false}>{avatar}</AvatarScreenFocus>);
   }
 
   const robotArtwork = (view: HTMLElement) =>

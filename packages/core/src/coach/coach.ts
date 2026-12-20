@@ -7,6 +7,8 @@ import type {
 } from "@rakazo/contracts";
 import { COACH_TEMPLATE_ID } from "@rakazo/contracts";
 import { coachBarcodeDigits } from "./food-barcode.js";
+import { coachWeeklySchedule } from "./plan-schedule.js";
+import { scaleCoachItem } from "./substitution.js";
 
 export type CoachPlan = Extract<CoachPayload, { kind: "plan" }>;
 export type CoachWorkout = Extract<CoachPayload, { kind: "workout" }>;
@@ -128,43 +130,33 @@ export function coachPlanRecipe(id: string, recipe: CoachRecipe): CoachPlannedMe
 
 export function coachMealFromPlan(plan: CoachPlannedMeal): CoachMeal {
   const ratio = plan.servings / plan.recipeServings;
-  const scale = (amount: number | null) =>
-    amount === null ? null : Math.round(amount * ratio * 100) / 100;
   return {
     kind: "meal",
     name: plan.name,
     source: "manual",
     time: coachClock(),
-    items: plan.items.map((item) => ({
-      ...item,
-      portion:
-        ratio === 1 || !item.portion
-          ? item.portion
-          : `${plan.servings}/${plan.recipeServings} × ${item.portion}`.slice(0, 120),
-      kcal: scale(item.kcal),
-      protein: scale(item.protein),
-      carbs: scale(item.carbs),
-      fat: scale(item.fat),
-    })),
+    items: plan.items.map((item) => scaleCoachItem(item, ratio)),
   };
 }
 
 export function newCoachPlan(preferences?: CoachPlanPreferences): CoachPlan {
   const days = preferences?.days ?? 0;
+  const schedule = coachWeeklySchedule(
+    Number.isInteger(days) && days >= 1 && days <= 7 ? days : 1,
+    preferences?.weekdays,
+  );
   const minutes = preferences?.minutes ?? 0;
   return {
     kind: "plan",
     name: "",
     goal: preferences?.goal ?? "",
     equipment: preferences?.equipment ?? "",
-    days: Array.from(
-      { length: Number.isInteger(days) && days >= 1 && days <= 7 ? days : 1 },
-      () => ({
-        name: "",
-        minutes: Number.isInteger(minutes) && minutes >= 10 && minutes <= 120 ? minutes : 0,
-        exercises: [],
-      }),
-    ),
+    days: schedule.map((weekdays) => ({
+      ...(weekdays.length ? { weekdays } : {}),
+      name: "",
+      minutes: Number.isInteger(minutes) && minutes >= 10 && minutes <= 120 ? minutes : 0,
+      exercises: [],
+    })),
     active: false,
   };
 }

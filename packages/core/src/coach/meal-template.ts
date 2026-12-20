@@ -41,10 +41,24 @@ const key = (name: string) => name.trim().toLocaleLowerCase();
 
 /** Each menu meal with the saved recipe of the same name it will use, or null for a new recipe. */
 export function coachMenuMatches(meals: CoachMenuMeal[], saved: { id: string; entry: Recipe }[]) {
-  return meals.map((meal) => ({
-    ...meal,
-    recipeId: saved.find(({ entry }) => key(entry.name) === key(meal.recipe.name))?.id ?? null,
-  }));
+  // Show exactly the recipe that confirmation reuses, including repeated names in a draft.
+  const first = new Map<string, CoachMenuMeal["recipe"]>();
+  return meals.map((meal) => {
+    const name = key(meal.recipe.name);
+    const match = saved.find(({ entry }) => key(entry.name) === name);
+    const recipe = match?.entry ?? first.get(name) ?? meal.recipe;
+    first.set(name, recipe);
+    return {
+      ...meal,
+      recipe: {
+        name: recipe.name,
+        items: recipe.items,
+        servings: recipe.servings,
+        instructions: recipe.instructions,
+      },
+      recipeId: match?.id ?? null,
+    };
+  });
 }
 
 /**

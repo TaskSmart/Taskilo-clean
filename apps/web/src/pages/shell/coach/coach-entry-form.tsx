@@ -25,6 +25,7 @@ import {
   CoachSleepFields,
   CoachWaterFields,
 } from "./coach-wellness";
+import { CoachFoodOverview } from "./meals/coach-food-overview";
 import { CoachRecipeScale } from "./meals/coach-recipe-scale";
 import { CoachTemplateSave } from "./meals/coach-template-save";
 import { CoachRouteSave } from "./running/coach-route-save";
@@ -48,6 +49,7 @@ type CoachEntryFormProps = {
   activePlan?: CoachEntry | null;
   review?: boolean;
   estimateMeal?: boolean;
+  onLogMeal?: (entry: Extract<CoachPayload, { kind: "meal" }>) => void;
   onSchedule?: (record: CoachEntry) => void;
   onLogPlan?: (record: CoachEntry) => void;
   onDone: () => void;
@@ -68,6 +70,7 @@ function EntryForm({
   activePlan,
   review = false,
   estimateMeal = false,
+  onLogMeal,
   onSchedule,
   onLogPlan,
   onDone,
@@ -86,6 +89,7 @@ function EntryForm({
   const [estimatingMeal, setEstimatingMeal] = useState(
     estimateMeal && initial.entry.kind === "meal",
   );
+  const [editingFood, setEditingFood] = useState(false);
   const categoryId = useId();
   const { entry } = draft;
   const logged = entry.kind === "planned_meal" && Boolean(entry.loggedMealId);
@@ -199,6 +203,7 @@ function EntryForm({
             <CoachRecipeScale recipe={entry} onScale={change} />
             <CoachFoodItems
               recipe
+              servings={entry.servings}
               botId={botId}
               items={entry.items}
               onChange={(items) => change({ ...entry, items })}
@@ -316,22 +321,15 @@ function EntryForm({
         return <CoachPlanForm botId={botId} entry={entry} change={change} />;
       case "workout":
         return (
-          <>
-            {entry.trainingPlan ? (
-              <dl className="grid gap-1 text-body-sm">
-                <dt className="text-muted-foreground">{t`Training plan`}</dt>
-                <dd className="break-words">{entry.trainingPlan.name}</dd>
-                <dd className="break-words text-muted-foreground">{entry.trainingPlan.day}</dd>
-              </dl>
-            ) : null}
-            <CoachWorkoutForm
-              botId={botId}
-              entry={entry}
-              change={change}
-              pending={write.pending}
-              checkpoint={(next) => commit(next, undefined, true)}
-            />
-          </>
+          <CoachWorkoutForm
+            date={draft.date}
+            onDate={(date) => setDraft({ ...draft, date })}
+            botId={botId}
+            entry={entry}
+            change={change}
+            pending={write.pending}
+            checkpoint={(next) => commit(next, undefined, true)}
+          />
         );
       case "exercise":
         return (
@@ -465,6 +463,34 @@ function EntryForm({
     }
   }
 
+  if (
+    saved &&
+    !review &&
+    !editingFood &&
+    !imported &&
+    (entry.kind === "recipe" || entry.kind === "meal" || entry.kind === "food")
+  )
+    return (
+      <CoachFoodOverview
+        botId={botId}
+        id={initial.id}
+        date={draft.date}
+        entry={entry}
+        onLogMeal={onLogMeal}
+        onSchedule={
+          onSchedule
+            ? () =>
+                onSchedule({
+                  id: initial.id,
+                  date: initial.date,
+                  revision: initial.expectedRevision,
+                  entry,
+                })
+            : undefined
+        }
+        onEdit={() => setEditingFood(true)}
+      />
+    );
   return (
     <form
       onSubmit={(event) => {
@@ -475,7 +501,11 @@ function EntryForm({
     >
       <div className={review ? "min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6" : "contents"}>
         <fieldset className="grid gap-4" disabled={write.pending || logged}>
-          {!grocery && !imported && entry.kind !== "exercise" && entry.kind !== "plan" ? (
+          {!grocery &&
+          !imported &&
+          entry.kind !== "workout" &&
+          entry.kind !== "exercise" &&
+          entry.kind !== "plan" ? (
             <CoachTextField
               label={entry.kind === "nutrition_target" ? t`Starts on` : t`Date`}
               type="date"
@@ -561,7 +591,7 @@ function EntryForm({
           <Button
             type="button"
             disabled={write.pending || !entry.sets.some((set) => set.done)}
-            onClick={() => commit({ ...entry, status: "complete" })}
+            onClick={() => commit({ ...entry, status: "complete", restUntil: undefined })}
           >{t`Finish workout`}</Button>
         ) : null}
         <Button

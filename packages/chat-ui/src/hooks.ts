@@ -1,10 +1,13 @@
 import type { BotAvatarSet, CoachActivityTarget } from "@rakazo/contracts";
 import { parseBotAvatarValue } from "@rakazo/contracts";
-import type { ListSearchOptions, LogoAvatarReplyBeat } from "@rakazo/core";
+import type { CoachWorkout, ListSearchOptions, LogoAvatarReplyBeat } from "@rakazo/core";
 import {
   avatarSharedTimeMs,
   botLookWithTaskiloType,
+  checkCoachSets,
   coachActivityProgress,
+  coachExerciseBlocks,
+  coachStrengthKcal,
   listSearch,
   newBotLook,
   TASKILO_REPLY_BEAT_MS,
@@ -34,6 +37,44 @@ export function useNow(ms: number | null): number {
     return () => clearInterval(timer);
   }, [ms]);
   return now;
+}
+
+export function useCoachSession(entry: CoachWorkout, submit: (value: CoachWorkout) => void) {
+  const [details, setDetails] = useState(!entry.name);
+  const [selected, setSelected] = useState<number>();
+  const [editing, setEditing] = useState<number>();
+  const [energy, setEnergy] = useState(false);
+  const blocks = coachExerciseBlocks(entry);
+  const firstOpen = blocks.find((block) => block.completed < block.sets.length)?.start;
+  const open = selected ?? firstOpen;
+  const done = blocks.filter((block) => block.completed === block.sets.length).length;
+  const kcal = coachStrengthKcal(entry);
+  function check(start: number, count: number, complete: boolean) {
+    const next = checkCoachSets(entry, start, count, complete, Date.now());
+    if (next === entry) return;
+    setEditing(undefined);
+    setSelected(undefined);
+    submit(next);
+  }
+  function toggle(start: number) {
+    setSelected(open === start ? -1 : start);
+    setEditing(undefined);
+  }
+
+  return {
+    details,
+    setDetails,
+    editing,
+    setEditing,
+    energy,
+    setEnergy,
+    blocks,
+    open,
+    done,
+    kcal,
+    check,
+    toggle,
+  };
 }
 
 /** The timer is shared by every interactive Coach activity screen. */

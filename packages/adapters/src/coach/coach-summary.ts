@@ -10,12 +10,19 @@ export const showCoachSummary: ToolHandler = async (ctx, call) => {
   if (!(await canShowCoachCard(ctx, call.name)))
     return call.finish({ error: "A private Coach chat is required." });
 
-  const block: CoachSummaryBlock = { kind: "coach_summary", ...input.data };
+  const { view, date, map } = input.data;
+  if ((view === "map") !== Boolean(map))
+    return call.finish({ error: "Provide a map request only for map view." });
+  const block: CoachSummaryBlock = { kind: "coach_summary", date, view, ...(map ? { map } : {}) };
   const segments = ctx.state.reply.messageSegments;
   if (
     !segments.some(
       (segment) =>
-        segment.kind === block.kind && segment.view === block.view && segment.date === block.date,
+        segment.kind === block.kind &&
+        segment.view === block.view &&
+        segment.date === block.date &&
+        segment.map?.intent === map?.intent &&
+        segment.map?.kilometers === map?.kilometers,
     )
   ) {
     segments.push(block);

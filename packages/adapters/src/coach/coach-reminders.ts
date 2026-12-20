@@ -210,7 +210,28 @@ export async function deliverCoachCheckIn(
   const settings = await deliverySettings(tx, owner, botId);
   if (!settings || coachQuietAt(settings.quietHours, timezone, now)) return null;
   const date = wallClock(scheduledAt, timezone).slice(0, 10);
-  if (check === "weekly") {
+  if (check === "shopping") {
+    const rows = await tx.coachRecord.findMany({
+      where: { ...owner, kind: "shopping_item" },
+      select: { id: true, content: true },
+    });
+    const outstanding = rows.some((row) => {
+      try {
+        const item = readJsonColumn(
+          CoachPayload,
+          row.content,
+          { table: "CoachRecord", column: "content", id: row.id },
+          "reject",
+        );
+        return item.kind === "shopping_item" && !item.purchased;
+      } catch (error) {
+        if (!(error instanceof JsonColumnMismatchError)) throw error;
+        reportJsonColumnOnce("A shopping item cannot be read", error.row);
+        return false;
+      }
+    });
+    if (!outstanding) return null;
+  } else if (check === "weekly") {
     const from = new Date(Date.parse(`${date}T00:00:00Z`) - 6 * DAY_MS).toISOString().slice(0, 10);
     const entry = await tx.coachRecord.findFirst({
       where: { ...owner, kind: { in: [...ledgerKinds] }, date: { gte: from, lte: date } },
@@ -231,7 +252,12 @@ export async function deliverCoachCheckIn(
     blocks: [
       {
         kind: "text",
-        text: check === "weekly" ? "Your weekly review is ready." : "Time for your food check-in.",
+        text:
+          check === "shopping"
+            ? "Your shopping list has items left to buy."
+            : check === "weekly"
+              ? "Your weekly review is ready."
+              : "Time for your food check-in.",
         fallback: true,
       },
       { kind: "coach_check_in", check, date },

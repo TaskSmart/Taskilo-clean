@@ -53,18 +53,17 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       name: "Taskilo Staging",
       scheme: "taskilo-staging",
       updates: { enabled: false },
-      android: { ...result.android, package: `${result.android.package}.stagingcheck` },
-    };
-  }
-  const mapsKey = env("RAKAZO_ANDROID_MAPS_API_KEY");
-  if (mapsKey) {
-    result = {
-      ...result,
       android: {
         ...result.android,
-        config: { ...result.android?.config, googleMaps: { apiKey: mapsKey } },
+        package: `${result.android.package}.stagingcheck`,
+        googleServicesFile: env("STAGING_GOOGLE_SERVICES_JSON"),
       },
-      extra: { ...result.extra, coachNativeMap: true },
+    };
+  }
+  if (isolated || env("RAKAZO_ANDROID_MAPS_API_KEY") || env("RAKAZO_IOS_MAPS_API_KEY")) {
+    result = {
+      ...result,
+      plugins: [...(result.plugins ?? []), ["./plugins/with-street-map", { isolated }]],
     };
   }
   // Self-signed iOS builds use their own bundle id and team. Config plugins derive extension ids

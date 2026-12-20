@@ -25,23 +25,119 @@ name: Coach
     timeout: 20000
 - tapOn: "Today"
 - extendedWaitUntil:
-    visible: "(Running, )?Cardio"
+    visible: "Cardio(, .*)?"
     timeout: 15000
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 02-coach-today
-- tapOn: "(Food, )?Nutrition"
+- tapOn: "Nutrition(, .*)?"
 - extendedWaitUntil:
-    visible: "([^,]+, )?Pantry"
+    visible: "Estimate from text or photo"
     timeout: 15000
+- tapOn: "(?s).*Log water.*"
+- extendedWaitUntil:
+    visible: "Save"
+    timeout: 5000
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "(?s).*250 ml.*"
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 2000
 - takeScreenshot: 05-coach-nutrition
+- tapOn:
+    id: "coach-weekly-report"
+- assertVisible: "(?s).*250 ml.*"
+- takeScreenshot: 14-coach-week
+- tapOn:
+    id: "coach-weekly-report"
+- tapOn: "Previous week"
+- tapOn: "Next week"
+- scrollUntilVisible:
+    element: "(?s).*Enter manually.*"
+    direction: DOWN
+- tapOn: "(?s).*Enter manually.*"
+- extendedWaitUntil:
+    visible: "(?s).*Meal name.*"
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 2000
+- takeScreenshot: 11-coach-meal
+- scrollUntilVisible:
+    element: "Cancel"
+    direction: DOWN
+- tapOn: "Cancel"
+- extendedWaitUntil:
+    visible: "(?s).*Enter manually.*"
+    timeout: 10000
+- tapOn: "(?s).*Groceries.*"
+- extendedWaitUntil:
+    visible: "(?s).*Shopping trips.*"
+    timeout: 5000
+- tapOn: "(?s).*Add item.*"
+- extendedWaitUntil:
+    visible: "Item name"
+    timeout: 5000
+- tapOn:
+    id: "coach-grocery-name"
+- inputText: "Lentils"
+- assertVisible: "(?s).*Lentils.*"
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "(?s).*Lentils.*"
+    timeout: 10000
+- tapOn: "(?s).*Lentils.*"
+- waitForAnimationToEnd:
+    timeout: 2000
+- takeScreenshot: 12-coach-groceries
+- tapOn: "(?s).*Shopping reminder.*"
+- tapOn: "(?s).*Set reminder.*"
+- extendedWaitUntil:
+    visible: "(?s).*Saturday.*"
+    timeout: 10000
+- tapOn: "(?s).*Shopping reminder.*"
+- takeScreenshot: 15-coach-reminder
+- tapOn: "(?s).*Turn off reminder.*"
+- tapOn: "(?s).*Plan & cook.*"
+- waitForAnimationToEnd:
+    timeout: 2000
+- takeScreenshot: 13-coach-plan
+- scrollUntilVisible:
+    element: "([^,]+, )?Recipes"
+    direction: DOWN
 - tapOn: "([^,]+, )?Recipes"
 - extendedWaitUntil:
     visible: "([^,]+, )?New recipe"
     timeout: 15000
 - takeScreenshot: 06-coach-recipes
+- tapOn: "(?s).*Browse recipes.*"
+- extendedWaitUntil:
+    visible: "(?s).*Misir wot.*"
+    timeout: 10000
+- takeScreenshot: 07-coach-library
+- tapOn: "(?s).*Create with Coach.*"
+- extendedWaitUntil:
+    visible: "(?s).*Choose a photo.*"
+    timeout: 10000
+- takeScreenshot: 08-coach-create
+- tapOn: "(?s).*Browse recipes.*"
+- tapOn: "(?s).*Misir wot.*"
+- extendedWaitUntil:
+    visible: "(?s).*Recipe name.*"
+    timeout: 10000
+- takeScreenshot: 10-coach-recipe-draft
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "(?s).*Saved recipes.*"
+    timeout: 10000
 - tapOn: "Overview"
-- tapOn: "(Running, )?Cardio"
+- tapOn: "(?s).*Progress.*"
+- extendedWaitUntil:
+    visible: "(?s).*Completed workouts.*"
+    timeout: 10000
+- takeScreenshot: 09-coach-progress
+- tapOn: "Overview"
+- tapOn: "Cardio(, .*)?"
 - extendedWaitUntil:
     visible: "([^,]+, )?Create activity"
     timeout: 15000
@@ -52,10 +148,17 @@ name: Coach
 - extendedWaitUntil:
     visible: "Save"
     timeout: 15000
+# Move the last row clear of the simulator's debug banner before tapping it.
+- scroll
 - scrollUntilVisible:
     element: "Cancel"
     direction: DOWN
+- waitForAnimationToEnd:
+    timeout: 3000
 - tapOn: "Cancel"
+- extendedWaitUntil:
+    visible: "([^,]+, )?Record a run or walk"
+    timeout: 15000
 - tapOn: "([^,]+, )?Record a run or walk"
 - extendedWaitUntil:
     visible: "Start recording"

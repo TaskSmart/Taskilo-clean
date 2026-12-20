@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Actor } from "@rakazo/contracts";
-import { ClientError, coachDate, coachGroceryAmount, coachPantryRecipes } from "@rakazo/core";
+import { ClientError, coachDate, coachPantryRecipes, coachShoppingNeeds } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import { loadSpaceContentKeys } from "@rakazo/db";
 import { readableEntry, readOwnCoachEntry } from "./records.js";
@@ -19,21 +19,26 @@ async function recipeItems(prisma: PrismaClient, actor: Actor, recipeId: string)
     },
     take: PANTRY_READ,
   });
-  const have = new Map<string, "pantry" | "list">();
+  const pantry = [];
+  const list = [];
   for (const row of stock) {
     const entry = readableEntry(row)?.entry;
-    const key = entry && "name" in entry ? entry.name.trim().toLocaleLowerCase() : null;
-    if (!key) continue;
-    // Already on the open list decides first: it is what keeps an ingredient from being added twice.
-    if (entry?.kind === "shopping_item" && !entry.purchased) have.set(key, "list");
-    else if (entry?.kind === "pantry_item" && !have.has(key)) have.set(key, "pantry");
+    if (entry?.kind === "pantry_item") pantry.push(entry);
+    if (entry?.kind === "shopping_item") list.push(entry);
   }
+  const needs = coachShoppingNeeds({
+    recipes: [{ entry: record.entry, servings: record.entry.servings }],
+    pantry,
+    list,
+    date: coachDate(),
+  });
+  // The single-recipe picker selects by name. Keep one selectable row even when units differ.
   const seen = new Set<string>();
-  return record.entry.items.flatMap((item) => {
-    const key = item.name.trim().toLocaleLowerCase();
-    if (seen.has(key)) return [];
-    seen.add(key);
-    return [{ name: item.name, ...coachGroceryAmount(item.portion), have: have.get(key) ?? null }];
+  return needs.filter((item) => {
+    const name = item.name.toLocaleLowerCase();
+    if (seen.has(name)) return false;
+    seen.add(name);
+    return true;
   });
 }
 

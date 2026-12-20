@@ -40,6 +40,7 @@ describeIntegration("Coach privacy and lifecycle", () => {
   let app: { request: (path: string, init?: RequestInit) => Promise<Response> | Response };
   let handles: Awaited<ReturnType<typeof createApp>>;
   let ownerCookie: string;
+  let owner: { userId: string; spaceId: string };
   let outsideCookie: string;
   let botId: string;
   /** Every kind the workstreams added, by the record id it was saved under. */
@@ -97,14 +98,6 @@ describeIntegration("Coach privacy and lifecycle", () => {
       spaceId,
     );
     return bot.id;
-  }
-
-  async function ownerIds() {
-    const user = await asSystem(handles.prisma).coachRecord.findFirstOrThrow({
-      where: { recordId: seeded.get("route")! },
-      select: { userId: true, spaceId: true },
-    });
-    return user;
   }
 
   beforeAll(async () => {
@@ -167,6 +160,11 @@ describeIntegration("Coach privacy and lifecycle", () => {
       name: `${marker} route`,
     });
     seeded.set("route", saved.id);
+    // Import preserves record IDs, so capture the original owner before making a copy.
+    owner = await asSystem(handles.prisma).coachRecord.findFirstOrThrow({
+      where: { recordId: saved.id },
+      select: { userId: true, spaceId: true },
+    });
     const run = await rpc("coach/training/planRun", {
       botId,
       id: randomUUID(),
@@ -201,7 +199,7 @@ describeIntegration("Coach privacy and lifecycle", () => {
   });
 
   it("stores every new Coach record kind encrypted, and keeps it from another person", async () => {
-    const { userId, spaceId } = await ownerIds();
+    const { userId, spaceId } = owner;
     const rows = await asSystem(handles.prisma).coachRecord.findMany({
       where: { userId, recordId: { in: [...seeded.values()] } },
       select: { id: true, kind: true },
@@ -279,7 +277,7 @@ describeIntegration("Coach privacy and lifecycle", () => {
       ownerCookie,
       second.id,
     );
-    const firstSpace = (await ownerIds()).spaceId;
+    const firstSpace = owner.spaceId;
     expect(
       (await rpc("coach/entries", { botId, kind: "water" })).entries.map(({ id }) => id),
     ).not.toContain(kept.id);
@@ -296,7 +294,7 @@ describeIntegration("Coach privacy and lifecycle", () => {
   });
 
   it("keeps Today, history and export working beside a record kind from a newer release", async () => {
-    const { userId, spaceId } = await ownerIds();
+    const { userId, spaceId } = owner;
     await asSystem(handles.prisma).coachRecord.create({
       data: {
         userId,
@@ -318,7 +316,7 @@ describeIntegration("Coach privacy and lifecycle", () => {
   });
 
   it("removes every Coach record and reminder with a deleted account", async () => {
-    const { userId } = await ownerIds();
+    const { userId } = owner;
     const db = asSystem(handles.prisma);
     expect(await db.coachRecord.count({ where: { userId } })).toBeGreaterThan(seeded.size);
     const deleted = await app.request("/api/auth/delete-user", {

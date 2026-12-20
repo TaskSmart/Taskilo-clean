@@ -18,7 +18,11 @@ import { appendOutsideText, taskPromptIsOutside } from "../../approvals/review-t
 import { loadGroupContext } from "../../bots/group-handoff.js";
 import { USER_CLOUD_AGENT_KEY_PREFIX } from "../../cloud-agents/cloud-agent-factory.js";
 import { privateCoachChatAvailable } from "../../coach/coach-chat.js";
-import { coachMealTool, coachWorkoutTool } from "../../coach/coach-log.tool-definition.js";
+import {
+  coachMealTool,
+  coachWaterTool,
+  coachWorkoutTool,
+} from "../../coach/coach-log.tool-definition.js";
 import { coachPlanTool } from "../../coach/coach-plan.tool-definition.js";
 import { coachMenuTool, coachRecipeTool } from "../../coach/coach-recipe.tool-definition.js";
 import { coachSummaryTool } from "../../coach/coach-summary.tool-definition.js";
@@ -729,6 +733,7 @@ export async function selectRunTools(
     coachSummaryTool,
     coachPlanTool,
     coachMealTool,
+    coachWaterTool,
     coachWorkoutTool,
     coachRecipeTool,
     coachMenuTool,

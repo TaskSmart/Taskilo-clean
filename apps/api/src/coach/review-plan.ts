@@ -95,6 +95,15 @@ export async function reviewCoachLog(
     throw new ClientError("BAD_REQUEST", "Open this menu from its card to review it.");
   const date =
     outcome?.status === "saved" ? outcome.date : "date" in proposal ? proposal.date : undefined;
+  if (proposal.kind === "water") {
+    const day =
+      date ??
+      wallClock(opened.found.message.createdAt, await ownerTimezone(prisma, actor.userId)).slice(
+        0,
+        10,
+      );
+    return { id, date: day, revision: 0, status, entry: { kind: "water", ml: proposal.ml } };
+  }
   const { name } = proposal;
   if (proposal.kind === "meal" || proposal.kind === "recipe") {
     // A meal reported without a date was eaten on the day it was reported, by then at the latest.

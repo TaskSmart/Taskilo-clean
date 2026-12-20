@@ -76,7 +76,7 @@ test("Coach opens from templates and keeps a confirmed meal after reload", async
   const todayButton = page.getByRole("button", { name: "Today", exact: true });
   await todayButton.click();
   const today = page.getByRole("dialog", { name: "Today" });
-  await today.getByRole("button", { name: /^Food calories/ }).click();
+  await today.getByRole("button", { name: /^Nutrition/ }).click();
   const nutrition = page.getByRole("dialog", { name: "Nutrition" });
   await nutrition.getByRole("button", { name: "Estimate from text or photo" }).click();
   const meals = page.getByTestId("coach-today");
@@ -89,13 +89,19 @@ test("Coach opens from templates and keeps a confirmed meal after reload", async
   await meals.getByLabel("Portion", { exact: true }).fill("1 cup");
   await meals.getByLabel("Calories (kcal)").fill("230");
   await meals.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(nutrition.getByRole("button", { name: /Lunch.*230 kcal/ })).toBeVisible();
+  await captureScreenshot(page, testInfo, "coach-nutrition");
   await nutrition.getByRole("button", { name: "Food entries" }).click();
   await expect(meals.getByRole("button", { name: /Lunch/ })).toBeVisible();
 
+  await meals.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(nutrition.getByRole("button", { name: "Recipes" })).toBeVisible();
   await page.reload();
   await todayButton.click();
-  await expect(today.getByRole("button", { name: /Food calories.*230 kcal/ })).toBeVisible();
+  await expect(today.getByRole("button", { name: /Nutrition.*230 kcal/ })).toBeVisible();
   await captureScreenshot(page, testInfo, "coach-today");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await captureScreenshot(page, testInfo, "coach-today-dark");
 });
 
 test("Coach uses saved preferences when building a training plan", async ({ page }, testInfo) => {
@@ -156,6 +162,7 @@ test("Coach opens a completed workout from Progress and saves a correction", asy
   await progress.getByRole("button", { name: "28 days" }).click();
   const history = progress.getByRole("region", { name: "Workout history" });
   await history.getByRole("button", { name: /Full body A/ }).click();
+  await page.getByRole("button", { name: "Details", exact: true }).click();
   await page.getByLabel("Workout name").fill("Full body strength");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(history.getByRole("button", { name: /Full body strength/ })).toBeVisible();

@@ -28,6 +28,12 @@ export function coachWeekdaysIn(heading: string): number[] {
 /** Monday first; weekday values count from Sunday (0), as `Date.getUTCDay` does. */
 export const COACH_WEEK = [1, 2, 3, 4, 5, 6, 0] as const;
 
+/** Spread selected weekdays over the ordered sessions of a repeating week. */
+export function coachWeeklySchedule(count: number, weekdays: readonly number[] = []) {
+  const days = COACH_WEEK.filter((day) => weekdays.includes(day));
+  return Array.from({ length: count }, (_, i) => days.filter((_, j) => j % count === i));
+}
+
 /** A weekday's name in the reader's language. */
 export function coachWeekdayName(weekday: number, locale: string, style: "short" | "long") {
   // 4 January 2026 is a Sunday, so day `d` of that week is weekday `d`.

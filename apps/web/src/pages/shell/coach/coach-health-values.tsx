@@ -1,5 +1,6 @@
 import { useLingui } from "@lingui/react/macro";
 import type { CoachDeviceSource, CoachHealthMetric } from "@rakazo/contracts";
+import { coachChatReadings } from "@rakazo/core";
 import {
   coachHealthMetricLabel,
   coachHealthSourceLabel,
@@ -56,25 +57,76 @@ export function CoachHealthImported({
   );
 }
 
+export function CoachChatHealth({
+  botId,
+  date,
+  metric,
+}: {
+  botId: string;
+  date: string;
+  metric?: CoachHealthMetric;
+}) {
+  const { t } = useLingui();
+  const queries = useSpaceQueries();
+  const shown = useCoachUnits();
+  const day = useQuery(queries.coach.today.queryOptions({ input: { botId, date } }));
+  const imported = useQuery(queries.coach.health.day.queryOptions({ input: { botId, date } }));
+  if (day.error || imported.error) return <p>{t`Summary unavailable`}</p>;
+  if (day.isPending || imported.isPending) return <Spinner aria-label={t`Loading…`} />;
+  const rows = coachChatReadings(day.data, imported.data.values, [], metric);
+  const activity = !metric || metric === "workouts";
+  if (!rows.length && !activity)
+    return <p className="text-body-sm text-muted-foreground">{t`No reading for this day.`}</p>;
+  return (
+    <div className="grid gap-2 text-body-sm">
+      {activity && <p>{t`Completed workouts: ${day.data.completedWorkouts}`}</p>}
+      {activity && day.data.cardioMinutes > 0 && <p>{t`Cardio: ${day.data.cardioMinutes} min`}</p>}
+      {!metric && day.data.knownItems > 0 && (
+        <p>{t`Food calories: ${day.data.includesEstimates ? "≈ " : ""}${Math.round(day.data.kcal)} kcal`}</p>
+      )}
+      {rows.map((item) => (
+        <div key={item.metric} className="flex items-baseline justify-between gap-2">
+          <div>
+            {item.metric === "workouts" ? t`Workout time` : coachHealthMetricLabel(item.metric)}
+            {item.source && <CoachHealthSource source={item.source} />}
+          </div>
+          <span className="tabular-nums">
+            {coachHealthValueText(item.metric, item.value, shown)}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** What phones imported on a day, each value labelled with the phone it came from. */
-export function CoachHealthValues({ botId, date }: { botId: string; date: string }) {
+export function CoachHealthValues({
+  botId,
+  date,
+  metric,
+}: {
+  botId: string;
+  date: string;
+  metric?: CoachHealthMetric;
+}) {
   const { t } = useLingui();
   const queries = useSpaceQueries();
   const day = useQuery(queries.coach.health.day.queryOptions({ input: { botId, date } }));
   if (day.isPending) return <Spinner aria-label={t`Loading…`} />;
   if (day.error) return <Notice tone="error">{day.error.message}</Notice>;
-  if (!day.data.values.length)
+  const values = day.data.values.filter((item) => !metric || item.metric === metric);
+  if (!values.length)
     return (
       <p className="text-body-sm text-muted-foreground">{t`Import health data from Coach on your phone.`}</p>
     );
-  const sources = new Set(day.data.values.map(({ source }) => source));
+  const sources = new Set(values.map(({ source }) => source));
   return (
     <>
       {[...sources].map((source) => (
         <section key={source} className="rounded-xl border border-border p-4">
           <CoachHealthImported
             source={source}
-            values={day.data.values.filter((item) => item.source === source)}
+            values={values.filter((item) => item.source === source)}
           />
         </section>
       ))}

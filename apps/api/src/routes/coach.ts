@@ -2,14 +2,20 @@ import { coachFollowUpJobKey } from "@rakazo/adapter-kit";
 import {
   deliverCoachFollowUp,
   getCoachReminders,
+  lookupCoachMap,
   saveCoachReminders,
   skipCoachCheckIn,
 } from "@rakazo/adapters";
+import { CoachDiagram, CoachGeneratedRecipe, CoachIngredientScan } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import { accountPreferencesChangesScope, canOpenCoach, requireCoach } from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
 import { cancelCoachDraft } from "../coach/drafts.js";
+import { readGuide, saveGuide } from "../coach/exercise-guide.js";
+import { exerciseGuideInstructions } from "../coach/exercise-guide.prompt.js";
 import { generateCoachPlan, starterCoachPlan } from "../coach/generate-plan.js";
+import { mealPhoto } from "../coach/meal-estimate.js";
+import { generateRecipeInstructions, scanIngredientsInstructions } from "../coach/recipe.prompt.js";
 import {
   getCoachProgress,
   getCoachToday,
@@ -26,12 +32,14 @@ import {
 import { saveCoachReport } from "../coach/reports.js";
 import { reviewCoachLog, reviewCoachPlan } from "../coach/review-plan.js";
 import { addRecipeShopping, pantryRecipes, recipeShopping } from "../coach/shopping.js";
+import { windowCounter } from "../http/window-counter.js";
 import { coachHealthRoutes } from "./coach-health.js";
 import { coachNutritionRoutes } from "./coach-nutrition.js";
 import { coachTrainingRoutes } from "./coach-training.js";
 import type { RouterContext } from "./context.js";
 
 export function coachRoutes(routerContext: RouterContext) {
+  const mapRequests = windowCounter(60_000);
   const { authed, deps } = routerContext;
   const { prisma } = deps;
   const signalChange = async (userId: string) => {
@@ -137,6 +145,12 @@ export function coachRoutes(routerContext: RouterContext) {
         }
         return { status };
       }),
+      location: authed.coach.location.handler(async ({ context, input }) => {
+        await requireCoach(prisma, context.actor, input.botId);
+        if (mapRequests(context.actor.userId) > 12)
+          throw new ClientError("TOO_MANY_REQUESTS", "Try another map in a minute.");
+        return lookupCoachMap({ origin: input.origin, request: input.request });
+      }),
       today: authed.coach.today.handler(async ({ context, input }) => {
         await requireCoach(prisma, context.actor, input.botId);
         return getCoachToday(prisma, context.actor, input.date);
@@ -181,6 +195,41 @@ export function coachRoutes(routerContext: RouterContext) {
         await signalChange(context.actor.userId);
         return result;
       }),
+      scanIngredients: authed.coach.scanIngredients.handler(async ({ context, input }) => {
+        await requireCoach(prisma, context.actor, input.botId);
+        if (!deps.coachModel)
+          throw new ClientError(
+            "BAD_REQUEST",
+            "Photo scanning is unavailable. Type your ingredients instead.",
+          );
+        return deps.coachModel(context.actor, input.botId, {
+          operation: "ingredients",
+          instructions: scanIngredientsInstructions,
+          input: {},
+          image: mealPhoto(input.photo),
+          schema: CoachIngredientScan,
+          failure: "Coach couldn’t read the photo. Try a clearer photo or type your ingredients.",
+          signal: context.signal,
+        });
+      }),
+      generateRecipe: authed.coach.generateRecipe.handler(async ({ context, input }) => {
+        const { botId, ...preferences } = input;
+        await requireCoach(prisma, context.actor, botId);
+        if (!deps.coachModel)
+          throw new ClientError(
+            "BAD_REQUEST",
+            "Recipe generation is unavailable. Browse recipes or add your own.",
+          );
+        return deps.coachModel(context.actor, botId, {
+          operation: "recipe",
+          instructions: generateRecipeInstructions,
+          input: preferences,
+          schema: CoachGeneratedRecipe.refine((recipe) => recipe.servings === preferences.servings),
+          failure:
+            "Coach couldn’t create this recipe. Check your ingredients and preferences or browse recipes.",
+          signal: context.signal,
+        });
+      }),
       mealEstimate: authed.coach.mealEstimate.handler(async ({ context, input }) => {
         await requireCoach(prisma, context.actor, input.botId);
         if (!deps.coachMealEstimate)
@@ -189,6 +238,29 @@ export function coachRoutes(routerContext: RouterContext) {
             "Meal estimation is unavailable. Enter the meal manually.",
           );
         return deps.coachMealEstimate(context.actor, input, context.signal);
+      }),
+      guide: authed.coach.guide.handler(async ({ context, input }) => {
+        await requireCoach(prisma, context.actor, input.botId);
+        return readGuide(prisma, context.actor, input.exerciseId);
+      }),
+      saveGuide: authed.coach.saveGuide.handler(async ({ context, input }) => {
+        await requireCoach(prisma, context.actor, input.botId);
+        const result = await saveGuide(prisma, context.actor, input);
+        await signalChange(context.actor.userId);
+        return result;
+      }),
+      drawExercise: authed.coach.drawExercise.handler(async ({ context, input }) => {
+        await requireCoach(prisma, context.actor, input.botId);
+        if (!deps.coachModel)
+          throw new ClientError("BAD_REQUEST", "Coach AI is unavailable. Choose a photo instead.");
+        return deps.coachModel(context.actor, input.botId, {
+          operation: "diagram",
+          instructions: exerciseGuideInstructions,
+          input: { name: input.name },
+          schema: CoachDiagram,
+          failure: "Couldn’t draw this exercise. Choose a photo or try again.",
+          signal: context.signal,
+        });
       }),
       generatePlan: authed.coach.generatePlan.handler(async ({ context, input }) => {
         await requireCoach(prisma, context.actor, input.botId);

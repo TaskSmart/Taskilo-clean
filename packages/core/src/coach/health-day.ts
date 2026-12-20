@@ -7,6 +7,7 @@ export type CoachHealthDay = {
   distanceMeters: number | null;
   activeKcal: number | null;
   sleepMinutes: number | null;
+  restingHeartRate: number | null;
   weightKg: number | null;
   waistCm: number | null;
   bodyFatPercent: number | null;
@@ -29,6 +30,7 @@ export function coachHealthDay(entries: readonly CoachPayload[]): CoachHealthDay
     distanceMeters: null,
     activeKcal: null,
     sleepMinutes: null,
+    restingHeartRate: null,
     weightKg: null,
     waistCm: null,
     bodyFatPercent: null,
@@ -36,7 +38,7 @@ export function coachHealthDay(entries: readonly CoachPayload[]): CoachHealthDay
   };
   const take = (
     metric: CoachHealthMetric,
-    key: "sleepMinutes" | "weightKg" | "waistCm" | "bodyFatPercent",
+    key: "restingHeartRate" | "sleepMinutes" | "weightKg" | "waistCm" | "bodyFatPercent",
     value: number | null | undefined,
     source: CoachDeviceSource | undefined,
   ) => {
@@ -75,6 +77,9 @@ export function coachHealthDay(entries: readonly CoachPayload[]): CoachHealthDay
           day.activeKcal = entry.kcal;
           day.healthSources.active_energy = entry.source;
         }
+        break;
+      case "recovery":
+        take("resting_heart_rate", "restingHeartRate", entry.restingHeartRate, entry.source);
         break;
       case "sleep":
         take("sleep", "sleepMinutes", entry.minutes, entry.source);

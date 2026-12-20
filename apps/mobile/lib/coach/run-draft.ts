@@ -12,7 +12,13 @@ import type { LocationObject } from "expo-location";
 import * as Location from "expo-location";
 import * as TaskManager from "expo-task-manager";
 import * as z from "zod";
-import { loadVerifiedScope, registerSessionDiskCache, saveVerifiedScope } from "../api/session";
+import {
+  currentSessionGeneration,
+  loadVerifiedScope,
+  registerSessionDiskCache,
+  saveVerifiedScope,
+} from "../api/session";
+import type { VerifiedScope } from "../api/verified-scope";
 import { captureSessionScope, isVerifiedScopeCurrent } from "../api/verified-scope";
 import { coachDeviceScope, coachOwnerKey, coachSealedFile } from "./device-seal";
 import { supportsCoachRun } from "./run-availability";
@@ -46,6 +52,7 @@ type RunDraft = z.infer<typeof RunDraft>;
 type Operation = "start" | "pause" | "resume" | "finish" | "discard";
 const listeners = new Set<() => void>();
 let revision: RunDraft | null = null;
+let recordingScope: VerifiedScope | undefined;
 let queue: Promise<unknown> = Promise.resolve();
 
 function serialize<T>(work: () => Promise<T>): Promise<T> {
@@ -57,6 +64,7 @@ function serialize<T>(work: () => Promise<T>): Promise<T> {
 const store = coachSealedFile("coach-run", KEY_NAME, RunDraft);
 
 function publish(draft: RunDraft | null) {
+  if (!draft) recordingScope = undefined;
   revision = draft;
   for (const listener of listeners) listener();
 }
@@ -86,7 +94,7 @@ export function subscribeCoachRun(listener: () => void) {
 }
 
 export function currentCoachRun() {
-  return revision;
+  return recordingIdentity() ? revision : null;
 }
 
 export function coachRunActiveMs(draft: RunDraft, now: number) {
@@ -100,8 +108,24 @@ function paused(draft: RunDraft, at: number) {
   return { ...draft, activeSince: null, activeMs: coachRunActiveMs(draft, at) };
 }
 
+function recordingIdentity() {
+  return recordingScope && isVerifiedScopeCurrent(recordingScope) ? recordingScope : undefined;
+}
+
 export async function openCoachRun() {
-  const scope = await coachDeviceScope();
+  const scope = recordingIdentity() ?? (await coachDeviceScope());
+  return readRecording(scope);
+}
+
+// Restoring the shortcut must not make a network request or start a new recording.
+export async function restoreCoachRun(selectionId: string | null) {
+  const sessionGeneration = currentSessionGeneration();
+  const saved = await loadVerifiedScope();
+  if (saved && saved.selectionId === selectionId)
+    await readRecording({ ...saved, sessionGeneration });
+}
+
+async function readRecording(scope: VerifiedScope) {
   const owner = await coachOwnerKey(scope);
   await serialize(async () => {
     if (!isVerifiedScopeCurrent(scope)) return;
@@ -111,6 +135,7 @@ export async function openCoachRun() {
       publish(null);
       return;
     }
+    recordingScope = scope;
     if (found.activeSince !== null && !(await Location.hasStartedLocationUpdatesAsync(TASK))) {
       await persist(paused(found, found.points.at(-1)?.timestamp ?? found.activeSince));
     } else publish(found);
@@ -140,7 +165,8 @@ export async function changeCoachRun(
   plannedRunId?: string,
   walking = false,
 ) {
-  const scope = await coachDeviceScope();
+  const scope =
+    (operation === "start" ? undefined : recordingIdentity()) ?? (await coachDeviceScope());
   const owner = await coachOwnerKey(scope);
   if (operation === "start" || operation === "resume") {
     const permission = await Location.requestForegroundPermissionsAsync();
@@ -156,6 +182,8 @@ export async function changeCoachRun(
     if (existing && (existing.owner !== owner || existing.botId !== botId)) {
       throw new Error(t`A recording is already stored for another Coach.`);
     }
+    if (!isVerifiedScopeCurrent(scope)) throw new Error(t`Open Coach again to continue.`);
+    recordingScope = scope;
     if (operation === "discard") {
       await stopTracking();
       await erase();
@@ -235,14 +263,21 @@ if (supportsCoachRun()) {
     await bestEffort(
       "record Coach route points",
       serialize(async () => {
-        const scope = await loadVerifiedScope();
-        if (!scope) return;
+        // Session credentials can be unavailable while the screen is locked. Reuse
+        // only the identity already verified for this recording and this session.
+        const sessionGeneration = currentSessionGeneration();
+        const saved = recordingIdentity() ?? (await loadVerifiedScope());
+        if (!saved) return;
+        const scope = { ...saved, sessionGeneration };
+        if (!isCurrent() || !isVerifiedScopeCurrent(scope)) return;
         const draft = await readDraft();
-        if (!isCurrent()) return;
-        if (!draft || draft.owner !== (await coachOwnerKey(scope)) || draft.activeSince === null) {
+        const owner = await coachOwnerKey(scope);
+        if (!isCurrent() || !isVerifiedScopeCurrent(scope)) return;
+        if (!draft || draft.owner !== owner || draft.activeSince === null) {
           await stopTracking();
           return;
         }
+        recordingScope = scope;
         const points = appendLocations(draft, data.locations);
         const now = Date.now();
         if (points.length >= COACH_ROUTE_MAX_POINTS || now - draft.startedAt >= COACH_RUN_MAX_MS) {

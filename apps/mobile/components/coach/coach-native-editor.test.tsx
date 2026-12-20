@@ -43,6 +43,7 @@ vi.mock("./coach-native-fields", () => ({
   CoachIntervals: none,
   CoachNumber: none,
 }));
+vi.mock("../native/native-symbol", () => ({ NativeSymbol: none }));
 vi.mock("./coach-native-food", () => ({ NativeFoodFields: none, NativeTargetFields: none }));
 vi.mock("./coach-native-meal", () => ({ NativeFoodItems: none, NativeMealFields: none }));
 vi.mock("./coach-native-recipe-shopping", () => ({ NativeRecipeShopping: none }));

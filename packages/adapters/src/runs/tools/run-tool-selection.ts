@@ -12,6 +12,7 @@ import {
 import { selectCloudAgentTools } from "../../cloud-agents/cloud-agent-tools-select.js";
 import {
   PROPOSE_COACH_MEAL,
+  PROPOSE_COACH_WATER,
   PROPOSE_COACH_WORKOUT,
 } from "../../coach/coach-log.tool-definition.js";
 import { PROPOSE_COACH_PLAN } from "../../coach/coach-plan.tool-definition.js";
@@ -52,6 +53,7 @@ export const READ_ONLY_AGENT_TOOLS = new Set([
   SHOW_COACH_SUMMARY,
   PROPOSE_COACH_PLAN,
   PROPOSE_COACH_MEAL,
+  PROPOSE_COACH_WATER,
   PROPOSE_COACH_WORKOUT,
   PROPOSE_COACH_RECIPE,
   PROPOSE_COACH_MENU,
@@ -105,6 +107,7 @@ export const BUILTIN_AGENT_TOOL_NAMES = new Set([
   SHOW_COACH_SUMMARY,
   PROPOSE_COACH_PLAN,
   PROPOSE_COACH_MEAL,
+  PROPOSE_COACH_WATER,
   PROPOSE_COACH_WORKOUT,
   PROPOSE_COACH_RECIPE,
   PROPOSE_COACH_MENU,
