@@ -11,6 +11,10 @@ const state = vi.hoisted(() => ({
   },
 }));
 vi.mock("./api/server-headers", () => ({ serverHeaders: () => state.headers }));
+vi.mock("expo-secure-store", () => ({
+  setItemAsync: vi.fn(async () => {}),
+  getItemAsync: vi.fn(async () => null),
+}));
 vi.mock("expo-modules-core", () => ({ requireNativeModule: () => state.native }));
 vi.mock("expo-notifications", () => ({ getPermissionsAsync: async () => ({ granted: true }) }));
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));

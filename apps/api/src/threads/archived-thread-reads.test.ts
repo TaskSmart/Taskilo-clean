@@ -1,6 +1,7 @@
 import { RPCHandler } from "@orpc/server/fetch";
 import type { Actor } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
+import { visibleCoachFilter } from "@rakazo/db";
 import { describe, expect, it, vi } from "vitest";
 import type { RouterDeps } from "../router.js";
 import { createRouter } from "../router.js";
@@ -82,7 +83,9 @@ describe("archived thread read authorization", () => {
       expect(result.status).toBe(200);
       expect(result.body.json.messages).toEqual([expect.objectContaining({ id: "message-1" })]);
       expect(findBot).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: "bot-1", spaceId: "space-1" } }),
+        expect.objectContaining({
+          where: { id: "bot-1", spaceId: "space-1", ...visibleCoachFilter("user-1") },
+        }),
       );
     },
   );

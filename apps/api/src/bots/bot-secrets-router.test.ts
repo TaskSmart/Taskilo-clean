@@ -47,11 +47,15 @@ function matches(row: Row, where: Row = {}): boolean {
   const { OR, ...fields } = where;
   if (Array.isArray(OR) && !OR.some((branch: Row) => matches(row, branch))) return false;
   return Object.entries(fields).every(([key, value]) =>
-    value && typeof value === "object" && "startsWith" in value
-      ? String(row[key]).startsWith(String(value.startsWith))
-      : value && typeof value === "object" && "has" in value
-        ? Array.isArray(row[key]) && row[key].includes(value.has)
-        : row[key] === value,
+    value && typeof value === "object" && "none" in value
+      ? Array.isArray(row[key]) && !row[key].some((item: Row) => matches(item, value.none as Row))
+      : value && typeof value === "object" && "not" in value
+        ? row[key] !== value.not
+        : value && typeof value === "object" && "startsWith" in value
+          ? String(row[key]).startsWith(String(value.startsWith))
+          : value && typeof value === "object" && "has" in value
+            ? Array.isArray(row[key]) && row[key].includes(value.has)
+            : row[key] === value,
   );
 }
 
@@ -63,8 +67,8 @@ function pick(row: Row, select?: Record<string, boolean>) {
 function botSecretDeps(seed: Row[] = []) {
   const now = new Date("2026-09-01T00:00:00.000Z");
   const bots: Row[] = [
-    { id: "bot-1", userId: "user-1", spaceId: "space-1", archivedAt: null },
-    { id: "bot-other", userId: "user-2", spaceId: "space-2", archivedAt: null },
+    { id: "bot-1", userId: "user-1", spaceId: "space-1", archivedAt: null, agentImports: [] },
+    { id: "bot-other", userId: "user-2", spaceId: "space-2", archivedAt: null, agentImports: [] },
   ];
   const rows: Row[] = seed.map((row) => ({ ...row }));
   const botSecret = {

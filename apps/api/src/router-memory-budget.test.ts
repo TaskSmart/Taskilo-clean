@@ -1,4 +1,5 @@
 import { RPCHandler } from "@orpc/server/fetch";
+import { visibleCoachFilter } from "@rakazo/db";
 import { describe, expect, it, vi } from "vitest";
 import type { RouterDeps } from "./router.js";
 import { createRouter } from "./router.js";
@@ -57,7 +58,12 @@ describe("memory prompt coverage", () => {
     expect(plan.documents[0].includedBytes).toBeLessThan(40_000);
     expect(f.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "bot-1", spaceId: "space-1", archivedAt: null },
+        where: {
+          id: "bot-1",
+          spaceId: "space-1",
+          archivedAt: null,
+          ...visibleCoachFilter("user-1"),
+        },
       }),
     );
     expect(f.read).toHaveBeenCalledWith(

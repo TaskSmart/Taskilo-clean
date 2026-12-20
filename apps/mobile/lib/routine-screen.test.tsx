@@ -255,6 +255,7 @@ const routine = {
   id: "routine-1",
   botId: "bot-1",
   name: "Morning",
+  eventFilters: {},
   prompt: "Check releases",
   crons: ["0 9 * * *"],
   active: true,

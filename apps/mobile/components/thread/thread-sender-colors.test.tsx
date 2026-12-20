@@ -11,6 +11,7 @@ import { expect, it, vi } from "vitest";
 import type { MobileBot, MobileSnapshot } from "../../lib/api/mobile-types";
 
 vi.mock("../../lib/notifications/watch-chat", () => ({ invalidateWatchChat: vi.fn() }));
+vi.mock("../coach/coach-summary-card", () => ({ CoachSummaryCard: () => null }));
 vi.mock("expo-router", () => ({ useNavigation: () => ({}), useRouter: () => ({}) }));
 vi.mock("expo-router/react-navigation", () => ({
   usePreventRemove: () => {},

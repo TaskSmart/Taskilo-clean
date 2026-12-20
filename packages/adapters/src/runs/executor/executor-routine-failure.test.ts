@@ -870,6 +870,7 @@ describe("running a routine retry", () => {
       expect(send).toHaveBeenCalledExactlyOnceWith(
         {
           kind: "failure",
+          scheduled: true,
           sender: { botId: "bot-1", name: "Assistant" },
           badge: 0,
           title: "Assistant failed",

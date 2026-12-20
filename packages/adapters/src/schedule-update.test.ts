@@ -24,6 +24,12 @@ function fixture(overrides: Record<string, unknown> = {}) {
     userId: input.userId,
     threadId: input.threadId,
     name: "Morning",
+    eventFilters: {},
+    emailSenders: null,
+    watch: null,
+    webhookEnabled: false,
+    githubEnabled: false,
+    messageProvider: null,
     prompt: "Check releases",
     crons: ["0 9 * * *"],
     timezone: "UTC",
@@ -250,6 +256,7 @@ describe("owned schedule updates", () => {
     const tools = builtinAgentTools.filter((tool) => SCHEDULE_TOOL_NAMES.has(tool.name));
     expect(tools.map((tool) => tool.name)).toContain("schedule_update");
     expect(filterBuiltinToolsForRun(tools, "routine").map((tool) => tool.name)).toEqual([
+      "schedule_events",
       "schedule_list",
       "schedule_cancel",
     ]);

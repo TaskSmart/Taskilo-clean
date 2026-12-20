@@ -54,6 +54,8 @@ function fixture() {
     $queryRaw: vi.fn(async (strings: TemplateStringsArray) =>
       strings.join("").includes('FROM "session"') ? (live ? [{ id: "session-1" }] : []) : [],
     ),
+    workActivityStartToken: { deleteMany: vi.fn() },
+    workActivityToken: { deleteMany: vi.fn() },
     pushRegistration: { deleteMany: vi.fn(async () => {}) },
   };
   const prisma = {
@@ -61,6 +63,7 @@ function fixture() {
     $transaction: async (fn: (value: typeof tx) => unknown) => fn(tx),
   } as unknown as PrismaClient;
   return {
+    tx,
     store: new PrismaPushTokenStore(prisma, "offline-test-key"),
     rows,
     endSession: () => {
@@ -155,7 +158,7 @@ describe("call push registrations", () => {
     expect(await store.devices("user-1")).toEqual([]);
   });
   it("revokes only the session's devices", async () => {
-    const { store } = fixture();
+    const { store, tx } = fixture();
     await store.saveDevice("user-1", registration, "session-1");
     await store.saveDevice(
       "user-1",
@@ -168,6 +171,11 @@ describe("call push registrations", () => {
       "session-2",
     );
     await store.endSession("user-1", "session-1");
+    for (const table of [tx.workActivityStartToken, tx.workActivityToken]) {
+      expect(table.deleteMany).toHaveBeenCalledExactlyOnceWith({
+        where: { userId: "user-1", sessionId: "session-1" },
+      });
+    }
     expect((await store.devices("user-1")).map((device) => device.sessionId)).toEqual([
       "session-2",
     ]);
