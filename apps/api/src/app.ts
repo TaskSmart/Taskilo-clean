@@ -82,7 +82,7 @@ import {
   installLogger,
   SERVICE_NAMES,
 } from "@rakazo/logging";
-import { requestLogging } from "@rakazo/logging/hono";
+import { logRouteMiss, requestLogging } from "@rakazo/logging/hono";
 import { MarkdownMemoryStore } from "@rakazo/memory";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -940,6 +940,8 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       databaseProbe(prisma),
     ),
   );
+
+  app.use("*", logRouteMiss);
 
   let stopped: Promise<void> | undefined;
   return {
