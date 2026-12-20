@@ -132,7 +132,7 @@ function fixture(runId = "run-1") {
         where,
       }: {
         where?: {
-          id?: string;
+          id?: { in: string[] };
           spaceId?: string;
           runId?: string;
           status?: string;
@@ -144,7 +144,7 @@ function fixture(runId = "run-1") {
           if (where?.kind && effect.kind !== where.kind) return false;
           if (where?.spaceId && effect.spaceId !== where.spaceId) return false;
           if (where?.runId && effect.runId && effect.runId !== where.runId) return false;
-          if (where?.id && effect.id !== where.id) return false;
+          if (where?.id && !where.id.in.includes(effect.id)) return false;
           return true;
         }),
     ),
