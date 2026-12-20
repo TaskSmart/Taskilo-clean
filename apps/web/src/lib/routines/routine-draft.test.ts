@@ -5,6 +5,7 @@ vi.mock("@lingui/core/macro", () => ({
 }));
 
 import type { Routine } from "@rakazo/contracts";
+import { ONCE_ROUTINE_CRON } from "@rakazo/core";
 import {
   draftStateFromRoutine,
   emptyRoutineDraftState,
@@ -83,33 +84,49 @@ it("leaves non-URL watch validation to the server, as other watch kinds do", () 
   }
 });
 
+const routine: Routine = {
+  id: "routine-1",
+  botId: "bot-1",
+  name: "Digest",
+  prompt: "Summarize the day.",
+  crons: ["0 9 * * *"],
+  timezone: "UTC",
+  active: true,
+  notify: true,
+  inChat: true,
+  webhookEnabled: false,
+  builtIn: false,
+  githubEnabled: false,
+  messageProvider: null,
+  emailSenders: null,
+  modelProvider: null,
+  modelId: null,
+  thinkingLevel: null,
+  watch: null,
+  watchState: null,
+  lastRunAt: null,
+  nextRunAt: null,
+  endsAt: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+};
+
 it("reads whether a routine runs in the chat", () => {
-  const routine: Routine = {
-    id: "routine-1",
-    botId: "bot-1",
-    name: "Digest",
-    prompt: "Summarize the day.",
-    crons: ["0 9 * * *"],
-    timezone: "UTC",
-    active: true,
-    notify: true,
-    inChat: true,
-    webhookEnabled: false,
-    builtIn: false,
-    githubEnabled: false,
-    messageProvider: null,
-    emailSenders: null,
-    modelProvider: null,
-    modelId: null,
-    thinkingLevel: null,
-    watch: null,
-    watchState: null,
-    lastRunAt: null,
-    nextRunAt: null,
-    endsAt: null,
-    createdAt: "2026-01-01T00:00:00.000Z",
-  };
   expect(emptyRoutineDraftState().inChat).toBe(false);
   expect(draftStateFromRoutine(routine).inChat).toBe(true);
   expect(draftStateFromRoutine({ ...routine, inChat: false }).inChat).toBe(false);
+});
+
+it("defaults an unarmed one-time routine to one hour ahead in its saved timezone", () => {
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-15T12:30:00Z"));
+  try {
+    const once = { ...routine, crons: [ONCE_ROUTINE_CRON] };
+    expect(draftStateFromRoutine({ ...once, timezone: "Pacific/Kiritimati" }).runAtLocal).toBe(
+      "2026-12-16T03:30",
+    );
+    expect(draftStateFromRoutine({ ...once, timezone: "America/Los_Angeles" }).runAtLocal).toBe(
+      "2026-12-15T05:30",
+    );
+  } finally {
+    now.mockRestore();
+  }
 });
