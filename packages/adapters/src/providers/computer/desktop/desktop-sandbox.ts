@@ -342,9 +342,22 @@ export class DesktopSandboxProvider implements SandboxProvider {
     await this.opts.native?.release(context);
   }
 
-  async *execute(
+  execute(
     computer: ComputerRef,
     request: CommandRequest,
+    context: AdapterContext,
+  ): AsyncIterable<ProcessEvent> {
+    const { argv, ...options } = request;
+    const [executable, ...args] = argv.length ? argv : ["echo", "ready"];
+    return this.executeProgram(computer, executable!, args, options, context);
+  }
+
+  // Network transports resolve the executable locally before passing the arguments.
+  async *executeProgram(
+    computer: ComputerRef,
+    executable: string,
+    args: string[],
+    request: Omit<CommandRequest, "argv">,
     context: AdapterContext,
   ): AsyncIterable<ProcessEvent> {
     const box = this.boxFor(computer);
@@ -360,11 +373,11 @@ export class DesktopSandboxProvider implements SandboxProvider {
       return;
     }
     await mkdir(cwd, { recursive: true });
-    const argv = request.argv.length ? request.argv : ["echo", "ready"];
     this.sweepProcesses();
     if (this.processTrees.size >= 256) throw new Error("Too many local background commands");
     yield* streamLocalCommand(
-      argv,
+      executable,
+      args,
       cwd,
       boundedSandboxCommandTimeoutMs(request.timeoutMs),
       context.signal,
@@ -969,23 +982,13 @@ function resolveExecuteCwd(requestCwd: string | undefined, home: string) {
 /** Batch files require cmd.exe and cannot be executed directly. */
 const WINDOWS_SHELL_SCRIPT = /\.(?:bat|cmd)$/i;
 
-/**
- * Argv for `spawn` with `shell: false`. Punctuation in paths and arguments is literal.
- */
-function directCommandArgv(argv: readonly string[]): string[] | undefined {
-  if (!Array.isArray(argv) || argv.length === 0) return undefined;
-  if (argv.some((arg) => typeof arg !== "string" || arg.includes("\0"))) return undefined;
-  const command = argv[0];
-  if (!command || WINDOWS_SHELL_SCRIPT.test(command)) return undefined;
-  return [...argv];
-}
-
 async function* streamLocalCommand(
-  argv: string[],
+  executable: string,
+  args: string[],
   cwd: string,
   timeoutMs: number,
   signal: AbortSignal,
-  request: CommandRequest,
+  request: Omit<CommandRequest, "argv">,
   own: (tree: NativeProcessTree) => void,
   sweep: () => void,
 ): AsyncIterable<ProcessEvent> {
@@ -993,13 +996,18 @@ async function* streamLocalCommand(
     yield* abortedCommandEvents();
     return;
   }
-  const direct = directCommandArgv(argv);
-  if (!direct) {
+  if (
+    !executable ||
+    typeof executable !== "string" ||
+    executable.includes("\0") ||
+    WINDOWS_SHELL_SCRIPT.test(executable) ||
+    args.some((arg) => typeof arg !== "string" || arg.includes("\0"))
+  ) {
     yield { type: "stderr", data: "command rejected\n" };
     yield { type: "exit", code: 1 };
     return;
   }
-  const { child, tree } = spawnOwnedCommand(direct, cwd, hostCommandEnvironment(request));
+  const { child, tree } = spawnOwnedCommand(executable, args, cwd, hostCommandEnvironment(request));
   own(tree);
   const queue: ProcessEvent[] = [];
   let ended = false;
@@ -1048,8 +1056,8 @@ async function* streamLocalCommand(
   });
   child.on("error", (error) => {
     if (settled) return;
-    if (argv[0] === "echo") {
-      push({ type: "stdout", data: `${argv.slice(1).join(" ")}\n` });
+    if (executable === "echo") {
+      push({ type: "stdout", data: `${args.join(" ")}\n` });
       finish(0);
     } else {
       push({ type: "stderr", data: error.message });

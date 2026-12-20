@@ -3,11 +3,10 @@ import { secureHttpOrigin } from "@rakazo/contracts/network-host";
 import { bestEffort } from "@rakazo/logging";
 import WebSocket from "ws";
 import type { HostScreen } from "../screens/host-screen.js";
-import type { HostComputerFrame, HostComputerRequest } from "./host-computer-protocol.js";
+import type { HostComputerFrame } from "./host-computer-protocol.js";
 import { HOST_COMPUTER_MAX_BYTES } from "./host-computer-protocol.js";
 import type { HostComputerCall } from "./host-computer-runner.js";
 import { createHostComputerRunner } from "./host-computer-runner.js";
-import { pairedExecutable } from "./paired-executable.js";
 import type { UserDeviceClientMessage, UserDeviceRevokeReason } from "./user-device-protocol.js";
 import {
   USER_DEVICE_REVOKED_HEADER,
@@ -214,7 +213,7 @@ export function startUserDeviceClient(options: UserDeviceClientOptions) {
       });
     }
 
-    async function handle(id: string, request: HostComputerRequest) {
+    async function handle(id: string, request: unknown) {
       authorizing.add(id);
       const allowed = await options.authorize().catch(() => false);
       if (!authorizing.delete(id) || socket !== ws) return;
@@ -230,22 +229,7 @@ export function startUserDeviceClient(options: UserDeviceClientOptions) {
       const entry = { call, cancelled: false, settled: false };
       calls.set(id, entry);
       try {
-        let localRequest: HostComputerRequest;
-        if (request.method === "execute") {
-          const executable = await pairedExecutable(request.command);
-          if (entry.cancelled || socket !== ws) return;
-          if (!executable || call.signal.aborted) {
-            await send(id, { error: NOT_ALLOWED_MESSAGE });
-            return;
-          }
-          localRequest = {
-            ...request,
-            command: { ...request.command, argv: [executable, ...request.command.argv.slice(1)] },
-          };
-        } else {
-          localRequest = request;
-        }
-        const outcome = await call.run(localRequest, {
+        const outcome = await call.run(request, {
           open() {},
           write: (frame) => (call.signal.aborted ? undefined : send(id, frame)),
         });

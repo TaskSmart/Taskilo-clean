@@ -105,9 +105,14 @@ function quoteLayout(value: string) {
     .join("");
 }
 export function shellQuote(value: string) {
-  if (value.includes("\0")) throw new TypeError("Shell arguments cannot contain NUL");
-  // Close the quoted word only for a literal apostrophe, then immediately reopen it.
-  return `'${value.replace(/'/g, `'"'"'`)}'`;
+  if (typeof value !== "string" || value.includes("\0"))
+    throw new TypeError("Invalid shell argument");
+  // Each literal contains no apostrophes. Join the single-quoted words with a
+  // double-quoted apostrophe so punctuation and even empty arguments stay literal.
+  return value
+    .split("'")
+    .map((literal) => `'${literal}'`)
+    .join(`"'"`);
 }
 
 function browserKeyForScreen(screenId: string) {

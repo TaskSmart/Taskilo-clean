@@ -14,6 +14,9 @@ import {
   hostComputerFileTooLargeMessage,
   hostComputerRequest,
 } from "./host-computer-protocol.js";
+import { pairedExecutable } from "./paired-executable.js";
+
+class HostCommandDenied extends Error {}
 
 /** Where one request's frames go. A write may wait for the transport to drain. */
 export interface HostComputerSink {
@@ -94,11 +97,16 @@ export function createHostComputerRunner(options: { root: string; screen?: HostS
         await provider.prepare(computer, context);
         yield null;
         break;
-      case "execute":
+      case "execute": {
+        const executable = await pairedExecutable(input.command);
+        if (!executable) throw new HostCommandDenied();
+        if (context.signal.aborted) return;
         if (!(await provider.isRunning(computer, context)))
           throw new Error("Local computer stopped");
-        yield* provider.execute(computer, input.command, context);
+        const { argv, ...options } = input.command;
+        yield* provider.executeProgram(computer, executable, argv.slice(1), options, context);
         break;
+      }
       case "workspaceDirectories":
         yield await provider.workspaceDirectories(computer, input.directories, context);
         break;
@@ -235,6 +243,7 @@ export function createHostComputerRunner(options: { root: string; screen?: HostS
 
 /** Only messages that reveal nothing beyond the caller's own request leave this computer. */
 function hostComputerErrorMessage(error: unknown) {
+  if (error instanceof HostCommandDenied) return "Not allowed on this computer";
   if (error instanceof HostScreenError) return error.message;
   if (error instanceof SandboxFileTooLargeError)
     return hostComputerFileTooLargeMessage(error.maxBytes);
