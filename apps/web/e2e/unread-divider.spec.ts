@@ -19,17 +19,25 @@ for (const variant of ["desktop", "narrow-dark"] as const) {
     }
     await signup(page, `read-${variant}-${Date.now()}@example.test`, "password12", "Read fixture");
     await completeOnboarding(page);
-    const chiefId = activeBotId(page);
-    const snapshot = await rpc<ThreadSnapshot>(page, "threads/get", { botId: chiefId });
-    const candidate = snapshot.messages.find((message) => message.role === "bot");
-    expect(candidate).toBeDefined();
+    const botId = activeBotId(page);
+    // A divider needs a read message before the first unread reply.
+    await page.getByPlaceholder("Message Steve").fill("hello");
+    await page.keyboard.press("Enter");
+    const reply = async () => {
+      const { messages, run } = await rpc<ThreadSnapshot>(page, "threads/get", { botId });
+      return !run && messages.length > 1 && messages.at(-1)?.role === "bot"
+        ? messages.at(-1)
+        : null;
+    };
+    await expect.poll(reply).toBeTruthy();
+    const candidate = await reply();
     const otherId = await createNamedBot(page, "Elsewhere");
-    await rpc(page, "threads/markRead", { botId: chiefId });
-    await rpc(page, "threads/markUnread", { botId: chiefId, messageId: candidate!.id });
-    await page.goto(`/app/${chiefId}`);
+    await rpc(page, "threads/markRead", { botId });
+    await rpc(page, "threads/markUnread", { botId, messageId: candidate!.id });
+    await page.goto(`/app/${botId}`);
     const divider = page.getByTestId("unread-divider");
     await expect(divider).toBeVisible();
-    await expect(divider).toHaveAttribute("aria-label", "New messages");
+    await expect(divider.getByText("New messages", { exact: true })).toHaveCount(1);
     const message = page.locator(`[data-message-id="${candidate!.id}"]`);
     await expect(message).toBeVisible();
     expect(
@@ -45,9 +53,9 @@ for (const variant of ["desktop", "narrow-dark"] as const) {
     // Marking the stored message unread holds the dot for the rest of this visit.
     await message.hover();
     await message.getByRole("button", { name: "More", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Mark as Unread", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Mark as unread", exact: true }).click();
     const isUnread = async () =>
-      (await rpc<Bot[]>(page, "bots/list", {})).find((bot) => bot.id === chiefId)?.unread;
+      (await rpc<Bot[]>(page, "bots/list", {})).find((bot) => bot.id === botId)?.unread;
     await expect.poll(isUnread).toBe(true);
     await page.evaluate(() => {
       window.dispatchEvent(new Event("focus"));
@@ -57,12 +65,12 @@ for (const variant of ["desktop", "narrow-dark"] as const) {
 
     await page.goto(`/app/${otherId}`);
     await expect(page.getByPlaceholder("Message Elsewhere")).toBeVisible();
-    await page.goto(`/app/${chiefId}`);
+    await page.goto(`/app/${botId}`);
     await expect(divider).toBeVisible();
     await expect.poll(isUnread).toBe(false);
     await page.goto(`/app/${otherId}`);
     await expect(page.getByPlaceholder("Message Elsewhere")).toBeVisible();
-    await page.goto(`/app/${chiefId}`);
+    await page.goto(`/app/${botId}`);
     await expect(message).toBeVisible();
     await expect(divider).toHaveCount(0);
   });

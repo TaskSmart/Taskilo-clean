@@ -35,7 +35,7 @@ test("owned browser downloads keep authentication, safe names and confirmed acti
     }
     res.setHeader("content-type", "text/html");
     res.end(
-      '<title>Download fixture</title><a href="/file?token=fake-token" download>Get report</a><button id="old" onclick="this.dataset.clicked=1">Other action</button>',
+      '<title>Download fixture</title><a href="/file?token=fake-token" download onclick="document.getElementById(\'old\').hidden=true">Get report</a><button id="old" onclick="this.dataset.clicked=1">Other action</button>',
     );
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -73,11 +73,24 @@ test("owned browser downloads keep authentication, safe names and confirmed acti
     const page = context.pages()[0]!;
     await page.goto(base);
     const snap = await command("snapshot");
+    expect(snap, JSON.stringify(snap)).toHaveProperty("elements");
     const ref = snap.elements.find((el: { name: string }) => el.name === "Get report").ref;
-    const result = await command("act", {
+    const invalid = await command("act", {
       actions: [
         { kind: "click", ref },
         { kind: "click", ref: "e999999" },
+      ],
+    });
+    expect(invalid).toMatchObject({ ok: false, completed: 0, uncertain: false });
+    expect(await readdir(folder)).toEqual(["report.csv"]);
+    // A real second control can change after preflight while the download completes.
+    const fresh = await command("snapshot");
+    const control = (name: string) =>
+      fresh.elements.find((el: { name: string }) => el.name === name).ref;
+    const result = await command("act", {
+      actions: [
+        { kind: "click", ref: control("Get report") },
+        { kind: "click", ref: control("Other action") },
       ],
     });
     expect(result, JSON.stringify(result)).toMatchObject({

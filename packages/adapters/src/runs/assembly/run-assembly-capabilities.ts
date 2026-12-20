@@ -35,7 +35,10 @@ import {
 } from "../../computers/computer-lifecycle.js";
 import { resolveComputerRunModel } from "../../computers/computer-model-settings.js";
 import { checkpointRunComputerWorkspace } from "../../computers/computer-workspace.js";
-import { sandboxKindCapabilities } from "../../computers/sandbox/sandbox-kind-capabilities.js";
+import {
+  independentTeamScreen,
+  sandboxKindCapabilities,
+} from "../../computers/sandbox/sandbox-kind-capabilities.js";
 import { teamWorkspaceInstruction } from "../../computers/screens/computer-support.prompt.js";
 import type { RunMediaSources } from "../../media/media-sources.js";
 import { approvedModelCreditOffering } from "../../model-credits/offerings.js";
@@ -271,6 +274,13 @@ export async function prepareRunComputer(
             runId,
             workerId: hold.workerId,
             runFence: hold.fence,
+            independentScreenKind: independentTeamScreen(
+              computerMode,
+              computerKind,
+              deps.sandbox.describe().capabilities.multiScreen,
+            )
+              ? computerKind
+              : undefined,
           },
           context.signal,
         );

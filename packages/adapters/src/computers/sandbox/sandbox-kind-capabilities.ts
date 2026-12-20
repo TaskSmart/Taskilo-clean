@@ -27,6 +27,16 @@ export function sandboxKindCapabilities(kind: string | null | undefined): Sandbo
     : UNDECLARED_KIND_CAPABILITIES;
 }
 
+export function independentTeamScreen(
+  mode: string,
+  kind: string,
+  multiScreen: boolean | undefined,
+) {
+  return (
+    mode === "team" && multiScreen === true && !sandboxKindCapabilities(kind).runsOnUserMachine
+  );
+}
+
 export function sandboxKindsWhere(
   matches: (capabilities: SandboxKindCapabilities) => boolean,
 ): string[] {

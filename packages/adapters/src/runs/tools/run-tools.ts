@@ -20,7 +20,7 @@ import {
 } from "../../coach/coach-recipe.tool-definition.js";
 import { showCoachSummary } from "../../coach/coach-summary.js";
 import { SHOW_COACH_SUMMARY } from "../../coach/coach-summary.tool-definition.js";
-import { sandboxKindCapabilities } from "../../computers/sandbox/sandbox-kind-capabilities.js";
+import { independentTeamScreen } from "../../computers/sandbox/sandbox-kind-capabilities.js";
 import { listChatTranscripts, readChatMeeting } from "../../meetings/meeting-chat.js";
 import {
   meetingTranscriptArgs,
@@ -139,11 +139,13 @@ export async function applyTool(
   });
   // Team bots share a computer record, but an interactive lease owns only one bot's display.
   const otherTeamScreen =
-    ctx.computer.mode === "team" &&
     control?.controlBotId &&
     control.controlBotId !== ctx.bot.id &&
-    !sandboxKindCapabilities(ctx.computer.kind ?? ctx.computer.stored.kind).runsOnUserMachine &&
-    ctx.deps.sandbox.describe().capabilities.multiScreen === true;
+    independentTeamScreen(
+      ctx.computer.mode,
+      ctx.computer.kind ?? ctx.computer.stored.kind,
+      ctx.deps.sandbox.describe().capabilities.multiScreen,
+    );
   if (
     ctx.computer.heldForTakeover ||
     control?.controlRunId ||

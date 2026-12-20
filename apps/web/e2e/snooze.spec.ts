@@ -65,7 +65,7 @@ for (const variant of ["desktop", "narrow-dark"] as const) {
     await sidebar.getByTestId("sidebar-search-trigger").click();
     const search = sidebar.getByTestId("sidebar-search").locator("input");
     await search.fill("Later");
-    await expect(sidebar.getByRole("button", { name: /^Later conversation/ })).toBeVisible();
+    await expect(sidebar.getByRole("button", { name: /^Later Bot\b/ })).toBeVisible();
     await search.press("Escape");
     await sidebar.getByRole("button", { name: "Unsnooze Later", exact: true }).click();
     await expect.poll(async () => (await saved()).snoozedUntil).toBeNull();
@@ -92,7 +92,7 @@ for (const variant of ["desktop", "narrow-dark"] as const) {
     await expect(
       sidebar.locator("[data-sidebar-group]").getByText("Later", { exact: true }),
     ).toBeVisible({ timeout: 25000 });
-    await expect(sidebar.getByLabel("Awake", { exact: true })).toBeVisible();
+    await expect(sidebar.getByRole("button", { name: "Later Woke", exact: true })).toBeVisible();
     await captureScreenshot(page, testInfo, `snooze-awake-${variant}`);
     await sidebar
       .locator("[data-sidebar-group]")

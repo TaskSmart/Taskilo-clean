@@ -98,9 +98,18 @@ test("create group from + and see two bots in one transcript", async ({ page }, 
   await expect(groupAvatar.locator(".rakazo-logo-avatar")).toHaveCount(2);
   const workingAvatar = groupAvatar.locator('[data-working="true"]');
   await expect(workingAvatar).toHaveCount(1);
-  await expect(
-    workingAvatar.locator(".logo-avatar-layer[data-activity=working] .logo-avatar-body"),
-  ).toHaveCSS("animation-name", "logo-avatar-breathe");
+  const workingLayer = workingAvatar.locator(".logo-avatar-layer[data-activity=working]");
+  await expect
+    .poll(() =>
+      workingLayer.evaluate((node) =>
+        node
+          .getAnimations({ subtree: true })
+          .some(
+            (animation) => animation.id === "taskilo-body" && animation.playState === "running",
+          ),
+      ),
+    )
+    .toBe(true);
   await captureScreenshot(page, testInfo, "group-avatar-active");
   await page.unroute("**/rpc/groups/list");
   await page.unroute("**/rpc/threads/get");
@@ -277,6 +286,7 @@ test("create group from + and see two bots in one transcript", async ({ page }, 
     "@Researcher write path notes/group-preview.md and attach it to the thread says # Group artifact",
   );
   await composer.press("Enter");
+  await transcript.getByRole("button", { name: "Allow once", exact: true }).click();
   const groupMarkdown = page.getByRole("button", { name: "Preview group-preview.md" });
   await expect(groupMarkdown).toBeVisible({ timeout: 30_000 });
   await groupMarkdown.click();

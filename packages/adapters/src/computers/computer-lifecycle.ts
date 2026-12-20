@@ -1100,6 +1100,7 @@ export async function acquireComputerExecutionLease(
     | {
         workerId: string;
         runFence: number;
+        independentScreenKind?: string;
         handBack?: never;
       }
     | {
@@ -1142,7 +1143,28 @@ export async function acquireComputerExecutionLease(
                 controlUserId: input.handBack.userId,
                 controlLeaseExpiresAt: { gt: new Date() },
               }
-            : { controlHolder: { not: "user" as const } }),
+            : {
+                AND: {
+                  OR: [
+                    { controlHolder: { not: "user" as const } },
+                    // A live takeover occupies one display only. Maintenance, a held run,
+                    // and operations without a worker claim keep exclusive access.
+                    ...(ownsRun && input.independentScreenKind
+                      ? [
+                          {
+                            scope: "team",
+                            kind: input.independentScreenKind,
+                            controlHolder: "user",
+                            controlBotId: { not: input.botId },
+                            controlRunId: null,
+                            controlLeaseId: { not: null },
+                            controlLeaseExpiresAt: { gt: new Date() },
+                          },
+                        ]
+                      : []),
+                  ],
+                },
+              }),
           OR: [{ controlRunId: null }, ...(ownsRun ? [{ controlRunId: input.runId }] : [])],
         },
         // Keep the lifecycle stamp while serializing against a takeover reservation.
@@ -1242,6 +1264,7 @@ export async function waitForRunComputerLease(
     runId: string;
     workerId: string;
     runFence: number;
+    independentScreenKind?: string;
   },
   signal: AbortSignal,
 ): Promise<ComputerExecutionLease | null> {

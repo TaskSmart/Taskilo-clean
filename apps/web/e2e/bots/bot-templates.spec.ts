@@ -160,11 +160,13 @@ test("Coach opens a completed workout from Progress and saves a correction", asy
     .click();
   const progress = page.getByRole("dialog", { name: "Progress" });
   await progress.getByRole("button", { name: "28 days" }).click();
-  const history = progress.getByRole("region", { name: "Workout history" });
+  const history = progress.locator("details").filter({ hasText: "Workout history" });
+  await history.locator("summary").click();
   await history.getByRole("button", { name: /Full body A/ }).click();
   await page.getByRole("button", { name: "Details", exact: true }).click();
   await page.getByLabel("Workout name").fill("Full body strength");
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  await history.locator("summary").click();
   await expect(history.getByRole("button", { name: /Full body strength/ })).toBeVisible();
   await captureScreenshot(page, testInfo, "coach-progress");
 });
