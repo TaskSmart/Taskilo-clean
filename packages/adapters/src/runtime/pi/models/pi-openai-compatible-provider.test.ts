@@ -2029,3 +2029,46 @@ describe("outbound proxy", () => {
     });
   });
 });
+
+describe("model discovery response readers", () => {
+  const probeResponse = (response: Response) =>
+    probeOpenAiCompatibleModels(
+      { baseUrl: "http://127.0.0.1:8000/v1" },
+      async () => response,
+      undefined,
+      OWNER,
+    );
+
+  it("releases the model discovery reader after parsing the response", async () => {
+    const response = Response.json({ data: [{ id: "local-model" }] });
+    await expect(probeResponse(response)).resolves.toEqual(["local-model"]);
+    expect(response.body?.locked).toBe(false);
+  });
+
+  it("cancels and releases the model discovery reader when the response is too large", async () => {
+    const cancel = vi.fn();
+    const response = new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(2 * 1024 * 1024 + 1));
+        },
+        cancel,
+      }),
+    );
+    await expect(probeResponse(response)).rejects.toThrow(/too large/);
+    expect(cancel).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(response.body?.locked).toBe(false));
+  });
+
+  it("releases the model discovery reader when the stream fails", async () => {
+    const response = new Response(
+      new ReadableStream<Uint8Array>({
+        pull() {
+          throw new Error("stream read failed");
+        },
+      }),
+    );
+    await expect(probeResponse(response)).rejects.toThrow(/stream read failed/);
+    expect(response.body?.locked).toBe(false);
+  });
+});
