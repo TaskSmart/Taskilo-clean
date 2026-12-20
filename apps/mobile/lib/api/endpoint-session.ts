@@ -188,6 +188,7 @@ export async function authHeaders(
   const token = await loadSessionToken();
   return {
     ...serverHeaders(currentApiBase()),
+    ...clientBuild.headers(),
     ...(token ? { authorization: `Bearer ${token}` } : {}),
     ...(spaceId ? { "x-rakazo-space-id": spaceId } : {}),
   };

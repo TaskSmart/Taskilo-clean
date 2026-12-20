@@ -93,7 +93,7 @@ describe("Cardio history", () => {
       incomplete: true,
     });
     expect(period.points.map((p) => p.value)).toEqual([30, 0, 0, 0.5]);
-    expect(period.points[0].date).toBe("2026-02-01");
+    expect(period.points[0]?.date).toBe("2026-02-01");
   });
   it("does not manufacture missing distances or counts on older servers", () => {
     expect(coachCardioPeriod([{ date: "2026-01-01", cardioMinutes: 5 }])).toMatchObject({
