@@ -102,7 +102,7 @@ export function CoachMapCard({ botId, request }: { botId: string; request: Coach
   const choosingOrigin = result?.status === "choose_origin";
   const missingPlace = !result && request.placeNumber && !followup.selected?.id;
   return (
-    <div className="grid w-full max-w-sm gap-3 rounded-xl border border-border bg-card p-4 text-body-sm">
+    <div className="grid w-full max-w-sm gap-3 rounded-xl border border-border bg-card p-4 text-body-lg">
       <h3 className="font-medium">{heading}</h3>
       {answer && result ? (
         <>
@@ -131,9 +131,7 @@ export function CoachMapCard({ botId, request }: { botId: string; request: Coach
                   startsSegment: i === 0,
                 }))}
               />
-              <p className="text-caption text-muted-foreground">
-                {[warning, ...route.warnings].join(" ")}
-              </p>
+              <p className="text-muted-foreground">{[warning, ...route.warnings].join(" ")}</p>
             </>
           ) : null}
           {route?.steps?.length ? (

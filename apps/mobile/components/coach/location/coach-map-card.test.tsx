@@ -2,6 +2,7 @@
 
 import { CoachMapMessageId, CoachMapSession } from "@rakazo/chat-ui/coach-map-session";
 import type { CoachMapRequest, MessageBlock } from "@rakazo/contracts";
+import { lightTokens } from "@rakazo/ui-tokens";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -17,9 +18,15 @@ const native = vi.hoisted(() => ({
 vi.mock("./map-enabled", () => ({ androidStreetMapEnabled: () => false }));
 vi.mock("react-native", () => ({
   View: "div",
+  Text: "span",
+  StyleSheet: { create: (styles: unknown) => styles },
   ActivityIndicator: "span",
   Linking: {},
   Platform: native.platform,
+}));
+vi.mock("../../../lib/appearance/appearance", () => ({ mobileTokens: () => lightTokens }));
+vi.mock("../../../lib/native/native", () => ({
+  useThemedStyles: (create: () => unknown) => create(),
 }));
 vi.mock("expo-location", () => ({
   requestForegroundPermissionsAsync: native.permission,

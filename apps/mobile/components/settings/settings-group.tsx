@@ -1,5 +1,5 @@
 import { typeScale } from "@rakazo/ui-tokens";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { Children, Fragment, isValidElement } from "react";
 import type { PressableProps, TextInputProps } from "react-native";
 import {
@@ -56,7 +56,7 @@ export function SettingsGroup({
 }: {
   label?: string;
   accessibilityLabel?: string;
-  footer?: string;
+  footer?: string | ReactElement;
   children: ReactNode;
 }) {
   const styles = useThemedStyles(createSettingsStyles);
@@ -76,7 +76,7 @@ export function SettingsGroup({
           </Fragment>
         ))}
       </View>
-      {footer ? <SettingsFooter>{footer}</SettingsFooter> : null}
+      {footer && (typeof footer === "string" ? <SettingsFooter>{footer}</SettingsFooter> : footer)}
     </View>
   );
 }

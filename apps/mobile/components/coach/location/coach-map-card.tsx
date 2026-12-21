@@ -7,8 +7,11 @@ import type {
   CoachMapResult,
 } from "@rakazo/contracts";
 import { bestEffort } from "@rakazo/logging/best-effort";
+import { typeScale } from "@rakazo/ui-tokens";
 import { lazy, Suspense, useState } from "react";
-import { ActivityIndicator, Linking, Platform, View } from "react-native";
+import { ActivityIndicator, Linking, Platform, StyleSheet, Text, View } from "react-native";
+import { mobileTokens } from "../../../lib/appearance/appearance";
+import { useThemedStyles } from "../../../lib/native/native";
 import { useSave } from "../../../lib/query/query";
 import { SettingsGroup, SettingsInputRow, SettingsRow } from "../../settings/settings-group";
 import { androidStreetMapEnabled } from "./map-enabled";
@@ -22,6 +25,7 @@ type Answer = { origin?: CoachCoordinates; originTitle?: string; result?: CoachM
 type Lookup = { origin?: string | CoachCoordinates; originTitle?: string; place?: CoachMapPlace };
 export function CoachMapCard({ botId, request }: { botId: string; request: CoachMapRequest }) {
   const { t } = useLingui();
+  const styles = useThemedStyles(createStyles);
   const followup = useCoachMapFollowup(request);
   const stepsOnly = request.intent === "route_steps";
   const [savedAnswer, setAnswer] = useState<Answer>({});
@@ -138,7 +142,13 @@ export function CoachMapCard({ botId, request }: { botId: string; request: Coach
       result.places.length > 0 ||
       (request.intent === "position" && result.status === "ready"));
   return (
-    <SettingsGroup footer={route ? [warning, ...route.warnings].join(" ") : undefined}>
+    <SettingsGroup
+      footer={
+        route ? (
+          <Text style={styles.warning}>{[warning, ...route.warnings].join(" ")}</Text>
+        ) : undefined
+      }
+    >
       <SettingsRow
         title={heading}
         detail={result ? destination?.address || result.address || position : undefined}
@@ -176,18 +186,22 @@ export function CoachMapCard({ botId, request }: { botId: string; request: Coach
               />
             </>
           ) : null}
-          {message ? <SettingsRow title={message} /> : null}
+          {message ? <Text style={styles.explanation}>{message}</Text> : null}
           {route?.steps?.length ? (
             <>
               <SettingsRow
                 title={showSteps ? t`Hide steps` : t`Show steps`}
                 onPress={() => setShowSteps(!showSteps)}
               />
-              {showSteps
-                ? route.steps.map((step, i) => (
-                    <SettingsRow key={`${i}-${step}`} title={t`${i + 1}. ${step}`} />
-                  ))
-                : null}
+              {showSteps ? (
+                <View style={styles.steps}>
+                  {route.steps.map((step, i) => (
+                    <Text key={`${i}-${step}`} style={styles.body}>
+                      {t`${i + 1}. ${step}`}
+                    </Text>
+                  ))}
+                </View>
+              ) : null}
             </>
           ) : stepsOnly ? (
             <SettingsRow title={t`No walking steps available.`} />
@@ -265,7 +279,7 @@ export function CoachMapCard({ botId, request }: { botId: string; request: Coach
               onChangeText={setStartingPoint}
             />
           ) : (
-            <SettingsRow title={consent} />
+            <Text style={styles.explanation}>{consent}</Text>
           )}
           {request.intent !== "position" ? (
             <SettingsRow
@@ -289,4 +303,14 @@ export function CoachMapCard({ botId, request }: { botId: string; request: Coach
       )}
     </SettingsGroup>
   );
+}
+
+function createStyles() {
+  const tokens = mobileTokens();
+  return StyleSheet.create({
+    body: { ...typeScale.body, color: tokens.foreground },
+    explanation: { ...typeScale.body, color: tokens.foreground, padding: 16 },
+    steps: { gap: 8, paddingHorizontal: 16, paddingBottom: 12 },
+    warning: { ...typeScale.body, color: tokens.mutedForeground, paddingHorizontal: 16 },
+  });
 }
