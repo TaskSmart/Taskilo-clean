@@ -18,7 +18,7 @@ export function mountPageWebApp(
     const pageId = c.req.param("pageId");
     try {
       const actor = await deps.sessionActor(c.req.raw, c.req.query(PAGE_WEB_APP_SPACE_PARAM));
-      if (!actor) return missing();
+      if (!actor) return c.json({ error: "Unauthorized" }, 401, PRIVATE_HEADERS);
       const page = await runAsTenant(actor, () =>
         deps.prisma.page.findFirst({
           where: { id: pageId, userId: actor.userId, spaceId: actor.spaceId },

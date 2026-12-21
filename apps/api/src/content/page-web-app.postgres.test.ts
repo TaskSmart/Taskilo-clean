@@ -89,14 +89,24 @@ describePostgres("page web app manifest (PostgreSQL)", () => {
     );
   });
 
-  it("answers an unauthorized, signed-out, or missing Page request with 404", async () => {
-    const statuses = await Promise.all([
-      get(`/api/v1/pages/${pageId}/app.webmanifest?space=${spaceId}`, `stranger-${suffix}`),
+  it("requires a session for the requested Space before looking up a page", async () => {
+    const responses = await Promise.all([
       app.request(`/api/v1/pages/${pageId}/app.webmanifest?space=${spaceId}`),
       get(`/api/v1/pages/${pageId}/app.webmanifest?space=other`),
+    ]);
+    for (const response of responses) {
+      expect(response.status).toBe(401);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    }
+  });
+
+  it("does not distinguish another owner's page from a missing page", async () => {
+    const statuses = await Promise.all([
+      get(`/api/v1/pages/${pageId}/app.webmanifest?space=${spaceId}`, `stranger-${suffix}`),
       get(`/api/v1/pages/missing-${suffix}/app.webmanifest?space=${spaceId}`),
     ]).then((responses) => responses.map((response) => response.status));
-    expect(statuses).toEqual([404, 404, 404, 404]);
+    expect(statuses).toEqual([404, 404]);
   });
 
   it("answers someone removed from the page's Space with 404", async () => {
