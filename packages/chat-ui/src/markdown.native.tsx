@@ -1,10 +1,10 @@
 import type { ColorTokens, ResolvedAppearance } from "@rakazo/ui-tokens";
 import { darkTokens } from "@rakazo/ui-tokens";
 import { createMarkdownIt } from "@ronradtke/react-native-markdown-display";
-import { memo, useMemo } from "react";
+import { memo, useContext, useMemo } from "react";
 import { View } from "react-native";
 import type { ChatMarkdownProps } from "./markdown";
-import { LinkFaviconsPausedContext } from "./markdown";
+import { LinkFaviconsPausedContext, MarkdownPageLinksContext } from "./markdown";
 import { DiagramSurfaceContext } from "./native/code";
 import { useNativeLinkConfirm } from "./native/links";
 import type { MentionLink } from "./native/native-markdown";
@@ -29,7 +29,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   children,
   streaming = false,
   mentionLink,
-  onOpenPage,
+  onOpenPage: openPage,
   palette = darkTokens,
   colorScheme = "dark",
 }: Omit<ChatMarkdownProps, "renderMention"> & {
@@ -38,6 +38,8 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   palette?: ColorTokens;
   colorScheme?: ResolvedAppearance;
 }) {
+  const inheritedOpenPage = useContext(MarkdownPageLinksContext);
+  const onOpenPage = openPage ?? inheritedOpenPage ?? undefined;
   const openLink = useNativeLinkConfirm();
   const fenceStyles = useMemo(() => markdownStyles(palette), [palette]);
   const diagramSurface = useMemo(
@@ -67,15 +69,21 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 export type { ChatMarkdownProps, LinkFavicons } from "./markdown";
 export {
   LinkFaviconsContext,
+  markRemoteImageLoaded,
   plainTextLinkParts,
   RemoteImagesContext,
+  remoteImageRenders,
   useLinkFavicon,
   withBlockMentions,
 } from "./markdown";
 export { MarkdownLinkPromptProvider } from "./markdown-link-prompt";
 export { PageIcon } from "./native/chips";
 export type { MermaidDiagramProps } from "./native/code";
-export { CodeCopyButtonContext, MermaidDiagramContext } from "./native/code";
+export {
+  CodeCopyButtonContext,
+  MermaidDiagramContext,
+  MermaidDiagramContext as MermaidRendererContext,
+} from "./native/code";
 export { LinkifiedText } from "./native/linkified-text";
 export { useNativeLinkConfirm } from "./native/links";
 export type { MentionLink } from "./native/native-markdown";

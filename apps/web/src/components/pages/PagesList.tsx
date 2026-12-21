@@ -216,9 +216,11 @@ function OwnerPages({
           <DropdownMenuItem onClick={() => setRenaming({ id: page.id, draft: page.title })}>
             <Trans>Rename</Trans>
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => openPage(page.id, { share: true })}>
-            <Trans>Share</Trans>
-          </DropdownMenuItem>
+          {page.ownerOnly ? null : (
+            <DropdownMenuItem onClick={() => openPage(page.id, { share: true })}>
+              <Trans>Share</Trans>
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem
             disabled={pin.isPending}
             onClick={() => {

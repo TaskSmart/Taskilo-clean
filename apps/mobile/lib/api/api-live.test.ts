@@ -1,3 +1,4 @@
+vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 vi.mock("../settings/ai-consent", () => ({ promptAiConsent: vi.fn() }));
 
 import { IDLE_TIMEOUT_MS } from "@rakazo/core";
@@ -53,6 +54,17 @@ describe("mobile thread subscription", () => {
     expect(onCalls).toHaveBeenCalledWith([call]);
     expect(fetch.mock.calls[0]?.[0]).toContain("notifications/subscribeCalls");
     expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("propagates a disabled call stream's terminal status even when HTTP opened successfully", async () => {
+    const frame =
+      'event: error\ndata: {"json":{"defined":false,"code":"NOT_FOUND","status":404}}\n\n';
+    vi.stubGlobal("fetch", async () => new Response(frame, { status: 200 }));
+    await expect(
+      subscribeIncomingCallEvents(vi.fn(), new AbortController().signal),
+    ).rejects.toMatchObject({
+      status: 404,
+    });
   });
 
   it("parses fragmented SSE frames and ignores malformed data and completion markers", async () => {

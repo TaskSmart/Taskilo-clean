@@ -1,121 +1,36 @@
 import type {
+  ApprovalMode,
   EffectiveApprovalTarget,
   RpcInput,
   RpcOutput,
   ActionApprovalRule as StoredActionApprovalRule,
 } from "@rakazo/contracts";
 import { BUILTIN_TOOL_NAMES } from "@rakazo/contracts";
+import {
+  APPROVAL_EXEMPT_TOOLS,
+  APPROVAL_REQUIRED_BUILTIN_TOOLS,
+  EXPLICIT_APPROVAL_BUILTIN_TOOLS,
+  OUTSIDE_RUN_SAFE_BUILTIN_TOOLS,
+  UNATTENDED_SAFE_BUILTIN_TOOLS,
+} from "./approval-tool-sets.js";
 
 export { isSecretAskBlock } from "../asks/ask-kind.js";
 
 import { humanizeToolName } from "../messages/events.js";
 
-const APPROVAL_EXEMPT_TOOLS = new Set([
-  "computer_observe",
-  "computer_act",
-  "browser_navigate",
-  "browser_snapshot",
-  "browser_act",
-  "list_files",
-  "user_computer_list",
-  "read_file",
-  "read_history",
-  "search_history",
-  "write_file",
-  "shell",
-  "open_path",
-  "launch_app",
-  "remember",
-  "request_takeover",
-  "request_secret",
-  "generate_secret",
-  "run_subagent",
-  "spawn_bot",
-  "schedule_create",
-  "schedule_list",
-  "schedule_update",
-  "schedule_cancel",
-  "list_fleet",
-  "organize_bot",
-  // The wallet owner approves every purchase in the wallet itself; a card here would ask twice.
-  "request_purchase",
-]);
-
-/**
- * Built-ins that only look, or only speak to the owner: free even when outside text started the
- * run. Anything else, new tools included, is gated there (see outsideRunToolRequiresApproval).
- */
-const OUTSIDE_RUN_SAFE_BUILTIN_TOOLS = new Set([
-  "ask_user",
-  "attach_file",
-  "browser_snapshot",
-  "cloud_agent_status",
-  "computer_observe",
-  "list_files",
-  "user_computer_list",
-  "list_fleet",
-  "list_secrets",
-  "message_user",
-  "purchase_status",
-  "read_email",
-  "read_file",
-  "read_history",
-  "recall_memory",
-  "reflect_memory",
-  "request_takeover",
-  "run_subagent",
-  "schedule_list",
-  "scratchpad_list",
-  "search_history",
-  "service_search",
-  "skill_read",
-  "task_catalog",
-  "web_fetch",
-  "web_search",
-]);
-
-const APPROVAL_REQUIRED_BUILTIN_TOOLS = new Set([
-  "create_calendar_event",
-  "create_reminder",
-  "complete_reminder",
-  "generate_image",
-  "generate_video",
-  "service_call",
-  "archive_bot",
-  "secret_request",
-  "forget_secret",
-  "forget_memory",
-  "delete_shared_memory",
-  "skill_delete",
-  "remove_mcp_server",
-  // Permanent, and only for mail the bot received; its owner may still want it.
-  "delete_email",
-  "cloud_agent_launch",
-  "cloud_agent_reply",
-  "cloud_agent_cancel",
-  "user_computer_shell",
-  "user_computer_observe",
-  "user_computer_act",
-  "feedback",
-  "send_email",
-  "create_space",
-  "set_child_bot_model",
-]);
-const EXPLICIT_APPROVAL_BUILTIN_TOOLS = new Set([
-  // Permanent: the owner sees the exact address before it is theirs for good.
-  "claim_email_address",
-  "respond_agent_connection",
-  "set_child_instructions",
-]);
+import { HTTP_LINK, productLinks } from "./show-products-links.js";
 
 const READ_ONLY_CONNECTOR_PATTERN = /(^|[_-])(get|list|search|find|read)([_-]|$)/i;
-/** App slug before a hyphenated action: letters and digits, with at most one underscore. */
+
 const PLAIN_CONNECTOR_SLUG = /^[a-z0-9]+(?:_[a-z0-9]+)?$/;
+
 const MUTATING_CONNECTOR_PATTERN =
   /(^|[_-])(accept|add|approve|archive|assign|buy|cancel|charge|checkout|close|commit|copy|create|delete|deploy|disable|enable|execute|forward|grant|invite|link|mark|merge|modify|move|patch|pay|post|publish|purchase|put|register|reject|remove|rename|replace|reply|reset|revoke|run|schedule|send|set|share|start|stop|submit|subscribe|trigger|unassign|unlink|unsubscribe|update|upload|upsert|write)([_-]|$)/i;
+
 const COMPOUND_CONNECTOR_ACTION_PATTERN = /[_-](and|or|then)[_-]/i;
 
 const EMAIL_CONNECTOR_SLUGS = new Set(["gmail", "outlook", "microsoft_outlook"]);
+
 const PURCHASE_CONNECTOR_SLUGS = new Set(["stripe", "shopify", "paypal", "square"]);
 
 export type ActionApprovalRule = Pick<
@@ -221,10 +136,18 @@ export function repeatsDeniedAction(input: {
 }
 
 function innerToolSlugs(args: unknown): string[] {
-  const tools = (args as { tools?: unknown } | null)?.tools;
+  const tools = (
+    args as {
+      tools?: unknown;
+    } | null
+  )?.tools;
   if (!Array.isArray(tools)) return [];
   return tools.flatMap((item) => {
-    const slug = (item as { tool_slug?: unknown } | null)?.tool_slug;
+    const slug = (
+      item as {
+        tool_slug?: unknown;
+      } | null
+    )?.tool_slug;
     return typeof slug === "string" && slug.trim() ? [slug.trim().toUpperCase()] : [];
   });
 }
@@ -259,6 +182,7 @@ export const UNATTENDED_APPROVAL_EXPIRE_AFTER_MS = 30 * 60 * 1000;
 
 /** One minute to thirty days, the same span the stuck-work settings accept. */
 const UNATTENDED_APPROVAL_MIN_MS = 60 * 1000;
+
 const UNATTENDED_APPROVAL_MAX_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
@@ -312,6 +236,7 @@ const OWN_STATE_RESULT_TOOLS = new Set([
   "reflect_memory",
   "remember",
   "render_plot",
+  "show_products",
   "request_secret",
   "save_memory",
   "save_page",
@@ -319,6 +244,7 @@ const OWN_STATE_RESULT_TOOLS = new Set([
   "schedule_cancel",
   "schedule_create",
   "schedule_list",
+  "list_fleet",
   "schedule_update",
   "scratchpad_add",
   "scratchpad_complete",
@@ -353,6 +279,7 @@ export function connectorReadRequiresApproval(input: {
 }
 
 const MEMORY_WRITE_TOOLS = new Set(["remember", "save_memory"]);
+
 const SKILL_WRITE_TOOLS = new Set(["skill_create", "skill_update"]);
 
 /**
@@ -412,8 +339,6 @@ export function lastingWriteKind(input: {
   return undefined;
 }
 
-/** What open_path opens as a page rather than a workspace file, as its handler decides. */
-const HTTP_LINK = /^https?:\/\//i;
 /** Page actions that put text or files the bot chose into the page. */
 const PAGE_TYPING_KINDS = new Set(["fill", "type", "upload"]);
 
@@ -430,15 +355,17 @@ function actionsOf(args: Record<string, unknown>): Record<string, unknown>[] {
  * model in Auto once outside text entered the run (see isRunTainted): a shell command, which can
  * reach anything; a page opened, or typed or uploaded into, on a site the run was not given
  * (`pageSiteGiven`, see outboundSiteGate); desktop typing or key presses (which can paste), or an
- * app opened with a URI. Page clicks, pointer moves, scrolling and opening a file or app send
- * nothing the bot chose. Like every taint check it only informs the review; Ask and Never ask treat
- * the call as they treat any other. The predicates are only checked for calls that could send
- * something.
+ * app opened with a URI, or products shown with photo or store addresses. Page clicks, pointer
+ * moves, scrolling and opening a file or app send nothing the bot chose. Like every taint check it
+ * only informs the review. The predicates are only checked for calls that could send something.
  */
 export async function ownComputerActionNeedsReview(
   toolName: string,
   args: Record<string, unknown>,
-  checks: { tainted: () => Promise<boolean>; pageSiteGiven: () => Promise<boolean> },
+  checks: {
+    tainted: () => Promise<boolean>;
+    pageSiteGiven: () => Promise<boolean>;
+  },
 ): Promise<boolean> {
   const sends = whatCouldSend(toolName, args);
   if (!sends || !(await checks.tainted())) return false;
@@ -472,6 +399,8 @@ function whatCouldSend(
         : undefined;
     case "launch_app":
       return String(args.uri ?? "").trim() ? "other" : undefined;
+    case "show_products":
+      return productLinks(args).length > 0 ? "other" : undefined;
     default:
       return undefined;
   }
@@ -526,7 +455,13 @@ function categoryMatches(
   const consequential = connectorToolRequiresApproval(toolName, readOnly);
   if (normalized === "email") {
     if (EMAIL_CONNECTOR_SLUGS.has(connectorKind.toLowerCase())) return consequential;
-    return consequential && /send.*mail|gmail_send|outlook_send/i.test(toolName);
+    if (!consequential) return false;
+    const name = toolName.toLowerCase();
+    if (name.includes("gmail_send") || name.includes("outlook_send")) return true;
+    return name.split(/[\r\n\u2028\u2029]/).some((line) => {
+      const send = line.indexOf("send");
+      return send !== -1 && line.includes("mail", send + 4);
+    });
   }
   if (normalized === "purchase") {
     if (PURCHASE_CONNECTOR_SLUGS.has(connectorKind.toLowerCase())) return consequential;
@@ -552,13 +487,12 @@ function ruleMatches(
     rule.effect === "deny" &&
     rule.matchKind !== "site" &&
     COMPOSIO_CODE_TOOLS.has(toolName.toLowerCase())
-  ) {
+  )
     return true;
-  }
   const value = rule.matchValue.toLowerCase();
   switch (rule.matchKind) {
     case "site":
-      return site === value;
+      return site?.toLowerCase() === value;
     case "tool":
       return toolName.toLowerCase() === value;
     case "connector":
@@ -606,11 +540,7 @@ export function decisiveActionApprovalRules(
   return resolved.decisiveRules.filter((rule) => rule.effect === resolved.source);
 }
 
-/**
- * Deterministic rule resolution. A block always wins, so a narrower allow cannot punch through it.
- * Otherwise the most specific rule decides, and `site`, the destination of an outbound fetch,
- * beats a rule for the tool.
- */
+/** Deterministic resolution: blocks win; otherwise the most specific rule wins. */
 export function resolveActionApprovalDetail(input: {
   toolName: string;
   toolAliases?: readonly string[];
@@ -656,12 +586,16 @@ export function resolveActionApprovalDetail(input: {
 
 export function resolveActionApproval(input: {
   toolName: string;
+  toolAliases?: readonly string[];
   connectorKind?: string;
   readOnly?: boolean;
+  site?: string;
   rules: ActionApprovalRule[];
 }): "ask" | "allow" | "deny" {
   return resolveActionApprovalDetail(input).decision;
 }
+
+export type { ApprovalMode } from "@rakazo/contracts";
 
 /**
  * The actions a batch call runs, where `shape` says the call names each one at
@@ -669,9 +603,15 @@ export function resolveActionApproval(input: {
  * none: nothing can show what it does, so the call must ask.
  */
 export function batchActions(
-  shape: { items: string; action: string },
+  shape: {
+    items: string;
+    action: string;
+  },
   args: unknown,
-): { actions: string[]; complete: boolean } {
+): {
+  actions: string[];
+  complete: boolean;
+} {
   const items =
     args && typeof args === "object" ? (args as Record<string, unknown>)[shape.items] : undefined;
   if (!Array.isArray(items)) return { actions: [], complete: false };
@@ -700,7 +640,10 @@ export function resolveActionApprovalForTools(input: {
     connectorKind?: string;
     readOnly?: boolean;
   }>;
-  wrapper?: { name: string; connectorKind?: string };
+  wrapper?: {
+    name: string;
+    connectorKind?: string;
+  };
   site?: string;
   rules: ActionApprovalRule[];
 }): ActionApprovalResolved {
@@ -738,7 +681,6 @@ export function resolveActionApprovalForTools(input: {
  * How much a space asks before acting. `never` runs everything without waiting, `auto` lets the approval model pass what
  * fits the owner's request, and `ask` asks before anything that changes something.
  */
-export type ApprovalMode = "never" | "auto" | "ask";
 
 /** The mode a stored preference means. Skipping approvals is Never ask, an enabled review is Auto. */
 export function approvalModeFromPreference(preference: {
@@ -760,9 +702,8 @@ export type AutoReviewJudgeDecision = "pass" | "ask" | "error";
 
 /**
  * The gate after rule resolution: the approval mode alone decides whether a call asks. A block
- * refuses in every mode. Never ask runs everything else without waiting (the spending limit still
- * applies), except a call `steerable` says outside text could have asked for. A purchase or an
- * approval a person must give asks in Ask and Auto, and no allow rule or review passes it.
+ * refuses in every mode. Purchases, explicit ask rules and mandatory owner approvals ask in every mode.
+ * Never ask permits other calls unless outside text could have steered them.
  * Otherwise an ask rule asks, and anything that would ask goes to the approval model in Auto,
  * falling back to asking when no model is set up.
  */
@@ -783,13 +724,13 @@ export function planActionGate(input: {
   checkerConfigured: boolean;
   /** A fetch to a site the run was not given (see outboundSiteGate). */
   newDestination?: boolean;
-  /** A click that completes a purchase: a person approves it each time in Ask and Auto. */
+  /** A click that completes a purchase: a person approves it each time. */
   purchase?: boolean;
 }): "ask" | "allow" | "judge" | "deny" {
-  if (input.resolved.decision === "deny") return "deny";
-  if (input.mode === "never") return input.steerable ? "deny" : "allow";
-  if (input.purchase || input.mandatory) return "ask";
-  if (input.resolved.decision === "ask") return "ask";
+  if (input.resolved.decision === "deny" || (input.mode === "never" && input.steerable))
+    return "deny";
+  if (input.purchase || input.mandatory || input.resolved.decision === "ask") return "ask";
+  if (input.mode === "never") return "allow";
   const review = input.mode === "auto" && input.checkerConfigured ? "judge" : "ask";
   // A rule for the whole tool is not a choice of sites, so it never allows a new one; only a site
   // rule does, and that makes the site no longer new. The approval model judges a new site on the
@@ -799,6 +740,15 @@ export function planActionGate(input: {
   if (input.resolved.source === "always_allow") return "allow";
   if (input.consequential) return review;
   return input.reviewOnly && review === "judge" ? "judge" : "allow";
+}
+
+/** Financial connector actions still require the owner in every confirmation mode. */
+export function isPurchaseAction(
+  toolName: string,
+  connectorKind: string,
+  readOnly?: boolean,
+): boolean {
+  return categoryMatches("purchase", toolName, connectorKind, readOnly);
 }
 
 /** Map a judge outcome onto ask/allow. Errors fail closed on consequential tools. */
@@ -820,7 +770,10 @@ export const CARD_TITLE_ESCAPED_CHARACTERS = "[\\\\`*_[\\]<>~|]";
 export function isApprovalAskBlock(block: {
   kind: string;
   approvalEffectId?: string;
-  actions?: Array<{ id: string; label: string }>;
+  actions?: Array<{
+    id: string;
+    label: string;
+  }>;
 }): boolean {
   if (block.kind !== "ask" || !block.approvalEffectId || !block.actions?.length) return false;
   const actionIds = new Set(block.actions.map((action) => action.id));
@@ -835,10 +788,11 @@ export function isApprovalAskBlock(block: {
  * A payment receipt's page lines, leaving out any the page named like one of the card's own rows
  * (`labels`, as the app words them), so merchant text never reads as the card's.
  */
-export function receiptItems<Item extends { name: string }>(
-  items: readonly Item[],
-  labels: readonly string[],
-): Item[] {
+export function receiptItems<
+  Item extends {
+    name: string;
+  },
+>(items: readonly Item[], labels: readonly string[]): Item[] {
   const own = labels.map((label) => label.trim().toLocaleLowerCase()).filter(Boolean);
   return items.filter((item) => {
     const name = item.name.trim().toLocaleLowerCase();
@@ -860,23 +814,25 @@ export function approvalRuleApplies(
   return mode !== "never" || effect === "deny";
 }
 
-/**
- * The effects a person can switch a rule to. An older category rule can only be removed, and a tool
- * a person approves every time cannot be allowed, though it can still be blocked.
- */
+/** Effects offered by the rule editor; mandatory gates cannot be permanently allowed. */
 export function approvalRuleEffectChoices(
   rule: ActionApprovalRule,
 ): ReadonlyArray<ActionApprovalRule["effect"]> {
   if (rule.matchKind === "category") return [];
   if (rule.matchKind === "tool" && toolRequiresExplicitApproval(rule.matchValue)) {
-    return APPROVAL_RULE_EFFECTS.filter((effect) => effect !== "always_allow");
+    return ["require_approval", "deny"];
   }
-  return APPROVAL_RULE_EFFECTS;
+  return ["always_allow", "require_approval", "deny"];
 }
 
 export type AppPermissionTool = RpcOutput<"connections/tools">[number];
+
 export type AppToolPermission = ActionApprovalRule["effect"] | "default";
-export type AppToolPermissionChange = { key: string; permission: AppToolPermission };
+
+export type AppToolPermissionChange = {
+  key: string;
+  permission: AppToolPermission;
+};
 
 export function appToolPermissionChoices(mode: ApprovalMode | null | undefined) {
   return [
@@ -885,7 +841,10 @@ export function appToolPermissionChoices(mode: ApprovalMode | null | undefined) 
       permission,
       disabled: !approvalRuleApplies(mode, permission),
     })),
-  ] satisfies { permission: AppToolPermission; disabled: boolean }[];
+  ] satisfies {
+    permission: AppToolPermission;
+    disabled: boolean;
+  }[];
 }
 
 export function groupAppPermissionTools(tools: readonly AppPermissionTool[]) {
@@ -907,8 +866,14 @@ export function appToolRules(rules: readonly StoredActionApprovalRule[]) {
 }
 
 type AppToolPermissionRequest =
-  | { kind: "set"; input: RpcInput<"approvalRules/set"> }
-  | { kind: "remove"; input: RpcInput<"approvalRules/remove"> };
+  | {
+      kind: "set";
+      input: RpcInput<"approvalRules/set">;
+    }
+  | {
+      kind: "remove";
+      input: RpcInput<"approvalRules/remove">;
+    };
 
 export function appToolPermissionRequest(
   { key, permission }: AppToolPermissionChange,
@@ -967,7 +932,11 @@ export function approvalRuleLabel(rule: ActionApprovalRule): string {
 }
 
 /** A built-in tool a person can add a rule for. */
-export type ApprovalRuleChoice = { matchKind: "tool"; matchValue: string; label: string };
+export type ApprovalRuleChoice = {
+  matchKind: "tool";
+  matchValue: string;
+  label: string;
+};
 
 /**
  * What the rule picker lists: every built-in tool that has no rule yet, by name. Apps are left out:
@@ -988,4 +957,17 @@ export function approvalRuleChoices(
       }),
     )
     .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** External webhook runs may inspect state unattended, but side effects always need the owner. */
+export function unattendedTriggerToolRequiresApproval(
+  trigger: string,
+  toolName: string,
+  viaConnector: boolean,
+  readOnly?: boolean,
+): boolean {
+  if (trigger !== "webhook") return false;
+  return viaConnector
+    ? connectorToolRequiresApproval(toolName, readOnly)
+    : !UNATTENDED_SAFE_BUILTIN_TOOLS.has(toolName);
 }

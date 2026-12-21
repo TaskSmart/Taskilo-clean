@@ -1,6 +1,9 @@
 import type { MessageBlock } from "@rakazo/contracts";
+
 import { AGENT_IMPORT_ASK_ACTION_ID } from "@rakazo/contracts";
+
 import { isRetiredImportSetup, isToolActivityBlock } from "@rakazo/core";
+
 import { MAX_QUOTABLE_SOURCE_LENGTH, visibleTextFromMarkdown } from "@rakazo/core/message-quote";
 
 export function isCenteredAgentEvent(blocks: readonly MessageBlock[]): boolean {
@@ -22,7 +25,8 @@ export function messageHasInlineControls(blocks: readonly MessageBlock[]): boole
       block.kind === "app_connect" ||
       block.kind === "mcp_approval" ||
       block.kind === "tool_question" ||
-      block.kind === "import_setup",
+      block.kind === "import_setup" ||
+      block.kind === "products",
   );
 }
 
@@ -34,10 +38,13 @@ export type MessagePresentationSegment = {
 /** Blocks the thread draws as their own native card instead of inside the text bubble. */
 function isCardBlock(block: MessageBlock): boolean {
   return (
+    block.kind === "import_setup" ||
+    block.kind === "page" ||
+    block.kind === "app" ||
     block.kind === "app_connect" ||
+    block.kind === "chart" ||
     block.kind === "choice" ||
-    block.kind === "computer" ||
-    block.kind === "import_setup"
+    block.kind === "computer"
   );
 }
 
@@ -81,14 +88,24 @@ export function hasVisibleMessagePresentation(blocks: readonly MessageBlock[]): 
   );
 }
 
-type AskBlock = Extract<MessageBlock, { kind: "ask" }>;
+type AskBlock = Extract<
+  MessageBlock,
+  {
+    kind: "ask";
+  }
+>;
 
 /** The options a question offers here: the agent import is in the web and desktop apps only. */
 export function askOptions(block: AskBlock): NonNullable<AskBlock["actions"]> {
   return (block.actions ?? []).filter((action) => action.id !== AGENT_IMPORT_ASK_ACTION_ID);
 }
 
-type ChoiceBlock = Extract<MessageBlock, { kind: "choice" }>;
+type ChoiceBlock = Extract<
+  MessageBlock,
+  {
+    kind: "choice";
+  }
+>;
 
 /** The answer id the server stores when the focus card is dismissed without a choice. */
 export const DISMISSED_CHOICE_ANSWER_ID = "_dismissed";
@@ -126,9 +143,12 @@ export function choiceCardOptions(block: ChoiceBlock): ChoiceBlock["options"] {
 
 /** Pads the content, not the scroll view, so the scroll indicator stays on the screen edge. */
 export const THREAD_COLUMN_GUTTER = 20;
+
 const MESSAGE_COLUMN_RATIO = 0.9;
+
 const CARD_MAX_WIDTH = 340;
 
+/** Width of a card in a normal bot row: thread padding, then the 90% column cap. */
 /** Width of a card in a normal bot row: thread padding, then the 90% column cap. */
 export function threadCardWidth(windowWidth: number): number {
   const contentWidth = Math.max(0, windowWidth - THREAD_COLUMN_GUTTER * 2);
@@ -175,6 +195,7 @@ export function quotableMessageSegments(
 // Markup that can hide a line's words: raw HTML, an image's alt text, a link definition, or a
 // link target on a line of its own.
 const HIDING_MARKUP = /<|!\[|\]:|\]\(\s*\n/;
+
 // A line whose words survive Markdown: past block markers it opens with a letter, or a number
 // that is not an ordered-list marker.
 const VISIBLE_LINE = /^[\t >#*+\-_]*(?:\p{L}|\p{N}+(?![\p{N}.)]))/mu;

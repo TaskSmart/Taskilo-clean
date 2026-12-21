@@ -70,8 +70,13 @@ it("lists OpenID Connect ahead of the configured social providers, without secre
   });
   expect(publicSignInProviders(social, { name: "SSO" })).toEqual([
     { id: "oidc", name: "SSO" },
-    { id: "google", name: "Google", presentation: socialPresentation("google") },
-    { id: "apple", name: "Apple", presentation: socialPresentation("apple") },
+    {
+      id: "google",
+      name: "Google",
+      systemBrowser: true,
+      presentation: socialPresentation("google"),
+    },
+    { id: "apple", name: "Apple", systemBrowser: true, presentation: socialPresentation("apple") },
   ]);
   expect(JSON.stringify(publicSignInProviders(social, undefined))).not.toContain("google-secret");
   expect(JSON.stringify(publicSignInProviders(social, undefined))).not.toContain("PRIVATE KEY");

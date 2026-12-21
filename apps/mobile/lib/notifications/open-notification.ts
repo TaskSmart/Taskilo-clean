@@ -63,6 +63,7 @@ function openNotificationThread(navigation: NotificationNavigation, target: Noti
 function occurrenceKey(response: Notifications.NotificationResponse): string | null {
   const identifier = response.notification.request.identifier;
   if (!identifier) return null;
+  if (identifier.startsWith("coach-clock.")) return `${identifier}:${response.notification.date}`;
   const data = response.notification.request.content.data;
   const deliveryId =
     data && typeof data === "object" && !Array.isArray(data)

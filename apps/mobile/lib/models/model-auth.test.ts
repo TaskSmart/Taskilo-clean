@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+
 import { rpc } from "../api/api";
+
 import { cancelModelOAuthAttempt, finishModelOAuthAttempt, waitForModelOAuth } from "./model-auth";
 
 vi.mock("../api/api", () => ({ rpc: vi.fn() }));
@@ -7,13 +9,11 @@ vi.mock("../api/api", () => ({ rpc: vi.fn() }));
 it("sends the sign-in ID and cancellation signal on the client that began it", async () => {
   const signal = new AbortController().signal;
   const call = vi.fn().mockResolvedValue({ status: "ready" });
-
   await waitForModelOAuth(
     { loginId: "login-id", expiresInSeconds: 900 },
     signal,
     call as unknown as typeof rpc,
   );
-
   expect(call).toHaveBeenCalledExactlyOnceWith(
     "models/completeOAuth",
     { loginId: "login-id" },
@@ -35,20 +35,15 @@ describe("mobile OAuth focus lifecycle", () => {
       busy = true;
       return controller;
     };
-
     const first = startAttempt();
     cancelModelOAuthAttempt(ref, reset);
-
     expect(first.signal.aborted).toBe(true);
     expect(ref.current).toBeNull();
     expect(busy).toBe(false);
-
     const second = startAttempt();
     finishModelOAuthAttempt(ref, first, reset);
-
     expect(ref.current).toBe(second);
     expect(busy).toBe(true);
-
     finishModelOAuthAttempt(ref, second, reset);
     expect(ref.current).toBeNull();
     expect(busy).toBe(false);

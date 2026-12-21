@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import type { Bot, Routine } from "@rakazo/contracts";
+import { ONCE_ROUTINE_CRON, wallClock } from "@rakazo/core";
 import {
   activeBotId,
   captureScreenshot,
@@ -58,6 +59,44 @@ test("a routine row spells out several daily run times", async ({ page }, testIn
   const row = page.getByRole("button", { name: /Daily report/ });
   await expect(row).toContainText("Every day at 9:00 AM and 5:00 PM");
   await captureScreenshot(page, testInfo, "routine-multiple-daily-times");
+});
+
+test.describe("one-time routine scheduling", () => {
+  test.use({ timezoneId: "UTC" });
+
+  test("saves a one-time run in the routine's timezone", async ({ page }, testInfo) => {
+    await signup(page, `routine-zone-${Date.now()}@rakazo.test`, "password12", "Routine timezone");
+    await completeOnboarding(page);
+    const timezone = "Pacific/Kiritimati";
+    const botId = activeBotId(page);
+    const routine = await rpc<Routine>(page, "routines/create", {
+      botId,
+      name: "One-time report",
+      prompt: "Prepare the report.",
+      crons: [ONCE_ROUTINE_CRON],
+      timezone,
+      active: false,
+    });
+
+    await page.reload();
+    await openBotPanel(page);
+    const now = new Date();
+    await page.clock.setFixedTime(now);
+    await page.getByRole("button", { name: /One-time report/ }).click();
+
+    const runAt = page.getByLabel("Run at", { exact: true });
+    const oneHourLater = new Date(now.getTime() + 60 * 60 * 1000);
+    await expect(runAt).toHaveValue(wallClock(oneHourLater, timezone).slice(0, 16));
+    const scheduled = new Date(oneHourLater);
+    scheduled.setUTCMinutes(scheduled.getUTCMinutes() + 15, 0, 0);
+    await runAt.fill(wallClock(scheduled, timezone).slice(0, 16));
+    await captureScreenshot(page, testInfo, "routine-one-time-timezone");
+    expect(await saveAndReturn(page, "routines/update")).toMatchObject({
+      runAt: scheduled.toISOString(),
+    });
+    const routines = await rpc<Routine[]>(page, "routines/list", { botId });
+    expect(routines.find(({ id }) => id === routine.id)?.nextRunAt).toBe(scheduled.toISOString());
+  });
 });
 
 test("a delayed schedule is visible only while the routine is active", async ({
@@ -237,7 +276,7 @@ test("routine editing updates in place, preserves timezone, deletion persists, a
     expect(renamePatch).not.toHaveProperty(column);
 
   await page.reload();
-  await expect(page.getByPlaceholder("Message Chief")).toBeVisible();
+  await expect(page.getByPlaceholder("Message Steve")).toBeVisible();
   expect((await rpc<Routine[]>(page, "routines/list", { botId })).map((r) => r.name)).toEqual([
     "Renamed model check",
   ]);
@@ -306,15 +345,48 @@ test("an email trigger claims the bot's address and saves who can start it", asy
     page.getByRole("combobox", { name: "Who can start it" }),
     "Anyone at @rakazo.test",
   );
-  await captureScreenshot(page, testInfo, "routine-email-trigger");
+  await page.getByRole("textbox", { name: "Only when it contains" }).fill("invoice, past due");
+  await captureScreenshot(page, testInfo, "routine-email-trigger-condition");
 
-  expect(await saveAndReturn(page, "routines/create")).toMatchObject({ emailSenders: "domain" });
-  await expect(page.getByRole("button", { name: /Inbox triage/ })).toContainText("Email");
+  expect(await saveAndReturn(page, "routines/create")).toMatchObject({
+    emailSenders: "domain",
+    eventFilters: { email: { contains: ["invoice", "past due"] } },
+  });
+  await expect(page.getByRole("button", { name: /Inbox triage/ })).toContainText(
+    'Email with "invoice" or "past due"',
+  );
+  await captureScreenshot(page, testInfo, "routine-email-trigger-condition-summary");
   const [saved] = await rpc<Routine[]>(page, "routines/list", { botId });
-  expect(saved).toMatchObject({ name: "Inbox triage", crons: [], emailSenders: "domain" });
+  expect(saved).toMatchObject({
+    name: "Inbox triage",
+    crons: [],
+    emailSenders: "domain",
+    eventFilters: { email: { contains: ["invoice", "past due"] } },
+  });
   expect(await rpc(page, "bots/emailAddress", { botId })).toEqual({
     domain: "bots.rakazo.test",
     address: `triage-${stamp}@bots.rakazo.test`,
+  });
+
+  if (!saved) throw new Error("The email routine was not saved");
+  await rpc<Routine>(page, "routines/update", {
+    routineId: saved.id,
+    eventFilters: { email: { contains: ["invoice", "past due"], where: { subject: ["billing"] } } },
+  });
+  await page.reload();
+  await openBotPanel(page);
+  await page.getByRole("button", { name: /Inbox triage/ }).click();
+  const removeCondition = page.getByRole("button", {
+    name: 'Remove the condition subject has "billing"',
+  });
+  await expect(removeCondition).toBeVisible();
+  await captureScreenshot(page, testInfo, "routine-email-field-condition");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await captureScreenshot(page, testInfo, "routine-email-field-condition-dark");
+  await removeCondition.click();
+  expect(await saveAndReturn(page, "routines/update")).toMatchObject({
+    eventFilters: { email: { contains: ["invoice", "past due"] } },
   });
 });
 
@@ -459,7 +531,7 @@ test("switching bots while a routine save is pending does not reopen stale state
   );
 
   const botList = page.locator("aside").first();
-  await botList.getByRole("button", { name: /^Chief/ }).click();
+  await botList.getByRole("button", { name: /^Steve/ }).click();
   await staleListIntercepted;
   await botList.getByRole("button", { name: /^Second/ }).click();
   await page.waitForURL(new RegExp(`/app/${secondBot.id}$`));

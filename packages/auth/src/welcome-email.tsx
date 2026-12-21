@@ -1,16 +1,16 @@
 /** @jsxRuntime automatic */
 import type { TransactionalEmail } from "@rakazo/adapter-kit";
-import { ANDROID_APP_STORE_URL, IOS_APP_STORE_URL } from "@rakazo/contracts";
+import { taskiloWebsiteOrigin } from "@rakazo/contracts";
 import { Link, Text } from "react-email";
 import { emailText, greeting, linkStyle, message, withNodes } from "./email.js";
 import { emailCopy } from "./email-copy/deployment-copy.js";
 
 const APPS: Readonly<Record<string, string>> = {
-  iPhone: IOS_APP_STORE_URL,
-  Android: ANDROID_APP_STORE_URL,
-  Mac: "https://rakazo.com/api/download?platform=mac",
-  Windows: "https://rakazo.com/api/download?platform=windows",
-  Linux: "https://rakazo.com/api/download?platform=linux",
+  iPhone: "ios",
+  Android: "android",
+  Mac: "mac",
+  Windows: "windows",
+  Linux: "linux",
 };
 
 const stepStyle = { margin: "20px 0 4px" };
@@ -22,6 +22,7 @@ export function welcomeEmail(
 ): Promise<TransactionalEmail> {
   const say = emailText(locale);
   const copy = emailCopy("welcome", locale);
+  const websiteOrigin = taskiloWebsiteOrigin(unsubscribeUrl);
   return message(
     user.email,
     locale,
@@ -39,7 +40,11 @@ export function welcomeEmail(
             .formatToParts(Object.keys(APPS))
             .map((part, index) =>
               part.type === "element" ? (
-                <Link key={part.value} href={APPS[part.value]} style={linkStyle}>
+                <Link
+                  key={part.value}
+                  href={`${websiteOrigin}/download/#${APPS[part.value]}`}
+                  style={linkStyle}
+                >
                   {part.value}
                 </Link>
               ) : (
@@ -66,7 +71,7 @@ export function welcomeEmail(
       <Text style={{ marginTop: 0 }}>
         {withNodes(copy("star"), {
           star: (
-            <Link href="https://github.com/elie222/rakazo" style={linkStyle}>
+            <Link href="https://github.com/TaskSmart/Taskilo-clean" style={linkStyle}>
               {copy("starLink")}
             </Link>
           ),
@@ -76,6 +81,5 @@ export function welcomeEmail(
       <Text>{copy("signature")}</Text>
     </>,
     unsubscribeUrl,
-    { src: "https://rakazo.com/email/welcome.jpg", alt: "Rakazo" },
   );
 }

@@ -31,7 +31,10 @@ export default defineConfig(({ command, mode }) => {
   const rootEnv = loadEnv(mode, path.resolve(import.meta.dirname, "../.."), "");
   const webPort = Number(process.env.WEB_PORT ?? rootEnv.WEB_PORT ?? 5173);
   const settings = webServerSettings(
-    (name) => process.env[name] ?? rootEnv[name],
+    (name) =>
+      name === "RAKAZO_HOST"
+        ? (process.env.TASKILO_HOST ?? rootEnv.TASKILO_HOST ?? process.env[name] ?? rootEnv[name])
+        : (process.env[name] ?? rootEnv[name]),
     createServiceLogger({ service: "rakazo-web" }),
   );
   const { api, allowedHosts, appPolicy, instanceTheme } = settings;

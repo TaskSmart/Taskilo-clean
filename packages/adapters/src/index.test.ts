@@ -13,6 +13,15 @@ import {
   DELEGATION_TOOL_NAMES,
 } from "./tools/builtin.tool-definition.js";
 
+function legacyRecord() {
+  const key = "legacy-test-key";
+  const iv = Buffer.alloc(12, 7);
+  const cipher = createCipheriv("aes-256-gcm", createHash("sha256").update(key).digest(), iv);
+  const encrypted = Buffer.concat([cipher.update("legacy-secret", "utf8"), cipher.final()]);
+  const legacy = Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString("base64");
+  return { key, legacy };
+}
+
 describe("secret store", () => {
   it("round-trips and never stores plaintext in ciphertext", async () => {
     const store = new EncryptedSecretStore("test-key");
@@ -30,13 +39,16 @@ describe("secret store", () => {
   });
 
   it("keeps legacy ciphertext readable without rewriting it at startup", async () => {
-    const key = "legacy-test-key";
-    const iv = Buffer.alloc(12, 7);
-    const cipher = createCipheriv("aes-256-gcm", createHash("sha256").update(key).digest(), iv);
-    const encrypted = Buffer.concat([cipher.update("legacy-secret", "utf8"), cipher.final()]);
-    const legacy = Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString("base64");
+    const { key, legacy } = legacyRecord();
     const store = new EncryptedSecretStore(key);
     expect(await store.load(legacy, "secret-row")).toBe("legacy-secret");
+  });
+
+  it("rejects a noncanonical legacy value instead of silently ignoring extra characters", async () => {
+    const { key, legacy } = legacyRecord();
+    await expect(new EncryptedSecretStore(key).load(`${legacy}!`, "secret-row")).rejects.toThrow(
+      "malformed",
+    );
   });
 
   it("rejects malformed v2 ciphertext when loading asynchronously", async () => {

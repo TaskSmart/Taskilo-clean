@@ -9,6 +9,7 @@ import { resolveMeetingSigningKey } from "@rakazo/core/node/secrets-guard";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   createThreadEvents,
+  dashboardAccessScope,
   describeRowSecurity,
   installAuditEventStore,
   installSecurityEventStore,
@@ -124,7 +125,7 @@ export async function startServerFoundation(input: {
   if (secrets.describe().capabilities.degraded)
     logger.warn("Secret storage degraded; encrypted credentials remain available");
   prisma = withSecretPersistence(prisma, secrets, () => secretCleanupJobs);
-  installSecurityEventStore(prisma);
+
   installAuditEventStore(prisma);
   const unreadableMasterKeys = await verifyContentKeys(prisma);
   if (unreadableMasterKeys.length)
@@ -135,6 +136,9 @@ export async function startServerFoundation(input: {
   const events = createThreadEvents(prisma, realtime, {
     analytics,
     runSecretWriter: createRunSecretWriter(secrets),
+  });
+  installSecurityEventStore(prisma, () => {
+    void events.publishSpaceChange?.(dashboardAccessScope, "preferences");
   });
   return {
     prisma,
@@ -151,6 +155,20 @@ export async function startServerFoundation(input: {
   };
 }
 
+export function mobilePushEnabled() {
+  return process.env.MOBILE_PUSH?.trim().toLowerCase() !== "off";
+}
+
+const localNotifications: NotificationProvider = {
+  describe: () => ({
+    id: "local-only",
+    contractVersion: "1",
+    adapterVersion: "1.0.0",
+    capabilities: { push: false, email: false },
+  }),
+  async send() {},
+};
+
 /** Phone push, VoIP calls and live status cards, built alike in the API and the worker. */
 export async function createPushDelivery(input: {
   prisma: PrismaClient;
@@ -163,6 +181,9 @@ export async function createPushDelivery(input: {
 }) {
   const { prisma, encryptionKey, apnsVoip } = input;
   const pushTokens = new PrismaPushTokenStore(prisma, encryptionKey);
+  if (!mobilePushEnabled()) {
+    return { pushTokens, notifications: localNotifications, workActivities: undefined };
+  }
   const notifications =
     input.notifications ??
     new ExpoPushProvider(pushTokens, {

@@ -1,6 +1,6 @@
 import type { AdapterContext } from "@rakazo/adapter-kit";
 import type { BotSecretDestination } from "@rakazo/contracts";
-import type { PrismaClient } from "@rakazo/db";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApprovalAskBlock } from "../approvals/approval-ask.js";
 import { redactToolArgsForReview } from "../approvals/auto-review.js";
@@ -13,21 +13,34 @@ import type { OAuthMaterial } from "../mcp/mcp-oauth.js";
 import { oauthMaterialSecrets } from "../mcp/mcp-oauth.js";
 import * as remoteMcp from "../mcp/remote-mcp.js";
 import { sanitizeIntegrationError } from "../providers/integration/composio/composio-connector.js";
+
 import { PipedreamConnector } from "../providers/integration/pipedream/pipedream-connector.js";
-import { requestWithBotSecret } from "./bot-secrets.js";
+
+import { requestWithBotSecret, storeBotSecret } from "./bot-secrets.js";
+import { fakeDatabase } from "./bot-secrets.test-support.js";
+
 import { EncryptedSecretStore } from "./secrets.js";
 
 // No server is shared with every agent, so only assignments reach a bot.
 const NO_SHARED_SERVERS = { findMany: async () => [], findFirst: async () => null };
 
 /**
+ * Offline conformance: bot secrets and connector OAuth material must never
+ * appear in model-visible tool args/results (or review/approval payloads that
+ * feed the model). Prefer existing redaction/injection boundaries.
+ *
+ * Intentionally does not cover email OTP / magic-link / reset URL redaction.
+ */
+/**
  * Bot secrets and connector OAuth material must never appear in model-visible tool args/results
  * (or review/approval payloads that feed the model). Email OTP / magic-link redaction is not covered.
  */
-
 const OAUTH_ACCESS = "oauth-access-token-conformance-value";
+
 const OAUTH_REFRESH = "oauth-refresh-token-conformance-value";
+
 const OAUTH_CLIENT_SECRET = "oauth-client-secret-conformance-value";
+
 const BOT_SECRET = "bot-secret-conformance-value+/=";
 
 function assertNoLeak(visible: unknown, secrets: string[]) {
@@ -42,7 +55,6 @@ describe("secrets model-visibility conformance", () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
-
   describe("shared connector redaction boundary", () => {
     it("strips OAuth access, refresh, and client secrets from tool payloads", () => {
       const secrets = [OAUTH_ACCESS, OAUTH_REFRESH, OAUTH_CLIENT_SECRET];
@@ -59,7 +71,6 @@ describe("secrets model-visibility conformance", () => {
       assertNoLeak(redacted, secrets);
       expect(redacted).toMatchObject({ ok: true });
     });
-
     it("strips registered secrets and Bearer tokens from connector errors", () => {
       const message = sanitizeConnectorError(
         new Error(`upstream rejected Bearer ${OAUTH_ACCESS} client_secret=${OAUTH_CLIENT_SECRET}`),
@@ -69,7 +80,6 @@ describe("secrets model-visibility conformance", () => {
       expect(message).toContain("Bearer [redacted]");
     });
   });
-
   describe("oauth material collection", () => {
     it("redacts Cookie/X-Session and short auth material without corrupting config enums", () => {
       const material: OAuthMaterial = {
@@ -122,7 +132,6 @@ describe("secrets model-visibility conformance", () => {
       expect(secrets).not.toContain("info");
       expect(secrets).not.toContain("oauth");
       expect(secrets).not.toContain("3600");
-
       const payload = {
         ok: true,
         note: "deployed to production with oauth mode",
@@ -143,7 +152,6 @@ describe("secrets model-visibility conformance", () => {
       expect(JSON.stringify(redacted)).toContain("production");
       expect(JSON.stringify(redacted)).toContain("oauth");
     });
-
     it("redacts env and header values under neutral names, but not short or common ones", () => {
       const secrets = oauthMaterialSecrets({
         env: { WORKSPACE: "ws-7f3a9c2e41b8", REGION: "us", VERBOSE: "true", PORT: "8080" },
@@ -151,7 +159,6 @@ describe("secrets model-visibility conformance", () => {
       });
       expect(secrets).toEqual(expect.arrayContaining(["ws-7f3a9c2e41b8", "hdr-5d1e8b7a2c90"]));
       for (const value of ["us", "true", "8080"]) expect(secrets).not.toContain(value);
-
       const result = redactConnectorPayload(
         { text: "Connected to ws-7f3a9c2e41b8 in us" },
         secrets,
@@ -161,7 +168,6 @@ describe("secrets model-visibility conformance", () => {
         sanitizeConnectorError(new Error("workspace hdr-5d1e8b7a2c90 not found"), secrets),
       ).toBe("workspace [redacted] not found");
     });
-
     it("picks up rotated access tokens from the live material object", () => {
       const material: OAuthMaterial = {
         oauth: {
@@ -178,7 +184,6 @@ describe("secrets model-visibility conformance", () => {
       expect(secrets).toContain("oauth-access-token-after-rotation");
       expect(secrets).not.toContain("oauth-access-token-before-rotation");
     });
-
     it("registers numeric-only values under explicit credential keys", () => {
       const secrets = oauthMaterialSecrets({
         env: {
@@ -192,38 +197,19 @@ describe("secrets model-visibility conformance", () => {
       expect(secrets).not.toContain("3600");
     });
   });
-
   describe("bot secret_request boundary", () => {
     it("never returns bot-secret plaintext in the tool result", async () => {
-      const scope = { userId: "user-1", spaceId: "space-1" };
+      const scope = { userId: "user-1", spaceId: "space-1", botId: "bot-1" };
       const destination: BotSecretDestination = {
         name: "example_api",
         origin: "https://api.example.test",
         auth: { type: "bearer" },
       };
       const secretStore = new EncryptedSecretStore("test-only-encryption-key");
-      const encrypted = await secretStore.put(
-        BOT_SECRET,
-        {
-          ...scope,
-          operationId: "test",
-          traceId: "test",
-          signal: new AbortController().signal,
-        },
-        { recordId: "secret-1" },
-      );
-      const row = { ...scope, ...destination, ...encrypted };
-      const prisma = {
-        // The row sits in the Space's own vault, so the lookup matches its spaceId.
-        spaceSettingOverride: { findUnique: vi.fn(async () => ({ setting: "credentials" })) },
-        vaultCredential: {
-          findFirst: vi.fn(async ({ where }) =>
-            Object.entries(where).every(([key, value]) => row[key as keyof typeof row] === value)
-              ? row
-              : null,
-          ),
-        },
-      } as unknown as PrismaClient;
+      const db = fakeDatabase();
+      db.useOwnVault(scope.spaceId);
+      const { prisma } = db;
+      await storeBotSecret({ prisma, secretStore, scope, destination, plaintext: BOT_SECRET });
       const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
         expect(new Headers(init?.headers).get("Authorization")).toBe(`Bearer ${BOT_SECRET}`);
         return Response.json({
@@ -245,11 +231,11 @@ describe("secrets model-visibility conformance", () => {
         },
         registerRedactions,
       });
+      expect(fetch).toHaveBeenCalledOnce();
       assertNoLeak(result, [BOT_SECRET, `Bearer ${BOT_SECRET}`]);
       expect(registerRedactions).toHaveBeenCalledWith(expect.arrayContaining([BOT_SECRET]));
     });
   });
-
   describe("Pipedream connector OAuth boundary", () => {
     it("redacts access token and client secret from echoed tool results", async () => {
       const accessToken = "pd-access-token-conformance";
@@ -272,12 +258,11 @@ describe("secrets model-visibility conformance", () => {
         vi.fn(async (input: string | URL | Request) => {
           const url = String(input);
           if (url.includes("/v1/oauth/token")) {
-            return Response.json({ access_token: accessToken, expires_in: 3_600 });
+            return Response.json({ access_token: accessToken, expires_in: 3600 });
           }
           throw new Error(`Unexpected fetch ${url}`);
         }),
       );
-
       const connector = new PipedreamConnector({
         clientId: "pd-client-id",
         clientSecret,
@@ -301,7 +286,6 @@ describe("secrets model-visibility conformance", () => {
           },
         ],
       } as AdapterContext;
-
       const events = [];
       for await (const event of connector.execute(
         {
@@ -314,13 +298,11 @@ describe("secrets model-visibility conformance", () => {
       )) {
         events.push(event);
       }
-
       expect(events).toHaveLength(1);
       expect(events[0]?.type).toBe("result");
       assertNoLeak(events, [accessToken, clientSecret]);
     });
   });
-
   describe("MCP connector OAuth boundary", () => {
     it("redacts OAuth tokens and client secrets echoed by tool results", async () => {
       const material: OAuthMaterial = {
@@ -403,7 +385,6 @@ describe("secrets model-visibility conformance", () => {
           return new Response(null, { status: 202 });
         }),
       );
-
       const prisma = {
         mcpServer: NO_SHARED_SERVERS,
         botMcpServer: {
@@ -430,7 +411,6 @@ describe("secrets model-visibility conformance", () => {
         botId: "bot-1",
         signal: new AbortController().signal,
       } as never;
-
       const events = [];
       for await (const event of connector.execute(
         {
@@ -442,13 +422,11 @@ describe("secrets model-visibility conformance", () => {
       )) {
         events.push(event);
       }
-
       expect(events[0]).toMatchObject({ type: "result" });
       assertNoLeak(events, [OAUTH_ACCESS, OAUTH_REFRESH, OAUTH_CLIENT_SECRET, "mcp-static-token"]);
       await connector.close();
     });
   });
-
   describe("Composio pattern redaction", () => {
     it("redacts API keys and Bearer tokens from connector errors", () => {
       const message = sanitizeIntegrationError(
@@ -460,7 +438,6 @@ describe("secrets model-visibility conformance", () => {
       expect(message).toContain("[redacted]");
     });
   });
-
   describe("model-visible review and approval payloads", () => {
     it("redacts secrets from approval ask blocks and auto-review tool args", () => {
       const secrets = [OAUTH_ACCESS, OAUTH_CLIENT_SECRET, BOT_SECRET];
@@ -471,7 +448,6 @@ describe("secrets model-visibility conformance", () => {
       };
       const ask = buildApprovalAskBlock("effect-1", "gmail_send_email", args, secrets);
       assertNoLeak(ask, secrets);
-
       const reviewArgs = redactToolArgsForReview(args, secrets);
       assertNoLeak(reviewArgs, secrets);
     });

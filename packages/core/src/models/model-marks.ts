@@ -89,6 +89,9 @@ const MAKERS: Record<string, string> = {
   xai: "xai",
   grok: "xai",
   qwen: "qwen",
+  qwentokenplan: "qwen",
+  qwentokenplancn: "qwen",
+  qwentokenplanindividual: "qwen",
   moonshot: "moonshot",
   moonshotai: "moonshot",
   kimi: "moonshot",
@@ -100,21 +103,32 @@ const fold = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /**
  * The mark of the company that made a model: named by its id's prefix ("anthropic/…" through a
- * router), then its catalog label's ("Anthropic: …"), then the provider that runs it.
+ * router), its catalog label's ("Anthropic: …"), or a known family in a local id ("qwen3:4b").
  */
-export function modelMark(model: {
+export type ModelIdentity = {
   provider?: string | null;
   modelId?: string | null;
   modelLabel?: string | null;
-}): ModelMark | undefined {
+};
+
+export function modelMakerId(model: ModelIdentity): string | undefined {
   const names = [
     model.modelId?.includes("/") ? model.modelId.split("/")[0] : undefined,
     model.modelLabel?.match(/^([^:]+): /)?.[1],
+    model.modelId
+      ?.split("/")
+      .at(-1)
+      ?.match(/^(claude|deepseek|gemini|grok|llama|qwen)(?=\d|[-_.:]|$)/i)?.[1],
     model.provider,
   ];
   for (const name of names) {
     const maker = name ? MAKERS[fold(name)] : undefined;
-    if (maker) return MARKS[maker];
+    if (maker) return maker;
   }
   return undefined;
+}
+
+export function modelMark(model: ModelIdentity): ModelMark | undefined {
+  const maker = modelMakerId(model);
+  return maker ? MARKS[maker] : undefined;
 }

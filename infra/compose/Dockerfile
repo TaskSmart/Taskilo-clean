@@ -22,6 +22,7 @@ COPY --chmod=755 apps/www/package.json apps/www/
 COPY --chmod=755 packages/adapter-kit/package.json packages/adapter-kit/
 COPY --chmod=755 packages/adapters/package.json packages/adapters/
 COPY --chmod=755 packages/auth/package.json packages/auth/
+COPY --chmod=755 packages/brand/package.json packages/brand/
 COPY --chmod=755 packages/chat-ui/package.json packages/chat-ui/
 COPY --chmod=755 packages/contracts/package.json packages/contracts/
 COPY --chmod=755 packages/core/package.json packages/core/
@@ -44,6 +45,17 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm install --frozen-lo
   --filter="@rakazo/api..." --filter="@rakazo/worker..." \
   --filter="@rakazo/web..." --filter="@rakazo/sandbox-supervisor..."
 
+# Optional staging site. Serve only the compiled public assets at runtime.
+FROM manifests AS marketing-build
+ENV ASTRO_TELEMETRY_DISABLED=1
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm install --frozen-lockfile \
+  --store-dir=/pnpm/store --cpu=current --os=current --filter=. --filter="@rakazo/www..."
+COPY --chmod=755 . .
+RUN pnpm --filter @rakazo/www build
+
+FROM caddy:2@sha256:df7f1c2fb114453b951de51a98efc010db1655a92c2e86be6706714e2417a78d AS marketing
+COPY --from=marketing-build /app/apps/www/dist/ /srv/
+
 FROM manifests AS build
 # Only what the image runs (api, worker, web, supervisor) and the root build tools, with
 # native binaries for this image's platform alone. Mobile, desktop and the marketing site
@@ -57,7 +69,9 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm install --frozen-lo
 COPY --chmod=755 . .
 RUN pnpm --filter @rakazo/db generate
 RUN pnpm --filter @rakazo/api --filter @rakazo/worker build
+ARG VITE_TASKILO_ADMIN_ORIGIN
 RUN RAKAZO_ALLOW_DEV_SECRETS=1 pnpm --filter @rakazo/web build
+RUN pnpm --filter @rakazo/web build:admin
 # Build and test tooling stays here; the runtime takes its dependencies from the deps stage.
 RUN find . -name node_modules -type d -prune -exec rm -rf {} + \
   && rm -rf apps/desktop apps/mobile apps/www docs examples
@@ -87,6 +101,7 @@ ARG GIT_SHA
 ENV NODE_ENV=production
 ENV EMAIL_COPY_DIR=/app/email-copy
 ENV GIT_SHA=$GIT_SHA
+LABEL org.opencontainers.image.revision=$GIT_SHA
 EXPOSE 3100 5173 7091
 # The signal on which a replaced API lets its chat turns end before it exits (apps/api/src/http/drain.ts).
 # deploy-main.sh sends it only to an API whose image names one.

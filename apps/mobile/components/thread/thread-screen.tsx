@@ -569,16 +569,23 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
             status: bot.status,
           }))
         : [];
+  const composingBotIds = composingBots.split(",");
+  const footerBot = workingBots.length === 1 ? workingBots[0] : undefined;
+  const footerWriting = footerBot && composingBotIds.includes(footerBot.id);
   const workingFooter = (
     <ThreadWorkingFooter
       bots={workingBots.map((bot) => ({
         ...bot,
-        composing: composingBots.split(",").includes(bot.id),
+        composing: composingBotIds.includes(bot.id),
       }))}
       atBottom={!scroll.state.detached}
       label={
         activityLine ??
-        (workingRoutine ? t`Running ${ph({ name: workingRoutine })}…` : t`Thinking…`)
+        (footerWriting
+          ? t`Writing…`
+          : workingRoutine
+            ? t`Running ${ph({ name: workingRoutine })}…`
+            : t`Thinking…`)
       }
     />
   );

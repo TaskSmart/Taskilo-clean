@@ -8,7 +8,7 @@ import type {
   MessagingSendRequest,
   MessagingSurface,
 } from "@rakazo/adapter-kit";
-import { credentialDigest } from "../secrets/credential-digest.js";
+import { createCredentialTagger } from "../secrets/credential-digest.js";
 import { MessagingSendError, messagingAddresses } from "./chat-sdk-surface.js";
 
 type CachedSurface = {
@@ -22,6 +22,7 @@ const MAX_CACHED_SURFACES = 128;
 
 /** Independent Chat SDK instances isolate workspace tokens, caches and dedupe state. */
 export class InstalledMessagingSurface implements MessagingSurface {
+  private readonly credentialTag = createCredentialTagger();
   private readonly surfaces = new Map<string, CachedSurface>();
   private sink: ((event: MessagingInboundEvent) => Promise<void>) | undefined;
   constructor(
@@ -196,7 +197,7 @@ export class InstalledMessagingSurface implements MessagingSurface {
     fn: (surface: MessagingSurface) => Promise<T>,
   ): Promise<T> {
     const retired: CachedSurface[] = [];
-    const digest = credentialDigest(installation.credential);
+    const digest = this.credentialTag(installation.credential);
     let entry = this.surfaces.get(installation.id);
     if (entry && entry.digest !== digest) {
       this.surfaces.delete(installation.id);

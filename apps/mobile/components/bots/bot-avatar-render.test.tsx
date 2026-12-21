@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 
+import { setupI18n } from "@lingui/core";
+import { I18nProvider } from "@lingui/react";
 import {
   avatarIdentitySeed,
-  LOGO_BODY_PATH,
-  logoAvatarFrame,
-  logoAvatarTraits,
   organicAvatarPath,
   seededLogoAvatarColor,
   shippedBotAvatarShapePath,
+  superbotAvatarSvg,
+  TASKILO_REPLY_BEAT_MS,
+  taskiloBotAvatarSvg,
 } from "@rakazo/core";
 import type { ColorTokens } from "@rakazo/ui-tokens";
-import { tokensForAppearance } from "@rakazo/ui-tokens";
+import { lightTokens, tokensForAppearance } from "@rakazo/ui-tokens";
 import type { ReactNode } from "react";
 import { act, createElement, useRef } from "react";
 import type { Root } from "react-dom/client";
@@ -20,16 +22,24 @@ import { AvatarScreenFocus } from "../../lib/bots/avatar-life";
 import { mobileLogoAvatarActivity } from "../../lib/bots/logo-avatar-activity";
 import type { BotAvatarProps } from "./bot-avatar";
 import { BotAvatar } from "./bot-avatar";
+import { BotLookPicker } from "./bot-look-picker";
 
 const nativeProps = vi.hoisted(() => [] as Array<() => Record<string, unknown>>);
 const mobileTokens = vi.hoisted(() => ({ current: undefined as ColorTokens | undefined }));
 const nativeMotion = vi.hoisted(() => ({
   reduced: true,
+  replyElapsed: undefined as number | undefined,
   styles: [] as Array<() => { transform: unknown[] }>,
   timings: [] as number[],
 }));
 
+vi.mock("../ui/menu-picker", () => ({
+  MenuPicker: ({ label, value }: { label: string; value: string }) =>
+    createElement("span", { "aria-label": label }, value),
+}));
+
 vi.mock("react-native", () => ({
+  Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
   View: ({
     children,
     accessibilityLabel,
@@ -53,14 +63,30 @@ vi.mock("react-native", () => ({
     children,
     onPress,
     accessible,
+    accessibilityLabel,
+    accessibilityRole,
+    accessibilityState,
+    disabled,
   }: {
     children?: ReactNode;
     onPress?: () => void;
     accessible?: boolean;
+    accessibilityLabel?: string;
+    accessibilityRole?: string;
+    accessibilityState?: { checked?: boolean };
+    disabled?: boolean;
   }) =>
     createElement(
       "button",
-      { type: "button", onClick: onPress, "data-accessible": String(accessible) },
+      {
+        type: "button",
+        onClick: onPress,
+        disabled,
+        role: accessibilityRole,
+        "aria-label": accessibilityLabel,
+        "aria-checked": accessibilityState?.checked,
+        "data-accessible": String(accessible),
+      },
       children,
     ),
   Image: ({ source }: { source: { uri: string } }) => createElement("img", { src: source.uri }),
@@ -93,6 +119,9 @@ vi.mock("react-native-reanimated", () => {
     withTiming: (value: unknown, options?: { duration: number }) => {
       const duration = options?.duration ?? 0;
       nativeMotion.timings.push(duration);
+      if (value === TASKILO_REPLY_BEAT_MS && nativeMotion.replyElapsed !== undefined) {
+        return nativeMotion.replyElapsed;
+      }
       return value === 1 && duration > 0 && duration < 1000 ? 0.4 : value;
     },
   };
@@ -117,6 +146,7 @@ vi.mock("react-native-svg", () => {
       );
   return {
     default: element("svg"),
+    SvgXml: ({ xml }: { xml: string }) => createElement("div", { "data-robot-svg": xml }),
     Ellipse: element("ellipse"),
     G: element("g"),
     Path: element("path"),
@@ -153,12 +183,8 @@ describe("BotAvatar", () => {
       botId: "bot-1",
       run: { id: "native-run", botId: "bot-1", status: "running", trigger: "user" },
     });
-    render("#10B981", "rakazo");
-    const latestEye = () =>
-      nativeProps
-        .map((sample) => sample())
-        .filter((props) => typeof props.cx === "number")
-        .slice(-2)[0]!;
+    const view = render("#10B981::shape_0", "rakazo");
+    const rest = robotArtwork(view);
     const send = (seq: number, thinking: boolean) =>
       act(() =>
         mobileLogoAvatarActivity.apply("native-test", {
@@ -171,17 +197,14 @@ describe("BotAvatar", () => {
         }),
       );
     send(1, true);
-    const frame = logoAvatarFrame("thinking", logoAvatarTraits("bot-1", "#10B981"), 0, true);
-    expect(latestEye()).toMatchObject({ cx: 40.5 + frame.eyeX, cy: 49 + frame.eyeY });
+    expect(robotArtwork(view)).not.toBe(rest);
     send(2, false);
-    expect(latestEye()).toMatchObject({ cx: 40.5, cy: 49 });
+    expect(robotArtwork(view)).toBe(rest);
   });
 
   it("uses the same shared seed colour as SSR for a bot without a saved colour", () => {
     const node = render("", "rakazo");
-    expect(
-      node.querySelector(`stop[data-stop-color="${seededLogoAvatarColor("bot-1").toLowerCase()}"]`),
-    ).not.toBeNull();
+    expect(robotArtwork(node)).toContain(`fill="${seededLogoAvatarColor("bot-1")}"`);
   });
   let root: Root | undefined;
   let container: HTMLDivElement | undefined;
@@ -194,11 +217,21 @@ describe("BotAvatar", () => {
     vi.unstubAllGlobals();
     nativeProps.length = 0;
     nativeMotion.reduced = true;
+    nativeMotion.replyElapsed = undefined;
     nativeMotion.styles.length = 0;
     nativeMotion.timings.length = 0;
     mobileLogoAvatarActivity.clear();
     mobileTokens.current = undefined;
   });
+
+  function mount(element: ReactNode) {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => root?.render(element));
+    return container;
+  }
 
   function render(
     color: string,
@@ -206,33 +239,83 @@ describe("BotAvatar", () => {
     props: Partial<BotAvatarProps> = {},
     focused = true,
   ) {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
     const avatar = (
       <BotAvatar color={color} avatarSet={avatarSet} identity="bot-1" size={42} {...props} />
     );
-    act(() =>
-      root?.render(
-        focused ? (
-          avatar
-        ) : (
-          <AvatarScreenFocus navigation={{ isFocused: () => false, addListener: () => () => {} }}>
-            {avatar}
-          </AvatarScreenFocus>
-        ),
-      ),
-    );
-    return container;
+    return mount(focused ? avatar : <AvatarScreenFocus value={false}>{avatar}</AvatarScreenFocus>);
   }
+
+  const robotArtwork = (view: HTMLElement) =>
+    view.querySelector("[data-robot-svg]")?.getAttribute("data-robot-svg") ?? "";
 
   const bodies = (view: HTMLElement) =>
     Array.from(view.querySelectorAll("path"), (path) => path.dataset.d);
 
+  it("keeps a saved legacy look on recolor and offers only current accessories", () => {
+    const i18n = setupI18n({ locale: "en", messages: { en: {} } });
+    const onChange = vi.fn();
+    const view = mount(
+      <I18nProvider i18n={i18n}>
+        <BotLookPicker
+          onAvatarSetChange={vi.fn()}
+          value="#FF781C::taskilo_relay"
+          avatarSet="rakazo"
+          onChange={onChange}
+        />
+      </I18nProvider>,
+    );
+    expect(view.querySelectorAll('button[aria-label^="Type "]')).toHaveLength(0);
+    const crown = view.querySelector<HTMLButtonElement>('button[aria-label="Crown"]')!;
+    const blue = view.querySelector<HTMLButtonElement>('button[aria-label="Cobalt Blue"]')!;
+    expect(robotArtwork(crown)).toBe(taskiloBotAvatarSvg("#FF781C", "echo-flat-crown-friendly"));
+    expect(onChange).not.toHaveBeenCalled();
+    act(() => blue.click());
+    expect(onChange).toHaveBeenLastCalledWith("#2A92FE::taskilo_relay");
+    act(() => crown.click());
+    expect(onChange).toHaveBeenLastCalledWith("#FF781C::taskilo_echo-flat-crown-friendly");
+  });
+
+  it("preserves the 3D style and personality when switching accessories on mobile", () => {
+    const i18n = setupI18n({ locale: "en", messages: { en: {} } });
+    const onChange = vi.fn();
+    const view = mount(
+      <I18nProvider i18n={i18n}>
+        <BotLookPicker
+          onAvatarSetChange={vi.fn()}
+          value="#FF781C::taskilo_echo-3d-none-playful"
+          avatarSet="rakazo"
+          onChange={onChange}
+        />
+      </I18nProvider>,
+    );
+    const headphones = view.querySelector<HTMLButtonElement>('button[aria-label="Headphones"]')!;
+    act(() => headphones.click());
+    expect(onChange).toHaveBeenCalledWith("#FF781C::taskilo_echo-3d-headphones-playful");
+  });
+
+  it("picks the Original heart from the same twelve shapes as web", () => {
+    const i18n = setupI18n({ locale: "en", messages: { en: {} } });
+    const onChange = vi.fn();
+    const view = mount(
+      <I18nProvider i18n={i18n}>
+        <BotLookPicker
+          onAvatarSetChange={vi.fn()}
+          value="#FF781C"
+          avatarSet="organic"
+          onChange={onChange}
+        />
+      </I18nProvider>,
+    );
+    expect(view.querySelectorAll('button[aria-label^="Shape "]')).toHaveLength(12);
+    const heart = view.querySelector<HTMLButtonElement>('button[aria-label="Shape 12"]')!;
+    expect(robotArtwork(heart)).toBe(superbotAvatarSvg("#FF781C", "heart", 11));
+    act(() => heart.click());
+    expect(onChange).toHaveBeenCalledWith("#FF781C::shape_11");
+  });
+
   it("preserves the shared native tap reactions on the Rakazo set", () => {
     nativeMotion.reduced = false;
-    const view = render("#3EC5A8", "rakazo", { pokeable: true, motion: "running" });
+    const view = render("#3EC5A8::shape_0", "rakazo", { pokeable: true, motion: "running" });
     const button = view.querySelector("button");
     expect(button).not.toBeNull();
     expect(button!.dataset.accessible).toBe("false");
@@ -251,13 +334,13 @@ describe("BotAvatar", () => {
 
   it("settles an active tap when reduced motion becomes enabled", () => {
     nativeMotion.reduced = false;
-    const view = render("#3EC5A8", "rakazo", { pokeable: true, motion: "running" });
+    const view = render("#3EC5A8::shape_0", "rakazo", { pokeable: true, motion: "running" });
     act(() => view.querySelector("button")!.click());
     nativeMotion.reduced = true;
     act(() =>
       root?.render(
         <BotAvatar
-          color="#3EC5A8"
+          color="#3EC5A8::shape_0"
           avatarSet="rakazo"
           identity="bot-1"
           size={42}
@@ -277,7 +360,7 @@ describe("BotAvatar", () => {
   it.each(["reduced", "offscreen", "static"])("keeps tap motion still when %s", (condition) => {
     nativeMotion.reduced = condition === "reduced";
     const view = render(
-      "#3EC5A8",
+      "#3EC5A8::shape_0",
       "rakazo",
       { pokeable: true, motion: condition === "static" ? "static" : "running" },
       condition !== "offscreen",
@@ -313,13 +396,10 @@ describe("BotAvatar", () => {
     expect(view.querySelectorAll("rect")).toHaveLength(2);
     expect(view.querySelector("ellipse")).toBeNull();
   });
-  it("draws the explicitly selected Rakazo set as paths and gradients without a raster image", () => {
+  it("draws a bot with a saved color as the Taskilo bookmark", () => {
     const view = render("#3EC5A8", "rakazo");
-    expect(bodies(view)).toContain(LOGO_BODY_PATH);
-    expect(bodies(view)).not.toContain(organicAvatarPath(avatarIdentitySeed("bot-1")));
+    expect(robotArtwork(view)).toBe(taskiloBotAvatarSvg("#3EC5A8", "bookmark"));
     expect(view.querySelector("img, image")).toBeNull();
-    expect(view.querySelectorAll("ellipse")).toHaveLength(2);
-    expect(view.querySelector("radialGradient")).not.toBeNull();
   });
 
   it("keeps a custom picture when the stored set is Rakazo", () => {
@@ -328,12 +408,12 @@ describe("BotAvatar", () => {
     expect(bodies(view)).toEqual([]);
   });
 
-  it("keeps an explicitly selected original shape when the stored set is Rakazo", () => {
-    const view = render("#8B5CF6::shape_3", "rakazo");
-    expect(bodies(view)).toEqual([shippedBotAvatarShapePath(3)]);
+  it("draws the Taskilo type mapped from a saved shape index", () => {
+    const view = render("#8B5CF6::shape_11", "rakazo");
+    expect(robotArtwork(view)).toBe(taskiloBotAvatarSvg("#A97EFE", "cap"));
   });
-  it("updates native SVG hosts with finite six-value matrices and numeric eye props", () => {
-    render("#3EC5A8", "rakazo");
+  it("updates native SVG hosts with finite six-value matrices", () => {
+    render("#3EC5A8::shape_0", "rakazo");
     const updates = nativeProps.map((sample) => sample());
     const matrices = updates.flatMap((update) =>
       Array.isArray(update.matrix) ? [update.matrix] : [],
@@ -343,15 +423,49 @@ describe("BotAvatar", () => {
       expect(matrix).toHaveLength(6);
       expect(matrix.every(Number.isFinite)).toBe(true);
     }
-    expect(updates.filter((update) => "cx" in update)).toHaveLength(2);
     expect(updates.every((update) => !("transform" in update))).toBe(true);
   });
 
   it("keeps eyes legible on a saved dark body in the light theme", () => {
-    const view = render("#101014", "rakazo");
+    const view = render("#101014::shape_0", "rakazo");
+    expect(robotArtwork(view).match(/<circle[^>]+>/g)).toEqual([
+      expect.stringContaining(`fill="${lightTokens.background}"`),
+      expect.stringContaining(`fill="${lightTokens.background}"`),
+    ]);
+  });
+
+  it("animates a replying Taskilo avatar without a motion override", () => {
+    nativeMotion.reduced = false;
+    nativeMotion.replyElapsed = TASKILO_REPLY_BEAT_MS * 0.31;
+    mobileLogoAvatarActivity.hydrate("native-test", {
+      threadId: "native-thread",
+      cursor: 0,
+      botId: "bot-1",
+      run: { id: "native-run", botId: "bot-1", status: "running", trigger: "user" },
+    });
+    const view = render("#FF781C::taskilo_bookmark", "rakazo");
+    expect(nativeMotion.timings.every((duration) => duration > 1_000)).toBe(true);
+    act(() =>
+      mobileLogoAvatarActivity.apply("native-test", {
+        threadId: "native-thread",
+        seq: 1,
+        botId: "bot-1",
+        runId: "native-run",
+        type: "thread.progress",
+        payload: { shown: true, streaming: true, text: "A reply" },
+      }),
+    );
+    expect(view.querySelectorAll("ellipse")).toHaveLength(2);
+    expect(nativeMotion.timings.some((duration) => duration >= 24_000)).toBe(true);
+    expect(nativeMotion.timings.some((duration) => duration > 0 && duration <= 360)).toBe(true);
+    const updates = nativeProps.map((sample) => sample());
+    expect(updates.some(({ ry }) => typeof ry === "number" && ry > 0)).toBe(true);
     expect(
-      Array.from(view.querySelectorAll("ellipse"), (eye) => eye.getAttribute("data-fill")),
-    ).toEqual(["#FFF", "#FFF"]);
+      updates.some(({ matrix }) => Array.isArray(matrix) && matrix[0] === 1 && matrix[3] < 1),
+    ).toBe(true);
+    expect(
+      updates.some(({ matrix }) => Array.isArray(matrix) && matrix[0] < 1 && matrix[5] < -6),
+    ).toBe(true);
   });
 
   it.each([

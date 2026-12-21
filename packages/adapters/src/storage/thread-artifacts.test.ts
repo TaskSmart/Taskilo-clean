@@ -4,10 +4,15 @@ import type {
   ComputerRef,
   SandboxProvider,
 } from "@rakazo/adapter-kit";
+
 import type { MessageBlock } from "@rakazo/contracts";
+
 import { ATTACHMENT_MAX_COUNT } from "@rakazo/contracts";
+
 import type { PrismaClient } from "@rakazo/db";
+
 import { describe, expect, it, vi } from "vitest";
+
 import {
   attachWorkspaceFileToThread,
   createEarlierFileQueue,
@@ -15,7 +20,9 @@ import {
   materializeCurrentTurnFiles,
   materializeEarlierFiles,
   materializeRecentThreadFiles,
+  storeMcpAppHtml,
 } from "./thread-artifacts.js";
+
 import {
   currentTurnFilesInstruction,
   recentThreadFilesInstruction,
@@ -70,6 +77,7 @@ describe("current-turn thread files", () => {
     );
     expect(result.block).toMatchObject({ name: expectedName, mimeType: "application/pdf" });
   });
+
   it("signals the Space's artifacts after a file is attached", async () => {
     const artifact = {
       findFirst: vi.fn().mockResolvedValue(null),
@@ -98,6 +106,7 @@ describe("current-turn thread files", () => {
     );
     expect(publishSpaceChange).toHaveBeenCalledExactlyOnceWith("space", "artifacts");
   });
+
   it("rejects generated output above a lower configured attachment limit before storage", async () => {
     const put = vi.fn();
     await expect(
@@ -120,6 +129,7 @@ describe("current-turn thread files", () => {
     ).rejects.toThrow("attachment limit");
     expect(put).not.toHaveBeenCalled();
   });
+
   it("does not start the computer for a turn without attachments", async () => {
     const computer = vi.fn(async () => ({}) as ComputerRef);
     const files = await materializeCurrentTurnFiles(
@@ -145,6 +155,7 @@ describe("current-turn thread files", () => {
     expect(files).toEqual([]);
     expect(computer).not.toHaveBeenCalled();
   });
+
   it("materializes uploads above 10 MiB when allowed by the server", async () => {
     const bytes = new Uint8Array(11 * 1024 * 1024);
     const writeFile = vi.fn().mockResolvedValue(undefined);
@@ -253,6 +264,7 @@ describe("current-turn thread files", () => {
       expect(onAttached).toHaveBeenCalledTimes(1);
     },
   );
+
   it("removes stored bytes when artifact metadata cannot be created", async () => {
     const remove = vi.fn().mockResolvedValue(undefined);
     const failure = new Error("database unavailable");
@@ -261,7 +273,6 @@ describe("current-turn thread files", () => {
       create: vi.fn().mockRejectedValue(failure),
     };
     const tx = { artifact, $queryRaw: vi.fn().mockResolvedValue([{ lock: "1" }]) };
-
     await expect(
       attachWorkspaceFileToThread(
         {
@@ -292,6 +303,86 @@ describe("current-turn thread files", () => {
   });
 
   it.each([
+    ["application/pdf", ".pdf"],
+    ["application/zip", ".zip"],
+  ])(
+    "copies %s attachments into the bot workspace and describes their paths",
+    async (mimeType, extension) => {
+      const findMany = vi.fn().mockResolvedValue([
+        {
+          id: "artifact-1",
+          spaceId: "workspace-1",
+          botId: "bot-1",
+          name: `../quarterly report${extension}`,
+          mimeType,
+          size: 4,
+          storageKey: "stored-1",
+        },
+      ]);
+      const get = vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3, 4]));
+      const writeFile = vi.fn().mockResolvedValue(undefined);
+      const markWorkspaceDirty = vi.fn();
+      const context: AdapterContext & {
+        botId: string;
+      } = {
+        operationId: "run-1",
+        traceId: "run-1",
+        spaceId: "workspace-1",
+        userId: "user-1",
+        botId: "bot-1",
+        runId: "run-1",
+        signal: new AbortController().signal,
+      };
+      const computer: ComputerRef = {
+        id: "computer-1",
+        botId: "bot-1",
+        kind: "fake",
+        providerRef: "fake-1",
+      };
+      const blocks: MessageBlock[] = [
+        {
+          kind: "file",
+          artifactId: "artifact-1",
+          name: `../quarterly report${extension}`,
+          mimeType,
+          size: 4,
+        },
+      ];
+      const files = await materializeCurrentTurnFiles(
+        {
+          prisma: { artifact: { findMany } } as unknown as PrismaClient,
+          artifacts: { get } as unknown as ArtifactStore,
+          sandbox: { writeFile } as unknown as SandboxProvider,
+        },
+        blocks,
+        { context, computer: async () => computer, computerMode: "team", markWorkspaceDirty },
+      );
+      expect(get).toHaveBeenCalledWith("stored-1", context);
+      expect(writeFile).toHaveBeenCalledWith(
+        computer,
+        {
+          path: `bots/bot-1/attachments/artifact-1${extension}`,
+          content: new Uint8Array([1, 2, 3, 4]),
+        },
+        context,
+      );
+      expect(markWorkspaceDirty).toHaveBeenCalledOnce();
+      expect(markWorkspaceDirty.mock.invocationCallOrder[0]).toBeLessThan(
+        writeFile.mock.invocationCallOrder[0]!,
+      );
+      expect(files).toEqual([
+        {
+          name: `../quarterly report${extension}`,
+          mimeType,
+          size: 4,
+          path: `attachments/artifact-1${extension}`,
+        },
+      ]);
+      expect(currentTurnFilesInstruction(files)).toContain(`"attachments/artifact-1${extension}"`);
+    },
+  );
+
+  it.each([
     ["video/mp4", ".mp4"],
     ["audio/mpeg", ".mp3"],
     ["audio/wav", ".wav"],
@@ -318,7 +409,9 @@ describe("current-turn thread files", () => {
       const get = vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3, 4]));
       const writeFile = vi.fn().mockResolvedValue(undefined);
       const markWorkspaceDirty = vi.fn();
-      const context: AdapterContext & { botId: string } = {
+      const context: AdapterContext & {
+        botId: string;
+      } = {
         operationId: "run-1",
         traceId: "run-1",
         spaceId: "workspace-1",
@@ -342,7 +435,6 @@ describe("current-turn thread files", () => {
           size: 4,
         },
       ];
-
       const files = await materializeCurrentTurnFiles(
         {
           prisma: { artifact: { findMany } } as unknown as PrismaClient,
@@ -352,7 +444,6 @@ describe("current-turn thread files", () => {
         blocks,
         { context, computer: async () => computer, computerMode: "team", markWorkspaceDirty },
       );
-
       expect(get).toHaveBeenCalledWith("stored-1", context);
       expect(writeFile).toHaveBeenCalledWith(
         computer,
@@ -425,7 +516,6 @@ describe("current-turn thread files", () => {
         computerMode: "team",
       },
     );
-
     expect(get).toHaveBeenCalledWith("stored-image-1", expect.objectContaining({ botId: "bot-1" }));
     expect(writeFile).toHaveBeenCalledWith(
       expect.objectContaining({ id: "computer-1" }),
@@ -435,6 +525,61 @@ describe("current-turn thread files", () => {
     expect(files).toEqual([
       { name: "photo.png", mimeType: "image/png", size: 4, path: "attachments/image-1.png" },
     ]);
+  });
+});
+
+describe("MCP app artifact ownership", () => {
+  const input = {
+    spaceId: "space-1",
+    userId: "user-1",
+    botId: "bot-1",
+    groupId: "group-1",
+    runId: "run-1",
+    operationId: "call-1:app",
+    server: "Forecast",
+    html: "<p>Weather</p>",
+  };
+  it("deduplicates only within the same owner and conversation", async () => {
+    const artifact = { findFirst: vi.fn().mockResolvedValue({ id: "existing" }) };
+    const put = vi.fn();
+    expect(
+      await storeMcpAppHtml({ prisma: { artifact } as never, artifacts: { put } as never }, input),
+    ).toBe("existing");
+    expect(artifact.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          spaceId: "space-1",
+          userId: "user-1",
+          botId: "bot-1",
+          groupId: "group-1",
+          mimeType: "text/html;profile=mcp-app",
+        }),
+      }),
+    );
+    expect(put).not.toHaveBeenCalled();
+  });
+  it("removes the encrypted blob if metadata cannot be stored", async () => {
+    const failure = new Error("database unavailable");
+    const artifact = {
+      findFirst: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockRejectedValue(failure),
+    };
+    const put = vi.fn().mockResolvedValue({ id: "stored-html" });
+    const remove = vi.fn().mockResolvedValue(undefined);
+    await expect(
+      storeMcpAppHtml(
+        { prisma: { artifact } as never, artifacts: { put, remove } as never },
+        input,
+      ),
+    ).rejects.toBe(failure);
+    expect(put).toHaveBeenCalledWith(
+      expect.objectContaining({ mimeType: "text/html;profile=mcp-app" }),
+      expect.objectContaining({ spaceId: "space-1", userId: "user-1", botId: "bot-1" }),
+    );
+    expect(remove).toHaveBeenCalledWith(
+      "stored-html",
+      expect.objectContaining({ spaceId: "space-1" }),
+    );
   });
 });
 
@@ -494,7 +639,6 @@ describe("recent thread files", () => {
       expect(recentThreadFilesInstruction(files)).toContain('"attachments/notes.txt"');
     },
   );
-
   it.each([4, 10])(
     "lists and copies the same newest files up to the configured count %i",
     async (maxAttachmentsPerMessage) => {
@@ -511,10 +655,19 @@ describe("recent thread files", () => {
         maxAttachmentsPerMessage,
         prisma: {
           artifact: {
-            findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
-              blocks
-                .filter((b) => where.id.in.includes(b.artifactId))
-                .map((b) => ({ ...b, id: b.artifactId, size: 1, storageKey: b.artifactId })),
+            findMany: vi.fn(
+              async ({
+                where,
+              }: {
+                where: {
+                  id: {
+                    in: string[];
+                  };
+                };
+              }) =>
+                blocks
+                  .filter((b) => where.id.in.includes(b.artifactId))
+                  .map((b) => ({ ...b, id: b.artifactId, size: 1, storageKey: b.artifactId })),
             ),
           },
         } as unknown as PrismaClient,
@@ -551,7 +704,6 @@ describe("recent thread files", () => {
       expect(writeFile.mock.calls.map(([, file]) => file.path)).toEqual(expected);
     },
   );
-
   it.each([1, 3])("counts successful files within %s eligible turns", async (maxTurns) => {
     const block = (id: string): MessageBlock => ({
       kind: "file",
@@ -560,14 +712,23 @@ describe("recent thread files", () => {
       mimeType: "text/plain",
       size: 3,
     });
-    const findMany = vi.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
-      where.id.in.map((id) => ({
-        id,
-        name: `${id}.txt`,
-        mimeType: "text/plain",
-        size: 3,
-        storageKey: id,
-      })),
+    const findMany = vi.fn(
+      async ({
+        where,
+      }: {
+        where: {
+          id: {
+            in: string[];
+          };
+        };
+      }) =>
+        where.id.in.map((id) => ({
+          id,
+          name: `${id}.txt`,
+          mimeType: "text/plain",
+          size: 3,
+          storageKey: id,
+        })),
     );
     const get = vi.fn(async (id: string) => {
       if (id.startsWith("missing")) throw new Error("unreadable");
@@ -627,7 +788,6 @@ describe("recent thread files", () => {
       ...(maxTurns === 1 ? [] : ["first", "second", "last"]),
     ]);
   });
-
   it.each([
     [2, ["upload.png"]],
     [3, []],
@@ -692,20 +852,28 @@ describe("recent thread files", () => {
       expect(files.map((file) => file.name)).toEqual(listed);
     },
   );
-
   it("copies attachments from earlier turns the run is answering, skipping unreadable ones", async () => {
-    const findMany = vi.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
-      where.id.in[0] === "image-1"
-        ? [
-            {
-              id: "image-1",
-              name: "screenshot.png",
-              mimeType: "image/png",
-              size: 3,
-              storageKey: "stored-image-1",
-            },
-          ]
-        : [],
+    const findMany = vi.fn(
+      async ({
+        where,
+      }: {
+        where: {
+          id: {
+            in: string[];
+          };
+        };
+      }) =>
+        where.id.in[0] === "image-1"
+          ? [
+              {
+                id: "image-1",
+                name: "screenshot.png",
+                mimeType: "image/png",
+                size: 3,
+                storageKey: "stored-image-1",
+              },
+            ]
+          : [],
     );
     const writeFile = vi.fn().mockResolvedValue(undefined);
     const context = {
@@ -754,7 +922,6 @@ describe("recent thread files", () => {
         maxTurns: 3,
       },
     );
-
     expect(writeFile).toHaveBeenCalledOnce();
     expect(writeFile).toHaveBeenCalledWith(
       expect.objectContaining({ id: "computer-1" }),
@@ -833,7 +1000,6 @@ describe("earlier file queue", () => {
     mimeType: "text/markdown",
     size: 1,
   });
-
   it("keeps the newest listings, once each, and queues a file again after it was taken", () => {
     const queue = createEarlierFileQueue(2);
     queue.add([file("a"), file("b"), file("a")]);
@@ -844,7 +1010,6 @@ describe("earlier file queue", () => {
     queue.add([file("a")]);
     expect(queue.take().map((f) => f.artifactId)).toEqual(["a"]);
   });
-
   it("skips files already copied to this computer until a new one starts", () => {
     const queue = createEarlierFileQueue();
     queue.add([file("a"), file("b")]);

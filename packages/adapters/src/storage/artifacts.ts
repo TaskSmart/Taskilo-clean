@@ -92,6 +92,13 @@ export class LocalArtifactStore implements ArtifactStore {
 
   async put(artifact: ArtifactPut, context: AdapterContext) {
     const id = randomUUID();
+    await this.putReserved(id, artifact, context);
+    return { id, hash: String(artifact.bytes.byteLength) };
+  }
+
+  async putReserved(id: string, artifact: ArtifactPut, context: AdapterContext): Promise<void> {
+    if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id))
+      throw new Error("Invalid reserved artifact id");
     const dir = path.join(this.root, "artifacts", context.spaceId);
     await mkdir(dir, { recursive: true });
     const key = this.keys?.encryptWrites ? await this.keys.current(context.spaceId) : undefined;
@@ -102,7 +109,6 @@ export class LocalArtifactStore implements ArtifactStore {
     } finally {
       await handle.close();
     }
-    return { id, hash: String(artifact.bytes.byteLength) };
   }
 
   async get(id: string, context: AdapterContext) {

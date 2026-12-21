@@ -31,24 +31,39 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, FileUp, Plus } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useSpaceQueries } from "../../lib/query/query";
+
+import type { rpc } from "../../lib/query/rpc";
 import { useSpaceRpc } from "../../lib/query/space-rpc";
 import { errorCode, errorText } from "../../lib/query/user-error";
+
 import { useIdentityConfirmation } from "../account/ConfirmIdentityDialog";
+
 import { useOwnSpaces } from "../integrations/space-availability";
+
 import { BotEmailAddresses } from "./BotEmailAddresses";
+
 import { useVaultKindLabels, useVaultSubtitle, VaultTile } from "./kinds";
+
 import { VaultImportPage } from "./VaultImport";
+
 import { VaultItemDetail } from "./VaultItemDetail";
+
 import type { VaultEditorInitial, VaultEditorResult } from "./VaultItemEditor";
+
 import { VaultItemEditorPage } from "./VaultItemEditor";
 
 export { REVEAL_MS } from "./VaultItemDetail";
 
 /** Filters and search appear only once a vault holds enough to need them. */
 const SEARCH_FROM = 8;
+
 const REVEAL_CANCELLED = new Error("Reveal cancelled");
 
-type Editing = { kind: VaultKind; mode: "new" | "edit"; initial?: VaultEditorInitial };
+type Editing = {
+  kind: VaultKind;
+  mode: "new" | "edit";
+  initial?: VaultEditorInitial;
+};
 
 /** The items in the account's vault, or in the bound Space's own once it customizes them. */
 export function VaultSettings({
@@ -91,15 +106,16 @@ export function VaultSettings({
   const { withIdentityConfirmation, identityDialog } = useIdentityConfirmation();
   const revealAttempt = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
-  const [importing, setImporting] = useState<{ read: number; csv: VaultCsv } | null>(null);
+  const [importing, setImporting] = useState<{
+    read: number;
+    csv: VaultCsv;
+  } | null>(null);
   // Counts file picks: only the last one's read is shown, whichever finishes first.
   const reads = useRef(0);
-
   useEffect(() => {
     onBusyChange?.(busy);
   }, [busy, onBusyChange]);
   useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
-
   async function refresh() {
     try {
       await fetchFresh(queryClient, list);
@@ -108,9 +124,7 @@ export function VaultSettings({
       return false;
     }
   }
-
   const activityKey = (name: string) => queries.vault.activity.queryKey({ input: { scope, name } });
-
   async function save(result: VaultEditorResult) {
     setBusy(true);
     let saved: BotSecretMetadata;
@@ -147,7 +161,6 @@ export function VaultSettings({
       setDetailError(notice);
     }
   }
-
   // Read on this device: the export file itself is never uploaded.
   async function readExport(file: File | undefined) {
     if (!file) return;
@@ -161,7 +174,6 @@ export function VaultSettings({
         : { error: file.size > VAULT_IMPORT_FILE_LIMIT ? "too_large" : "unreadable" };
     if (read === reads.current) setImporting({ read, csv });
   }
-
   async function importRows(rows: Parameters<typeof rpc.vault.import>[0]["rows"]) {
     setBusy(true);
     try {
@@ -171,7 +183,6 @@ export function VaultSettings({
       await refresh();
     }
   }
-
   async function reveal(name: string): Promise<VaultRevealed | null> {
     setDetailError(null);
     const attempt = revealAttempt.current;
@@ -193,13 +204,11 @@ export function VaultSettings({
       return null;
     }
   }
-
   /** Leaves the opened item; a reveal still waiting for it is dropped. */
   function closeItem() {
     revealAttempt.current += 1;
     setOpened(null);
   }
-
   async function remove(name: string) {
     if (busy) return false;
     setDetailError(null);
@@ -223,7 +232,6 @@ export function VaultSettings({
     }
     return true;
   }
-
   function startEdit(item: BotSecretMetadata, revealed?: VaultRevealed) {
     if (!item.auth) return;
     const kind = vaultKind(item.auth.type);
@@ -250,14 +258,12 @@ export function VaultSettings({
       },
     });
   }
-
   // A new item can be limited to chosen bots unless the saved ones show this server can't.
   const newItem = (kind: VaultKind): Editing => ({
     kind,
     mode: "new",
     ...(vaultBotsChoosable(items) ? { initial: { access: { allBots: true, botIds: [] } } } : {}),
   });
-
   const contacts = (items ?? []).flatMap((item) =>
     item.auth?.type === "contact" ? [{ name: item.name, title: item.title }] : [],
   );
@@ -278,7 +284,6 @@ export function VaultSettings({
         )),
   );
   const openedItem = items?.find((item) => item.name === opened);
-
   // Bots are offered once it's known this Space can use them, even in an editor already open.
   const editingInitial = editing?.initial && {
     ...editing.initial,
@@ -354,7 +359,6 @@ export function VaultSettings({
         {identityDialog}
       </section>
     );
-
   return (
     <section data-testid="vault" className="space-y-3">
       <div className="flex items-center justify-between gap-3 px-3.5">

@@ -43,7 +43,7 @@ export function mountAuditExportRoute(
       headers: {
         ...headers,
         "content-type": "application/x-ndjson",
-        "content-disposition": `attachment; filename="rakazo-audit-log-${new Date().toISOString().slice(0, 10)}.jsonl"`,
+        "content-disposition": `attachment; filename="taskilo-audit-log-${new Date().toISOString().slice(0, 10)}.jsonl"`,
       },
     });
   });

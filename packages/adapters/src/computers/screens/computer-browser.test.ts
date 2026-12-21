@@ -1,12 +1,18 @@
 import type { AdapterContext, ComputerRef, PageBrowserCommand } from "@rakazo/adapter-kit";
+
 import * as Logging from "@rakazo/logging";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
+
 import {
   createBrowserProvider,
   resolveBrowserProviderKind,
 } from "../../browser/browser-provider-factory.js";
+
 import { FakeBrowserProvider } from "../../browser/fake-browser.js";
+
 import { pageBrowserSessionKey } from "../../browser/page-browser-session.js";
+
 import { ComputerBrowserProvider } from "./computer-browser.js";
 
 const baseContext: AdapterContext = {
@@ -32,7 +38,6 @@ describe("browser provider factory", () => {
     if (previous === undefined) delete process.env.BROWSER_PROVIDER;
     else process.env.BROWSER_PROVIDER = previous;
   });
-
   it("defaults production kind to computer, not fake", () => {
     delete process.env.BROWSER_PROVIDER;
     expect(resolveBrowserProviderKind({})).toBe("computer");
@@ -41,7 +46,6 @@ describe("browser provider factory", () => {
     // API/worker pass undefined kind with a sandbox; still computer.
     expect(createBrowserProvider(undefined, {}).describe().id).toBe("computer");
   });
-
   it("selects fake or emulator only when BROWSER_PROVIDER asks for them", () => {
     expect(resolveBrowserProviderKind({ BROWSER_PROVIDER: "fake" })).toBe("fake");
     expect(createBrowserProvider("fake").describe().id).toBe("fake");
@@ -248,16 +252,13 @@ describe("page browser session isolation", () => {
     };
     const first = { ...baseContext, botId: "bot-a", screenLeaseId: "run-1:1", runId: "run-1" };
     const resumed = { ...baseContext, botId: "bot-a", screenLeaseId: "run-1:8", runId: "run-1" };
-
     expect(pageBrowserSessionKey(computer, first)).toBe(pageBrowserSessionKey(computer, resumed));
     expect(pageBrowserSessionKey(computer, first)).toBe("team-computer::bot-a");
-
     await browser.navigate(computer, { url: "https://example.test/a" }, first);
     const snap = await browser.snapshot(computer, {}, resumed);
     expect(snap.url).toBe("https://example.test/a");
     expect(snap.elements.find((el) => el.name.includes("Secret"))?.value).toBe("from-bot-a");
   });
-
   it("keeps Team bots on the same computer in separate sessions", async () => {
     const browser = new FakeBrowserProvider({ pages });
     // Production Team computers share computer.botId (home key) across bots.
@@ -269,16 +270,13 @@ describe("page browser session isolation", () => {
     };
     const contextA = { ...baseContext, botId: "bot-a" };
     const contextB = { ...baseContext, botId: "bot-b" };
-
     expect(pageBrowserSessionKey(shared, contextA)).not.toBe(
       pageBrowserSessionKey(shared, contextB),
     );
-
     await browser.navigate(shared, { url: "https://example.test/a" }, contextA);
     const snapA = await browser.snapshot(shared, {}, contextA);
     const secret = snapA.elements.find((el) => el.name.includes("Secret"));
     expect(secret?.value).toBe("from-bot-a");
-
     // Bot B has not navigated; its session must not see bot A's page.
     const snapB = await browser.snapshot(shared, {}, contextB);
     expect(snapB.url).toBe("about:blank");
@@ -420,10 +418,22 @@ describe("page browser safety", () => {
     expect(result).toMatchObject({ downloads, note });
   });
 
+  const protectedSnapshot = {
+    ok: true,
+    url: "https://login.example.test/",
+    title: "Sign in",
+    tree: "",
+    elements: [],
+    protectedLoginFields: true,
+  };
+
   it("reports a refused saved-login fill as settled, without desktop tools", async () => {
     const error = "The page is not on the site this login was saved for.";
     const provider = new ComputerBrowserProvider({
-      liveDriver: async () => ({ ok: false, completed: 1, uncertain: false, error }),
+      liveDriver: async (_, request) =>
+        request.command === "snapshot"
+          ? protectedSnapshot
+          : { ok: false, completed: 1, uncertain: false, error },
     });
     const result = await provider.act(
       computer,
@@ -599,7 +609,6 @@ describe("page browser safety", () => {
     const clean = { ok: true, url: "https://example.test/", title: "Home", purchase: null };
     const actions = [{ kind: "click", ref: "e1" }];
     const probe = { command: "purchase_check", actions };
-
     it("probes once more and lets the click through when the page then answers", async () => {
       const liveDriver = vi.fn().mockResolvedValueOnce(timedOut).mockResolvedValueOnce(clean);
       const provider = new ComputerBrowserProvider({ liveDriver });
@@ -608,7 +617,6 @@ describe("page browser safety", () => {
       });
       expect(liveDriver.mock.calls.map((call) => call[1])).toEqual([probe, probe]);
     });
-
     it("still refuses when the second probe times out too", async () => {
       const liveDriver = vi.fn().mockResolvedValue(timedOut);
       const provider = new ComputerBrowserProvider({ liveDriver });
@@ -617,7 +625,6 @@ describe("page browser safety", () => {
       );
       expect(liveDriver).toHaveBeenCalledTimes(2);
     });
-
     it("does not probe again once the run is stopped", async () => {
       const controller = new AbortController();
       const liveDriver = vi.fn(async () => {
@@ -634,7 +641,6 @@ describe("page browser safety", () => {
       ).rejects.toThrow();
       expect(liveDriver).toHaveBeenCalledTimes(1);
     });
-
     it("retries no other failure, and a computer that cannot check still answers none", async () => {
       for (const error of [
         "Page browser unavailable or interrupted",
@@ -666,14 +672,17 @@ describe("page browser safety", () => {
       field: "password" as const,
     };
     const withTree = new ComputerBrowserProvider({
-      liveDriver: async () => ({
-        ok: false,
-        completed: 0,
-        uncertain: false,
-        error,
-        tree: '- textbox "Password" [e2]',
-        elements,
-      }),
+      liveDriver: async (_, request) =>
+        request.command === "snapshot"
+          ? protectedSnapshot
+          : {
+              ok: false,
+              completed: 0,
+              uncertain: false,
+              error,
+              tree: '- textbox "Password" [e2]',
+              elements,
+            },
     });
     expect(await withTree.act(computer, { actions: [fill] }, baseContext)).toMatchObject({
       ok: false,
@@ -683,7 +692,10 @@ describe("page browser safety", () => {
       elements,
     });
     const elementsOnly = new ComputerBrowserProvider({
-      liveDriver: async () => ({ ok: false, completed: 0, uncertain: false, error, elements }),
+      liveDriver: async (_, request) =>
+        request.command === "snapshot"
+          ? protectedSnapshot
+          : { ok: false, completed: 0, uncertain: false, error, elements },
     });
     const result = await elementsOnly.act(computer, { actions: [fill] }, baseContext);
     expect(result).toMatchObject({
@@ -701,3 +713,49 @@ describe("page browser safety", () => {
     expect(driver).not.toHaveBeenCalled();
   });
 });
+
+it.each([false, true])(
+  "requires an updated live helper before sending hidden values (supported: %s)",
+  async (supported) => {
+    const driver = vi.fn(async (_computer, request) =>
+      request.command === "snapshot"
+        ? {
+            ok: true,
+            url: "https://example.test",
+            title: "Sign in",
+            tree: "",
+            elements: [],
+            ...(supported ? { protectedLoginFields: true } : {}),
+          }
+        : { ok: true, completed: 1, url: "https://example.test", title: "Sign in" },
+    );
+    const provider = new ComputerBrowserProvider({ liveDriver: driver });
+    const computer: ComputerRef = {
+      id: "computer",
+      botId: "bot",
+      kind: "docker",
+      providerRef: "computer",
+    };
+    const result = await provider.act(
+      computer,
+      {
+        actions: [
+          {
+            kind: "fill",
+            ref: "e1",
+            origin: "https://example.test",
+            text: "private-pin",
+            field: "password",
+          },
+        ],
+      },
+      baseContext,
+    );
+    expect(result.ok).toBe(supported);
+    if (!supported) {
+      expect(result).toMatchObject({ completed: 0, uncertain: false });
+      expect(driver).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(driver.mock.calls)).not.toContain("private-pin");
+    } else expect(driver.mock.calls[1]?.[1]).toMatchObject({ command: "act" });
+  },
+);

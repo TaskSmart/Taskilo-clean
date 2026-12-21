@@ -1,6 +1,9 @@
 import type { Actor } from "@rakazo/contracts";
+
 import { ClientError } from "@rakazo/core";
+
 import type { PrismaClient } from "./client.js";
+
 import { runAsSystem } from "./row-security.js";
 
 export class IsolationError extends Error {
@@ -31,24 +34,48 @@ export interface MembershipSession {
  */
 export async function requireMembership(
   prisma: PrismaClient,
-  user: { id: string; email: string },
+  user: {
+    id: string;
+    email: string;
+  },
   requestedSpaceId?: string | null,
   session?: MembershipSession,
+  operatorEmail?: string,
 ): Promise<Actor> {
   const membership = requestedSpaceId
     ? await prisma.spaceMember.findFirst({
-        where: { userId: user.id, spaceId: requestedSpaceId },
+        where: { userId: user.id, spaceId: requestedSpaceId, space: { deletingAt: null } },
         select: { spaceId: true },
       })
     : await openedMembership(prisma, user.id, session);
   if (!membership) {
     throw new IsolationError("No personal space");
   }
+  // The deployment row can outlive an operator change. Confirm both the
+  // configured mailbox and the live account on each privileged request.
+  const owner =
+    operatorEmail && user.email.toLowerCase() === operatorEmail
+      ? await prisma.deploymentSettings.findUnique({
+          where: { id: "default" },
+          select: { ownerUserId: true },
+        })
+      : null;
+  const verifiedOwner =
+    owner?.ownerUserId === user.id &&
+    (await prisma.user.findFirst({
+      where: {
+        id: user.id,
+        email: { equals: operatorEmail, mode: "insensitive" },
+        emailVerified: true,
+        deactivatedAt: null,
+      },
+      select: { id: true },
+    }));
   return {
     userId: user.id,
     spaceId: membership.spaceId,
     email: user.email,
-    isDeploymentOwner: false,
+    isDeploymentOwner: Boolean(verifiedOwner),
   };
 }
 
@@ -142,7 +169,11 @@ async function recentOrganizationId(prisma: PrismaClient, userId: string): Promi
  * are not the user's activity.
  */
 async function lastActiveSpaceId(prisma: PrismaClient, userId: string): Promise<string | null> {
-  const [latest] = await prisma.$queryRaw<Array<{ spaceId: string }>>`
+  const [latest] = await prisma.$queryRaw<
+    Array<{
+      spaceId: string;
+    }>
+  >`
       SELECT member."spaceId"
       FROM "space_members" AS member
       JOIN "spaces" AS space ON space."id" = member."spaceId" AND space."deletingAt" IS NULL
@@ -163,10 +194,12 @@ async function lastActiveSpaceId(prisma: PrismaClient, userId: string): Promise<
   return latest?.spaceId ?? null;
 }
 
-export function scoped<T extends { spaceId: string; userId?: string }>(
-  actor: Actor,
-  record: T | null,
-): T {
+export function scoped<
+  T extends {
+    spaceId: string;
+    userId?: string;
+  },
+>(actor: Actor, record: T | null): T {
   if (!record || record.spaceId !== actor.spaceId) {
     throw new IsolationError();
   }

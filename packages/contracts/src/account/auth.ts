@@ -3,6 +3,7 @@ import { z } from "zod";
 export const signInProviderSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  systemBrowser: z.literal(true).optional(),
   presentation: z
     .object({
       variant: z.enum(["solid", "outline"]),
@@ -26,6 +27,7 @@ export const signInProviderSchema = z.object({
     })
     .optional(),
 });
+
 export type SignInProvider = z.infer<typeof signInProviderSchema>;
 
 /** Readable by the sign-in page; set only after a sign-in succeeds. Holds a provider id or `email`. */
@@ -61,6 +63,11 @@ export const authCapabilitiesSchema = z.object({
   passkeyRpId: z.string().min(1).nullable().optional(),
   /** Native apps this domain vouches for; omitted by older servers, which means none. */
   nativePasskeys: z.object({ ios: z.boolean(), android: z.boolean() }).optional(),
+  phonePairing: z.boolean().optional(),
+  /** Explicit HTTPS reverse proxy for a loopback desktop server. */
+  phonePairingOrigin: z.string().optional(),
+  /** Browser passkey sign-in page for unassociated native clients; omitted by older servers. */
+  passkeySignInUrl: z.string().url().nullable().optional(),
   /** Crisp chat on the paywall; null or omitted when the deployment offers none. */
   crispWebsiteId: z.string().min(1).nullable().optional(),
   /** A shared account whose login is public, offered on sign-in and sign-up; only throwaway demo servers set it. */
@@ -69,6 +76,7 @@ export const authCapabilitiesSchema = z.object({
     .nullable()
     .optional(),
 });
+
 export type AuthCapabilities = z.infer<typeof authCapabilitiesSchema>;
 
 /**
@@ -76,7 +84,9 @@ export type AuthCapabilities = z.infer<typeof authCapabilitiesSchema>;
  * Older servers only had `sso`.
  */
 export function signInProviders(capabilities: {
-  sso: { name: string } | null;
+  sso: {
+    name: string;
+  } | null;
   providers?: SignInProvider[] | undefined;
 }): SignInProvider[] {
   if (capabilities.providers) return capabilities.providers;
@@ -102,6 +112,7 @@ export const accountSecuritySchema = z.object({
   emailDeletion: z.boolean(),
   sso: z.object({ name: z.string().min(1) }).nullable(),
 });
+
 export type AccountSecurity = z.infer<typeof accountSecuritySchema>;
 
 /** Only a complete pre-SSO shape may opt into password-only compatibility. */
@@ -120,10 +131,6 @@ export const legacyAccountSecurity: AccountSecurity = {
   sso: null,
 };
 
-/**
- * The RPC error code for a sensitive action the session must confirm its
- * identity for first. Clients confirm, then retry the action once.
- */
 export const IDENTITY_CONFIRMATION_REQUIRED = "IDENTITY_CONFIRMATION_REQUIRED";
 
 export function isIdentityConfirmationRequired(error: unknown): boolean {

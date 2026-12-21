@@ -12,6 +12,7 @@ import type { ModelPickerRequest } from "../../lib/models/model-picker-selection
 import { queryClient, useSave } from "../../lib/query/query";
 import type { SettingsTarget } from "../../lib/query/settings-target";
 import { SettingsGroup, SettingsRow } from "../settings/settings-group";
+import { ModelIdentityLogo } from "./provider-logo";
 
 const choiceKey = (choice: MediaModelChoice) =>
   JSON.stringify([choice.credentialId, choice.modelId]);
@@ -65,6 +66,9 @@ export function MediaModelSettings({
           accessibilityRole="button"
           title={shown?.label ?? t`Choose a model`}
           detail={shown?.connectionLabel}
+          leading={
+            shown ? <ModelIdentityLogo model={{ ...shown, modelLabel: shown.label }} /> : undefined
+          }
           disabled={saving.pending}
           onPress={() =>
             openPicker({

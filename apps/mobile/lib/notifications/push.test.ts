@@ -3,12 +3,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../settings/ai-consent", () => ({ promptAiConsent: vi.fn() }));
 vi.mock("./live-notifications.js", () => ({
+  getLiveNotificationSettings: vi.fn(async () => ({})),
+  mutedCategories: vi.fn(() => []),
   resumeLiveNotifications: vi.fn(async () => true),
   stopLiveNotifications: vi.fn(async () => undefined),
 }));
 vi.mock("../api/network-cache.js", () => ({ clearNetworkCache: vi.fn() }));
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
-vi.mock("expo-constants", () => ({ default: { easConfig: { projectId: "fake-project" } } }));
+vi.mock("expo-constants", () => ({
+  default: {
+    expoConfig: { extra: { androidRemoteNotifications: true } },
+    easConfig: { projectId: "fake-project" },
+  },
+}));
 vi.mock("expo-modules-core", () => ({ requireOptionalNativeModule: vi.fn(() => null) }));
 
 // Expo runs every module's async functions on one serial native queue, so a call
@@ -32,6 +39,8 @@ const native = vi.hoisted(() => {
 });
 
 vi.mock("expo-secure-store", () => ({
+  getItem: vi.fn(() => "http://127.0.0.1:3100"),
+  setItem: vi.fn(),
   getItemAsync: vi.fn((key: string) => native.run(() => native.store.get(key) ?? null)),
   setItemAsync: vi.fn((key: string, value: string) =>
     native.run(() => void native.store.set(key, value)),
@@ -39,6 +48,7 @@ vi.mock("expo-secure-store", () => ({
   deleteItemAsync: vi.fn((key: string) => native.run(() => void native.store.delete(key))),
 }));
 vi.mock("expo-notifications", () => ({
+  setAutoServerRegistrationEnabledAsync: vi.fn(async () => {}),
   getPermissionsAsync: vi.fn(),
   requestPermissionsAsync: vi.fn(),
   getExpoPushTokenAsync: vi.fn(async () => ({ data: "ExponentPushToken[fake]" })),
@@ -52,7 +62,12 @@ import { selectInitialSpace } from "../api/api-server";
 import * as session from "../api/session";
 import { restoreSessionToken } from "../api/session";
 import { signOut } from "../auth/api-auth";
-import { resumeLiveNotifications, stopLiveNotifications } from "./live-notifications.js";
+import { setLocalOnly } from "./delivery";
+import {
+  mutedCategories,
+  resumeLiveNotifications,
+  stopLiveNotifications,
+} from "./live-notifications.js";
 import { registerPushToken } from "./push";
 
 const settled = <T>(promise: Promise<T>) =>
@@ -85,6 +100,7 @@ beforeEach(async () => {
     () => native.run(() => undefined).then(() => permission.promise) as never,
   );
   await restoreSessionToken("fake-session");
+  await setLocalOnly(false);
 });
 
 afterEach(() => {
@@ -93,6 +109,39 @@ afterEach(() => {
 });
 
 describe("push registration on iOS", () => {
+  it("revokes remote registration without asking for permission or a push token in local mode", async () => {
+    await setLocalOnly(true);
+    await registerPushToken();
+    expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(Notifications.getExpoPushTokenAsync).not.toHaveBeenCalled();
+    expect(Notifications.setAutoServerRegistrationEnabledAsync).toHaveBeenCalledWith(false);
+    expect(fetch.mock.calls.map(([url]) => url)).toContainEqual(
+      expect.stringMatching(/unregisterPush$/),
+    );
+  });
+
+  it("ignores permission granted after switching to local mode", async () => {
+    const attempt = registerPushToken();
+    await setLocalOnly(true);
+    permission.resolve({ granted: true });
+    await attempt;
+    expect(Notifications.getExpoPushTokenAsync).not.toHaveBeenCalled();
+  });
+
+  it("requires a server acknowledgement when registering a muted category", async () => {
+    vi.mocked(mutedCategories).mockReturnValueOnce(["messages"]);
+    permission.resolve({ granted: true });
+    expect(await registerPushToken()).toBeUndefined();
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringMatching(/notifications\/registerPush$/),
+      expect.objectContaining({
+        body: JSON.stringify({
+          json: { token: "ExponentPushToken[fake]", mutedCategories: ["messages"] },
+        }),
+      }),
+    );
+  });
+
   it("loads the inbox while notification settings have not answered", async () => {
     void registerPushToken();
 
@@ -250,4 +299,17 @@ it("registers plain delivery when the native module does not keep the session", 
   const options = (call as unknown as [string, RequestInit])[1];
   // Sender delivery would drop every push as signed out; plain pushes are still shown.
   expect(JSON.parse(String(options.body)).json).not.toHaveProperty("presentation");
+});
+
+it("prepares Android channels before asking permission and skips registration when denied", async () => {
+  Platform.OS = "android";
+  const prepareNotificationChannels = vi.fn(async () => {});
+  vi.mocked(requireOptionalNativeModule).mockReturnValue({ prepareNotificationChannels });
+  vi.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce({ granted: false } as never);
+  permission.resolve({ granted: false });
+  await registerPushToken();
+  expect(prepareNotificationChannels).toHaveBeenCalledBefore(
+    vi.mocked(Notifications.requestPermissionsAsync),
+  );
+  expect(Notifications.getExpoPushTokenAsync).not.toHaveBeenCalled();
 });

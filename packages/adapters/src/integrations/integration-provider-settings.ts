@@ -4,7 +4,7 @@ import type {
   ManagedConnectorProvider,
   SecretStore,
 } from "@rakazo/adapter-kit";
-import type { IntegrationProviderConfig as SubmittedConfig } from "@rakazo/contracts";
+import type { DashboardConnectorField } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
@@ -14,7 +14,7 @@ import {
   sanitizeIntegrationError,
 } from "../providers/integration/composio/composio-connector.js";
 import { PipedreamConnector } from "../providers/integration/pipedream/pipedream-connector.js";
-import { credentialDigest } from "../secrets/credential-digest.js";
+import { createCredentialTagger } from "../secrets/credential-digest.js";
 
 /** Each provider this build has, with the credentials it takes. */
 const IntegrationProviderConfigSchema = z.discriminatedUnion("provider", [
@@ -32,12 +32,21 @@ type IntegrationProviderId = IntegrationProviderConfig["provider"];
 const INTEGRATION_PROVIDER_IDS = IntegrationProviderConfigSchema.options.map(
   (option) => option.shape.provider.value,
 );
+const INTEGRATION_PROVIDER_LABELS = {
+  composio: ComposioConnector.displayName,
+  pipedream: PipedreamConnector.displayName,
+} satisfies Record<IntegrationProviderId, string>;
+const INTEGRATION_PROVIDER_SETUP_FIELDS = {
+  composio: ComposioConnector.setupFields,
+  pipedream: PipedreamConnector.setupFields,
+} satisfies Record<IntegrationProviderId, DashboardConnectorField[]>;
 
 const PLUGIN_SLUG_PROVIDER: IntegrationProviderId = "composio";
 
 /** Resolve persisted credentials on every operation so API and workers observe changes.
  * Cache adapters by ciphertext to preserve sessions without retaining old credentials. */
 export class IntegrationProviderSettings {
+  private readonly credentialTag = createCredentialTagger();
   private readonly cache = new Map<
     string,
     { ciphertext: string; digest: string; adapter: ManagedConnectorProvider }
@@ -103,7 +112,7 @@ export class IntegrationProviderSettings {
       const plaintext = await this.secrets.load(row.ciphertext, `integration-provider:${id}`);
       if (invalidated) return await this.prepare(id);
       const cached = this.cache.get(id);
-      const digest = credentialDigest(plaintext);
+      const digest = this.credentialTag(plaintext);
       if (cached?.ciphertext === row.ciphertext && cached.digest === digest)
         return { provider: cached.adapter, ref: row.ciphertext };
       const config = IntegrationProviderConfigSchema.parse(JSON.parse(plaintext));
@@ -117,7 +126,7 @@ export class IntegrationProviderSettings {
     }
   }
 
-  async save(submitted: SubmittedConfig, context: AdapterContext): Promise<void> {
+  async save<T extends { provider: string }>(submitted: T, context: AdapterContext): Promise<void> {
     if (!this.has(submitted.provider))
       throw new ClientError("BAD_REQUEST", "Unknown integration provider");
     const parsed = IntegrationProviderConfigSchema.safeParse(submitted);
@@ -130,7 +139,7 @@ export class IntegrationProviderSettings {
       await adapter.listConnectedExternalIds(context);
     } catch {
       // Provider errors can contain credentials or account details.
-      throw new Error("Could not verify these credentials");
+      throw new ClientError("BAD_REQUEST", "Could not verify these credentials");
     }
     const stored = await this.secrets.put(JSON.stringify(config), context, {
       recordId: `integration-provider:${config.provider}`,
@@ -176,6 +185,24 @@ export class IntegrationProviderSettings {
 
   providers(): ManagedConnectorProvider[] {
     return INTEGRATION_PROVIDER_IDS.map((id) => new ConfiguredIntegrationProvider(id, this));
+  }
+
+  async status() {
+    return Promise.all(
+      INTEGRATION_PROVIDER_IDS.map(async (id) => ({
+        id,
+        label: INTEGRATION_PROVIDER_LABELS[id],
+        configured: await this.configured(id),
+      })),
+    );
+  }
+
+  async setupStatus() {
+    const providers = await this.status();
+    return providers.map((provider) => ({
+      ...provider,
+      fields: INTEGRATION_PROVIDER_SETUP_FIELDS[provider.id],
+    }));
   }
 
   /** Warm catalogs for env- and DB-configured providers. Fire-and-forget. */

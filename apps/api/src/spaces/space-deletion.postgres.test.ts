@@ -322,7 +322,7 @@ describePostgres("space deletion lease (PostgreSQL)", () => {
         (error: unknown) => error,
       );
       await vi.advanceTimersByTimeAsync(120_000);
-      await expect(settled).resolves.toMatchObject({ message: "Space sandbox teardown timed out" });
+      await expect(settled).resolves.toMatchObject({ message: "Space bot teardown timed out" });
       // The destroy may still reach the provider, so nothing lets another attempt in yet.
       await expect(leaseRows(ada.spaceId)).resolves.toBe(1);
       await expect(

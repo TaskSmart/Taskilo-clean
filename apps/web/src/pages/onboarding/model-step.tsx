@@ -4,6 +4,7 @@ import {
   Button,
   Disclosure,
   Input,
+  ModelProviderLogo,
   Select,
   SelectContent,
   SelectGroup,
@@ -11,7 +12,9 @@ import {
   SelectSeparator,
   SelectTrigger,
   SelectValue,
+  TASKILO_MARK_URL,
 } from "@rakazo/ui-web";
+import { ModelConnectionTest } from "../../components/ModelConnectionPreflightNotice";
 import { FoundModelPicker } from "../../components/models/FoundModelPicker";
 import { ModelHeadersEditor } from "../../components/models/ModelHeadersEditor";
 import { SubscriptionSignInSteps } from "../../components/models/SubscriptionSignInSteps";
@@ -19,6 +22,19 @@ import { CompatibleKeyField } from "../model-settings/compatible-key-field";
 import type { OnboardingModel } from "./use-onboarding-model";
 
 const CUSTOM_MODEL_OPTION = "__rakazo_custom_model__";
+
+function ProviderOptionLabel({ option }: { option: OnboardingModel["providerItems"][number] }) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-2">
+      {option.logoProvider === undefined ? (
+        <img src={TASKILO_MARK_URL} alt="" className="size-4 shrink-0 object-contain" />
+      ) : (
+        <ModelProviderLogo provider={option.logoProvider} />
+      )}
+      <span className="truncate">{option.label}</span>
+    </span>
+  );
+}
 
 export function ModelStep({ model, fieldId }: { model: OnboardingModel; fieldId: string }) {
   const { t } = useLingui();
@@ -60,9 +76,11 @@ export function ModelStep({ model, fieldId }: { model: OnboardingModel; fieldId:
     subscriptionSignIn,
     updateApiKey,
   } = model;
+  const selectedProviderOption = providerItems.find((option) => option.value === providerValue);
 
   return (
     <div>
+      <img src={TASKILO_MARK_URL} alt={t`Taskilo logo`} className="mb-6 size-12 object-contain" />
       <h1 className="text-display font-medium text-foreground">
         <Trans>Connect a model</Trans>
       </h1>
@@ -79,13 +97,17 @@ export function ModelStep({ model, fieldId }: { model: OnboardingModel; fieldId:
           items={providerItems}
         >
           <SelectTrigger aria-label={t`Provider`} className="mt-2 w-full">
-            <SelectValue placeholder={t`Choose a provider`} />
+            <SelectValue placeholder={t`Choose a provider`}>
+              {selectedProviderOption ? (
+                <ProviderOptionLabel option={selectedProviderOption} />
+              ) : undefined}
+            </SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectGroup>
               {providerOptions.main.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
-                  {option.label}
+                  <ProviderOptionLabel option={option} />
                 </SelectItem>
               ))}
             </SelectGroup>
@@ -95,7 +117,7 @@ export function ModelStep({ model, fieldId }: { model: OnboardingModel; fieldId:
             <SelectGroup>
               {providerOptions.rest.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
-                  {option.label}
+                  <ProviderOptionLabel option={option} />
                 </SelectItem>
               ))}
             </SelectGroup>
@@ -180,6 +202,15 @@ export function ModelStep({ model, fieldId }: { model: OnboardingModel; fieldId:
                 />
               </label>
             )
+          ) : null}
+          {!isOpenAiCompatible && selected ? (
+            <ModelConnectionTest
+              provider={provider}
+              modelId={selected.id}
+              apiKey={apiKey}
+              subscription={subscriptionSignIn}
+              catalogProbe={selected.catalogProbe}
+            />
           ) : null}
           {isOpenAiCompatible ? <CompatibleModelSelection model={model} /> : null}
           {!isOpenAiCompatible && acceptsKey && modelItems.length ? (

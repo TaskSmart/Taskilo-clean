@@ -1,4 +1,5 @@
 import { cn } from "@rakazo/ui-web/lib/utils";
+import type { ReactNode } from "react";
 import type { FieldSize } from "../../lib/control-size.js";
 import {
   Select,
@@ -13,6 +14,7 @@ type SelectOption<T extends string> = {
   readonly value: T;
   readonly label: string;
   readonly disabled?: boolean;
+  readonly icon?: ReactNode;
 };
 
 /**
@@ -24,6 +26,7 @@ function OptionSelect<T extends string>({
   value,
   options,
   onValueChange,
+  placeholder,
   disabled = false,
   required = false,
   size = "default",
@@ -37,6 +40,7 @@ function OptionSelect<T extends string>({
   value: T | null;
   options: readonly SelectOption<T>[];
   onValueChange: (value: T) => void;
+  placeholder?: string;
   disabled?: boolean;
   required?: boolean;
   size?: FieldSize;
@@ -45,6 +49,7 @@ function OptionSelect<T extends string>({
   "aria-labelledby"?: string;
   "data-testid"?: string;
 }) {
+  const selected = options.find((option) => option.value === value);
   return (
     <Select
       value={value}
@@ -64,14 +69,31 @@ function OptionSelect<T extends string>({
         data-testid={testId}
         className={cn("w-full", className)}
       >
-        <SelectValue />
+        <SelectValue
+          placeholder={placeholder}
+          className={selected?.icon ? "items-center gap-2" : undefined}
+        >
+          {selected?.icon ? (
+            <>
+              {selected.icon}
+              {selected.label}
+            </>
+          ) : undefined}
+        </SelectValue>
       </SelectTrigger>
       {/* As wide as its longest option, never narrower than the button. */}
       <SelectContent className="w-max max-w-(--available-width) min-w-(--anchor-width)">
         <SelectGroup>
           {options.map((option) => (
             <SelectItem key={option.value} value={option.value} disabled={option.disabled}>
-              {option.label}
+              {option.icon ? (
+                <span className="inline-flex items-center gap-2">
+                  {option.icon}
+                  {option.label}
+                </span>
+              ) : (
+                option.label
+              )}
             </SelectItem>
           ))}
         </SelectGroup>

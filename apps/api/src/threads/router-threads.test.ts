@@ -663,9 +663,17 @@ describe("threads.endCall", () => {
     const created: { blocks?: unknown; clientNonce?: string }[] = [];
     const events: { type: string; payload: Record<string, unknown> }[] = [];
     const tx = {
+      $rowSecurityBypassKey: () => "fixture",
       $queryRaw: vi.fn(async () => []),
       $executeRaw: vi.fn(async () => 0),
-      thread: { update: vi.fn().mockResolvedValue({ nextMessageSeq: 3, nextEventSeq: 5 }) },
+      thread: {
+        update: vi.fn().mockResolvedValue({
+          nextMessageSeq: 3,
+          nextEventSeq: 5,
+          spaceId: "space-1",
+          helperBotId: null,
+        }),
+      },
       message: {
         findUnique: vi.fn().mockResolvedValue(null),
         findFirst: vi.fn().mockResolvedValue(userSpoke ? { id: "utterance-1" } : null),

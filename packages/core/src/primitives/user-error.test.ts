@@ -205,8 +205,14 @@ describe("isConnectionFailure", () => {
 describe("errorHelpUrl", () => {
   it("looks up a documented code independently of its message", () => {
     expect(errorHelpUrl({ code: "MCP_OAUTH_REDIRECT_MISMATCH", message: "Localized copy" })).toBe(
-      "https://rakazo.com/docs/troubleshooting/#mcp-oauth-redirect-mismatch",
+      "https://taskilo.ai/docs/troubleshooting/#mcp-oauth-redirect-mismatch",
     );
+  });
+
+  it("keeps a staging help link on staging", () => {
+    expect(
+      errorHelpUrl({ code: "MCP_OAUTH_REDIRECT_MISMATCH" }, "https://staging.taskilo.ai"),
+    ).toBe("https://staging.taskilo.ai/docs/troubleshooting/#mcp-oauth-redirect-mismatch");
   });
 
   it.each([

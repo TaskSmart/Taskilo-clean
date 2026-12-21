@@ -50,7 +50,9 @@ const PRODUCT_PROMPT_TRIGGERS = new Set(["created", "call_end"]);
 export async function reviewToolCall(
   ctx: RunContext,
   review: ToolReview,
-): Promise<{ reason: string | undefined; decision: "ask" | "allow" } | undefined> {
+): Promise<
+  { reason: string | undefined; decision: "ask" | "allow"; unavailable?: true } | undefined
+> {
   const { deps, run, runId, bot, thread, context } = ctx;
   const { name, args, connectorKind, newSiteUrl, gated, applied } = review;
   const { injectedReview, checker, reviewSettings, memberChecker } = review;
@@ -99,15 +101,18 @@ export async function reviewToolCall(
       targetArgs === redacted
         ? changedTextReviewArgs(name, redacted, await currentRoutinePrompt(ctx, name, args))
         : targetArgs;
+    const reviewTask = outsideRun
+      ? ownerWords
+      : ownerWordsOnly
+        ? await ctx.trust.loadOwnerWords()
+        : userTask;
+    if (newSiteUrl && !reviewTask.trim()) return { decision: "ask", reason: undefined };
     const reviewRequest: AutoReviewRequest = {
       toolName: name,
       connectorKind,
       args: reviewArgs,
-      userTask: redactSecrets(
-        outsideRun ? ownerWords : ownerWordsOnly ? await ctx.trust.loadOwnerWords() : userTask,
-        ctx.secrets,
-      ),
-      botDescription,
+      userTask: redactSecrets(reviewTask, ctx.secrets),
+      botDescription: newSiteUrl ? "" : botDescription,
       matchingRules: review.matchingRules,
       ...(newSiteUrl ? { newSite: true } : {}),
       ...(review.savedContextWrite ? { savedContextWrite: true } : {}),
@@ -185,6 +190,7 @@ export async function reviewToolCall(
     const verdict = {
       reason: judge.reason,
       decision: applyJudgeDecision({ decision: judge.decision, consequential: gated }),
+      unavailable: judge.decision === "error" ? (true as const) : undefined,
     };
     if (applied) {
       await deps.prisma.externalEffect.update({
@@ -206,6 +212,7 @@ export async function reviewToolCall(
     const verdict = {
       reason: reviewReason,
       decision: applyJudgeDecision({ decision: "error", consequential: gated }),
+      unavailable: true as const,
     };
     const reviewModel = checker
       ? `${checker.provider}/${checker.model}`

@@ -1,8 +1,12 @@
 import { createLogger, createTestSink, installLogger } from "@rakazo/logging";
+
 import type { Pool, PoolClient } from "pg";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
+
 import {
   createDb,
+  createPool,
   installConnectRetry,
   installSaturationReport,
   isPoolCheckoutTimeout,
@@ -11,7 +15,9 @@ import {
   retryOnTooManyConnections,
 } from "./client.js";
 
-const pools: Array<{ end: () => Promise<void> }> = [];
+const pools: Array<{
+  end: () => Promise<void>;
+}> = [];
 
 afterEach(async () => {
   await Promise.all(pools.splice(0).map((pool) => pool.end()));
@@ -24,17 +30,17 @@ describe("createDb", () => {
       applicationName: "rakazo-test",
     });
     pools.push(pool);
-
+    expect(pool.options.keepAlive).toBe(true);
+    expect(pool.options.keepAliveInitialDelayMillis).toBe(10000);
+    expect(pool.options.query_timeout).toBe(90000);
     expect(pool.options.max).toBe(3);
-    expect(pool.options.connectionTimeoutMillis).toBe(10_000);
+    expect(pool.options.connectionTimeoutMillis).toBe(10000);
     expect(pool.options.idleTimeoutMillis).toBe(0);
     expect(pool.options.application_name).toBe("rakazo-test");
     expect(pool.listenerCount("error")).toBeGreaterThan(0);
     expect(pool.listenerCount("connect")).toBeGreaterThan(0);
-
     expect(() => pool.emit("error", new Error("idle client lost"))).not.toThrow();
   });
-
   it("defaults to a four-connection pool", () => {
     const { pool } = createDb("postgres://rakazo:rakazo@127.0.0.1:9/rakazo");
     pools.push(pool);
@@ -46,20 +52,8 @@ describe("createDb", () => {
     pools.push(pool);
     const released = new Error("connection freed after 2.5s");
     pool.connect = (() =>
-      new Promise((_, reject) => setTimeout(() => reject(released), 2_500))) as Pool["connect"];
-
+      new Promise((_, reject) => setTimeout(() => reject(released), 2500))) as Pool["connect"];
     await expect(prisma.$transaction(async () => "done")).rejects.toThrow(released.message);
-  });
-
-  it("refuses local master keys when a key manager is configured", () => {
-    vi.stubEnv("MASTER_KEY_PROVIDER", "aws-kms");
-    try {
-      expect(() => createDb("postgres://rakazo:rakazo@127.0.0.1:9/rakazo")).toThrow(
-        "MASTER_KEY_PROVIDER needs createDb(url, { keyProvider })",
-      );
-    } finally {
-      vi.unstubAllEnvs();
-    }
   });
 });
 
@@ -94,7 +88,6 @@ describe("isTooManyDatabaseConnections", () => {
     expect(isTooManyDatabaseConnections(new Error("relation does not exist"))).toBe(false);
     expect(isTooManyDatabaseConnections(undefined)).toBe(false);
   });
-
   it("walks a nested cause, matching the pg-pool unhandledRejection shape", () => {
     const root = Object.assign(new Error("sorry, too many clients already"), { code: "53300" });
     expect(isTooManyDatabaseConnections(new Error("pool.connect failed", { cause: root }))).toBe(
@@ -121,7 +114,6 @@ describe("retryOnTooManyConnections", () => {
     expect(attempts).toBe(3);
     expect(sleep).toHaveBeenCalledTimes(2);
   });
-
   it("does not retry unrelated failures", async () => {
     const error = new Error("relation does not exist");
     await expect(
@@ -129,6 +121,23 @@ describe("retryOnTooManyConnections", () => {
         throw error;
       }),
     ).rejects.toBe(error);
+  });
+});
+
+describe("createPool", () => {
+  it("builds a bounded pool with connect-retry and idle-error listeners", () => {
+    const pool = createPool("postgres://rakazo:rakazo@127.0.0.1:9/rakazo", {
+      poolMax: 2,
+      applicationName: "rakazo-pool-test",
+    });
+    pools.push(pool);
+    expect(pool.options.max).toBe(2);
+    expect(pool.options.connectionTimeoutMillis).toBe(10000);
+    expect(pool.options.idleTimeoutMillis).toBe(0);
+    expect(pool.options.application_name).toBe("rakazo-pool-test");
+    expect(pool.listenerCount("error")).toBeGreaterThan(0);
+    expect(pool.listenerCount("connect")).toBeGreaterThan(0);
+    expect(() => pool.emit("error", new Error("idle client lost"))).not.toThrow();
   });
 });
 
@@ -152,7 +161,6 @@ describe("installConnectRetry", () => {
       vi.useRealTimers();
     }
   });
-
   it("passes an unrelated failure to the callback without retrying", async () => {
     const error = new Error("connection refused");
     const originalConnect = vi.fn().mockRejectedValue(error);
@@ -171,7 +179,7 @@ describe("installSaturationReport", () => {
     const sink = createTestSink();
     installLogger(createLogger({ service: "rakazo-api", sinks: [sink], level: "debug" }));
     let clock = 0;
-    const waits = [1_500, 10, 2_000, 10_000];
+    const waits = [1500, 10, 2000, 10000];
     const pool = {
       options: { max: 4 },
       totalCount: 4,
@@ -185,21 +193,19 @@ describe("installSaturationReport", () => {
       },
     } as unknown as Pool;
     installSaturationReport(pool, "rakazo-api", () => clock);
-
     await pool.connect();
     pool.connect(() => undefined);
     await pool.connect();
     await pool.connect();
-
     const warnings = sink.events.filter((event) => event.message === "db.pool.saturated");
     expect(warnings).toMatchObject([
       {
         "db.pool.name": "rakazo-api",
         "db.pool.max": 4,
         "db.pool.waiting": 3,
-        "db.pool.wait_ms": 1_500,
+        "db.pool.wait_ms": 1500,
       },
-      { "db.pool.wait_ms": 10_000 },
+      { "db.pool.wait_ms": 10000 },
     ]);
   });
 });

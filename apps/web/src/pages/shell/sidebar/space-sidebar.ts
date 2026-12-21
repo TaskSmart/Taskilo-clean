@@ -3,9 +3,11 @@ import { chatSnoozed, chatWoke, groupBotsForSidebar } from "@rakazo/core";
 type SidebarChat = {
   id: string;
   name: string;
+  title?: string | null;
   preview?: string | null;
   pinned: boolean;
   sectionId: string | null;
+  parentBotId?: string | null;
   snoozedUntil?: string | null;
 };
 
@@ -18,7 +20,10 @@ type SidebarSpace<TBot extends SidebarChat, TGroup extends SidebarChat> = {
   hasGuests?: boolean;
   bots: readonly TBot[];
   groups: readonly TGroup[];
-  botSections: readonly { id: string; name: string }[];
+  botSections: readonly {
+    id: string;
+    name: string;
+  }[];
 };
 
 export async function commitSpaceRename(input: {
@@ -34,7 +39,10 @@ export async function commitSpaceRename(input: {
 export function sidebarGroupsForSpaces<TBot extends SidebarChat, TGroup extends SidebarChat>(
   spaces: readonly SidebarSpace<TBot, TGroup>[],
   query: string,
-  labels?: { pinned: string; unassigned: string },
+  labels?: {
+    pinned: string;
+    unassigned: string;
+  },
   now = Date.now(),
 ) {
   const needle = query.toLowerCase();
@@ -161,7 +169,13 @@ export function sidebarGroupsForSpaces<TBot extends SidebarChat, TGroup extends 
 
 /** Count the unread flags the roster renders. Pass unfiltered groups for the app badge. */
 export function countUnreadChats(
-  sections: readonly { bots: readonly { chat: { unread?: boolean } }[] }[],
+  sections: readonly {
+    bots: readonly {
+      chat: {
+        unread?: boolean;
+      };
+    }[];
+  }[],
 ): number {
   return sections.reduce(
     (count, section) => count + section.bots.filter((item) => item.chat.unread).length,

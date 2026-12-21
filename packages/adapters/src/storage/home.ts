@@ -26,17 +26,22 @@ import type {
   WorkspaceExportLimits,
 } from "@rakazo/adapter-kit";
 import { SandboxFileTooLargeError } from "@rakazo/adapter-kit";
+import { bestEffort } from "@rakazo/logging";
+
 import { fileHandlePath } from "./file-handle-path.js";
+
 import {
   isTaggedCacheDirectory,
   shouldSkipPortableWorkspaceFile,
 } from "./workspace-save-policy.js";
 
 const STAGING_PREFIX = "rakazo-workspace-";
+
 /** Staging directories in use are touched this often, so other processes can tell them apart. */
-const STAGING_HEARTBEAT_MS = 30_000;
+const STAGING_HEARTBEAT_MS = 30000;
+
 /** A staging directory untouched this long belongs to a process that died. */
-export const STALE_STAGING_MS = 5 * 60_000;
+export const STALE_STAGING_MS = 5 * 60000;
 
 export class LocalAgentHomeStore implements AgentHomeStore {
   private readonly botWrites = new Map<string, Promise<void>>();
@@ -77,17 +82,14 @@ export class LocalAgentHomeStore implements AgentHomeStore {
   }
 
   async commit(botId: string, src: string, _context: AdapterContext): Promise<string> {
-    // Files staged on this volume by `createStaging` are moved into place, not copied, so a
-    // save never needs room for two copies.
-    const staged = path.dirname(path.resolve(src)) === path.resolve(this.root, "staging");
     return this.withBotWrite(botId, async () => {
       await this.replaceHome(botId, async (staging) => {
-        if (!staged) return copyDir(src, staging);
-        await removeExcludedStagedEntries(src);
-        await rm(staging, { recursive: true, force: true });
-        await rename(src, staging);
+        await copyDir(src, staging);
+        await this.assertNotRemoved(botId);
       });
-      return this.writeRevision(botId);
+      const revision = await this.writeRevision(botId);
+      await this.assertNotRemoved(botId);
+      return revision;
     });
   }
 
@@ -112,14 +114,14 @@ export class LocalAgentHomeStore implements AgentHomeStore {
         await rename(staging, dest);
       } catch (error) {
         if (!(await pathExists(dest)) && (await pathExists(previous))) {
-          await rename(previous, dest).catch(() => undefined);
+          await bestEffort("home rename", rename(previous, dest));
         }
         throw error;
       }
       await removeTree(previous);
     } finally {
       stopHeartbeat();
-      await rm(staging, { recursive: true, force: true });
+      await removeTree(staging);
     }
   }
 
@@ -168,7 +170,13 @@ export class LocalAgentHomeStore implements AgentHomeStore {
   async *exportHome(
     botId: string,
     _context: AdapterContext,
-    { directory = "", skipHidden = false }: { directory?: string; skipHidden?: boolean } = {},
+    {
+      directory = "",
+      skipHidden = false,
+    }: {
+      directory?: string;
+      skipHidden?: boolean;
+    } = {},
   ): AsyncIterable<PortableFile> {
     await this.waitForBotWrite(botId);
     await this.recoverInterruptedCommit(botId);
@@ -188,14 +196,16 @@ export class LocalAgentHomeStore implements AgentHomeStore {
     botId: string,
     filePath: string,
     _context: AdapterContext,
-    options?: { maxBytes?: number },
+    options?: {
+      maxBytes?: number;
+    },
   ): Promise<string> {
     await this.waitForBotWrite(botId);
     await this.recoverInterruptedCommit(botId);
-    const { root, full } = await containedExistingPath(this.botDir(botId), filePath);
-    const handle = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const full = await containedExistingPath(this.botDir(botId), filePath);
+    const handle = await open(full.full, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
-      assertContained(root, await fileHandlePath(handle.fd));
+      assertContained(full.root, await fileHandlePath(handle.fd));
       if (options?.maxBytes !== undefined) {
         const info = await handle.stat();
         if (info.size > options.maxBytes) {
@@ -239,7 +249,11 @@ export class LocalAgentHomeStore implements AgentHomeStore {
     const entries = await readdir(full, { withFileTypes: true });
     const listed = await Promise.all(
       entries.map(async (entry) => {
-        const child = await containedTarget(root, path.join(full, entry.name)).catch(() => null);
+        const child =
+          (await bestEffort(
+            "home contained target",
+            containedTarget(root, path.join(full, entry.name)),
+          )) ?? null;
         if (!child) return null;
         const info = await stat(child);
         return {
@@ -268,19 +282,38 @@ export class LocalAgentHomeStore implements AgentHomeStore {
     });
   }
 
-  /** Deletes this host's copy of a home, an interrupted save's previous copy and its revision. */
+  /** A retained marker prevents a late checkpoint from recreating a deleted home. */
   async remove(botId: string): Promise<void> {
-    await this.withBotWrite(botId, () => this.removeCopy(botId));
+    await this.withBotWrite(
+      botId,
+      async () => {
+        const marker = this.removedFile(botId);
+        await mkdir(path.dirname(marker), { recursive: true });
+        await writeFile(marker, "", "utf8");
+        // A read must never recover an interrupted save after the home was removed.
+        await this.removeCopy(botId);
+      },
+      true,
+    );
   }
 
-  /** `remove` for callers that already hold the bot's write lock. */
+  private removedFile(botId: string) {
+    this.botDir(botId);
+    return path.join(this.root, "home-removals", botId);
+  }
+
   protected async removeCopy(botId: string) {
     const dir = this.botDir(botId);
-    // The previous copy first, or a read in between would restore it as the home.
     await removeTree(`${dir}.previous`);
     await removeTree(dir);
-    await rm(this.revisionFile(botId), { force: true });
-    await rm(this.downloadedFile(botId), { force: true });
+    await rm(path.join(this.root, "home-revisions", `${botId}.txt`), { force: true });
+  }
+
+  private async assertNotRemoved(botId: string) {
+    if (await pathExists(this.removedFile(botId))) {
+      await this.removeCopy(botId);
+      throw new Error("Agent home was deleted");
+    }
   }
 
   /**
@@ -301,7 +334,7 @@ export class LocalAgentHomeStore implements AgentHomeStore {
 
   protected async touchRevision(botId: string) {
     const now = new Date();
-    await utimes(this.revisionFile(botId), now, now).catch(() => undefined);
+    await bestEffort("home utimes", utimes(this.revisionFile(botId), now, now));
   }
 
   /** When the local copy was last saved, downloaded or used, if it has a revision. */
@@ -313,16 +346,10 @@ export class LocalAgentHomeStore implements AgentHomeStore {
   }
 
   protected async writeRevision(botId: string, revision = newRevision()) {
+    await this.assertNotRemoved(botId);
     const directory = path.join(this.root, "home-revisions");
     await mkdir(directory, { recursive: true });
-    const file = this.revisionFile(botId);
-    const temporary = `${file}.${randomUUID()}.tmp`;
-    try {
-      await writeFile(temporary, revision, "utf8");
-      await rename(temporary, file);
-    } finally {
-      await rm(temporary, { force: true });
-    }
+    await writeFile(path.join(directory, `${botId}.txt`), revision, "utf8");
     return revision;
   }
 
@@ -342,12 +369,17 @@ export class LocalAgentHomeStore implements AgentHomeStore {
   }
 
   protected async recoverInterruptedCommit(botId: string) {
+    await this.assertNotRemoved(botId);
     const dest = this.botDir(botId);
     const previous = `${dest}.previous`;
     if (!(await pathExists(dest)) && (await pathExists(previous))) await rename(previous, dest);
   }
 
-  protected async withBotWrite<T>(botId: string, work: () => Promise<T>): Promise<T> {
+  protected async withBotWrite<T>(
+    botId: string,
+    work: () => Promise<T>,
+    removing = false,
+  ): Promise<T> {
     const previous = this.botWrites.get(botId) ?? Promise.resolve();
     let release: () => void = () => undefined;
     const current = new Promise<void>((resolve) => {
@@ -355,11 +387,14 @@ export class LocalAgentHomeStore implements AgentHomeStore {
     });
     // Keep the chain alive even when a prior write rejects, so later writers are not stuck
     // behind a permanently rejected predecessor.
-    const queued = previous.catch(() => undefined).then(() => current);
+    const queued = bestEffort("home queued", previous).then(() => current);
     this.botWrites.set(botId, queued);
-    await previous.catch(() => undefined);
+    await bestEffort("home with bot write", previous);
     try {
-      return await work();
+      if (!removing) await this.assertNotRemoved(botId);
+      const result = await work();
+      if (!removing) await this.assertNotRemoved(botId);
+      return result;
     } finally {
       release();
       if (this.botWrites.get(botId) === queued) this.botWrites.delete(botId);
@@ -376,10 +411,10 @@ export function resolveAgentHomePath(home: AgentHomeStore, homeKey: string, data
   return path.resolve(dataDir, "homes", homeKey);
 }
 
-/** Deletes the home of a deleted computer from this host. */
-export async function removeAgentHome(home: AgentHomeStore, homeKey: string, dataDir = "./data") {
-  if (home instanceof LocalAgentHomeStore) return home.remove(homeKey);
-  await removeTree(resolveAgentHomePath(home, homeKey, dataDir));
+/** Fail closed for a store that cannot remove its durable copy. */
+export async function removeAgentHome(home: AgentHomeStore, homeKey: string): Promise<void> {
+  if (!home.remove) throw new Error("Agent home store does not support deletion");
+  await home.remove(homeKey);
 }
 
 /**
@@ -646,7 +681,7 @@ export async function createStagingDirectory(parent = tmpdir()): Promise<Staging
 function keepFresh(directory: string) {
   const timer = setInterval(() => {
     const now = new Date();
-    utimes(directory, now, now).catch(() => undefined);
+    bestEffort("home utimes", utimes(directory, now, now));
   }, STAGING_HEARTBEAT_MS);
   timer.unref();
   return () => clearInterval(timer);
@@ -661,7 +696,7 @@ async function staleEntries(parent: string, matches: (name: string) => boolean, 
   const found = await Promise.all(
     names.filter(matches).map(async (name) => {
       const entry = path.join(parent, name);
-      const info = await lstat(entry).catch(() => undefined);
+      const info = await bestEffort("home lstat", lstat(entry));
       return info?.isDirectory() && info.mtimeMs < before ? entry : undefined;
     }),
   );
@@ -675,13 +710,18 @@ async function copyDir(
   visited = new Set<string>(),
 ) {
   const root = sourceRoot ?? (await realpath(src));
-  const current = await traversalTarget(root, src).catch(() => null);
+  const current = (await bestEffort("home traversal target", traversalTarget(root, src))) ?? null;
   if (!current || visited.has(current)) return;
   await mkdir(dest, { recursive: true });
   visited.add(current);
-  const entries = await readdir(current, { withFileTypes: true }).catch(() => []);
+  const entries =
+    (await bestEffort("home readdir", readdir(current, { withFileTypes: true }))) ?? [];
   for (const entry of entries) {
-    const from = await traversalTarget(root, path.join(current, entry.name)).catch(() => null);
+    const from =
+      (await bestEffort(
+        "home traversal target",
+        traversalTarget(root, path.join(current, entry.name)),
+      )) ?? null;
     if (!from) continue;
     const to = path.join(dest, entry.name);
     const info = await stat(from);
@@ -722,22 +762,6 @@ async function* walkFiles(
     } else if (info.isFile()) {
       const { content, mode } = await readTraversalFile(root, full, skipHidden);
       yield { path: portablePath, content, executable: Boolean(mode & 0o100) };
-    }
-  }
-}
-
-/** Only private save staging is pruned; mounted homes are never cleaned by a save. */
-async function removeExcludedStagedEntries(root: string, directory = root) {
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const full = path.join(directory, entry.name);
-    const relative = path.relative(root, full).split(path.sep).join("/");
-    if (
-      shouldSkipPortableWorkspaceFile(relative, entry.isDirectory()) ||
-      (entry.isDirectory() && (await isTaggedCacheDirectory(full)))
-    ) {
-      await rm(full, { recursive: true, force: true });
-    } else if (entry.isDirectory()) {
-      await removeExcludedStagedEntries(root, full);
     }
   }
 }

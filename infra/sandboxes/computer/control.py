@@ -266,17 +266,21 @@ def launch_spawn_poll_sec(argv):
 
 def run_control_argv(argv, display):
     """Run a fallback control command without holding the lock forever."""
+    if not allowed_control_argv(argv, display):
+        raise ValueError("invalid computer action")
     env = child_env(display)
-    if argv[control_command_index(argv)] == FOCUS_OR_LAUNCH:
-        try:
-            result = subprocess.run(argv, env=env, timeout=FOCUS_COMPLETION_SEC)
-        except subprocess.TimeoutExpired as error:
-            raise RuntimeError("computer action timed out") from error
-        if result.returncode:
-            raise RuntimeError("computer action failed")
+    index = control_command_index(argv)
+    if index == 3:
+        env["RAKAZO_BROWSER_PROFILE"] = argv[2].removeprefix("RAKAZO_BROWSER_PROFILE=")
+    executable = next(
+        name for name in (*KNOWN_LAUNCH, FOCUS_OR_LAUNCH, "xdotool", "xdg-open") if name == argv[index]
+    )
+    command = [executable, *argv[index + 1:]]
+    if executable == FOCUS_OR_LAUNCH:
+        run_bounded_control(command, env, FOCUS_COMPLETION_SEC)
         return
     if is_long_lived_control(argv):
-        child = subprocess.Popen(argv, env=env, start_new_session=True)
+        child = subprocess.Popen(command, env=env, start_new_session=True)
         try:
             code = child.wait(timeout=launch_spawn_poll_sec(argv))
         except subprocess.TimeoutExpired:
@@ -285,8 +289,12 @@ def run_control_argv(argv, display):
         if code:
             raise RuntimeError("computer action failed")
         return
+    run_bounded_control(command, env, CONTROL_TIMEOUT_SEC)
+
+
+def run_bounded_control(command, env, timeout):
     try:
-        result = subprocess.run(argv, env=env, timeout=CONTROL_TIMEOUT_SEC)
+        result = subprocess.run(command, env=env, timeout=timeout)
     except subprocess.TimeoutExpired as error:
         raise RuntimeError("computer action timed out") from error
     if result.returncode:

@@ -45,6 +45,7 @@ function deps(
         : { blocks: options.hopBlocks ?? [] },
     );
   const tx = {
+    $rowSecurityBypassKey: () => "fixture",
     $queryRaw: vi.fn().mockResolvedValue([{ id: "thread" }]),
     $executeRaw: vi.fn().mockResolvedValue(0),
     space: {

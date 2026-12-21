@@ -123,6 +123,21 @@ function fixture() {
 }
 
 describe("shared Linux desktop lifecycle", () => {
+  it("keeps quotes and line breaks in a single shell argument", () => {
+    const value = 'editor\'s notes\n$HOME * "sample"';
+    const result = fixture().run(`set -- ${shellQuote(value)}; printf '%s:%s' "$#" "$1"`);
+    expect(result.stdout).toBe(`1:${value}`);
+  });
+
+  it("quotes the browser PID path even when it includes spaces and shell punctuation", () => {
+    const { root, run } = fixture();
+    const pidFile = path.join(root, "owner's $HOME file");
+    writeFileSync(pidFile, "");
+    const result = run(stopBrowserProfileCommand(path.join(root, "profile"), pidFile));
+    expect(result.status).toBe(0);
+    expect(existsSync(pidFile)).toBe(false);
+  });
+
   it("runs work on the matching assignment without changing its lease and preserves stdin", () => {
     const f = fixture();
     expect(f.ensure("a").status).toBe(0);
@@ -1103,7 +1118,7 @@ describe("shared Linux desktop lifecycle", () => {
             : "python3() { return 1; }; kill() { return 0; }; sleep() { :; }";
         const result = spawnSync(
           "bash",
-          ["-eu", "-c", `${close}\n${stopBrowserProfileCommand(profile, shellQuote(pidFile))}`],
+          ["-eu", "-c", `${close}\n${stopBrowserProfileCommand(profile, pidFile)}`],
           { encoding: "utf8", timeout: 20_000 },
         );
         expect(result.status, result.stderr).toBe(BROWSER_STILL_RUNNING_EXIT);

@@ -23,6 +23,7 @@ export type ComposerModel = {
 
 type BotModel = {
   modelProvider?: string | null;
+  modelCredentialId?: string | null;
   modelId?: string | null;
   thinkingLevel?: string | null;
 };
@@ -61,7 +62,9 @@ export function composerModelChip(
   credentials: MobileModelCredential[],
 ): Omit<ComposerModel, "onPress"> | null {
   const modelKey =
-    bot.modelProvider && bot.modelId ? modelOptionKey(bot.modelProvider, bot.modelId) : "";
+    bot.modelProvider && bot.modelId
+      ? modelOptionKey(bot.modelProvider, bot.modelId, bot.modelCredentialId)
+      : "";
   const state = botModelState({
     credentials,
     catalog: catalog.map(localizeModelEntry),

@@ -2,12 +2,14 @@ import { next, rewrite } from "@vercel/functions";
 import {
   AGENT_DISCOVERY_LINKS,
   getMarkdownAlternate,
+  getMarkdownDocument,
+  markdownResponse,
   negotiateRepresentation,
 } from "./src/agent-content.js";
 
 const VARY_HEADER = "Accept, Accept-Encoding";
-const APEX_ORIGIN = "https://rakazo.com";
-const WWW_HOST = "www.rakazo.com";
+const APEX_ORIGIN = "https://taskilo.ai";
+const WWW_HOST = "www.taskilo.ai";
 
 export const config = {
   matcher: ["/((?!api|_astro|.*\\..*).*)", "/sitemap.xml"],
@@ -39,7 +41,16 @@ export default function middleware(request: Request): Response {
   if (request.method !== "GET" && request.method !== "HEAD") return next();
 
   const markdownAlternate = getMarkdownAlternate(url.pathname);
-  if (markdownAlternate && negotiateRepresentation(request.headers.get("accept")) === "markdown") {
+  const representation = negotiateRepresentation(request.headers.get("accept"));
+  if (markdownAlternate && representation === "not-acceptable") {
+    return new Response(request.method === "HEAD" ? null : "Request text/html or text/markdown.", {
+      status: 406,
+      headers: { Vary: VARY_HEADER, "Content-Type": "text/plain; charset=utf-8" },
+    });
+  }
+  if (markdownAlternate && representation === "markdown") {
+    const document = getMarkdownDocument(url.pathname);
+    if (document !== undefined) return markdownResponse(document, request.method);
     const destination = new URL(url);
     destination.pathname = markdownAlternate;
     return rewrite(destination, {

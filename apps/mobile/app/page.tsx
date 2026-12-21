@@ -1,6 +1,9 @@
 import { useLingui } from "@lingui/react/macro";
+
 import { useNativeLinkConfirm } from "@rakazo/chat-ui/native";
+
 import type { PageDetail } from "@rakazo/contracts";
+import { pageWebAppUrl } from "@rakazo/contracts";
 import {
   pageCopyRequest,
   pageCopyResult,
@@ -8,19 +11,32 @@ import {
   pageReplyText,
   pageStateRequest,
 } from "@rakazo/core";
+
 import { webTokensForAppearance } from "@rakazo/ui-tokens";
+
 import * as Clipboard from "expo-clipboard";
+
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+
 import { useCallback, useEffect, useRef, useState } from "react";
+
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from "react-native";
+
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { CoachNativeReportEntries } from "../components/coach/coach-native-report-entries";
 import { SandboxedHtmlPreview } from "../components/media/sandboxed-html-preview";
+
 import { NativeActionButton } from "../components/native/native-action-button";
-import { currentApiBase } from "../lib/api/api";
+import { currentApiBase, selectedSpaceId } from "../lib/api/api";
 import { useMobileTokens, useResolvedAppearance } from "../lib/native/native";
+
 import { HEADER_CONTROL_SIZE } from "../lib/native/native-controls";
+
 import { PageLoadFailure } from "../lib/pages/page-load-failure";
+
 import { usePageStateSaver } from "../lib/pages/page-state";
+
 import {
   getLatestPage,
   offerPageReply,
@@ -30,15 +46,18 @@ import {
   pageMessage,
   pageTapStart,
 } from "../lib/pages/pages";
+import { openExternalUrl } from "../lib/platform/open-url";
 
 type Loaded =
   | { status: "loading" }
   | { status: "error"; error: unknown }
-  | { status: "ready"; page: PageDetail; document: string };
+  | { status: "ready"; page: PageDetail; document: string; webAppUrl: string };
 
 /** A page full screen: the page itself under a close button and a share button. */
 export default function PageScreen() {
-  const { pageId } = useLocalSearchParams<{ pageId: string }>();
+  const { pageId } = useLocalSearchParams<{
+    pageId: string;
+  }>();
   const router = useRouter();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
@@ -56,27 +75,32 @@ export default function PageScreen() {
       focusedOnce.current = true;
     }, []),
   );
-
   // iOS keeps the native glass button as it is; Android's bordered button becomes a card circle.
   const round =
     Platform.OS === "ios" ? undefined : [styles.round, { backgroundColor: tokens.card }];
-
   useEffect(() => {
     let active = true;
+    const server = currentApiBase();
+    const space = selectedSpaceId();
     // A tap on the page before it reloads is not one on the new page.
     tappedAt.current = null;
     setLoaded({ status: "loading" });
     void getLatestPage(pageId, { refresh: true })
       .then(async (page) => {
         const document = await pageDocument(
-          currentApiBase(),
+          server,
           { ...page, pageId: page.id },
           theme,
           t`This page couldn't be shown.`,
-          { reply: pageChat(page) !== null, state: page.readerState },
+          { reply: pageChat(page) !== null, state: page.readerState, sources: page.sources },
         );
         if (!active) return;
-        setLoaded({ status: "ready", page, document });
+        setLoaded({
+          status: "ready",
+          page,
+          document,
+          webAppUrl: new URL(pageWebAppUrl(page.id, space), server).href,
+        });
       })
       .catch((error: unknown) => {
         if (active) setLoaded({ status: "error", error });
@@ -85,7 +109,6 @@ export default function PageScreen() {
       active = false;
     };
   }, [pageId, theme, t, attempt]);
-
   const openLink = useNativeLinkConfirm();
   // The app sees every touch on the WebView too (React Native's root handler, on iOS and Android),
   // and the page can't fake one.
@@ -103,7 +126,10 @@ export default function PageScreen() {
         return;
       }
       if (!pageActionAllowed(tappedAt.current, Date.now())) return;
-      const message = pageMessage(data) as { type?: unknown; text?: unknown } | null;
+      const message = pageMessage(data) as {
+        type?: unknown;
+        text?: unknown;
+      } | null;
       const reply = message?.type === "rakazo-page:reply" ? pageReplyText(message.text) : null;
       const page = loaded.status === "ready" ? loaded.page : null;
       const chat = reply && page ? pageChat(page) : null;
@@ -133,7 +159,6 @@ export default function PageScreen() {
     },
     [openLink, loaded, navigation, router, saving, stateSaver],
   );
-
   return (
     <View style={[styles.screen, { backgroundColor: pageBackground }]}>
       {loaded.status === "ready" ? (
@@ -198,7 +223,7 @@ export default function PageScreen() {
           style={round}
           onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
         />
-        {loaded.status === "ready" ? (
+        {loaded.status === "ready" && !loaded.page.ownerOnly ? (
           <View style={styles.actions}>
             <NativeActionButton
               accessibilityLabel={t`Review page`}
@@ -208,12 +233,23 @@ export default function PageScreen() {
               onPress={() => router.push({ pathname: "/page-review", params: { pageId } })}
             />
             <NativeActionButton
+              accessibilityLabel={t`Open in browser to install`}
+              icon={{ ios: "safari", android: "globe-outline", size: 20 }}
+              prominence="secondary"
+              style={round}
+              onPress={() => void openExternalUrl(loaded.webAppUrl)}
+            />
+            <NativeActionButton
               accessibilityLabel={t`Share`}
               icon={{ ios: "square.and.arrow.up", android: "share-outline", size: 20 }}
               prominence="secondary"
               style={round}
               onPress={() => router.push({ pathname: "/page-share", params: { pageId } })}
             />
+          </View>
+        ) : loaded.status === "ready" ? (
+          <View style={styles.actions}>
+            <CoachNativeReportEntries sources={loaded.page.sources} />
           </View>
         ) : null}
       </View>

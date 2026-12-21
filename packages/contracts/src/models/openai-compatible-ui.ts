@@ -1,4 +1,5 @@
 import { ConnectionSetupError } from "../integrations/connection-setup-error.js";
+
 import type { CompatibleEndpointPreset, ModelCatalogEntry } from "./model-connections.js";
 
 /** Every hosted service the catalog offers for compatible connections. */
@@ -105,3 +106,6 @@ export function savedCompatibleEndpointMatches(
     return false;
   }
 }
+
+export const OPENAI_COMPATIBLE_BASE_URL_HINT =
+  "Paste the OpenAI-compatible address from your server. Taskilo adds /v1 if needed.";

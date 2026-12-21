@@ -1,6 +1,7 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { NavLink } from "@rakazo/contracts";
-import { ANDROID_APP_STORE_URL, IOS_APP_STORE_URL } from "@rakazo/contracts";
+import { mobileDownloadUrl, taskiloWebsiteOrigin } from "@rakazo/contracts";
+import { CONNECT_APPS_PREVIEW_MARKS } from "@rakazo/core";
 import {
   AppMarkStack,
   Button,
@@ -23,6 +24,7 @@ import {
   Plus,
   ScrollText,
   Settings,
+  ShieldCheck,
   Smartphone,
   SquareKanban,
   UserPlus,
@@ -50,6 +52,8 @@ type Props = {
   onArtifacts: () => void;
   onSharedPages?: () => void;
   onSettings: () => void;
+  onMobileConnect?: () => void;
+  onAdminDashboard?: () => void;
   /** How much of the member's allowance is used; the Usage row shows only with one. */
   usage?: string | null;
   onUsage?: () => void;
@@ -73,7 +77,7 @@ export function SidebarFooter({
   name,
   initials,
   image,
-  logos = [],
+  logos,
   email,
   open,
   onOpenChange,
@@ -85,6 +89,8 @@ export function SidebarFooter({
   onArtifacts,
   onSharedPages,
   onSettings,
+  onMobileConnect,
+  onAdminDashboard,
   usage,
   onUsage,
   onInvite,
@@ -98,6 +104,7 @@ export function SidebarFooter({
 }: Props) {
   const { t } = useLingui();
   const update = useSidebarUpdate();
+  const marks = logos?.length ? logos : CONNECT_APPS_PREVIEW_MARKS;
   const [failedImage, setFailedImage] = useState<string | null>(null);
   const pillRef = useRef<HTMLButtonElement>(null);
   const labelRef = useRef<HTMLSpanElement>(null);
@@ -203,6 +210,17 @@ export function SidebarFooter({
               <Settings className="text-muted-foreground" strokeWidth={1.75} />
               <Trans>Settings</Trans>
             </Button>
+            {onAdminDashboard ? (
+              <Button
+                variant="ghost"
+                size="lg"
+                className="w-full justify-start gap-2.5 font-normal"
+                onClick={onAdminDashboard}
+              >
+                <ShieldCheck className="text-muted-foreground" strokeWidth={1.75} />
+                <Trans>Admin dashboard</Trans>
+              </Button>
+            ) : null}
             <Button
               variant="ghost"
               size="lg"
@@ -257,17 +275,30 @@ export function SidebarFooter({
               </Button>
             ))}
             <div className="my-1 border-t border-border" />
-            <a
-              className={`${buttonVariants({ variant: "ghost", size: "lg" })} w-full justify-start gap-2.5 font-normal`}
-              href={
-                /Android/i.test(navigator.userAgent) ? ANDROID_APP_STORE_URL : IOS_APP_STORE_URL
-              }
-              target="_blank"
-              rel="noreferrer"
-            >
-              <Smartphone className="text-muted-foreground" strokeWidth={1.75} />
-              <Trans>Get the mobile app</Trans>
-            </a>
+            {onMobileConnect ? (
+              <Button
+                variant="ghost"
+                size="lg"
+                className="w-full justify-start gap-2.5 font-normal"
+                onClick={onMobileConnect}
+              >
+                <Smartphone className="text-muted-foreground" strokeWidth={1.75} />
+                <Trans>Mobile Connect</Trans>
+              </Button>
+            ) : (
+              <a
+                className={`${buttonVariants({ variant: "ghost", size: "lg" })} w-full justify-start gap-2.5 font-normal`}
+                href={mobileDownloadUrl(
+                  /Android/i.test(navigator.userAgent) ? "android" : "ios",
+                  window.location.origin,
+                )}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <Smartphone className="text-muted-foreground" strokeWidth={1.75} />
+                <Trans>Get the mobile app</Trans>
+              </a>
+            )}
             {onInvite ? (
               <Button
                 variant="ghost"
@@ -281,7 +312,7 @@ export function SidebarFooter({
             ) : null}
             <a
               className={`${buttonVariants({ variant: "ghost", size: "lg" })} w-full justify-start gap-2.5 font-normal`}
-              href="https://github.com/elie222/rakazo/blob/main/docs/self-host.md"
+              href={`${taskiloWebsiteOrigin(window.location.origin)}/docs/self-host/`}
               target="_blank"
               rel="noreferrer"
             >
@@ -322,7 +353,7 @@ export function SidebarFooter({
             </span>
           </span>
           <AppMarkStack
-            marks={logos.slice(0, markCount)}
+            marks={marks.slice(0, markCount)}
             // The secondary button's surface, at rest and on hover.
             ringClassName="ring-secondary group-hover/button:ring-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)]"
           />

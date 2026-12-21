@@ -1,14 +1,21 @@
 import { i18n } from "@lingui/core";
-import { desktopBridge } from "../platform/desktop";
+
 import { importChunk } from "../platform/preload-recovery";
+
 import { applyUiDirection } from "./apply-ui-direction";
+
 import type { UiLocale } from "./ui-locale";
+
 import { persistUiLocale, resolveUiLocale } from "./ui-locale";
 
 export { i18n };
 
 type CatalogMessages = Parameters<typeof i18n.load>[1];
-type CatalogModule = { messages: CatalogMessages };
+
+type CatalogModule = {
+  messages: CatalogMessages;
+};
+
 type CatalogLoader = () => Promise<CatalogModule>;
 
 const defaultCatalogLoaders: Record<UiLocale, CatalogLoader> = {
@@ -28,15 +35,20 @@ const defaultCatalogLoaders: Record<UiLocale, CatalogLoader> = {
   ja: () => import("@rakazo/i18n/locales/ja/messages.po") as Promise<CatalogModule>,
   pl: () => import("@rakazo/i18n/locales/pl/messages.po") as Promise<CatalogModule>,
   th: () => import("@rakazo/i18n/locales/th/messages.po") as Promise<CatalogModule>,
+  am: () => import("@rakazo/i18n/locales/am/messages.po") as Promise<CatalogModule>,
 };
 
 let catalogLoaders: Record<UiLocale, CatalogLoader> = defaultCatalogLoaders;
+
 let activeLocale: UiLocale | null = null;
+
 let activationGeneration = 0;
 
 /** Test-only: replace catalog loaders (restore with `null`). */
-export function setCatalogLoadersForTests(loaders: Record<UiLocale, CatalogLoader> | null): void {
-  catalogLoaders = loaders ?? defaultCatalogLoaders;
+export function setCatalogLoadersForTests(
+  loaders: Partial<typeof defaultCatalogLoaders> | null,
+): void {
+  catalogLoaders = loaders ? { ...defaultCatalogLoaders, ...loaders } : defaultCatalogLoaders;
   activeLocale = null;
   activationGeneration = 0;
 }
@@ -55,10 +67,13 @@ function activateLoaded(locale: UiLocale, messages: CatalogMessages): UiLocale {
   i18n.activate(locale);
   activeLocale = locale;
   applyUiDirection(locale);
-  // The desktop app's own menus, dialogs and setup window follow the language chosen here.
-  void desktopBridge()
-    ?.locale?.set(locale)
-    .catch(() => undefined);
+  // The bridge is optional on web and older desktops. Native preference failures
+  // must not prevent the successfully loaded app language from activating.
+  try {
+    void window.rakazoDesktop?.locale?.set(locale).catch(() => undefined);
+  } catch {
+    // The browser may not expose a desktop bridge (including server-side use).
+  }
   return locale;
 }
 
@@ -70,9 +85,7 @@ export async function activateUiLocale(locale: UiLocale): Promise<UiLocale> {
   // Bump first so a later "already active" selection cancels in-flight loads.
   const generation = ++activationGeneration;
   const isCurrent = () => generation === activationGeneration;
-
   if (activeLocale === locale && i18n.locale === locale) return locale;
-
   try {
     const messages = await loadCatalog(locale);
     if (!isCurrent()) return getActiveUiLocale();

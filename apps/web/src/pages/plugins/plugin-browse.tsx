@@ -4,7 +4,7 @@ import type {
   McpSourcePreset,
   PluginMarketplaceEntry,
 } from "@rakazo/contracts";
-import { SUBMIT_PLUGIN_URL } from "@rakazo/contracts";
+import { submitPluginUrl } from "@rakazo/contracts";
 import type { CatalogMcpServer } from "@rakazo/core";
 import {
   addedMcpEndpoints,
@@ -242,6 +242,7 @@ export function PluginBrowse({
             <PluginRow
               key={preset.id}
               name={preset.name}
+              logo={preset.logo}
               description=""
               installed={Boolean(preset.url && addedEndpoints.has(preset.url))}
               onOpen={() => onOpenPreset(preset)}
@@ -427,7 +428,7 @@ export function PluginBrowse({
       {catalogLoaded && !category ? (
         <div className="mt-10 flex justify-center">
           <a
-            href={SUBMIT_PLUGIN_URL}
+            href={submitPluginUrl(window.location.origin)}
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center gap-1 text-body-sm text-muted-foreground hover:text-foreground"

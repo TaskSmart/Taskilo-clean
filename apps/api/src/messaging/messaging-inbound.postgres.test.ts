@@ -189,7 +189,7 @@ describe.skipIf(!enabled)("group roster versioning under concurrency (PostgreSQL
   });
 
   it("an older roster cannot sweep a member a newer handler has already settled", async () => {
-    const holder = await sideDb.pool.connect();
+    const holder = await runAsSystem("test roster lock", () => sideDb.pool.connect());
     const ops: Array<Promise<unknown>> = [];
     const track = (op: Promise<unknown>) => {
       ops.push(
@@ -204,10 +204,11 @@ describe.skipIf(!enabled)("group roster versioning under concurrency (PostgreSQL
       // The older handler must pause past its roster check; a lock on the member's
       // row parks its sweep there, provably inside the handler's transaction.
       await holder.query("BEGIN");
-      await holder.query(
+      const locked = await holder.query(
         'SELECT id FROM messaging_channel_members WHERE "channelId" = $1 AND address = $2 FOR UPDATE',
         [ids.channelId, member],
       );
+      expect(locked.rowCount).toBe(1);
       const { rows: own } = await holder.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
       const deadline = performance.now() + BARRIER_POLL_BUDGET_MS;
 

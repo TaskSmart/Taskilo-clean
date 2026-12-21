@@ -1,5 +1,6 @@
 @import "tw-animate-css";
 @import "./shadcn.css";
+@import "./taskilo-companion.css";
 @import "@rakazo/ui-tokens/css";
 
 @source "./**/*.{ts,tsx}";
@@ -56,6 +57,9 @@
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary-hover: var(--primary-hover);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-brand-hover: var(--brand-hover);
   --color-primary-disabled: var(--primary-disabled);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -513,5 +517,30 @@
   .rakazo-mascot-avatar[data-eye-pattern] .rakazo-mascot-avatar-eyes {
     animation: none;
     transition: none;
+  }
+}
+.taskilo-writing-status::after {
+  display: inline-block;
+  width: 1.2em;
+  margin-left: 0.15em;
+  overflow: hidden;
+  vertical-align: bottom;
+  content: "…";
+  animation: taskilo-writing-ellipsis 1.1s steps(4, end) infinite;
+}
+
+@keyframes taskilo-writing-ellipsis {
+  0% {
+    width: 0;
+  }
+
+  100% {
+    width: 1.2em;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .taskilo-writing-status::after {
+    animation: none;
   }
 }

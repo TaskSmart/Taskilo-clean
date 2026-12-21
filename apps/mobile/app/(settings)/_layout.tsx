@@ -1,10 +1,17 @@
 import { useLingui } from "@lingui/react/macro";
+
 import { Stack, useNavigation } from "expo-router";
+
 import { HeaderBackButton } from "expo-router/react-navigation";
+
 import { useEffect } from "react";
+
 import { Platform } from "react-native";
+
 import { floatingHeaderOptions, glassHeaderOptions } from "../../components/native/glass-title";
+
 import { native, useMobileTokens } from "../../lib/native/native";
+
 import { registerSettingsSheet, settingsSheetCloser } from "../../lib/settings/settings-sheet";
 
 /** Settings pages share one stack, which the root layout presents as a sheet on iOS. */
@@ -13,9 +20,7 @@ export default function SettingsLayout() {
   const tokens = useMobileTokens();
   const sheet = useNavigation();
   const close = settingsSheetCloser(sheet);
-
   useEffect(() => registerSettingsSheet(settingsSheetCloser(sheet)), [sheet]);
-
   return (
     <Stack
       screenOptions={({ navigation, route }) => ({
@@ -82,9 +87,9 @@ export default function SettingsLayout() {
       <Stack.Screen name="ai-data-sharing" options={glassHeaderOptions(t`AI data sharing`)} />
       <Stack.Screen name="archived-bots" options={{ title: t`Archived` }} />
       <Stack.Screen name="change-password" options={{ title: t`Change password` }} />
-      <Stack.Screen name="signup-survey" options={glassHeaderOptions(t`Welcome to Rakazo`)} />
+      <Stack.Screen name="signup-survey" options={glassHeaderOptions(t`Welcome to Taskilo`)} />
       <Stack.Screen name="language" options={glassHeaderOptions(t`Language`)} />
-      <Stack.Screen name="app-icon" options={glassHeaderOptions(t`App icon`)} />
+      <Stack.Screen name="app-icon/index" options={glassHeaderOptions(t`App icon`)} />
       <Stack.Screen name="model-picker" options={glassHeaderOptions(t`Model`)} />
       <Stack.Screen name="model-connection" options={glassHeaderOptions(t`Model`)} />
       <Stack.Screen name="model-settings" options={glassHeaderOptions(t`Model`)} />
@@ -125,7 +130,15 @@ export default function SettingsLayout() {
         name="space"
         // Named after the Space it opened from.
         options={({ route }) => ({
-          ...glassHeaderOptions((route.params as { name?: string } | undefined)?.name ?? t`Space`),
+          ...glassHeaderOptions(
+            (
+              route.params as
+                | {
+                    name?: string;
+                  }
+                | undefined
+            )?.name ?? t`Space`,
+          ),
           contentStyle: { backgroundColor: native.groupedPage },
         })}
       />
@@ -185,7 +198,15 @@ export default function SettingsLayout() {
         name="plugin"
         // Named after the plugin it opened.
         options={({ route }) =>
-          glassHeaderOptions((route.params as { name?: string } | undefined)?.name ?? "")
+          glassHeaderOptions(
+            (
+              route.params as
+                | {
+                    name?: string;
+                  }
+                | undefined
+            )?.name ?? "",
+          )
         }
       />
       {/* Titled by the screen once the server loads. */}

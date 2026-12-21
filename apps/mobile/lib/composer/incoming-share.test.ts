@@ -1,17 +1,27 @@
+vi.mock("../api-request-owner", () => ({ mobileRequestOwner: () => "owner-a" }));
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   os: "android",
-  payloads: [] as Array<{ value: string; shareType: string; mimeType?: string }>,
+  payloads: [] as Array<{
+    value: string;
+    shareType: string;
+    mimeType?: string;
+  }>,
   clear: vi.fn(),
   copy: vi.fn(),
   size: 3 as number | undefined,
   remove: vi.fn(),
   // The iOS app group container; null on Android and on iOS builds without the extension.
-  container: null as { uri: string; files: string[] } | null,
+  container: null as {
+    uri: string;
+    files: string[];
+  } | null,
   containerGroup: "group.com.rakazo.app",
   iosAppGroup: undefined as string | undefined,
 }));
+
 vi.mock("react-native", () => ({
   Platform: {
     get OS() {
@@ -19,6 +29,7 @@ vi.mock("react-native", () => ({
     },
   },
 }));
+
 vi.mock("expo-constants", () => ({
   default: {
     get expoConfig() {
@@ -28,6 +39,7 @@ vi.mock("expo-constants", () => ({
     },
   },
 }));
+
 vi.mock("expo-sharing", () => ({
   getSharedPayloads: () => state.payloads,
   clearSharedPayloads: () => {
@@ -35,6 +47,7 @@ vi.mock("expo-sharing", () => ({
     state.payloads = [];
   },
 }));
+
 vi.mock("expo-file-system", () => {
   class File {
     uri: string;
@@ -73,6 +86,7 @@ vi.mock("expo-file-system", () => {
     },
   };
 });
+
 const {
   chooseIncomingShareThread,
   isIncomingShareCurrent,
@@ -96,16 +110,20 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.size = 3;
 });
+
 afterEach(() => {
   cancelIncomingShare();
   vi.useRealTimers();
 });
+
 function receive() {
   state.payloads = [{ value: " https://example.com/a ", shareType: "url" }];
   receiveIncomingShare(true, false);
   chooseIncomingShareThread("bot");
 }
+
 const take = () => takeIncomingShare("bot");
+
 describe("incoming share", () => {
   it("takes text once without copying files", () => {
     receive();
@@ -225,11 +243,13 @@ describe("incoming share", () => {
 });
 
 const GROUP = "file:///group/";
+
 function receiveIos(names: string[], initial = false) {
   state.payloads = names.map((name) => ({ value: `${GROUP}${name}`, shareType: "image" }));
   receiveIncomingShare(true, initial);
   chooseIncomingShareThread("bot");
 }
+
 describe("incoming share on iOS", () => {
   beforeEach(() => {
     state.os = "ios";
@@ -301,4 +321,55 @@ describe("incoming share on iOS", () => {
     expect(state.remove.mock.calls).toEqual([[`${GROUP}old.png`]]);
     expect(take()?.files.map((file) => file.name)).toEqual(["new.png"]);
   });
+});
+
+describe("selected share boundaries", () => {
+  it("requires the chosen target, owner and generation", async () => {
+    const { chooseIncomingShare } = await import("./incoming-share");
+    receive();
+    const chosen = chooseIncomingShare("bot-a", "owner-a")!;
+    expect(
+      takeIncomingShare({ target: "bot-b", owner: "owner-a", generation: chosen.generation }),
+    ).toBeNull();
+    expect(
+      takeIncomingShare({ target: "bot-a", owner: "owner-b", generation: chosen.generation }),
+    ).toBeNull();
+    expect(
+      takeIncomingShare({ target: "bot-a", owner: "owner-a", generation: chosen.generation + 1 }),
+    ).toBeNull();
+    expect(
+      takeIncomingShare({ target: "bot-a", owner: "owner-a", generation: chosen.generation }),
+    ).toBe(chosen);
+  });
+  it("does not delete sibling paths, traversal paths or container metadata", () => {
+    state.os = "ios";
+    state.container = { uri: "file:///group/share/", files: [] };
+    releaseIncomingShareFiles([
+      {
+        uri: "file:///group/share-sibling/original.png",
+        name: "original.png",
+        mimeType: "image/png",
+      },
+      { uri: "file:///group/share/../original.png", name: "original.png", mimeType: "image/png" },
+      {
+        uri: "file:///group/share/%2e%2e%2foriginal.png",
+        name: "original.png",
+        mimeType: "image/png",
+      },
+      { uri: "file:///group/share/.metadata", name: ".metadata", mimeType: null },
+      { uri: "file:///group/share/copy.png", name: "copy.png", mimeType: "image/png" },
+    ]);
+    expect(state.remove.mock.calls).toEqual([["file:///group/share/copy.png"]]);
+  });
+});
+
+it.each([
+  "https://example.test/image.png",
+  "data:image/png;base64,fixture",
+  "file://remote-host/image.png",
+])("never fetches a remote or inline file: %s", async (uri) => {
+  await expect(readIncomingShareFile(uri, 1024, vi.fn())).rejects.toThrow(
+    "Shared file must be local",
+  );
+  expect(state.copy).not.toHaveBeenCalled();
 });

@@ -70,6 +70,7 @@ function stream(): AsyncIterable<Frame> {
 
 const rpc = {
   notifications: {
+    foreground: vi.fn(async () => undefined),
     subscribe: (_input: undefined, options: { signal: AbortSignal }) => {
       signals.push(options.signal);
       return Promise.resolve(stream());

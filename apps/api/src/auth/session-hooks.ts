@@ -2,7 +2,7 @@ import type { PrismaPushTokenStore, WorkActivities } from "@rakazo/adapters";
 import { removePiUserSessions } from "@rakazo/adapters";
 import type { AuthEnv } from "@rakazo/auth";
 import type { ThreadEvents } from "@rakazo/db";
-import { fullMembershipOrganizationIds } from "@rakazo/db";
+import { accountPreferencesChangesScope, fullMembershipOrganizationIds } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import { deleteAccountContent } from "../account/account-deletion.js";
 import type { BillingService } from "../billing/billing.js";
@@ -55,16 +55,26 @@ export function accountDeletionHooks(
   };
 }
 
-/** What the auth library calls as accounts and sessions end. */
+/** What the auth library calls when accounts and sessions change. */
 export function accountLifecycleHooks(
   deps: AccountDeletionDeps & { deviceSessions: DeviceStore },
 ): Pick<
   AuthEnv,
-  "beforeDeleteUser" | "afterDeleteUser" | "afterDeleteSession" | "afterReplaceSession"
+  | "beforeDeleteUser"
+  | "afterDeleteUser"
+  | "afterDeleteSession"
+  | "afterReplaceSession"
+  | "onPairedPhonesChanged"
 > {
   const { pushTokens, workActivities, deviceSessions } = deps;
   return {
     ...accountDeletionHooks(deps),
+    onPairedPhonesChanged: (userId) => {
+      void bestEffort(
+        "notify paired phone change",
+        deps.events.publishSpaceChange?.(accountPreferencesChangesScope(userId), "preferences"),
+      );
+    },
     // The session change already happened, so a registration cleanup failure must not fail sign-out.
     afterDeleteSession: async (session) => {
       await logged("push token removal failed", pushTokens.endSession(session.userId, session.id));

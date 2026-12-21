@@ -1,11 +1,19 @@
 import { MenuView } from "@expo/ui/community/menu";
+
 import { useLingui } from "@lingui/react/macro";
+
 import { BOT_INSTRUCTIONS_MAX_LENGTH } from "@rakazo/contracts";
+
 import { resolveAskChoice } from "@rakazo/core";
+
 import { routineApprovalActionLabel } from "@rakazo/i18n/routine-approval";
+
 import { typeScale } from "@rakazo/ui-tokens";
+
 import { useState } from "react";
+
 import type { ViewProps } from "react-native";
+
 import {
   ActivityIndicator,
   Alert,
@@ -15,12 +23,19 @@ import {
   TextInput,
   View,
 } from "react-native";
+
 import { errorText } from "../../lib/api/user-error";
+
 import { mobileTokens } from "../../lib/appearance/appearance";
+
 import type { AskAction } from "../../lib/cards/ask-action-label";
+
 import { askActionLabel } from "../../lib/cards/ask-action-label";
+
 import { native, useResolvedAppearance } from "../../lib/native/native";
+
 import { NativeActionButton } from "../native/native-action-button";
+
 import { NativeSymbol } from "../native/native-symbol";
 
 const styles = StyleSheet.create({
@@ -80,11 +95,9 @@ export function AskActions({
             : [action],
         )
       : actions;
-
   const inlineActions = always
     ? displayActions.filter((action) => action.id !== "always")
     : displayActions;
-
   async function submit(answer: string) {
     if (disabled || submitting) return;
     setPendingAction(answer);
@@ -96,7 +109,6 @@ export function AskActions({
       setPendingAction(null);
     }
   }
-
   return (
     <View style={{ marginTop: 12, gap: 6 }}>
       {editing ? (

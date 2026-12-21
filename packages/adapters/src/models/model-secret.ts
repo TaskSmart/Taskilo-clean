@@ -329,9 +329,12 @@ export function secretValuesToRedact(secret: StoredModelSecret): string[] {
   if (secret.kind === "openai_compatible")
     return [
       secret.apiKey,
-      ...Object.values(secret.headers ?? {}).filter(
-        (value) => value.length >= MIN_REDACTED_HEADER_VALUE_LENGTH,
-      ),
+      ...Object.values(secret.headers ?? {}).flatMap((value) => {
+        const token = /^Bearer\s+(.+)$/i.exec(value)?.[1]?.trim();
+        return (token ? [value, token] : [value]).filter(
+          (part) => part.length >= MIN_REDACTED_HEADER_VALUE_LENGTH,
+        );
+      }),
     ].filter((value): value is string => Boolean(value));
   if (secret.reconnectRequired) return [];
   return [secret.credential.access, secret.credential.refresh].filter(Boolean);

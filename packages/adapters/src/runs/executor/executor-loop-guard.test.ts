@@ -175,7 +175,15 @@ async function runLoop(
   };
   let answeredMessageIds = ["steer-1"];
   const prisma = {
-    // Ask: these cover loop guards and redaction, not what the approval model checks.
+    // Exercise repeated authorized operations independently of interactive approval.
+    userActionApprovalRule: {
+      findMany: async () =>
+        ["computer_act", "write_file"].map((matchValue) => ({
+          matchKind: "tool",
+          matchValue,
+          effect: "always_allow",
+        })),
+    },
     userActionAutoReviewPreference: { findUnique: vi.fn(async () => ({ enabled: false })) },
     externalEffect,
     steeringMessage: {
@@ -291,9 +299,11 @@ async function runLoop(
     empty[key as keyof typeof empty] ?? (async () => ({}));
   const proxied: object = new Proxy(prisma, {
     get: (target, key) =>
-      typeof key === "string" && key.startsWith("$") && !(key in target)
-        ? async () => []
-        : table(key in target ? target[key as keyof typeof target] : empty),
+      key === "$contentEncryption"
+        ? undefined
+        : typeof key === "string" && key.startsWith("$") && !(key in target)
+          ? async () => []
+          : table(key in target ? target[key as keyof typeof target] : empty),
   });
   const act = vi.fn(async (_computer: unknown, request: { actions: unknown[] }) => ({
     completed: request.actions.length,

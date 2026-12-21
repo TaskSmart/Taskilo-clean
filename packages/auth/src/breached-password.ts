@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, readResponseWithin } from "@rakazo/core";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
@@ -60,7 +59,9 @@ export function breachedPasswordCheck() {
 
 /** Have I Been Pwned k-anonymity range lookup, aborted at the deadline. */
 async function isPasswordBreached(password: string): Promise<boolean> {
-  const hash = createHash("sha1").update(password).digest("hex").toUpperCase();
+  // SHA-1 is required by the range protocol. Only the prefix is sent and nothing is stored.
+  const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(password));
+  const hash = Buffer.from(digest).toString("hex").toUpperCase();
   const signal = AbortSignal.timeout(CHECK_TIMEOUT_MS);
   const response = await fetch(`https://api.pwnedpasswords.com/range/${hash.slice(0, 5)}`, {
     headers: { "Add-Padding": "true" },

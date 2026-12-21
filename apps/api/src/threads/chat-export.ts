@@ -9,6 +9,7 @@ import {
   isQuestionAskBlock,
   isSecretAskBlock,
   MAX_RPC_RESPONSE_BYTES,
+  productTextLines,
   resolveAskChoice,
   truncatePlainText,
 } from "@rakazo/core";
@@ -134,6 +135,10 @@ const BLOCK_MARKDOWN: { [K in MessageBlock["kind"]]: (block: Block<K>) => string
   ],
   page: (block) => [titled("📄", block.title)],
   chart: (block) => [titled("📊", block.name)],
+  products: (block) =>
+    productTextLines(block, { links: false }).map(
+      (text) => `- ${text.replace(/[\\`*_[\]<>]/g, "\\$&")}`,
+    ),
   skill_draft: (block) => [titled("📋", block.name, block.status), block.goal],
   routine_event: (block) => [`${titled("↻", block.name)} ${ROUTINE_CHANGE_MARK[block.change]}`],
   // An answered call opens with the bot's spoken first sentence, as the call card shows it.
@@ -152,6 +157,11 @@ const BLOCK_MARKDOWN: { [K in MessageBlock["kind"]]: (block: Block<K>) => string
   child_bot: (block) => [`@${oneLine(block.name)} ${STATUS_MARK[block.status] ?? ""}`],
   cloud_agent: (block) => [titled("💻", block.title, block.status), block.prUrl ?? block.url],
   meta: (block) => [`_${oneLine(block.text)}_`],
+  // Coach cards belong to the private coaching record, outside a chat export.
+  coach_check_in: omitted,
+  coach_log: omitted,
+  coach_plan: omitted,
+  coach_summary: omitted,
   // chatMarkdown lists a message's files after its text.
   file: omitted,
   image: omitted,

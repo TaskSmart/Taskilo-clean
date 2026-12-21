@@ -6,6 +6,7 @@ import {
   createAuth,
   isBlockedAuthPath,
   passwordResetEmail,
+  resolveSignupPolicy,
   signInCodeEmail,
 } from "./index.js";
 
@@ -50,6 +51,7 @@ describe("auth policy", () => {
     const log = vi.fn();
     const auth = createAuth(
       {
+        signupPolicy: { findUnique: vi.fn().mockRejectedValue(error) },
         user: {
           findFirst: vi.fn().mockRejectedValue(error),
           findMany: vi.fn().mockRejectedValue(error),
@@ -103,6 +105,60 @@ describe("auth policy", () => {
   });
 });
 
+it("allows the staging app's social sign-in callback only on the staging API", async () => {
+  async function start(baseURL: string) {
+    const auth = createAuth(
+      {
+        verification: { create: async ({ data }: { data: object }) => data },
+      } as never,
+      {
+        secret: "offline-auth-secret-at-least-32-characters",
+        baseURL,
+        webOrigin: baseURL,
+        signupsEnabled: "true",
+        signupAllowlist: "",
+        social: {
+          providers: [
+            {
+              id: "google",
+              name: "Google",
+              clientId: "offline-client",
+              clientSecret: "offline-secret",
+            },
+          ],
+        },
+      },
+    );
+    // Better Auth skips origin validation by default in tests.
+    const context = await auth.$context;
+    context.skipOriginCheck = false;
+    const callbackURL = "taskilo-staging://sign-in";
+    return auth.handler(
+      new Request(new URL("/api/auth/sign-in/social", baseURL), {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "rakazo://",
+          "x-skip-oauth-proxy": "true",
+        },
+        body: JSON.stringify({
+          provider: "google",
+          callbackURL,
+          errorCallbackURL: callbackURL,
+          disableRedirect: true,
+        }),
+      }),
+    );
+  }
+
+  const allowed = await start("https://staging.taskilo.ai");
+  expect(allowed.status).toBe(200);
+  expect(await allowed.json()).toMatchObject({ url: expect.stringMatching(/^https:/) });
+  const denied = await start("https://app.example.test");
+  expect(denied.status).toBe(403);
+  expect(await denied.json()).toMatchObject({ code: "INVALID_CALLBACK_URL" });
+});
+
 describe("authRateLimitOptions", () => {
   it("caps credential routes at 10 attempts per 15 minutes in a shared table", () => {
     expect(authRateLimitOptions("production")).toEqual({
@@ -120,6 +176,10 @@ describe("authRateLimitOptions", () => {
         "/passkey/verify-authentication": { window: 15 * 60, max: 10 },
         "/passkey/verify-registration": { window: 15 * 60, max: 10 },
         "/passkey/generate-authenticate-options": { window: 60, max: 30 },
+        "/mobile-passkey/start": { window: 60, max: 30 },
+        "/mobile-passkey/exchange": { window: 15 * 60, max: 10 },
+        "/phone-pairing/create": { window: 600, max: 10 },
+        "/phone-pairing/exchange": { window: 15 * 60, max: 10 },
       },
     });
   });
@@ -219,7 +279,7 @@ describe("passwordResetEmail", () => {
 
     expect(message).toMatchObject({
       to: "ada@example.test",
-      subject: "Reset your Rakazo password",
+      subject: "Reset your Taskilo password",
     });
     expect(message.text).toContain("https://rakazo.test/reset-password?token=secret&next=1");
     expect(message.html).toContain("&lt;Ada &amp; &quot;team&quot;&gt;");
@@ -231,7 +291,7 @@ describe("passwordResetEmail", () => {
 describe("signInCodeEmail", () => {
   it("puts the code in plain text and HTML without links", async () => {
     const message = await signInCodeEmail("ada@example.test", "042517");
-    expect(message).toMatchObject({ to: "ada@example.test", subject: "Your Rakazo sign-in code" });
+    expect(message).toMatchObject({ to: "ada@example.test", subject: "Your Taskilo sign-in code" });
     expect(message.text).toContain("042517");
     expect(message.html).toContain("042517");
     expect(message.text).not.toMatch(/https?:/);
@@ -331,5 +391,58 @@ describe("bearer sessions", () => {
     const { auth, lookups } = authWithSessionLookups();
     await auth.api.getSession({ headers: new Headers({ authorization: `Bearer ${bearer}` }) });
     expect(JSON.stringify(lookups)).toContain(token);
+  });
+});
+
+describe("resolveSignupPolicy", () => {
+  it("uses environment defaults before deployment settings exist", async () => {
+    const prisma = {
+      signupPolicy: { findUnique: vi.fn().mockResolvedValue(null) },
+    };
+    await expect(
+      resolveSignupPolicy(prisma as never, {
+        signupsEnabled: "false",
+        signupAllowlist: "you@example.com,@company.test",
+      }),
+    ).resolves.toEqual({
+      enabled: false,
+      allowlist: ["you@example.com", "@company.test"],
+    });
+  });
+
+  it("keeps using the environment policy for a pre-upgrade uninitialized row", async () => {
+    const prisma = {
+      signupPolicy: {
+        findUnique: vi.fn().mockResolvedValue({
+          signupsEnabled: true,
+          signupAllowlist: "",
+          signupPolicyInitialized: false,
+        }),
+      },
+    };
+    await expect(
+      resolveSignupPolicy(prisma as never, {
+        signupsEnabled: "false",
+        signupAllowlist: "existing-policy@example.com",
+      }),
+    ).resolves.toEqual({ enabled: false, allowlist: ["existing-policy@example.com"] });
+  });
+
+  it("uses live deployment settings as the effective policy after initial seeding", async () => {
+    const prisma = {
+      signupPolicy: {
+        findUnique: vi.fn().mockResolvedValue({
+          signupsEnabled: false,
+          signupAllowlist: "approved@example.com",
+          signupPolicyInitialized: true,
+        }),
+      },
+    };
+    await expect(
+      resolveSignupPolicy(prisma as never, {
+        signupsEnabled: "false",
+        signupAllowlist: "environment-only@example.com",
+      }),
+    ).resolves.toEqual({ enabled: false, allowlist: ["approved@example.com"] });
   });
 });

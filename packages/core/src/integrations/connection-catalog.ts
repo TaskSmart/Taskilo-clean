@@ -87,6 +87,13 @@ export function isCatalogItemConnected(
   );
 }
 
+export function isCatalogConnectionPending(
+  connections: readonly Connection[],
+  connectionId: string,
+) {
+  return connections.some((row) => row.id === connectionId && row.status === "pending");
+}
+
 /**
  * A name from a provider's catalog as a connection label: never blank (the provider's own slug
  * stands in) and short enough to leave room for `suffix`, which is kept whole.
@@ -133,7 +140,7 @@ export async function connectCatalogItem(
   },
 ): Promise<
   | { status: "connected"; connectionId: string; row?: Connection }
-  | { status: "pending" }
+  | { status: "pending"; connectionId: string }
   | { status: "aborted" }
 > {
   const stopped = () => deps.signal.aborted || deps.isCurrent?.() === false;
@@ -150,7 +157,9 @@ export async function connectCatalogItem(
     isCurrent: deps.isCurrent,
     attempts: CATALOG_CONNECT_POLL_ATTEMPTS,
   });
-  return result.status === "connected" ? { ...result, connectionId: result.row.id } : result;
+  if (result.status === "connected") return { ...result, connectionId: result.row.id };
+  if (result.status === "pending") return { ...result, connectionId: started.connectionId };
+  return result;
 }
 
 /**

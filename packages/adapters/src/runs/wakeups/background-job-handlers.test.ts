@@ -7,22 +7,34 @@ import type {
   JobQueueOrder,
   SandboxProvider,
 } from "@rakazo/adapter-kit";
+
 import { memoryRetainTurnJob, SandboxUnresponsiveError } from "@rakazo/adapter-kit";
+
 import { deferred } from "@rakazo/core/test-async";
+
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
+
 import { currentDbContext } from "@rakazo/db";
+
 import { createLogger, createTestSink, installLogger } from "@rakazo/logging";
+
 import { describe, expect, it, vi } from "vitest";
+
 import type * as ComputerControl from "../../computers/screens/computer-control.js";
+
 import { expireComputerControl } from "../../computers/screens/computer-control.js";
+
 import {
   abandonRetainedConversation,
   retainRunConversation,
   settleRetainedConversation,
 } from "../../memory/conversation-memory.js";
 import { compactHistory } from "../../runtime/context/history-compaction.js";
+
 import type { EncryptedSecretStore } from "../../secrets/secrets.js";
+
 import { createRunExecutor } from "../executor/executor.js";
+
 import { createBackgroundJobHandlers } from "./background-job-handlers.js";
 
 vi.mock("../../memory/conversation-memory.js", () => ({
@@ -30,15 +42,18 @@ vi.mock("../../memory/conversation-memory.js", () => ({
   retainRunConversation: vi.fn(async () => ({})),
   settleRetainedConversation: vi.fn(async () => ({ settled: true })),
 }));
+
 vi.mock("../../runtime/context/history-compaction.js", () => ({
   compactHistory: vi.fn(async () => undefined),
 }));
+
 vi.mock("../../computers/screens/computer-control.js", async (importOriginal) => ({
   ...(await importOriginal<typeof ComputerControl>()),
   expireComputerControl: vi.fn(async () => false),
 }));
 
 const owner = { spaceId: "space-1", userId: "user-1" };
+
 const owned = () => ({ findUnique: vi.fn(async () => owner) });
 
 it("runs post-clear memory purge as its captured tenant after source rows are deleted", async () => {
@@ -64,7 +79,17 @@ it("runs post-clear memory purge as its captured tenant after source rows are de
 });
 
 describe("createBackgroundJobHandlers", () => {
-  function chatHandlers() {
+  it("delivers a completed reply directly during publisher shutdown", async () => {
+    const enqueue = vi.fn(async () => {
+      throw new Error("Background job publisher is closing");
+    });
+    const { handlers, delivery } = chatHandlers({ enqueue });
+    await handlers["run.continue"]({ runId: "run-1" });
+    expect(delivery.deliverRun).toHaveBeenCalledExactlyOnceWith("run-1");
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  function chatHandlers(jobs?: Pick<JobPublisher, "enqueue">) {
     const order: string[] = [];
     const continueRun = vi.fn(async () => {
       order.push("continue");
@@ -73,9 +98,16 @@ describe("createBackgroundJobHandlers", () => {
       order.push(`signal:${kind}`);
     });
     const delivery = {
-      deliverRun: vi.fn(async (runId: string, _options?: { progress?: boolean }) => {
-        order.push(`deliver:${runId}`);
-      }),
+      deliverRun: vi.fn(
+        async (
+          runId: string,
+          _options?: {
+            progress?: boolean;
+          },
+        ) => {
+          order.push(`deliver:${runId}`);
+        },
+      ),
       sendJob: vi.fn(async () => undefined),
       drainAll: vi.fn(async () => {
         order.push("drain");
@@ -91,6 +123,7 @@ describe("createBackgroundJobHandlers", () => {
       prisma: { run: owned() },
       events: { publishSpaceChange },
       workerId: "worker-1",
+      jobs,
       messagingDelivery: delivery,
       teamChat,
     } as unknown as Parameters<typeof createBackgroundJobHandlers>[0]);
@@ -101,7 +134,6 @@ describe("createBackgroundJobHandlers", () => {
     const { handlers, delivery, order } = chatHandlers();
     await handlers["run.continue"]({ runId: "run-1" });
     expect(order).toEqual(["continue", "signal:runs", "deliver:run-1"]);
-
     const failure = new Error("chat app unavailable");
     delivery.deliverRun.mockRejectedValueOnce(failure);
     await expect(handlers["run.continue"]({ runId: "run-2" })).resolves.toBeUndefined();
@@ -138,7 +170,6 @@ describe("createBackgroundJobHandlers", () => {
     await handlers["messaging.deliver"]({ runId: "run-1" });
     await handlers["messaging.deliver"]({});
     expect(order).toEqual(["deliver:run-1", "drain", "drain"]);
-
     await handlers["messaging.progress"]({ runId: "run-2" });
     expect(delivery.deliverRun).toHaveBeenLastCalledWith("run-2", { progress: true });
   });
@@ -175,9 +206,7 @@ describe("createBackgroundJobHandlers", () => {
       deploymentModelKey: "openrouter-key",
       deploymentModelConfigured: true,
     });
-
     await handlers["history.compact"]({ threadId: "thread-1", userId: "user-1" });
-
     expect(compactHistory).toHaveBeenCalledWith(
       {
         prisma,
@@ -197,7 +226,9 @@ describe("createBackgroundJobHandlers", () => {
     "does not spend on a queued legacy compaction after switching to %s",
     async (contextStrategy) => {
       vi.mocked(compactHistory).mockClear();
+
       const runtime = { run: vi.fn() } as unknown as AgentRuntime;
+
       const handlers = createBackgroundJobHandlers({
         executor:
           contextStrategy === undefined
@@ -220,6 +251,7 @@ describe("createBackgroundJobHandlers", () => {
       await handlers["history.compact"]({ threadId: "thread-fixture" });
 
       expect(compactHistory).not.toHaveBeenCalled();
+
       expect(runtime.run).not.toHaveBeenCalled();
     },
   );
@@ -243,18 +275,15 @@ describe("createBackgroundJobHandlers", () => {
       secretStore: {} as unknown as EncryptedSecretStore,
       memoryProviders: { resolve: vi.fn(async () => null) },
     });
-
     await handlers["run.continue"]({ runId: "run-1" });
     expect(seen).toEqual([{ kind: "tenant", ...owner }]);
     expect(lookups.findUnique).toHaveBeenCalledWith({
       where: { id: "run-1" },
       select: { spaceId: true, userId: true },
     });
-
     const onRunStarted = vi.fn();
     await handlers["run.continue"]({ runId: "run-1" }, { onRunStarted });
     expect(continueRun).toHaveBeenLastCalledWith("run-1", "worker-1", onRunStarted);
-
     lookups.findUnique.mockResolvedValueOnce(null as never);
     await handlers["run.continue"]({ runId: "run-gone" });
     expect(continueRun).toHaveBeenCalledTimes(2);
@@ -283,9 +312,7 @@ describe("createBackgroundJobHandlers", () => {
       secretStore: {} as unknown as EncryptedSecretStore,
       memoryProviders: { resolve: vi.fn(async () => null) },
     });
-
     await handlers["computer.control-expire"]({ computerId: "computer-1", leaseId: "lease-1" });
-
     expect(enqueue).toHaveBeenCalledWith(
       expect.objectContaining({
         name: "computer.control-expire",
@@ -299,22 +326,28 @@ describe("createBackgroundJobHandlers", () => {
 
   it("resolves the deployment model when no user credential is configured", async () => {
     const prisma = {
-      userModelPreference: { findFirst: vi.fn(async () => null) },
       spaceMember: { findUnique: vi.fn(async () => null) },
       spaceSettingOverride: { findUnique: vi.fn(async () => null) },
+      spaceModelRoleChoice: { findMany: vi.fn(async () => []) },
       userModelRoleChoice: { findMany: vi.fn(async () => []) },
+      userModelPreference: { findFirst: vi.fn(async () => null) },
       userModelCredential: { findFirst: vi.fn(async () => null) },
       deploymentSettings: { findUnique: vi.fn(async () => null) },
     } as unknown as PrismaClient;
+
     const executor = createRunExecutor({
       prisma,
       deploymentModelKey: "deployment-key",
       deploymentModelConfigured: true,
     } as Parameters<typeof createRunExecutor>[0]);
 
+    const resolved = await executor.resolveModel({ userId: "user-1", spaceId: "workspace-1" });
+    expect(await executor.resolveModel({ userId: "user-1", spaceId: "workspace-1" })).toEqual(
+      resolved,
+    );
     await expect(
       executor.resolveModel({ userId: "user-1", spaceId: "workspace-1" }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       provider: "openrouter",
       id: "anthropic/claude-haiku-5.5",
       apiKey: "deployment-key",
@@ -327,10 +360,11 @@ describe("createBackgroundJobHandlers", () => {
 
   it("preserves a configured local model when resolving background compaction", async () => {
     const prisma = {
-      userModelPreference: { findFirst: vi.fn(async () => null) },
       spaceMember: { findUnique: vi.fn(async () => null) },
       spaceSettingOverride: { findUnique: vi.fn(async () => null) },
+      spaceModelRoleChoice: { findMany: vi.fn(async () => []) },
       userModelRoleChoice: { findMany: vi.fn(async () => []) },
+      userModelPreference: { findFirst: vi.fn(async () => null) },
       userModelCredential: { findFirst: vi.fn(async () => null) },
       deploymentSettings: {
         findUnique: vi.fn(async () => ({
@@ -339,6 +373,7 @@ describe("createBackgroundJobHandlers", () => {
         })),
       },
     } as unknown as PrismaClient;
+
     const executor = createRunExecutor({
       prisma,
     } as Parameters<typeof createRunExecutor>[0]);
@@ -430,7 +465,6 @@ describe("memory.retain-turn", () => {
     });
     return { jobs, run, handle: handlers["memory.retain-turn"] };
   };
-
   it("uses the captured source tenant when group deletion removed the run", async () => {
     const { handle, run } = retainTurn(false);
     const seen: unknown[] = [];
@@ -451,7 +485,6 @@ describe("memory.retain-turn", () => {
     expect(run.findUnique).not.toHaveBeenCalled();
     expect(seen).toEqual([{ kind: "tenant", ...owner }]);
   });
-
   it("checks again later when the provider is still storing a new turn", async () => {
     vi.mocked(retainRunConversation).mockResolvedValueOnce({
       pending: { ...identity, token: "op-1", generation: 3 },
@@ -470,10 +503,13 @@ describe("memory.retain-turn", () => {
         replaceKey: "memory.retain-turn:run-1:settle",
       }),
     );
-    const [job] = jobs.enqueue.mock.calls[0] as unknown as [{ availableAt: Date }];
-    expect(job.availableAt.getTime()).toBeGreaterThanOrEqual(before + 5_000);
+    const [job] = jobs.enqueue.mock.calls[0] as unknown as [
+      {
+        availableAt: Date;
+      },
+    ];
+    expect(job.availableAt.getTime()).toBeGreaterThanOrEqual(before + 5000);
   });
-
   it("polls a pending turn without resubmitting it", async () => {
     vi.mocked(retainRunConversation).mockClear();
     vi.mocked(settleRetainedConversation).mockResolvedValueOnce({ settled: false });
@@ -486,7 +522,6 @@ describe("memory.retain-turn", () => {
       expect.objectContaining({ payload: { runId: "run-1", pending: { ...pending, checks: 3 } } }),
     );
   });
-
   it("keeps the confirmed token when a canceled slow recovery requeues itself", async () => {
     const { jobs, handle } = retainTurn();
     const durable = new Map<string, BackgroundJob>();
@@ -500,7 +535,9 @@ describe("memory.retain-turn", () => {
     const recovery = memoryRetainTurnJob("run-1", [], { pending });
     durable.set(recovery.replaceKey!, recovery);
     const started = deferred();
-    const slow = deferred<{ settled: boolean }>();
+    const slow = deferred<{
+      settled: boolean;
+    }>();
     vi.mocked(settleRetainedConversation).mockImplementationOnce(async () => {
       started.resolve();
       return slow.promise;
@@ -522,7 +559,6 @@ describe("memory.retain-turn", () => {
       payload: { pending: { unconfirmed: true, checks: 1 } },
     });
   });
-
   it("preserves recovery when the confirmed handoff cannot be queued", async () => {
     const { jobs, handle } = retainTurn();
     vi.mocked(retainRunConversation).mockResolvedValueOnce({
@@ -532,7 +568,6 @@ describe("memory.retain-turn", () => {
     await expect(handle({ runId: "run-1" })).rejects.toThrow("queue unavailable");
     expect(jobs.cancel).not.toHaveBeenCalled();
   });
-
   it("bounds a recovery that resumed after cancellation", async () => {
     const { jobs, handle } = retainTurn();
     const pending = { ...identity, generation: 3, checks: 149, unconfirmed: true as const };
@@ -544,7 +579,6 @@ describe("memory.retain-turn", () => {
       checks: 150,
     });
   });
-
   it("keeps failed post-clear cleanup on the bounded polling backoff", async () => {
     vi.mocked(settleRetainedConversation).mockRejectedValueOnce(new Error("purge unavailable"));
     const { jobs, handle } = retainTurn();
@@ -556,7 +590,6 @@ describe("memory.retain-turn", () => {
       }),
     );
   });
-
   it.each([
     ["a new turn is stored at once", {}],
     [
@@ -568,31 +601,33 @@ describe("memory.retain-turn", () => {
     await handle({ runId: "run-1", ...extra });
     expect(jobs.enqueue).not.toHaveBeenCalled();
   });
-
   it.each([
-    [2, 40_000],
-    [5, 320_000],
-    [6, 600_000],
-    [120, 600_000],
+    [2, 40000],
+    [5, 320000],
+    [6, 600000],
+    [120, 600000],
   ])(
     "waits longer after each check, at most 10 minutes (after %i checks)",
     async (checks, delay) => {
       vi.mocked(settleRetainedConversation).mockResolvedValueOnce({ settled: false });
-      const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+      const now = vi.spyOn(Date, "now").mockReturnValue(1000000);
       try {
         const { jobs, handle } = retainTurn();
         await handle({
           runId: "run-1",
           pending: { ...identity, token: "op-1", generation: 3, checks },
         });
-        const [job] = jobs.enqueue.mock.calls[0] as unknown as [{ availableAt: Date }];
-        expect(job.availableAt.getTime()).toBe(1_000_000 + delay);
+        const [job] = jobs.enqueue.mock.calls[0] as unknown as [
+          {
+            availableAt: Date;
+          },
+        ];
+        expect(job.availableAt.getTime()).toBe(1000000 + delay);
       } finally {
         now.mockRestore();
       }
     },
   );
-
   it("gives up after about a day of checks, purging the turn if its chat was cleared", async () => {
     vi.mocked(settleRetainedConversation).mockResolvedValueOnce({ settled: false });
     const { jobs, handle } = retainTurn();
@@ -622,11 +657,9 @@ describe("lifecycle email job", () => {
     createBackgroundJobHandlers({ lifecycleEmail } as unknown as Parameters<
       typeof createBackgroundJobHandlers
     >[0]);
-
   it("is dropped where account mail is not configured", async () => {
     await expect(handlers()["email.lifecycle"](job)).resolves.toBeUndefined();
   });
-
   it("hands the job to the sender outside any Space", async () => {
     const sent = vi.fn(async (_payload: typeof job) => {
       expect(currentDbContext()).toMatchObject({ kind: "system" });

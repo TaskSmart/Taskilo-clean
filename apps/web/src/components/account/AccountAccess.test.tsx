@@ -86,7 +86,11 @@ it("uses the shared desktop flow for linking", async () => {
   await render();
   await click("Link SSO");
   const failed = `${window.location.origin}${window.location.pathname}?sso-link=oidc`;
-  expect(runSsoFlow).toHaveBeenCalledWith(expect.any(Function), [window.location.href, failed]);
+  expect(runSsoFlow).toHaveBeenCalledWith(
+    expect.any(Function),
+    [window.location.href, failed],
+    undefined,
+  );
   expect(authClient.linkSocial).toHaveBeenCalledWith(
     expect.objectContaining({
       provider: "oidc",

@@ -1,0 +1,138 @@
+---
+import { getCollection } from "astro:content";
+import type { BlogCategory } from "../../blog/categories";
+import { BLOG_CATEGORIES, CATEGORY_LABEL, categoryPath } from "../../blog/categories";
+import { formatPostDate, isoDate } from "../../blog/format";
+import { blogIndexStructuredData } from "../../blog/structured-data";
+import SiteFrame from "../../components/SiteFrame.astro";
+import { blogSocialImagePublicPath, blogThumbnailPublicPath } from "../../og-pages";
+import { SITE_URL } from "../../site";
+
+const posts = (await getCollection("blog")).sort(
+  (a, b) => b.data.updated.getTime() - a.data.updated.getTime(),
+);
+const featured = posts.find((post) => post.data.category === "roundups") ?? posts[0];
+const remainingPosts = posts.filter((post) => post.id !== featured?.id);
+const populatedCategories = BLOG_CATEGORIES.filter((category) =>
+  posts.some((post) => post.data.category === category),
+);
+const articleLabel = `${posts.length} published ${posts.length === 1 ? "article" : "articles"}`;
+const structuredData = blogIndexStructuredData(
+  posts.map((post) => ({
+    title: post.data.title,
+    description: post.data.description,
+    url: new URL(`/blog/${post.id}/`, SITE_URL).toString(),
+    image: new URL(blogSocialImagePublicPath(post.id), SITE_URL).toString(),
+    published: isoDate(post.data.published),
+    updated: isoDate(post.data.updated),
+  })),
+);
+---
+
+<SiteFrame
+  title="Taskilo Journal: AI Agent Guides & Research"
+  description="Practical guides, product notes, and field research for people building and running useful AI companions."
+  structuredData={structuredData}
+  ogImage={featured ? blogSocialImagePublicPath(featured.id) : undefined}
+  ogImageAlt={featured?.data.imageAlt}
+  mainClass="blog-page"
+>
+  <div class="blog-landing">
+    <nav class="blog-breadcrumbs" aria-label="Breadcrumb">
+      <a href="/">Home</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Journal</span>
+    </nav>
+
+    <header class="blog-hero">
+      <div class="blog-hero__title">
+        <p class="blog-eyebrow">Taskilo Journal</p>
+        <h1>Ideas for building useful AI companions.</h1>
+      </div>
+      <div class="blog-hero__intro">
+        <p>
+          Practical guides, product notes, and field research for people who want AI agents
+          they can understand, shape, and run on their own terms.
+        </p>
+        <p class="blog-article-count">{articleLabel}</p>
+      </div>
+    </header>
+
+    <nav class="blog-cats" aria-label="Article categories">
+      <a class="is-active" href="/blog/" aria-current="page">All articles</a>
+      {
+        populatedCategories.map((category) => (
+          <a href={categoryPath(category)}>{CATEGORY_LABEL[category]}</a>
+        ))
+      }
+    </nav>
+
+    {
+      featured && (
+        <article class="blog-feature">
+          <a class="blog-feature__copy" href={`/blog/${featured.id}/`}>
+            <div class="blog-card-meta">
+              <span>{CATEGORY_LABEL[featured.data.category as BlogCategory]}</span>
+              <time datetime={isoDate(featured.data.updated)}>
+                {formatPostDate(featured.data.updated)}
+              </time>
+            </div>
+            <h2>{featured.data.title}</h2>
+            <p>{featured.data.description}</p>
+            <span class="blog-read-link">Read the story <span aria-hidden="true">↗</span></span>
+          </a>
+          <a class="blog-feature__visual" href={`/blog/${featured.id}/`} aria-label={`Read ${featured.data.title}`}>
+            <img
+              src={blogThumbnailPublicPath(featured.id)}
+              alt={featured.data.imageAlt}
+              width="1600"
+              height="840"
+              loading="eager"
+            />
+          </a>
+        </article>
+      )
+    }
+
+    {
+      remainingPosts.length > 0 && (
+        <section class="blog-latest" aria-labelledby="latest-heading">
+          <div class="blog-section-heading">
+            <h2 id="latest-heading">Latest from Taskilo</h2>
+            <p>{remainingPosts.length} more {remainingPosts.length === 1 ? "story" : "stories"}</p>
+          </div>
+          <ul class="blog-grid">
+            {remainingPosts.map((post) => (
+              <li>
+                <article class="blog-card">
+                  <a class="blog-card__visual" href={`/blog/${post.id}/`} tabindex="-1" aria-hidden="true">
+                    <img
+                      src={blogThumbnailPublicPath(post.id)}
+                      alt={post.data.imageAlt}
+                      width="1600"
+                      height="840"
+                      loading="lazy"
+                    />
+                  </a>
+                  <div class="blog-card__body">
+                    <div class="blog-card-meta">
+                      <span>{CATEGORY_LABEL[post.data.category as BlogCategory]}</span>
+                      <time datetime={isoDate(post.data.updated)}>
+                        {formatPostDate(post.data.updated)}
+                      </time>
+                    </div>
+                    <h3><a href={`/blog/${post.id}/`}>{post.data.title}</a></h3>
+                    <p>{post.data.description}</p>
+                    <a class="blog-read-link" href={`/blog/${post.id}/`}>
+                      Read article <span aria-hidden="true">↗</span>
+                    </a>
+                  </div>
+                </article>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )
+    }
+  </div>
+</SiteFrame>

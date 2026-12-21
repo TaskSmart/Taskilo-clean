@@ -63,6 +63,8 @@ describe("MCP server health", () => {
           : (server as Row)[key] === value,
       );
     const prisma = {
+      $rowSecurityBypassKey: () => "fixture",
+
       space: { findUnique: async () => null },
       mcpServer: {
         findMany: vi.fn(async () => []),
@@ -501,7 +503,7 @@ describe("MCP server health", () => {
 
       const updated = await h.client.mcp.servers.update({
         id: "server-1",
-        config: { ...stdioInput, args: [] },
+        config: { ...stdioInput, args: undefined },
       });
 
       expect(JSON.parse(String(put.mock.calls[0]?.[0]))).toMatchObject({

@@ -4,25 +4,40 @@
  * `isFinal` / `end` is a breath or an OS timeout, never the caller finishing a sentence.
  * Its end of speech together with its final words is stronger, so that shortens the gap.
  */
-
 import { supportedSpeechTag } from "@rakazo/core";
+
 import { Platform } from "react-native";
+
 import { reportMobileError } from "../platform/monitoring";
 
+/**
+ * On-device dictation for calls, mirroring the web store's endpoint mode: the recognizer
+ * reports words, and only a quiet gap measured here ends a turn. The recognizer's own
+ * `isFinal` / `end` is a breath or an OS timeout, never the caller finishing a sentence.
+ */
 /** Quiet gap that ends an utterance. A natural breath is well under it, a finished turn well over. */
-export const ENDPOINT_SILENCE_MS = 1_200;
+/** Quiet gap that ends an utterance. A natural breath is well under it, a finished turn well over. */
+export const ENDPOINT_SILENCE_MS = 1200;
+
 /**
  * Quiet gap once the recognizer has reported the end of speech and finalised the words. It
  * reports that only after a pause of its own, so the caller has been quiet for longer than
  * this. Android reports both; iOS never reports the end of speech and keeps the full gap.
  */
 export const END_OF_SPEECH_GRACE_MS = 500;
+
 const RESTART_MIN_MS = 250;
+
 const LEVEL_INTERVAL_MS = 100;
-const RESTART_MAX_MS = 2_000;
+
+const RESTART_MAX_MS = 2000;
+
 /** Restarts in a row that hear nothing: the recognizer is wedged, stop churning the mic. */
 const MAX_DEAD_RESTARTS = 5;
-export const QUIET_RESTART_MS = 15_000;
+
+export const QUIET_RESTART_MS = 15000;
+
+/** Errors that mean this turn cannot recover; the rest are routine and `end` restarts. */
 /** Errors that mean this turn cannot recover; the rest are routine and `end` restarts. */
 const FATAL_ERRORS = new Set([
   "not-allowed",
@@ -31,22 +46,39 @@ const FATAL_ERRORS = new Set([
   "language-not-supported",
   "bad-grammar",
 ]);
+
 /** Recoverable errors that indicate failure if the last empty attempt still has one. */
 const TRANSIENT_ERRORS = new Set(["client", "busy", "network", "unknown", "too-many-requests"]);
 
 export type DictationGiveUp = "idle" | "failed";
 
-type ResultEvent = { isFinal: boolean; results: { transcript: string }[] };
-type ErrorEvent = { error?: string };
+type ResultEvent = {
+  isFinal: boolean;
+  results: {
+    transcript: string;
+  }[];
+};
+
+type ErrorEvent = {
+  error?: string;
+};
+
 type DictationEventMap = {
   result: ResultEvent;
   end: null;
   error: ErrorEvent;
   speechstart: null;
   speechend: null;
-  volumechange: { value: number };
+  volumechange: {
+    value: number;
+  };
 };
-type AudioSession = { category: string; categoryOptions: string[]; mode: string };
+
+type AudioSession = {
+  category: string;
+  categoryOptions: string[];
+  mode: string;
+};
 
 /** The slice of `expo-speech-recognition` this module needs, so tests can drive the events. */
 export type SpeechRecognizer = {
@@ -55,18 +87,27 @@ export type SpeechRecognizer = {
     interimResults: boolean;
     continuous: boolean;
     iosCategory?: AudioSession;
-    volumeChangeEventOptions?: { enabled: boolean; intervalMillis: number };
+    volumeChangeEventOptions?: {
+      enabled: boolean;
+      intervalMillis: number;
+    };
   }): void;
   getAudioSessionCategoryAndOptionsIOS(): AudioSession;
   stop(): void;
   abort(): void;
   isRecognitionAvailable(): boolean;
-  requestPermissionsAsync(): Promise<{ granted: boolean }>;
-  getSupportedLocales(options: Record<string, never>): Promise<{ locales: string[] }>;
+  requestPermissionsAsync(): Promise<{
+    granted: boolean;
+  }>;
+  getSupportedLocales(options: Record<string, never>): Promise<{
+    locales: string[];
+  }>;
   addListener<Event extends keyof DictationEventMap>(
     event: Event,
     listener: (payload: DictationEventMap[Event]) => void,
-  ): { remove: () => void };
+  ): {
+    remove: () => void;
+  };
 };
 
 type Session = {
@@ -83,7 +124,9 @@ type Session = {
   ownEndpoint: boolean;
   /** The words last reported, so a repeated result is not mistaken for new speech. */
   reported: string;
-  subs: { remove: () => void }[];
+  subs: {
+    remove: () => void;
+  }[];
   /** Text from earlier recognizer sessions of the same utterance. */
   carried: string;
   /** Text of the recognizer session running now. */
@@ -104,6 +147,8 @@ type Session = {
 };
 
 let injected: SpeechRecognizer | null = null;
+
+/** Test seam: an injected recognizer replaces the native module. */
 /** Test seam: an injected recognizer replaces the native module. */
 export function setSpeechRecognizer(recognizer: SpeechRecognizer | null): void {
   injected = recognizer;
@@ -125,15 +170,21 @@ let supported: Promise<string[]> | null = null;
  */
 function supportedLocales(recognizer: SpeechRecognizer): Promise<string[]> {
   if (Platform.OS !== "ios") return Promise.resolve([]);
-  supported ??= recognizer.getSupportedLocales({}).then(
+  if (supported) return supported;
+  const pending = recognizer.getSupportedLocales({}).then(
     (result) => result.locales,
-    () => [],
+    () => {
+      if (supported === pending) supported = null;
+      return [];
+    },
   );
-  return supported;
+  supported = pending;
+  return pending;
 }
 
 /** A session older than this one can never deliver a final. */
 let token = 0;
+
 let active: Session | null = null;
 
 /** True when the device can recognise speech itself and the caller allowed it. */
@@ -155,7 +206,6 @@ export function stop(): void {
   clearTimeout(session.silence);
   clearTimeout(session.grace);
   clearTimeout(session.restart);
-  clearTimeout(session.quiet);
   for (const sub of session.subs) sub.remove();
   try {
     session.recognizer.abort();
@@ -164,7 +214,6 @@ export function stop(): void {
   }
 }
 
-/** Ends the running session now and delivers what it heard. */
 export function finishListening(): void {
   if (active) finish(active, "idle");
 }
@@ -386,13 +435,13 @@ function giveUp(session: Session, reason: DictationGiveUp, code: string): void {
   finish(session, reason);
 }
 
-function finish(session: Session, reason?: DictationGiveUp): void {
+function finish(session: Session, reason: "idle" | "failed"): void {
   if (active !== session) return;
   const text = join(session.carried, session.heard).trim();
   const { onFinal } = session;
   stop();
   if (text) onFinal(text);
-  else if (reason) session.onGiveUp?.(reason);
+  else session.onGiveUp?.(reason);
 }
 
 function join(left: string, right: string): string {

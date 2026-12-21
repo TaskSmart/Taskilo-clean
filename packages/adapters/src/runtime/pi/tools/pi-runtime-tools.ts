@@ -227,6 +227,7 @@ export function describeToolActivity(
   if (toolName === "list_files") return `Listing ${detail(record.path ?? ".")}`;
   if (toolName === "attach_file") return `Attaching ${detail(record.path)}`;
   if (toolName === "open_path") return `Opening ${detail(record.path)}`;
+  if (toolName === "show_products") return "Showing products";
   if (toolName === "render_plot") return "Rendering a chart";
   if (toolName === "save_page") {
     return record.help === true ? "Reading the page kit reference" : "Writing the page code";
@@ -454,6 +455,7 @@ function toAgentTool(
       if (tool.name === "run_subagent") {
         return {
           name: String(raw.name ?? "helper"),
+          ...(raw.background === true ? { background: true } : {}),
           task: String(raw.task ?? ""),
           instructions: raw.instructions ? String(raw.instructions) : "",
           model_provider: String(raw.model_provider ?? ""),
@@ -633,6 +635,14 @@ function toAgentTool(
                   content: [{ type: "text", text: JSON.stringify(result) }],
                   details: result,
                 };
+              }
+              if (
+                tool.name === "run_subagent" &&
+                args.background === true &&
+                host.request.backgroundHelpersAllowed !== true
+              ) {
+                const error = "Background helpers are unavailable for this run.";
+                return { content: [{ type: "text", text: error }], details: { error } };
               }
               if (host.request.executeTool) {
                 const result = await host.request.executeTool(

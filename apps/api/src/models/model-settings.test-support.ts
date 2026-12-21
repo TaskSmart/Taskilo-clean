@@ -22,6 +22,7 @@ export function setupModelSettings(
     allowPrivateEndpoint?: boolean;
     codexCatalog?: RouterDeps["codexCatalog"];
     credits?: boolean;
+    confirmationsOverride?: boolean;
     existing?: Array<Record<string, unknown>>;
     /** An openai-compatible connection with this stored list and own model. */
     compatible?: { enabledModelIds: string[]; defaultModel: string; baseUrl?: string };
@@ -47,9 +48,9 @@ export function setupModelSettings(
   // with a spaceId is that Space's own copy; one without is the account's.
   let roleRows: Array<Record<string, unknown>> = (options.existing ?? []).map((row) => ({
     ...row,
-    role: "main",
-    position: Number(row.position) + 1,
-    thinkingLevel: null,
+    role: row.role ?? "main",
+    position: row.role ? Number(row.position) : Number(row.position) + 1,
+    thinkingLevel: row.thinkingLevel ?? null,
   }));
   const roleTable = (copy: "account" | "space") => {
     const owns = (row: Record<string, unknown>, where: Record<string, string>) =>
@@ -78,6 +79,29 @@ export function setupModelSettings(
     ...row,
     setting: "models",
   }));
+  if (options.confirmationsOverride)
+    overrides.push({ userId: owner.userId, spaceId: owner.spaceId, setting: "confirmations" });
+  function preferenceTable() {
+    type Preference = { enabled: boolean; skipApprovals: boolean };
+    let preference: Preference | null = null;
+    return {
+      findUnique: vi.fn(async () => preference),
+      upsert: vi.fn(
+        async ({ create, update }: { create: Preference; update: Partial<Preference> }) => {
+          // Prisma leaves a field unchanged when an older client omits it.
+          preference = preference
+            ? {
+                enabled: update.enabled ?? preference.enabled,
+                skipApprovals: update.skipApprovals ?? preference.skipApprovals,
+              }
+            : create;
+          return preference;
+        },
+      ),
+    };
+  }
+  const actionAutoReviewPreference = preferenceTable();
+  const userActionAutoReviewPreference = preferenceTable();
   const sameOverride = (left: OverrideKey, right: OverrideKey) =>
     left.spaceId === right.spaceId &&
     left.userId === right.userId &&
@@ -103,6 +127,8 @@ export function setupModelSettings(
     userModelRoleChoice,
     spaceModelRoleChoice,
     spaceSettingOverride,
+    actionAutoReviewPreference,
+    userActionAutoReviewPreference,
     $queryRaw: vi.fn().mockResolvedValue([{ locked: 1 }]),
   };
   const prisma = {
@@ -111,11 +137,17 @@ export function setupModelSettings(
     bot: { findMany: vi.fn(async () => []) },
     routine: { findMany: vi.fn(async () => []) },
     space: {
-      findFirst: vi.fn(async () => ({ organization: { modelCredits: { mode: "credits" } } })),
+      findFirst: vi.fn(async () => ({
+        organization: {
+          modelCredits: deps.billing?.modelCreditsEnabled ? { mode: "credits" } : null,
+        },
+      })),
     },
     userModelRoleChoice,
     spaceModelRoleChoice,
     spaceSettingOverride,
+    actionAutoReviewPreference,
+    userActionAutoReviewPreference,
     userModelCredential: {
       findMany: vi.fn(
         async ({ where }: { where: { userId: string; provider?: string | { in: string[] } } }) =>
@@ -151,6 +183,7 @@ export function setupModelSettings(
     userModelCredential: prisma.userModelCredential,
   });
   const deps = {
+    events: { publishSpaceChange: vi.fn() },
     codexCatalog: options.codexCatalog,
     billing: options.credits ? { modelCreditsEnabled: true } : undefined,
     prisma,
@@ -207,7 +240,17 @@ export function setupModelSettings(
         modelId,
         position: Number(position) - 1,
       }));
-  return { rows, roles, prisma, deps, userModelRoleChoice, spaceModelRoleChoice, call };
+  return {
+    rows,
+    roles,
+    prisma,
+    deps,
+    actionAutoReviewPreference,
+    userActionAutoReviewPreference,
+    userModelRoleChoice,
+    spaceModelRoleChoice,
+    call,
+  };
 }
 
 export const availableModel = listPiCatalog().find(

@@ -273,6 +273,7 @@ describe("computer provisioning", () => {
           where: {
             maintenanceId: null,
             id: "computer-1",
+            space: { deletingAt: null },
             state: "booting",
             updatedAt: expect.any(Date),
             providerRef: "provider-1",
@@ -1490,6 +1491,7 @@ describe("computer provisioning", () => {
           where: {
             maintenanceId: null,
             id: "computer-1",
+            space: { deletingAt: null },
             state: "booting",
             providerRef: "provider-1",
             kind: "boat",
@@ -2578,6 +2580,25 @@ describe("Team Computer wake", () => {
 });
 
 describe("computer execution leases", () => {
+  it("fences new dedicated work when takeover admission is reserved", async () => {
+    const prisma = leasePrisma({ scope: "dedicated" });
+    vi.mocked(prisma.client.computer.updateMany).mockResolvedValue({ count: 0 });
+    await expect(
+      acquireComputerExecutionLease(prisma.client, {
+        workerId: "worker-1",
+        runFence: 1,
+        computerId: "computer-1",
+        runId: "run-1",
+        botId: "bot-1",
+      }),
+    ).rejects.toThrow("Computer is busy");
+    expect(prisma.create).not.toHaveBeenCalled();
+    expect(prisma.findUniqueOrThrow).toHaveBeenCalledExactlyOnceWith({
+      where: { id: "computer-1" },
+      select: { updatedAt: true },
+    });
+  });
+
   it("leaves dedicated serialization to the screen lease", async () => {
     const prisma = leasePrisma({ scope: "dedicated" });
 
@@ -2665,6 +2686,7 @@ describe("computer execution leases", () => {
       run: { update: vi.fn().mockResolvedValue({}) },
       computer: {
         findUniqueOrThrow: vi.fn().mockResolvedValue({ scope: "team", state: "running" }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       computerExecutionLease: { create, updateMany, updateManyAndReturn },
     };
@@ -2781,6 +2803,7 @@ describe("computer execution leases", () => {
     };
     const create = vi.fn().mockRejectedValue(Object.assign(new Error("unique"), { code: "P2002" }));
     const client = {
+      $rowSecurityBypassKey: () => "fixture",
       $queryRaw: vi.fn().mockResolvedValue([{ id: "run-2" }]),
       threadRead: {
         deleteMany: vi.fn(async () => ({ count: 0 })),
@@ -2797,6 +2820,7 @@ describe("computer execution leases", () => {
       },
       run: {
         update: vi.fn().mockResolvedValue({}),
+        updateMany: vi.fn(async () => ({ count: 1 })),
         findMany: vi.fn().mockResolvedValue([{ id: "run-1", taskId: "task-1" }]),
         updateManyAndReturn: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
           where.id.in.map((id) => ({ id })),
@@ -2821,7 +2845,7 @@ describe("computer execution leases", () => {
       },
       computer: {
         findUniqueOrThrow: vi.fn().mockResolvedValue({ scope: "team", state: "running" }),
-        updateMany: vi.fn(),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       message: { deleteMany: vi.fn(), findMany: vi.fn(async () => []) },
       artifact: { findMany: vi.fn(async () => []), deleteMany: vi.fn() },
@@ -3155,6 +3179,7 @@ describe("computer execution leases", () => {
   it("rolls back an API operation's lease that races with computer suspension", async () => {
     const prisma = leasePrisma({ scope: "team" });
     prisma.findUniqueOrThrow
+      .mockResolvedValueOnce({ updatedAt: new Date() })
       .mockResolvedValueOnce({ scope: "team", state: "running" })
       .mockResolvedValue({ scope: "team", state: "suspending" });
 
@@ -3189,12 +3214,13 @@ function leasePrisma(options: {
   const findUniqueOrThrow = vi.fn().mockResolvedValue({
     scope: options.scope,
     state: "running",
+    updatedAt: new Date("2026-01-01T00:00:00Z"),
   });
   const queryRaw = vi.fn().mockResolvedValue([{ id: "run-1" }]);
   const client = {
     $queryRaw: queryRaw,
     run: { update: vi.fn().mockResolvedValue({}) },
-    computer: { findUniqueOrThrow },
+    computer: { findUniqueOrThrow, updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     computerExecutionLease: { updateManyAndReturn, create, updateMany, deleteMany },
   };
   return {
@@ -3793,7 +3819,7 @@ describe("computer replacement", () => {
     const deps = replaceDeps(prisma, { setScreenControl, destroy });
     await expect(
       replaceComputer(deps, "computer-1", "reset", context, "none", undefined, {
-        handBackIdleTakeover: true,
+        handBackLeaseId: "lease-1",
       }),
     ).rejects.toBeInstanceOf(ComputerBusyError);
 
@@ -3849,7 +3875,7 @@ describe("computer replacement", () => {
         context,
         "none",
         undefined,
-        { handBackIdleTakeover: true },
+        { handBackLeaseId: "lease-1" },
       ),
     ).rejects.toBeInstanceOf(ComputerBusyError);
 
@@ -4365,7 +4391,8 @@ function idleTakeoverComputer(overrides: Record<string, unknown> = {}) {
     state: "running",
     controlHolder: "user",
     controlLeaseId: "lease-1",
-    controlLeaseExpiresAt: new Date("2026-01-01T00:00:00.000Z"),
+    controlLeaseExpiresAt: new Date(Date.now() + 90_000),
+    controlUserId: "user-1",
     controlBotId: "bot-1",
     updatedAt: new Date("2024-01-01T00:00:00.000Z"),
     maintenanceId: null,
@@ -4413,4 +4440,42 @@ it("fails a changed computer once instead of retrying it as a transient error", 
     ),
   ).rejects.toThrow("computer changed");
   expect(findUnique).toHaveBeenCalledOnce();
+});
+it("retries a dedicated screen lease after a write conflict but not a busy computer", async () => {
+  const tx = {
+    $queryRaw: vi
+      .fn()
+      .mockResolvedValueOnce([{ id: "bot-1" }])
+      .mockResolvedValueOnce([{ id: "computer-1", scope: "dedicated" }])
+      .mockResolvedValueOnce([{ id: "run-1" }])
+      .mockResolvedValueOnce([]),
+    computerExecutionLease: {
+      updateManyAndReturn: vi.fn().mockResolvedValue([{ fence: 3 }]),
+      create: vi.fn(),
+    },
+    run: { aggregate: vi.fn(), update: vi.fn(async () => ({})) },
+  };
+  const conflict = Object.assign(new Error("write conflict"), { code: "P2034" });
+  const $transaction = vi
+    .fn()
+    .mockRejectedValueOnce(conflict)
+    .mockImplementation(async (work: (client: typeof tx) => unknown) => work(tx));
+  const prisma = { $transaction } as unknown as PrismaClient;
+  const input = {
+    computerId: "computer-1",
+    botId: "bot-1",
+    runId: "run-1",
+    workerId: "worker-1",
+    runFence: 1,
+  };
+
+  await expect(acquireDedicatedScreenLeaseFence(prisma, input)).resolves.toMatchObject({
+    fence: 3,
+  });
+  expect($transaction).toHaveBeenCalledTimes(2);
+
+  await expect(acquireDedicatedScreenLeaseFence(prisma, input)).rejects.toBeInstanceOf(
+    ComputerBusyError,
+  );
+  expect($transaction).toHaveBeenCalledTimes(3);
 });

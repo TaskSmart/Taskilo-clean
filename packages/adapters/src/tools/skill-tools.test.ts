@@ -1,7 +1,11 @@
 import { buildSkillMd, formatSkillsCatalogInstruction, parseSkillMd } from "@rakazo/core";
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
 import { builtinAgentTools } from "./builtin.tool-definition.js";
+
 import { BUILTIN_AGENT_SKILLS } from "./builtin-skills.prompt.js";
+
 import {
   listAgentSkillRecords,
   skillCreateFromTool,
@@ -21,6 +25,7 @@ type Scope = {
   NOT?: { id: string };
   OR?: Scope[];
 };
+
 /** The owner's rows here: added in this space or available in all of the owner's spaces. */
 function inScope(row: Record<string, unknown>, where: Scope): boolean {
   if (where.organization) return Boolean(row.organizationId);
@@ -41,7 +46,12 @@ function inScope(row: Record<string, unknown>, where: Scope): boolean {
 
 function makePrisma(
   rows: Array<Record<string, unknown>> = [],
-  routines: Array<{ id: string; userId: string; spaceId: string; prompt: string }> = [],
+  routines: Array<{
+    id: string;
+    userId: string;
+    spaceId: string;
+    prompt: string;
+  }> = [],
 ) {
   const store = [...rows];
   const client = {
@@ -49,18 +59,26 @@ function makePrisma(
       findMany: vi.fn(async ({ where }: { where?: Scope } = {}) =>
         store.filter((row) => !where || inScope(row, where)).map((row) => ({ ...row })),
       ),
-      findFirst: vi.fn(async ({ where }: { where: Scope & { id: string } }) => {
-        const row = store.find((item) => item.id === where.id && inScope(item, where));
-        return row
-          ? {
-              ...row,
-              files: row.files ?? null,
-              spaceId: row.spaceId,
-              allSpaces: row.allSpaces === true,
-              availableIn: [],
-            }
-          : null;
-      }),
+      findFirst: vi.fn(
+        async ({
+          where,
+        }: {
+          where: Scope & {
+            id: string;
+          };
+        }) => {
+          const row = store.find((item) => item.id === where.id && inScope(item, where));
+          return row
+            ? {
+                ...row,
+                files: row.files ?? null,
+                spaceId: row.spaceId,
+                allSpaces: row.allSpaces === true,
+                availableIn: [],
+              }
+            : null;
+        },
+      ),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
         const row = {
           id: `skill-${store.length + 1}`,
@@ -73,7 +91,15 @@ function makePrisma(
         return row;
       }),
       update: vi.fn(
-        async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+        async ({
+          where,
+          data,
+        }: {
+          where: {
+            id: string;
+          };
+          data: Record<string, unknown>;
+        }) => {
           const index = store.findIndex((row) => row.id === where.id);
           if (index < 0) throw new Error("missing");
           store[index] = { ...store[index], ...data, updatedAt: new Date() };
@@ -100,12 +126,20 @@ function makePrisma(
           return { count: 1 };
         },
       ),
-      delete: vi.fn(async ({ where }: { where: { id: string } }) => {
-        const index = store.findIndex((row) => row.id === where.id);
-        if (index < 0) throw new Error("missing");
-        const [removed] = store.splice(index, 1);
-        return removed;
-      }),
+      delete: vi.fn(
+        async ({
+          where,
+        }: {
+          where: {
+            id: string;
+          };
+        }) => {
+          const index = store.findIndex((row) => row.id === where.id);
+          if (index < 0) throw new Error("missing");
+          const [removed] = store.splice(index, 1);
+          return removed;
+        },
+      ),
       deleteMany: vi.fn(async ({ where }: { where: Scope & Record<string, unknown> }) => {
         const index = store.findIndex(
           (row) => row.id === where.id && inScope(row, where) && row.source === where.source,
@@ -117,7 +151,16 @@ function makePrisma(
     },
     routine: {
       findMany: vi.fn(
-        async ({ where }: { where: { userId: string; spaceId?: { in: string[] } } }) =>
+        async ({
+          where,
+        }: {
+          where: {
+            userId: string;
+            spaceId?: {
+              in: string[];
+            };
+          };
+        }) =>
           routines.filter(
             (row) =>
               row.userId === where.userId &&
@@ -126,7 +169,16 @@ function makePrisma(
           ),
       ),
       updateMany: vi.fn(
-        async ({ where, data }: { where: { id: string; prompt: string }; data: object }) => {
+        async ({
+          where,
+          data,
+        }: {
+          where: {
+            id: string;
+            prompt: string;
+          };
+          data: object;
+        }) => {
           const row = routines.find((r) => r.id === where.id && r.prompt === where.prompt);
           if (!row) return { count: 0 };
           Object.assign(row, data);
@@ -136,6 +188,7 @@ function makePrisma(
     },
     $executeRaw: vi.fn(async () => 0),
     $queryRaw: vi.fn(async () => [{ bypass: null, key: null, login: "test" }]),
+    $rowSecurityBypassKey: () => "fixture-bypass-key",
     _store: store,
     _routines: routines,
   };
@@ -185,7 +238,6 @@ describe("skill tools", () => {
     });
     expect(created).toMatchObject({ ok: true, name: "Daily standup" });
     expect(String(created.hint)).toContain("/Daily standup");
-
     const read = await skillReadFromTool(prisma as never, owner, { name: "Daily standup" });
     expect(read).toMatchObject({
       name: "Daily standup",
@@ -193,13 +245,11 @@ describe("skill tools", () => {
       readOnly: false,
     });
     expect(String(read.content)).toContain("Summarize yesterday");
-
     const updated = await skillUpdateFromTool(prisma as never, owner, {
       name: "Daily standup",
       description: "Updated when-to-use",
     });
     expect(updated).toMatchObject({ ok: true, description: "Updated when-to-use" });
-
     const deleted = await skillDeleteFromTool(prisma as never, owner, { name: "Daily standup" });
     expect(deleted).toEqual({ ok: true, name: "Daily standup" });
     expect(await skillReadFromTool(prisma as never, owner, { name: "Daily standup" })).toEqual({
@@ -253,7 +303,6 @@ describe("skill tools", () => {
     expect(
       await skillReadFromTool(prisma as never, owner, { name: "billing", file: "../secrets.md" }),
     ).toMatchObject({ error: expect.stringContaining("No file") });
-
     // Visibility can change between matching a name and fetching the document.
     prisma.agentSkill.findFirst.mockResolvedValueOnce(null);
     expect(await skillReadFromTool(prisma as never, owner, { name: "billing" })).toEqual({
@@ -291,7 +340,6 @@ describe("skill tools", () => {
       description: "still original name",
     });
     expect(mistyped).toMatchObject({ ok: true, name: "Original" });
-
     const renamed = await skillUpdateFromTool(prisma as never, owner, {
       skillId,
       newName: "Renamed",
@@ -372,7 +420,6 @@ describe("skill tools", () => {
       ["ws-1", "routines"],
       ["ws-3", "routines"],
     ]);
-
     expect(await skillDeleteFromTool(prisma as never, owner, { name: "Better" })).toMatchObject({
       ok: true,
     });
@@ -439,7 +486,9 @@ describe("skill tools", () => {
     });
     const publishSpaceChange = vi.fn(async () => undefined);
     // The skill was renamed between this tool's read and its write.
-    const [stored] = (await prisma.agentSkill.findMany()) as Array<{ id: string }>;
+    const [stored] = (await prisma.agentSkill.findMany()) as Array<{
+      id: string;
+    }>;
     await prisma.agentSkill.update({ where: { id: String(stored?.id) }, data: { name: "Other" } });
     prisma.agentSkill.findMany.mockResolvedValueOnce([{ ...stored, name: "Old" }]);
     const result = await skillUpdateFromTool(
@@ -552,7 +601,6 @@ describe("skill tools", () => {
       // / picker truncates at 72; keep descriptions short so "review only" stays visible.
       expect(skill.description.length).toBeLessThanOrEqual(72);
     }
-
     const records = await listAgentSkillRecords(prisma as never, owner);
     const interrogate = records.find((row) => row.name === "Interrogate");
     expect(interrogate).toMatchObject({
@@ -562,11 +610,9 @@ describe("skill tools", () => {
     });
     expect(formatSkillsCatalogInstruction(records)).toContain("- Interrogate:");
     expect(formatSkillsCatalogInstruction(records)).toContain("Review only");
-
     const read = await skillReadFromTool(prisma as never, owner, { name: "interrogate" });
     expect(read).toMatchObject({ name: "Interrogate", source: "builtin", readOnly: true });
     expect(String(read.content)).toContain("Do not modify files");
-
     expect(
       await skillCreateFromTool(prisma as never, owner, {
         name: "interrogate",
@@ -601,7 +647,6 @@ describe("skill tools", () => {
         source: "user",
       },
     ]);
-
     const records = await listAgentSkillRecords(prisma as never, owner);
     expect(records.filter((skill) => skill.name.trim().toLowerCase() === "interrogate")).toEqual([
       expect.objectContaining({ id: "legacy-1", source: "user", readOnly: false }),
@@ -628,7 +673,7 @@ describe("skill tools", () => {
   });
 
   it("rejects oversized skill content", async () => {
-    const body = "x".repeat(100_001);
+    const body = "x".repeat(100001);
     const created = await skillCreateFromTool(prisma as never, owner, {
       name: "Huge",
       description: "too big",
@@ -646,7 +691,6 @@ describe("skill tools", () => {
         body: "steps",
       }),
     ).toEqual({ error: "Skill name must be at most 80 characters." });
-
     await skillCreateFromTool(prisma as never, owner, {
       name: "Short",
       description: "ok description",
@@ -658,5 +702,100 @@ describe("skill tools", () => {
         newName: longName,
       }),
     ).toEqual({ error: "Skill name must be at most 80 characters." });
+  });
+});
+
+describe("skill reference reads", () => {
+  function fixture() {
+    return makePrisma([
+      {
+        id: "reference-skill",
+        spaceId: owner.spaceId,
+        userId: owner.userId,
+        name: "References",
+        description: "Use references",
+        content: "Read reference/guide.md when needed",
+        source: "user",
+        files: { "reference/guide.md": "PRIVATE GUIDE", "data.json": '{"value":1}' },
+      },
+      {
+        id: "foreign",
+        spaceId: "foreign-space",
+        userId: owner.userId,
+        name: "Foreign",
+        content: "foreign",
+        source: "user",
+        files: { "private.md": "FOREIGN" },
+      },
+      {
+        id: "peer",
+        spaceId: owner.spaceId,
+        userId: "peer",
+        name: "Peer",
+        content: "peer",
+        source: "user",
+        files: { "private.md": "PEER" },
+      },
+    ]);
+  }
+  it("lists paths without contents and reads only the requested file", async () => {
+    const prisma = fixture();
+    const catalog = await listAgentSkillRecords(prisma as never, owner);
+    expect(catalog.find((skill) => skill.id === "reference-skill")).not.toHaveProperty("files");
+    expect(prisma.agentSkill.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ omit: { files: true } }),
+    );
+    expect(await skillReadFromTool(prisma as never, owner, { name: "References" })).toMatchObject({
+      content: "Read reference/guide.md when needed",
+      files: ["data.json", "reference/guide.md"],
+    });
+    expect(
+      await skillReadFromTool(prisma as never, owner, {
+        name: "References",
+        file: "./reference/guide.md",
+      }),
+    ).toEqual({ name: "References", file: "reference/guide.md", content: "PRIVATE GUIDE" });
+    expect(prisma.agentSkill.findFirst).toHaveBeenLastCalledWith({
+      where: expect.objectContaining({ id: "reference-skill", name: "References" }),
+      select: expect.objectContaining({ files: true }),
+    });
+  });
+  it.each([
+    "constructor",
+    "__proto__",
+    "../reference/guide.md",
+    "/reference/guide.md",
+    "missing.md",
+  ])("never resolves an unstored path %s", async (file) => {
+    expect(
+      await skillReadFromTool(fixture() as never, owner, { name: "References", file }),
+    ).toMatchObject({ error: expect.any(String) });
+  });
+  it("fences foreign owners, spaces and deletion after catalog lookup", async () => {
+    const prisma = fixture();
+    for (const skillId of ["foreign", "peer"])
+      expect(
+        await skillReadFromTool(prisma as never, owner, { skillId, file: "private.md" }),
+      ).toEqual({ error: "Skill not found." });
+    prisma.agentSkill.findFirst.mockResolvedValueOnce(null);
+    expect(
+      await skillReadFromTool(prisma as never, owner, {
+        name: "References",
+        file: "reference/guide.md",
+      }),
+    ).toEqual({ error: "Skill not found." });
+  });
+  it("fails closed on unsupported stored files and never loads files for built-ins", async () => {
+    const prisma = fixture();
+    prisma._store[0]!.files = { "script.sh": "echo unsafe" };
+    expect(await skillReadFromTool(prisma as never, owner, { name: "References" })).toEqual({
+      error: "This skill contains unsupported reference files.",
+    });
+    prisma.agentSkill.findFirst.mockClear();
+    const builtin = BUILTIN_AGENT_SKILLS[0]!;
+    expect(
+      await skillReadFromTool(prisma as never, owner, { name: builtin.name, file: "guide.md" }),
+    ).toMatchObject({ error: expect.any(String), files: [] });
+    expect(prisma.agentSkill.findFirst).not.toHaveBeenCalled();
   });
 });

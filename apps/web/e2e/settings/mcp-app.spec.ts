@@ -179,3 +179,12 @@ test("the app runs sandboxed: no tools, no app access, no undeclared network", a
   );
   expect(outside).toEqual([]);
 });
+
+test("a view from the previous Space cannot suggest text after switching", async ({ page }) => {
+  await serveApp(page);
+  const view = await openChat(page);
+  await page.evaluate(() => localStorage.setItem("rakazo:space-id", "another-space"));
+  await view.getByRole("button", { name: /Sat/ }).click();
+  await view.getByRole("button", { name: "Plan around Sat" }).click();
+  await expect(page.getByTestId("composer-offer")).toHaveCount(0);
+});

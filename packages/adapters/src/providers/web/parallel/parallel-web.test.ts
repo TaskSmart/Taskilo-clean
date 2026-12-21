@@ -223,7 +223,7 @@ describe("optional Parallel web provider", () => {
       for (const request of peer.requests) {
         expect(request.url).toBe("https://search.parallel.ai/mcp");
         expect(request.headers.get("user-agent")).toBe(
-          "Rakazo/0.1 (+https://github.com/elie222/rakazo; web tools)",
+          "Taskilo/0.1 (+https://github.com/TaskSmart/Taskilo; web tools)",
         );
         expect(request.headers.has("authorization")).toBe(false);
       }
@@ -244,7 +244,7 @@ describe("optional Parallel web provider", () => {
       expect(request.url).toBe("https://search.parallel.ai/mcp");
       expect(request.headers.get("authorization")).toBe("Bearer synthetic-key");
       expect(request.headers.get("user-agent")).toBe(
-        "Rakazo/0.1 (+https://github.com/elie222/rakazo; web tools)",
+        "Taskilo/0.1 (+https://github.com/TaskSmart/Taskilo; web tools)",
       );
     }
   });

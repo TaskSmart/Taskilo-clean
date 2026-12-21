@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ModelConnectInputSchema } from "./model-connections.js";
 import { ModelHeadersSchema, modelHeadersInput } from "./model-headers.js";
 
 describe("model header edits", () => {
@@ -53,4 +54,20 @@ it.each([
   Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`x-${i}`, "value"])),
 ])("rejects unsafe header maps", (headers) => {
   expect(ModelHeadersSchema.safeParse(headers).success).toBe(false);
+});
+
+it("accepts custom headers only for compatible connections", () => {
+  const headers = { "x-subscription": "fake-test-secret" };
+  expect(
+    ModelConnectInputSchema.safeParse({
+      provider: "openai-compatible",
+      baseUrl: "http://127.0.0.1:8000/v1",
+      modelId: "fixture",
+      headers,
+    }).success,
+  ).toBe(true);
+  expect(
+    ModelConnectInputSchema.safeParse({ provider: "openrouter", apiKey: "fake-key", headers })
+      .success,
+  ).toBe(false);
 });

@@ -25,6 +25,8 @@ function runInlineScripts() {
 it("mounts a page and reports its height where the browser has no ResizeObserver", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", undefined);
+  // Keep this mount's pending height reports out of the next preview's postMessage spy.
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
   const posted: unknown[] = [];
   vi.spyOn(window.parent, "postMessage").mockImplementation((message: unknown) => {
     posted.push(message);
@@ -41,9 +43,8 @@ it("mounts a page and reports its height where the browser has no ResizeObserver
   // jsdom runs no inline scripts, so the page's own code shows its error panel; what matters is
   // that mounting got that far instead of throwing before anything drew.
   expect(document.body.textContent).toContain("This page couldn't be shown.");
-  await vi.waitFor(() =>
-    expect(posted).toContainEqual(expect.objectContaining({ type: "rakazo-page:height" })),
-  );
+  vi.advanceTimersToNextFrame();
+  expect(posted).toContainEqual(expect.objectContaining({ type: "rakazo-page:height" }));
 });
 
 it("reports overflow changes even when the body box stays the same size", async () => {

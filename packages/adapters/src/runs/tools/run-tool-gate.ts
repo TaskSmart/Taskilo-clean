@@ -10,6 +10,7 @@ import {
   connectorToolRequiresApproval,
   decisiveActionApprovalRules,
   displayName,
+  isPurchaseAction,
   outboundSiteGate,
   outsideRunToolRequiresApproval,
   ownComputerActionNeedsReview,
@@ -51,7 +52,7 @@ import { PURCHASE_CHECKED_TOOLS, purchaseApprovalOf } from "../../payments/purch
 import { asksRoutineEvents } from "../../routines/routine-triggers.js";
 import { resolveCompletedSecretLeftover } from "../../secrets/run-secret.js";
 import { scheduleRunSecretsExpiry } from "../../secrets/run-secrets-expiry.js";
-import { RAKAZO_DOCS_URLS } from "../../tools/builtin-skills.prompt.js";
+import { TASKILO_DOCS_URLS } from "../../tools/builtin-skills.prompt.js";
 import { CATALOG_LOAD, CATALOG_SEARCH } from "../../tools/lazy-tool-catalog.js";
 import { watchFromTool } from "../../tools/schedule-tools.js";
 import type { RunContext } from "../assembly/run-context.js";
@@ -196,7 +197,7 @@ export async function gateToolCall(
           site: fetchSite,
           trusted:
             ctx.trust.searchResultUrls.has(fetchUrl) ||
-            (name === "web_fetch" && RAKAZO_DOCS_URLS.includes(fetchUrl)) ||
+            (name === "web_fetch" && TASKILO_DOCS_URLS.includes(fetchUrl)) ||
             (await ctx.trust.loadTrustedSites()).has(fetchSite),
           rules: await ctx.trust.loadApprovalRules(),
         })
@@ -226,9 +227,11 @@ export async function gateToolCall(
         .loadTrustedConnectors()
         .then((trusted) => readTrusts.every((trust) => trusted.has(trust))),
     });
-  // Unattended shell execution or repeated HTTP requests need a person's approval once;
+  // Unattended shell execution or repeated network requests need a person's approval once;
   // neither an allow rule nor an automatic reviewer may create them.
-  const unattendedWatch = watch?.kind === "command" || httpWatch;
+  const changesMcpEvent = name === "schedule_update" && args.mcpEvent !== undefined;
+  const unattendedWatch =
+    watch?.kind === "command" || httpWatch || watch?.kind === "mcp" || changesMcpEvent;
   // A routine's prompt counts as the owner's words when it runs, so the sites it names are
   // ones its runs may fetch. Once outside content entered this run, a routine naming a site this
   // run was not given trusts the site for every later run, so its card offers no Always allow.
@@ -316,16 +319,23 @@ export async function gateToolCall(
   // A reviewed call still fails closed when its review errors, and keeps its approval key.
   const gated = requiresApprovalByDefault || reviewOnly;
   // In Ask and Auto these ask a person every time, whatever started the run.
-  const mandatoryInAnyRun = paying || unattendedWatch || toolRequiresExplicitApproval(name);
+  const mandatoryInAnyRun =
+    paying ||
+    unattendedWatch ||
+    toolRequiresExplicitApproval(name) ||
+    (!viaConnector && outsideRunToolRequiresApproval(run.trigger, name)) ||
+    (name === "update_bot" && request.heldForApproval && typeof args.instructions === "string") ||
+    (viaConnector &&
+      approvalToolNames.some((toolName) =>
+        isPurchaseAction(toolName, connectorKind, declaredReadOnlyFor(toolName)),
+      ));
   // Outside text may have asked for these, so an Always allow rule saved for calls the owner asked
   // for does not skip them; they still go through the approval mode.
   const ignoresAllowRules = routineWrittenAfterOutside || request.ignoresAllowRules;
-  // No allow rule skips these, and without them the tool needs no approval, so "Always allow"
-  // on their card would save a rule that never takes effect.
+  // A saved allow rule cannot authorize a mandatory or destination-specific review.
   const asksEveryTime =
-    (unattendedWatch || scheduleNamesNewSite || routineAddsEvents || ignoresAllowRules) &&
-    !toolRequiresApproval(name, viaConnector);
-  // Never ask runs everything else: only another owner's connection could have been steered into it.
+    mandatoryInAnyRun || scheduleNamesNewSite || routineAddsEvents || ignoresAllowRules;
+  // Outside content must not steer a connection decision in Never ask.
   const guardedInNeverAsk = name === "respond_agent_connection";
   const resolvedRules = resolveActionApprovalForTools({
     tools: approvalToolNames.map((toolName) => ({
@@ -427,6 +437,7 @@ export async function gateToolCall(
     }
   }
   let reviewReason: string | undefined;
+  let reviewUnavailable: true | undefined;
   let gateDecision: "ask" | "allow" = plan === "ask" ? "ask" : "allow";
   // Auto Review passing one URL clears that call only; it does not give the run the whole site.
   let passedByReview = false;
@@ -544,6 +555,7 @@ export async function gateToolCall(
     });
     if (!judged) return;
     reviewReason = judged.reason;
+    reviewUnavailable = judged.unavailable;
     gateDecision = judged.decision;
     passedByReview = judged.decision === "allow";
   };
@@ -556,6 +568,7 @@ export async function gateToolCall(
       if (priorDecision === "ask" || priorDecision === "error") {
         reviewReason =
           typeof applied.effect.reviewReason === "string" ? applied.effect.reviewReason : undefined;
+        reviewUnavailable = priorDecision === "error" ? true : undefined;
         gateDecision = "ask";
       } else if (priorDecision === "pass") {
         reviewReason =
@@ -586,6 +599,7 @@ export async function gateToolCall(
   });
   const card = {
     reviewReason,
+    reviewUnavailable,
     summary: request.fleetSummary,
     batch: connectorTool?.batch,
     onceOnly: asksEveryTime,
@@ -664,7 +678,9 @@ export async function gateToolCall(
     }
   } else if (needsApproval && applied) {
     return { result: await requestApproval(ctx, call, card) };
-  } else if (call.bypassApproval && applied) {
+  } else if (call.bypassApproval && applied && name !== "request_secret") {
+    // Secret entry claims the effect only once a submission is available.
+    // Executing without a submission means a previous attempt may have consumed it.
     const early = await call.claimOrReturn("intended");
     if (early !== undefined) return { result: early, replayed: true };
   }

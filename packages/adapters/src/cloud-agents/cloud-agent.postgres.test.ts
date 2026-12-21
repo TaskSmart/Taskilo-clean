@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AdapterContext, BackgroundJob, JobPublisher } from "@rakazo/adapter-kit";
+import { CloudAgentRequestRejected, CloudAgentRetryLater } from "@rakazo/adapter-kit";
 import { deferred } from "@rakazo/core/test-async";
 import type { PrismaClient } from "@rakazo/db";
 import {
@@ -14,34 +15,56 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { OAuthMaterial } from "../mcp/mcp-oauth.js";
 import { McpOAuthBroker } from "../mcp/mcp-oauth.js";
 import { CursorCloudAgentProvider } from "../providers/cloud-agent/cursor/cursor-cloud-agent.js";
+
+import { T3CodeCloudAgentProvider } from "../providers/cloud-agent/t3code/t3code-cloud-agent.js";
 import { T3CodeConnections } from "../providers/cloud-agent/t3code/t3code-connections.js";
 import {
   T3_TOKEN,
   T3McpEmulator,
 } from "../providers/cloud-agent/t3code/t3code-mcp-emulator.test-support.js";
-import { createJobReconciler } from "../runs/wakeups/job-reconciler.js";
-import { withSecretPersistence } from "../secrets/secret-persistence.js";
-import { EncryptedSecretStore } from "../secrets/secrets.js";
-import { CursorCloudAgentEmulator } from "./cloud-agent-emulator.js";
-import type { CloudAgentConnection } from "./cloud-agent-factory.js";
-import { pollCloudAgent } from "./cloud-agent-poll.js";
-import {
-  cloudAgentForActor,
-  executeCloudAgentTool,
-  reconcileCloudAgents,
-} from "./cloud-agent-service.js";
+import { cloudAgentForActor } from "./cloud-agent-service.js";
 
-const describePostgres =
-  process.env.VERIFY_DATABASE && process.env.DATABASE_URL ? describe : describe.skip;
+const fixtureUrl = process.env.TASKILO_CLOUD_AGENTS_TEST_DATABASE_URL;
+
+if (
+  fixtureUrl &&
+  (!["localhost", "127.0.0.1"].includes(new URL(fixtureUrl).hostname) ||
+    !new URL(fixtureUrl).pathname.startsWith("/taskilo_"))
+) {
+  throw new Error("Cloud-agent tests require a disposable local taskilo_* database");
+}
+
+const testDatabaseUrl =
+  fixtureUrl ?? (process.env.VERIFY_DATABASE ? process.env.DATABASE_URL : undefined);
+
+import { createJobReconciler } from "../runs/wakeups/job-reconciler.js";
+
+import { withSecretPersistence } from "../secrets/secret-persistence.js";
+
+import { EncryptedSecretStore } from "../secrets/secrets.js";
+
+import { CursorCloudAgentEmulator } from "./cloud-agent-emulator.js";
+
+import type { CloudAgentConnection, UserCloudAgents } from "./cloud-agent-factory.js";
+
+import { pollCloudAgent } from "./cloud-agent-poll.js";
+
+import { executeCloudAgentTool, reconcileCloudAgents } from "./cloud-agent-service.js";
+
+const describePostgres = testDatabaseUrl ? describe : describe.skip;
 
 describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulator)", () => {
   let prisma: PrismaClient;
+
   let db: ReturnType<typeof createDb>;
+
   const users: string[] = [];
+
   beforeAll(() => {
-    db = createDb(process.env.DATABASE_URL!);
-    prisma = db.prisma;
+    db = createDb(testDatabaseUrl!, { encryptContent: false });
+    prisma = asSystem(db.prisma, "cloud-agent lifecycle fixture");
   });
+
   afterAll(async () => {
     if (!db) return;
     await prisma.cloudAgent.deleteMany({ where: { userId: { in: users } } });
@@ -117,7 +140,9 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
       events: { notify: vi.fn(async () => undefined) },
       cloudAgent: connection,
     };
-    const context: AdapterContext & { botId: string } = {
+    const context: AdapterContext & {
+      botId: string;
+    } = {
       operationId: randomUUID(),
       traceId: "test",
       spaceId: id,
@@ -161,7 +186,7 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
     const settle = (agentId: string) =>
       prisma.cloudAgent.update({
         where: { id: agentId },
-        data: { followupDispatchedAt: new Date(Date.now() - 10 * 60_000) },
+        data: { followupDispatchedAt: new Date(Date.now() - 10 * 60000) },
       });
     const runs = async (agentId: string) => [
       ...wire.agents.get((await state(agentId)).remoteId!)!.runs.values(),
@@ -191,18 +216,22 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
   it("launches an agent whose card waited behind a long thread read", async () => {
     const { thread, launch, state } = await setup();
     // A thread snapshot read holds the row FOR SHARE past Prisma's default five seconds.
-    const holdMs = 6_000;
+    const holdMs = 6000;
     const lockTaken = deferred<string>();
     const opened = deferred();
     const reader = asSystem(prisma).$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT id FROM threads WHERE id = ${thread.id} FOR SHARE`;
-        const rows = await tx.$queryRaw<Array<{ xactId: string }>>`
+        const rows = await tx.$queryRaw<
+          Array<{
+            xactId: string;
+          }>
+        >`
             SELECT pg_current_xact_id()::text AS "xactId"`;
         lockTaken.resolve(rows[0]?.xactId ?? "");
         await opened.promise;
       },
-      { timeout: 30_000 },
+      { timeout: 30000 },
     );
     const xactId = await lockTaken.promise;
     const probe = await runAsSystem("lock probe", () => db.pool.connect());
@@ -218,7 +247,7 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
           );
           expect(result.rows[0].waiting).toBeGreaterThan(0);
         },
-        { timeout: 5_000, interval: 20 },
+        { timeout: 5000, interval: 20 },
       );
       await new Promise((resolve) => setTimeout(resolve, holdMs));
       // On Prisma's default budget the launch has already expired here.
@@ -240,7 +269,7 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
       await launched.catch(() => undefined);
       probe.release();
     }
-  }, 30_000);
+  }, 30000);
 
   it("records a poll's result that waited behind a long thread read", async () => {
     const { thread, launch, poll, state } = await setup();
@@ -250,12 +279,16 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
     const reader = asSystem(prisma).$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT id FROM threads WHERE id = ${thread.id} FOR SHARE`;
-        const rows = await tx.$queryRaw<Array<{ xactId: string }>>`
+        const rows = await tx.$queryRaw<
+          Array<{
+            xactId: string;
+          }>
+        >`
             SELECT pg_current_xact_id()::text AS "xactId"`;
         lockTaken.resolve(rows[0]?.xactId ?? "");
         await opened.promise;
       },
-      { timeout: 30_000 },
+      { timeout: 30000 },
     );
     const xactId = await lockTaken.promise;
     const probe = await runAsSystem("lock probe", () => db.pool.connect());
@@ -272,10 +305,10 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
           );
           expect(result.rows[0].waiting).toBeGreaterThan(0);
         },
-        { timeout: 10_000, interval: 20 },
+        { timeout: 10000, interval: 20 },
       );
       // Past Prisma's default five-second budget for the poll's own write.
-      await new Promise((resolve) => setTimeout(resolve, 6_000));
+      await new Promise((resolve) => setTimeout(resolve, 6000));
       opened.resolve();
       await polled;
       expect(await state(id)).toMatchObject({ errorCount: 0, remoteId: expect.any(String) });
@@ -285,7 +318,7 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
       await polled.catch(() => undefined);
       probe.release();
     }
-  }, 30_000);
+  }, 30000);
 
   it("forwards first-response timing when its cloud-agent card is the first output", async () => {
     const h = await setup();
@@ -648,11 +681,66 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
     expect(await h.state(id)).toMatchObject({ status: "running", cancelRequested: true });
     h.wire.cancelPending = true;
     await h.poll(id);
-    expect((await h.state(id)).nextPollAt!.getTime()).toBeGreaterThan(Date.now() + 1_000);
+    expect((await h.state(id)).nextPollAt!.getTime()).toBeGreaterThan(Date.now() + 1000);
     expect(await h.state(id)).toMatchObject({ status: "running", cancelRequested: true });
     h.wire.cancelPending = false;
     await h.poll(id);
     expect(await h.state(id)).toMatchObject({ status: "cancelled", cancelRequested: false });
+  });
+
+  it("confirms cancellation in a claimed organization without publishing an event or wake run", async () => {
+    const h = await setup();
+    const id = await h.launch();
+    await h.poll(id);
+    await h.tool("cancel", { id });
+    await prisma.space.update({
+      where: { id: h.id },
+      data: {
+        deletingAt: new Date(),
+        deletionClaimId: `organization-deletion:${h.id}:fixture`,
+      },
+    });
+    h.enqueue.mockClear();
+    await h.poll(id);
+    expect(await h.state(id)).toMatchObject({
+      status: "cancelled",
+      nextPollAt: null,
+      cancelRequested: false,
+    });
+    expect(await h.wakes()).toHaveLength(0);
+    expect(h.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("keeps cancellation pending while an ambiguous follow-up still reports the old run", async () => {
+    const h = await setup();
+    const id = await h.launch();
+    await h.poll(id);
+    await h.finish(id);
+    const oldRun = (await h.state(id)).latestRunId!;
+    await h.tool("reply", { id, prompt: "Tests" });
+    h.wire.loseNextReplyResponse = true;
+    await h.poll(id);
+    await h.tool("cancel", { id });
+    h.wire.staleLatestRunId = oldRun;
+    const cancel = h.connection.provider.cancel.bind(h.connection.provider);
+    vi.spyOn(h.connection.provider, "cancel").mockImplementationOnce(async (...args) => ({
+      ...(await cancel(...args)),
+      latestRunId: oldRun,
+      status: "finished" as const,
+    }));
+    await h.poll(id);
+    expect(await h.state(id)).toMatchObject({
+      status: "running",
+      cancelRequested: true,
+      followupDispatchedAt: expect.any(Date),
+    });
+    h.wire.staleLatestRunId = undefined;
+    await h.poll(id);
+    expect(await h.state(id)).toMatchObject({
+      status: "cancelled",
+      cancelRequested: false,
+      followup: null,
+    });
   });
 
   it.each([
@@ -773,6 +861,275 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
     expect(h.wire.agents.size).toBe(0);
   });
 
+  it.each(["not_found", "expired"] as const)(
+    "ends a permanently %s status read once",
+    async (reason) => {
+      const h = await setup();
+      const id = await h.launch();
+      await h.poll(id);
+      vi.spyOn(h.connection.provider, "get").mockRejectedValue(
+        new CloudAgentRequestRejected(reason),
+      );
+      await h.poll(id);
+      expect(await h.state(id)).toMatchObject({
+        status: reason === "expired" ? "expired" : "failed",
+        nextPollAt: null,
+        cancelRequested: false,
+      });
+      expect(await prisma.lease.findUnique({ where: { key: `cloud-agent:${id}` } })).toBeNull();
+      expect(await h.wakes()).toHaveLength(1);
+      await h.poll(id);
+      expect(await h.wakes()).toHaveLength(1);
+    },
+  );
+
+  it("treats an already-gone cancellation as cancelled", async () => {
+    const h = await setup();
+    const id = await h.launch();
+    await h.poll(id);
+    await h.tool("cancel", { id });
+    vi.spyOn(h.connection.provider, "cancel").mockRejectedValue(
+      new CloudAgentRequestRejected("not_found"),
+    );
+    await h.poll(id);
+    expect(await h.state(id)).toMatchObject({
+      status: "cancelled",
+      nextPollAt: null,
+      cancelRequested: false,
+    });
+    expect(await prisma.lease.findUnique({ where: { key: `cloud-agent:${id}` } })).toBeNull();
+    expect(await h.wakes()).toHaveLength(1);
+  });
+
+  it("ends an ambiguous follow-up when its status can never be read again", async () => {
+    const h = await setup();
+    const id = await h.launch();
+    await h.poll(id);
+    await h.finish(id);
+    await h.tool("reply", { id, prompt: "More" });
+    vi.spyOn(h.connection.provider, "reply").mockRejectedValueOnce(new Error("lost response"));
+    await h.poll(id);
+    expect((await h.state(id)).followupDispatchedAt).toBeInstanceOf(Date);
+    vi.spyOn(h.connection.provider, "get").mockRejectedValueOnce(
+      new CloudAgentRequestRejected("not_found"),
+    );
+    await h.poll(id);
+    expect(await h.state(id)).toMatchObject({
+      status: "failed",
+      nextPollAt: null,
+      followup: null,
+      followupDispatchedAt: null,
+    });
+    expect(await h.wakes()).toHaveLength(2);
+  });
+
+  it("retries a follow-up refused before acceptance and bounds provider delay hints", async () => {
+    const h = await setup();
+    const id = await h.launch();
+    await h.poll(id);
+    await h.finish(id);
+    await h.tool("reply", { id, prompt: "More" });
+    const reply = vi
+      .spyOn(h.connection.provider, "reply")
+      .mockRejectedValueOnce(new CloudAgentRetryLater("rate_limited", 3600000));
+    const before = Date.now();
+    await h.poll(id);
+    const held = await h.state(id);
+    expect(held).toMatchObject({
+      status: "running",
+      followupDispatchedAt: null,
+      errorCount: 1,
+    });
+    expect(await prisma.lease.findUnique({ where: { key: `cloud-agent:${id}` } })).toBeNull();
+    expect(held.nextPollAt!.getTime()).toBeGreaterThanOrEqual(before + 15 * 60000);
+    expect(held.nextPollAt!.getTime()).toBeLessThanOrEqual(Date.now() + 15 * 60000);
+    await h.poll(id);
+    expect(reply).toHaveBeenCalledTimes(2);
+    expect(await h.state(id)).toMatchObject({
+      status: "running",
+      followup: null,
+      followupDispatchedAt: null,
+      errorCount: 0,
+    });
+  });
+
+  it("keeps retryable credential failures running without exposing remote bodies", async () => {
+    const h = await setup();
+    const id = await h.launch();
+    await h.poll(id);
+    vi.spyOn(h.connection.provider, "get").mockRejectedValueOnce(
+      new CloudAgentRetryLater("credential"),
+    );
+    await h.poll(id);
+    const held = await h.state(id);
+    expect(held).toMatchObject({ status: "running", errorCount: 1 });
+    expect(await prisma.lease.findUnique({ where: { key: `cloud-agent:${id}` } })).toBeNull();
+    expect(held.nextPollAt).toBeInstanceOf(Date);
+    expect(await h.wakes()).toHaveLength(0);
+  });
+
+  it("polls a stored user connection without a deployment provider and reconciles its intent", async () => {
+    const h = await setup();
+    const wire = new T3McpEmulator();
+    const own: CloudAgentConnection = {
+      key: `mcp:${h.id}`,
+      spaceId: h.id,
+      baseUrl: "https://t3.example.test/mcp",
+      provider: new T3CodeCloudAgentProvider({
+        endpoint: "https://t3.example.test/mcp",
+        token: T3_TOKEN,
+        fetch: wire.fetch,
+        resolveHostname: async () => [{ address: "203.0.113.10", family: 4 }],
+      }),
+    };
+    const forKey = vi.fn(async (key: string) => (key === own.key ? own : null));
+    const userCloudAgents: UserCloudAgents = {
+      forActor: async () => own,
+      listForActor: async () => [own],
+      forKey,
+    };
+    const intent = await executeCloudAgentTool(
+      { ...h.deps, cloudAgent: own, userCloudAgents },
+      h.context,
+      h.run,
+      "cloud_agent_launch",
+      { prompt: "Add README" },
+    );
+    if (!("id" in intent)) throw new Error("Expected persisted T3 intent");
+    const worker = { ...h.deps, cloudAgent: null, userCloudAgents };
+    expect(wire.threads.size).toBe(0);
+    h.enqueue.mockClear();
+    await reconcileCloudAgents(worker);
+    expect(h.enqueue).toHaveBeenCalled();
+    await pollCloudAgent(worker, { agentId: intent.id });
+    const started = await h.state(intent.id);
+    expect(started.providerKey).toBe(own.key);
+    expect(started.remoteId).toBeTruthy();
+    expect(forKey).toHaveBeenCalledWith(own.key, { spaceId: h.id, userId: h.id });
+    wire.complete(started.remoteId!);
+    await pollCloudAgent(worker, { agentId: intent.id });
+    expect((await h.state(intent.id)).status).toBe("finished");
+    expect(await h.wakes()).toHaveLength(1);
+    const status = await executeCloudAgentTool(worker, h.context, h.run, "cloud_agent_status", {
+      id: intent.id,
+    });
+    expect(status).toMatchObject({ id: intent.id, status: "finished" });
+    await pollCloudAgent(worker, { agentId: intent.id });
+    expect(await h.wakes()).toHaveLength(1);
+  });
+
+  it("ends a removed user's connection through its stored key without contacting deployment", async () => {
+    const h = await setup();
+    h.connection.key = `mcp:${h.id}`;
+    const id = await h.launch();
+    const expired: CloudAgentConnection = {
+      key: h.connection.key,
+      spaceId: h.id,
+      provider: new T3CodeCloudAgentProvider({ endpoint: "", token: undefined }),
+    };
+    const forKey = vi.fn(async () => expired);
+    await pollCloudAgent(
+      {
+        ...h.deps,
+        cloudAgent: null,
+        userCloudAgents: {
+          forActor: async () => null,
+          listForActor: async () => [],
+          forKey,
+        },
+      },
+      { agentId: id },
+    );
+    expect((await h.state(id)).status).toBe("expired");
+    expect((await h.state(id)).nextPollAt).toBeNull();
+    expect(h.wire.requests).toHaveLength(0);
+    expect(await h.wakes()).toHaveLength(1);
+  });
+
+  it("requires the real account, Space and explicit MCP assignment before sending T3 instructions", async () => {
+    const h = await setup();
+    const other = await setup();
+    const wire = new T3McpEmulator();
+    const endpoint = "https://t3.example.test/mcp";
+    const secret = await h.deps.prisma.secret.create({
+      data: {
+        userId: h.id,
+        spaceId: h.id,
+        kind: "mcp",
+        ciphertext: "synthetic-fixture-only",
+      },
+    });
+    const server = await h.deps.prisma.mcpServer.create({
+      data: {
+        userId: h.id,
+        spaceId: h.id,
+        slug: "t3",
+        name: "Environment",
+        transport: "http",
+        endpoint,
+        secretId: secret.id,
+      },
+    });
+    const oauth = {
+      providerFor: async () => ({
+        discoveryState: () => ({
+          authorizationServerUrl: "https://t3.example.test",
+          resourceMetadata: { resource: endpoint },
+        }),
+        tokens: async () => ({
+          access_token: T3_TOKEN,
+          scope: "orchestration:read orchestration:operate",
+        }),
+        accessTokenExpiresAt: () => Date.now() + 300000,
+        replaceRejectedToken: async () => {
+          throw new Error("Fixture reconnect");
+        },
+      }),
+    } as unknown as Pick<McpOAuthBroker, "providerFor">;
+    const connections = new T3CodeConnections(h.deps.prisma, oauth, {
+      fetch: wire.fetch,
+      resolveHostname: async () => [{ address: "203.0.113.10", family: 4 }],
+    });
+    const actor = { userId: h.id, spaceId: h.id, botIds: [h.bot.id] };
+    expect(await connections.forActor(actor)).toBeNull();
+    await h.deps.prisma.botMcpServer.create({
+      data: {
+        userId: h.id,
+        spaceId: h.id,
+        serverId: server.id,
+        botId: h.bot.id,
+        allowAllTools: false,
+        allowedTools: ["t3_thread_read"],
+      },
+    });
+    expect(await connections.forActor(actor)).toBeNull();
+    await h.deps.prisma.botMcpServer.update({
+      where: { botId_serverId: { botId: h.bot.id, serverId: server.id } },
+      data: { allowAllTools: true },
+    });
+    expect(await connections.forActor({ ...actor, userId: other.id })).toBeNull();
+    expect(await connections.forActor({ ...actor, spaceId: other.id })).toBeNull();
+    const connection = (await connections.forActor(actor))!;
+    expect(connection.key).toBe(`mcp:${server.id}`);
+    const launched = await connection.provider.launch(
+      { prompt: "Task", idempotencyKey: h.id },
+      h.context,
+    );
+    await h.deps.prisma.botMcpServer.delete({
+      where: { botId_serverId: { botId: h.bot.id, serverId: server.id } },
+    });
+    expect(await connections.forActor(actor)).toBeNull();
+    const before = wire.calls.length;
+    await expect(
+      connection.provider.reply(launched.id, { prompt: "More" }, h.context),
+    ).rejects.toMatchObject({ reason: "expired" });
+    expect(wire.calls).toHaveLength(before);
+    expect((await connection.provider.cancel(launched.id, h.context)).status).toBe("running");
+    expect(wire.calls.at(-2)?.tool).toBe("t3_thread_interrupt");
+    wire.complete(launched.id, "interrupted");
+    expect((await connection.provider.get(launched.id, h.context)).status).toBe("cancelled");
+  });
+
   it("stops polling a remote agent or run that no longer exists", async () => {
     const h = await setup();
     const id = await h.launch();
@@ -813,7 +1170,7 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
     h.wire.apiKey = "fake-key";
     h.wire.failNextRequest = 429;
     await h.poll(id);
-    expect((await h.state(id)).nextPollAt!.getTime()).toBeGreaterThan(Date.now() + 29_000);
+    expect((await h.state(id)).nextPollAt!.getTime()).toBeGreaterThan(Date.now() + 29000);
     await h.finish(id);
     expect(await h.state(id)).toMatchObject({ status: "finished", errorCount: 0 });
   });
@@ -825,7 +1182,7 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
     h.wire.failNextRequest = 429;
     await h.poll(id);
     const before = await h.state(id);
-    expect(before.nextPollAt!.getTime()).toBeGreaterThan(Date.now() + 29_000);
+    expect(before.nextPollAt!.getTime()).toBeGreaterThan(Date.now() + 29000);
     h.enqueue.mockClear();
     expect(await h.tool("status", { id })).toMatchObject({ id, status: "running" });
     expect(h.enqueue).not.toHaveBeenCalled();
@@ -892,7 +1249,7 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
     });
     await h.poll(id);
     expect(await h.state(id)).toMatchObject({ followupDispatchedAt: null });
-    expect((await h.state(id)).nextPollAt!.getTime()).toBeGreaterThan(Date.now() + 29_000);
+    expect((await h.state(id)).nextPollAt!.getTime()).toBeGreaterThan(Date.now() + 29000);
     await h.poll(id);
     expect(await h.state(id)).toMatchObject({ followup: null, status: "running" });
     expect(replies()).toBe(2);
@@ -900,16 +1257,19 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
 
   describe("on a T3 Code environment the user connected", () => {
     const secrets = new EncryptedSecretStore("test-only-encryption-key");
-
     /** An MCP server connected over OAuth, as Rakazo stores it after T3 Code's approval. */
     async function connectServer(
-      owner: { spaceId: string; userId: string },
+      owner: {
+        spaceId: string;
+        userId: string;
+      },
       overrides: {
         scope?: string;
         token?: string | null;
         enabled?: boolean;
         secret?: boolean;
         allBots?: boolean;
+        botId?: string;
       } = {},
     ) {
       const slug = `t3-${randomUUID()}`;
@@ -944,7 +1304,7 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
         await prisma.secret.create({
           data: { id: stored.id, ...owner, kind: "mcp", ciphertext: stored.ciphertext },
         });
-        return prisma.mcpServer.create({
+        const server = await prisma.mcpServer.create({
           data: {
             ...owner,
             slug,
@@ -956,14 +1316,18 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
             secretId: overrides.secret === false ? null : stored.id,
           },
         });
+        if (overrides.botId)
+          await prisma.botMcpServer.create({
+            data: { ...owner, botId: overrides.botId, serverId: server.id, allowAllTools: true },
+          });
+        return server;
       });
     }
-
     async function connected() {
       const h = await setup();
       const actor = { spaceId: h.id, userId: h.id };
       const t3 = new T3McpEmulator();
-      const broker = new McpOAuthBroker(withSecretPersistence(prisma, secrets), secrets);
+      const broker = new McpOAuthBroker(withSecretPersistence(db.prisma, secrets), secrets);
       const deps = {
         ...h.deps,
         userCloudAgents: new T3CodeConnections(prisma, broker, {
@@ -996,7 +1360,6 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
         runAsSystem("cloud agent poll job", () => pollCloudAgent(deps, { agentId }));
       return { h, actor, t3, deps, forActor, tool, launch, poll };
     }
-
     it("returns a retried launch's agent after new agents moved to the deployment's provider", async () => {
       const { h, actor, deps, forActor } = await connected();
       const server = await connectServer(actor);
@@ -1018,9 +1381,14 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
         providerKey: `mcp:${server.id}`,
       });
       // The run retries the call after the T3 Code grant lapsed: new agents use the deployment's.
-      expect(await launch(h.connection)).toMatchObject({ id: (first as { id: string }).id });
+      expect(await launch(h.connection)).toMatchObject({
+        id: (
+          first as {
+            id: string;
+          }
+        ).id,
+      });
     });
-
     it("offers only the actor's connected T3 Code server in this Space, else the deployment's", async () => {
       const { h, actor, forActor } = await connected();
       const other = await setup();
@@ -1044,7 +1412,6 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
         spaceId: h.id,
       });
     });
-
     it("offers a server only to the agents it is assigned to", async () => {
       const { h, actor, deps } = await connected();
       const forBot = (botId: string) =>
@@ -1062,10 +1429,9 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
       );
       expect((await forBot(h.bot.id))!.key).toBe(h.connection.key);
       expect((await forBot(other.id))!.key).toBe(`mcp:${server.id}`);
-      const shared = await connectServer(actor, { allBots: true });
-      expect((await forBot(h.bot.id))!.key).toBe(`mcp:${shared.id}`);
+      await connectServer(actor, { allBots: true });
+      expect((await forBot(h.bot.id))!.key).toBe(h.connection.key);
     });
-
     it("keeps the deployment's agents reachable once the user connects T3 Code", async () => {
       const { h, actor, tool, forActor } = await connected();
       const cursor = await h.tool("launch", { prompt: "Fix tests" });
@@ -1081,10 +1447,9 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
         status: "cancelled",
       });
     });
-
     it("launches, follows, reconciles and cancels an agent through the connection", async () => {
       const { h, actor, t3, deps, tool, launch, poll } = await connected();
-      const server = await connectServer(actor, { allBots: true });
+      const server = await connectServer(actor, { botId: h.bot.id });
       const id = await launch();
       expect(await h.state(id)).toMatchObject({ providerKey: `mcp:${server.id}` });
       h.enqueue.mockClear();
@@ -1108,12 +1473,11 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
       expect(await h.state(id)).toMatchObject({ status: "cancelled", nextPollAt: null });
       expect(t3.calls.map((call) => call.tool)).toContain("t3_thread_interrupt");
     });
-
     it("ends a follow-up T3 Code holds instead of polling it forever", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
         const { h, actor, t3, tool, launch, poll } = await connected();
-        await connectServer(actor, { allBots: true });
+        await connectServer(actor, { botId: h.bot.id });
         const id = await launch({ repository: "https://github.com/example/demo" });
         await poll(id);
         // Stopped while T3 Code set up its worktree, the thread holds what is sent next.
@@ -1125,7 +1489,7 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
         await poll(id);
         await poll(id);
         expect(await h.state(id)).toMatchObject({ status: "running" });
-        vi.setSystemTime(Date.now() + 61_000);
+        vi.setSystemTime(Date.now() + 61000);
         await poll(id);
         expect(await h.state(id)).toMatchObject({ status: "failed", nextPollAt: null });
         expect(t3.calls.at(-1)).toMatchObject({ tool: "t3_queue", args: { action: "cancel" } });
@@ -1134,10 +1498,9 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
         vi.useRealTimers();
       }
     });
-
     it("sends a follow-up T3 Code did not take after a newer run started there", async () => {
       const { h, actor, t3, tool, launch, poll } = await connected();
-      await connectServer(actor, { allBots: true });
+      await connectServer(actor, { botId: h.bot.id });
       const id = await launch();
       await poll(id);
       const remoteId = (await h.state(id)).remoteId!;
@@ -1159,10 +1522,9 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
       expect(t3.threads.get(remoteId)!.runs).toHaveLength(3);
       expect(await h.wakes()).toHaveLength(1);
     });
-
     it("settles a cancel of an agent whose launch T3 Code refused", async () => {
       const { h, actor, tool, launch, poll } = await connected();
-      await connectServer(actor, { allBots: true });
+      await connectServer(actor, { botId: h.bot.id });
       // T3 Code has no project for this repository, so nothing remote is ever created.
       const id = await launch({ repository: "https://github.com/example/missing" });
       await poll(id);
@@ -1181,16 +1543,14 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
       });
       expect(await h.wakes()).toHaveLength(1);
     });
-
     it("keeps status and cancellation usable after revocation without a deployment provider", async () => {
       const { h, actor, deps, launch, poll } = await connected();
-      const server = await connectServer(actor, { allBots: true });
+      const server = await connectServer(actor, { botId: h.bot.id });
       const id = await launch();
       await poll(id);
       await runAsSystem("test fixture", () =>
-        prisma.mcpServer.update({
-          where: { id: server.id },
-          data: { allBots: false },
+        prisma.botMcpServer.deleteMany({
+          where: { ...actor, botId: h.bot.id, serverId: server.id },
         }),
       );
       const cleanupDeps = { ...deps, cloudAgent: null };
@@ -1214,7 +1574,6 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
       await poll(id);
       expect(await h.state(id)).toMatchObject({ status: "cancelled", nextPollAt: null });
     });
-
     it.each([
       ["launch", "remove"],
       ["launch", "restrict"],
@@ -1255,10 +1614,9 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
       });
       expect(await tool("status", { id })).toMatchObject({ id, status: "expired" });
     });
-
     it("ends the card as expired once T3 Code refuses the token or the server is removed", async () => {
       const { h, actor, t3, launch, poll, forActor } = await connected();
-      await connectServer(actor, { allBots: true });
+      await connectServer(actor, { botId: h.bot.id });
       const id = await launch();
       await poll(id);
       t3.token = "revoked";
@@ -1268,7 +1626,7 @@ describePostgres("cloud agent lifecycle and recovery (PostgreSQL + Cursor emulat
       // The token is dropped, so MCP servers list it as needing a reconnect.
       expect((await forActor())!.key).toBe(h.connection.key);
       t3.token = T3_TOKEN;
-      const removed = await connectServer(actor, { allBots: true });
+      const removed = await connectServer(actor, { botId: h.bot.id });
       const next = await launch();
       expect(await h.state(next)).toMatchObject({ providerKey: `mcp:${removed.id}` });
       await runAsSystem("test fixture", () =>

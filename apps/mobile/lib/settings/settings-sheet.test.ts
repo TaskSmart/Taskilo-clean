@@ -1,13 +1,20 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+
 import { dirname, resolve } from "node:path";
+
 import { fileURLToPath } from "node:url";
+
 import {
   MOBILE_MCP_OAUTH_CALLBACK_URL,
   MOBILE_MEETING_CALENDAR_CALLBACK_URL,
 } from "@rakazo/contracts";
+
 import { describe, expect, it, vi } from "vitest";
+
 import { redirectSystemPath } from "../../app/+native-intent";
+
 import { receiveIncomingShare } from "../composer/incoming-share";
+
 import {
   closeSettingsSheet,
   isSettingsLink,
@@ -23,17 +30,14 @@ describe("settings sheet", () => {
   it("does nothing while no sheet is open", () => {
     expect(() => closeSettingsSheet()).not.toThrow();
   });
-
   it("closes the open sheet, and stops once it unregisters", () => {
     const close = vi.fn();
     const unregister = registerSettingsSheet(close);
     closeSettingsSheet();
     unregister();
     closeSettingsSheet();
-
     expect(close).toHaveBeenCalledTimes(1);
   });
-
   it("keeps a newer sheet registered when an older one unregisters late", () => {
     const older = vi.fn();
     const newer = vi.fn();
@@ -42,25 +46,27 @@ describe("settings sheet", () => {
     unregisterOlder();
     closeSettingsSheet();
     unregisterNewer();
-
     expect(older).not.toHaveBeenCalled();
     expect(newer).toHaveBeenCalledTimes(1);
   });
-
   it("goes back to the screen under the sheet", () => {
     const sheet = { canGoBack: () => true, goBack: vi.fn(), dispatch: vi.fn() };
     settingsSheetCloser(sheet)();
-
     expect(sheet.goBack).toHaveBeenCalledTimes(1);
     expect(sheet.dispatch).not.toHaveBeenCalled();
   });
-
   it("gives way to Home as the app's first screen", () => {
     const sheet = { canGoBack: () => false, goBack: vi.fn(), dispatch: vi.fn() };
     settingsSheetCloser(sheet)();
-
     expect(sheet.goBack).not.toHaveBeenCalled();
     expect(sheet.dispatch).toHaveBeenCalledWith({ type: "REPLACE", payload: { name: "index" } });
+  });
+});
+
+describe("settings stack", () => {
+  it("has no long-press back menu, where Account would be a blank entry", () => {
+    const layout = readFileSync(resolve(mobileRoot, "app/(settings)/_layout.tsx"), "utf8");
+    expect(layout).toContain("headerBackButtonMenuEnabled: false,");
   });
 });
 
@@ -68,12 +74,12 @@ describe("settings links", () => {
   it.each([true, false])("opens the share target for cold/warm arrivals (%s)", (initial) => {
     expect(redirectSystemPath({ path: "rakazo://expo-sharing", initial })).toBe("/share");
   });
+
   it.each([MOBILE_MCP_OAUTH_CALLBACK_URL, MOBILE_MEETING_CALENDAR_CALLBACK_URL])(
     "keeps the current screen when a browser sign-in returns to %s",
     (callback) => {
       const close = vi.fn();
       const unregister = registerSettingsSheet(close);
-
       expect(
         redirectSystemPath({ path: `${callback}?code=c&state=mobile-1`, initial: false }),
       ).toBe("");
@@ -81,16 +87,18 @@ describe("settings links", () => {
       unregister();
     },
   );
+
   it("still clears old shares when an MCP sign-in link starts the app", () => {
     redirectSystemPath({ path: "rakazo://mcp-oauth?code=c&state=mobile-1", initial: true });
-
     expect(receiveIncomingShare).toHaveBeenCalledWith(false, true);
   });
+
   it("knows every public page in the settings group", () => {
-    const pages = readdirSync(resolve(mobileRoot, "app/(settings)"))
+    const root = resolve(mobileRoot, "app/(settings)");
+    const pages = readdirSync(root)
+      .flatMap((file) => (file.startsWith("(") ? readdirSync(resolve(root, file)) : [file]))
       .filter((file) => !["_layout.tsx", "model-picker.tsx", "model-connection.tsx"].includes(file))
       .map((file) => file.replace(/\.tsx$/, ""));
-
     for (const page of pages) expect(isSettingsLink(`/${page}`), page).toBe(true);
   });
 
@@ -115,13 +123,11 @@ describe("settings links", () => {
   it("closes the sheet before a link to another screen, and keeps settings links in it", () => {
     const close = vi.fn();
     const unregister = registerSettingsSheet(close);
-
     expect(redirectSystemPath({ path: "rakazo:///voice", initial: false })).toBe("rakazo:///voice");
     expect(redirectSystemPath({ path: "rakazo:///account?focus=usage", initial: false })).toBe(
       "rakazo:///account?focus=usage",
     );
     expect(close).not.toHaveBeenCalled();
-
     expect(redirectSystemPath({ path: "rakazo:///thread?botId=bot-1", initial: false })).toBe(
       "rakazo:///thread?botId=bot-1",
     );

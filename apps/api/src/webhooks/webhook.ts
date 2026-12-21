@@ -1,5 +1,8 @@
 import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
+import { storedRoutinesStartedBy } from "@rakazo/adapters";
+import { INBOUND_ROUTINE_MAX } from "@rakazo/core";
 import { hasValidBearerToken } from "@rakazo/core/node/secrets-guard";
+import { runAsSystem } from "@rakazo/db";
 import type { Hono } from "hono";
 import { readBoundedBytes } from "../http/http-body.js";
 import { formatWebhookPrompt } from "../messaging/inbound-delivery.prompt.js";
@@ -11,6 +14,7 @@ import {
   parseWebhookPayload,
   WEBHOOK_MAX_BODY_BYTES,
   webhookDeliveryResponse,
+  webhookRoutineEvent,
 } from "./webhook-inbound.js";
 import { hasValidWebhookSignature } from "./webhook-signature.js";
 
@@ -32,6 +36,9 @@ export {
 } from "./webhook-inbound.js";
 
 export function mountWebhookHttpRoutes(app: Hono, deps: WebhookDeps) {
+  app.use("/api/v1/bots/:botId/webhook", (_c, next) =>
+    runAsSystem("process authenticated bot webhook", next),
+  );
   const secretCache: WebhookSecretCache = new Map();
 
   app.post("/api/v1/bots/:botId/webhook", async (c) => {
@@ -76,7 +83,7 @@ export function mountWebhookHttpRoutes(app: Hono, deps: WebhookDeps) {
     }
     const raw = new TextDecoder().decode(bytes);
 
-    const webhookRoutines = await deps.prisma.routine.findMany({
+    const candidates = await deps.prisma.routine.findMany({
       where: {
         botId: target.bot.id,
         spaceId: target.bot.spaceId,
@@ -92,15 +99,26 @@ export function mountWebhookHttpRoutes(app: Hono, deps: WebhookDeps) {
         modelProvider: true,
         modelId: true,
         thinkingLevel: true,
+        eventFilters: true,
       },
       orderBy: { updatedAt: "desc" },
-      take: 5,
     });
-    if (webhookRoutines.length === 0) {
+    if (candidates.length === 0) {
       return c.json({ ok: true, ignored: true });
     }
 
-    const payload = parseWebhookPayload(raw, c.req.header("content-type"));
+    const contentType = c.req.header("content-type");
+    const payload = parseWebhookPayload(raw, contentType);
+    // Narrowed before the cap, so routines this delivery does not start never crowd out one it does.
+    const webhookRoutines = storedRoutinesStartedBy(
+      candidates,
+      "webhook",
+      webhookRoutineEvent(raw, contentType, payload),
+      INBOUND_ROUTINE_MAX,
+    );
+    if (webhookRoutines.length === 0) {
+      return c.json({ ok: true, ignored: true });
+    }
     const eventPrompt = formatWebhookPrompt(payload);
 
     // A payload id often names the resource, not the delivery, so only byte-identical retries collapse.

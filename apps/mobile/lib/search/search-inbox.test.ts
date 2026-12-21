@@ -1,5 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
+
 import type { InboxSpace } from "../inbox/inbox-spaces";
+
 import {
   getSearchInbox,
   isSearchInboxSession,
@@ -10,11 +12,18 @@ import {
 
 const state = vi.hoisted(() => ({
   generation: 1,
+  endpointGeneration: 1,
   apiBase: "https://example.test",
   sessionListener: () => {},
   unsubscribe: vi.fn(),
 }));
-vi.mock("../api/api", () => ({ currentApiBase: () => state.apiBase }));
+
+vi.mock("../api/api", () => ({
+  currentApiBase: () => state.apiBase,
+  currentApiEndpointGeneration: () => state.endpointGeneration,
+  subscribeApiBase: () => () => {},
+}));
+
 vi.mock("../api/session", () => ({
   currentSessionGeneration: () => state.generation,
   subscribeSessionGeneration: (listener: () => void) => {
@@ -22,8 +31,10 @@ vi.mock("../api/session", () => ({
     return state.unsubscribe;
   },
 }));
+
 beforeEach(() => {
   state.generation = 1;
+  state.endpointGeneration = 1;
   state.apiBase = "https://example.test";
   vi.clearAllMocks();
 });
@@ -51,6 +62,7 @@ it("publishes the exact home roster and unsubscribes", () => {
   expect(listener).toHaveBeenCalledOnce();
   expect(state.unsubscribe).toHaveBeenCalledOnce();
 });
+
 it("hides a prior session's or server's roster", () => {
   const spaces = [{ id: "space-a", bots: [], groups: [] }] as unknown as InboxSpace[];
   const listener = vi.fn();
@@ -64,4 +76,16 @@ it("hides a prior session's or server's roster", () => {
   state.apiBase = "https://other.example.test";
   expect(getSearchInbox()).toEqual([]);
   unsubscribe();
+});
+
+it("does not restore a roster or accept a delayed publication after switching servers away and back", () => {
+  const spaces = [{ id: "space-a", bots: [], groups: [] }] as unknown as InboxSpace[];
+  const owner = searchInboxSession();
+  setSearchInbox(spaces, owner);
+  state.endpointGeneration += 2;
+  expect(getSearchInbox()).toEqual([]);
+  setSearchInbox(spaces, owner);
+  expect(getSearchInbox()).toEqual([]);
+  setSearchInbox(spaces, searchInboxSession());
+  expect(getSearchInbox()).toBe(spaces);
 });

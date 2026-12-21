@@ -1,16 +1,23 @@
 import type { NotificationMessage } from "@rakazo/adapter-kit";
 import {
   ModelAccountError,
+  ModelOutputError,
   SandboxAllowanceUsedError,
   SandboxProviderAccountError,
   SandboxRateLimitError,
   TransientModelError,
 } from "@rakazo/adapter-kit";
+
 import type * as DbModule from "@rakazo/db";
+
 import { countUnreadInboxChats } from "@rakazo/db";
-import { createLogger, createTestSink, installLogger } from "@rakazo/logging";
+
+import { createLogger, createTestSink, getLogger, installLogger } from "@rakazo/logging";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
 import type * as ComputerLifecycleModule from "../../computers/computer-lifecycle.js";
+import { attachRejectedRequests } from "../../runtime/provider-request-shape.js";
 import { createRunExecutor } from "./executor.js";
 
 vi.mock("../../computers/computer-lifecycle.js", async (importOriginal) => ({
@@ -27,32 +34,64 @@ vi.mock("@rakazo/db", async (importOriginal) => ({
 }));
 
 const NOW = new Date("2026-03-02T09:00:00.000Z");
-const MINUTE = 60_000;
+
+const MINUTE = 60000;
 
 interface Scenario {
   error?: Error;
+
+  persistedError?: string;
+
   trigger?: string;
+
   retryOfRunId?: string | null;
+
   routineNotify?: boolean;
+
   notifyOnFinish?: boolean;
+
   nextRunAt?: Date | null;
+
   toolCalls?: number;
+
   botMessages?: number;
+
   retryEnqueueFails?: boolean;
+
   unreadChats?: number;
+
   badgeFails?: boolean;
-  switchToBackup?: { provider: string; modelId: string };
+
+  switchToBackup?: {
+    provider: string;
+    modelId: string;
+  };
+
   personalKey?: boolean;
-  pinnedTo?: { provider: string; modelId: string };
+
+  pinnedTo?: {
+    provider: string;
+    modelId: string;
+  };
+
   clientNonce?: string;
+
   lateSince?: Date;
+
   startedAt?: Date;
+
   resumeAfterScheduleEdit?: boolean;
+
   lateLookupFails?: boolean;
+
   routineGone?: boolean;
+
   noRoutine?: boolean;
+
   setupFailsOnce?: boolean;
+
   oneShot?: boolean;
+
   endsAt?: Date;
 }
 
@@ -122,28 +161,37 @@ async function failRun(scenario: Scenario) {
       }),
     },
     routine: {
-      findUnique: vi.fn(async ({ select }: { select?: { crons?: boolean; name?: boolean } }) => {
-        if (scenario.lateLookupFails && select?.crons) throw new Error("lookup unavailable");
-        if (scenario.routineGone && select?.name) return null;
-        return {
-          name: "Inbox sweep",
-          crons: scenario.oneShot
-            ? ["@once"]
-            : scenario.resumeAfterScheduleEdit && runtimeRun.mock.calls.length === 0
-              ? ["0 * * * *"]
-              : ["0 8 * * *"],
-          timezone: "UTC",
-          notify: scenario.routineNotify ?? true,
-          nextRunAt:
-            scenario.nextRunAt === undefined
-              ? new Date(NOW.getTime() + 24 * 60 * MINUTE)
-              : scenario.nextRunAt,
-          ...(scenario.endsAt
-            ? { endsAt: scenario.endsAt, active: true, watch: null, userId: "user-1" }
-            : {}),
-          ...(scenario.oneShot ? { userId: "user-1", active: false, lastRunAt: NOW } : {}),
-        };
-      }),
+      findUnique: vi.fn(
+        async ({
+          select,
+        }: {
+          select?: {
+            crons?: boolean;
+            name?: boolean;
+          };
+        }) => {
+          if (scenario.lateLookupFails && select?.crons) throw new Error("lookup unavailable");
+          if (scenario.routineGone && select?.name) return null;
+          return {
+            name: "Inbox sweep",
+            crons: scenario.oneShot
+              ? ["@once"]
+              : scenario.resumeAfterScheduleEdit && runtimeRun.mock.calls.length === 0
+                ? ["0 * * * *"]
+                : ["0 8 * * *"],
+            timezone: "UTC",
+            notify: scenario.routineNotify ?? true,
+            nextRunAt:
+              scenario.nextRunAt === undefined
+                ? new Date(NOW.getTime() + 24 * 60 * MINUTE)
+                : scenario.nextRunAt,
+            ...(scenario.endsAt
+              ? { endsAt: scenario.endsAt, active: true, watch: null, userId: "user-1" }
+              : {}),
+            ...(scenario.oneShot ? { userId: "user-1", active: false, lastRunAt: NOW } : {}),
+          };
+        },
+      ),
       count: vi.fn(async () => 0),
       deleteMany: vi.fn(async () => ({ count: 1 })),
       updateMany: vi.fn(async () => ({ count: 1 })),
@@ -197,22 +245,29 @@ async function failRun(scenario: Scenario) {
     userModelPreference: { findFirst: vi.fn(async () => null) },
     spaceSettingOverride: { findUnique: vi.fn(async () => null) },
     userModelRoleChoice: {
-      findMany: vi.fn(async ({ where }: { where: { role: string } }) =>
-        where.role !== "main"
-          ? []
-          : scenario.personalKey
-            ? [
-                {
-                  provider: "openrouter",
-                  modelId: "deepseek/deepseek-v4-flash-0731",
-                  credentialId: "personal",
-                  position: 0,
-                  thinkingLevel: null,
-                },
-              ]
-            : scenario.switchToBackup
-              ? [{ ...scenario.switchToBackup, position: 1, thinkingLevel: null }]
-              : [],
+      findMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where: {
+            role: string;
+          };
+        }) =>
+          where.role !== "main"
+            ? []
+            : scenario.personalKey
+              ? [
+                  {
+                    provider: "openrouter",
+                    modelId: "deepseek/deepseek-v4-flash-0731",
+                    credentialId: "personal",
+                    position: 0,
+                    thinkingLevel: null,
+                  },
+                ]
+              : scenario.switchToBackup
+                ? [{ ...scenario.switchToBackup, position: 1, thinkingLevel: null }]
+                : [],
       ),
     },
     secret: {
@@ -285,7 +340,6 @@ async function failRun(scenario: Scenario) {
     notifications: { send },
     secrets: [],
   } as unknown as Parameters<typeof createRunExecutor>[0]);
-
   await executor.continueRun(run.id, "worker-1");
   if (scenario.setupFailsOnce) {
     expect(run.status).toBe("queued");
@@ -306,7 +360,9 @@ async function failRun(scenario: Scenario) {
       scenario.error
         ? {
             outcome: "failed",
-            error: scenario.pinnedTo ? "Connect that model provider first" : scenario.error.message,
+            error: scenario.pinnedTo
+              ? "Connect that model provider first"
+              : (scenario.persistedError ?? scenario.error.message),
           }
         : { outcome: "completed" },
     ),
@@ -314,7 +370,7 @@ async function failRun(scenario: Scenario) {
   const retries = enqueue.mock.calls
     .map(([job]) => job)
     .filter((job) => job.name === "routine.retry");
-  return { retries, send, prisma, runtimeRun, run, publishSpaceChange };
+  return { retries, send, prisma, runtimeRun, run, publishSpaceChange, finalizeRun };
 }
 
 const overloaded = () =>
@@ -337,7 +393,6 @@ describe("routine failure notifications", () => {
       routineNotify: true,
       notifyOnFinish: false,
     });
-
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "failure", title: "Assistant failed" }),
       expect.anything(),
@@ -361,7 +416,9 @@ describe("routine failure notifications", () => {
       clientNonce: "strategic-initiative:bot-1:1",
     });
     const request = runtimeRun.mock.calls[0]?.[0] as unknown as {
-      tools: { name: string }[];
+      tools: {
+        name: string;
+      }[];
       instructions: string;
     };
     expect(request.tools.map((tool) => tool.name)).toEqual(["ask_user"]);
@@ -393,13 +450,18 @@ describe("routine failure notifications", () => {
       routineNotify: false,
       notifyOnFinish: true,
     });
-
     expect(send).not.toHaveBeenCalled();
   });
 });
 
 const prompt = (runtimeRun: Awaited<ReturnType<typeof failRun>>["runtimeRun"]) =>
-  (runtimeRun.mock.calls[0]?.[0] as { prompt?: string } | undefined)?.prompt ?? "";
+  (
+    runtimeRun.mock.calls[0]?.[0] as
+      | {
+          prompt?: string;
+        }
+      | undefined
+  )?.prompt ?? "";
 
 describe("a routine run's prompt", () => {
   it("tells the bot it is one scheduled run, before the routine's own words", async () => {
@@ -408,7 +470,6 @@ describe("a routine run's prompt", () => {
       /^This is one scheduled run of your routine "Inbox sweep": do the work now, and do not schedule it again\.[^\n]*\n\nSweep the inbox/,
     );
   });
-
   it("keeps the line, without a name, when the routine cannot be read", async () => {
     const { runtimeRun } = await failRun({
       error: new Error("Invalid API key"),
@@ -418,7 +479,6 @@ describe("a routine run's prompt", () => {
       /^This is one scheduled run of your routine: do the work now, and do not schedule it again\.[^\n]*\n\nSweep the inbox/,
     );
   });
-
   it("tells the bot when no run of the routine is left before its end", async () => {
     const { runtimeRun } = await failRun({
       error: new Error("Invalid API key"),
@@ -429,7 +489,6 @@ describe("a routine run's prompt", () => {
       "It is the last run: the routine reaches its end date and is deleted after it",
     );
   });
-
   it("ends a routine whose last run fails for good, once none of its runs is under way", async () => {
     const endsAt = new Date(NOW.getTime() + 60 * MINUTE);
     const { prisma } = await failRun({
@@ -446,7 +505,6 @@ describe("a routine run's prompt", () => {
       }),
     });
   });
-
   it("leaves other runs and daily check-ins without it", async () => {
     const user = await failRun({ error: new Error("Invalid API key"), trigger: "user" });
     expect(prompt(user.runtimeRun)).not.toContain("scheduled run of your routine");
@@ -463,7 +521,6 @@ describe("a scheduled run that starts late", () => {
   const timer = (scheduledFor: string) => `routine-timer:routine-1:${scheduledFor}`;
   const lateWrites = (prisma: Awaited<ReturnType<typeof failRun>>["prisma"]) =>
     prisma.run.updateMany.mock.calls.filter(([args]) => args.data.lateSince !== undefined);
-
   it("records the occurrence it was due at once, and tells the agent", async () => {
     // Created for Saturday's 08:00 while the host was down; starts Monday at 09:00.
     const { prisma, runtimeRun } = await failRun({
@@ -479,7 +536,6 @@ describe("a scheduled run that starts late", () => {
     ]);
     expect(prompt(runtimeRun)).toContain("it was due Monday, 2026-03-02 08:00");
   });
-
   it("keeps the classification and the note when the first attempt's setup fails", async () => {
     const { prisma, runtimeRun, run } = await failRun({
       error: new Error("Invalid API key"),
@@ -491,7 +547,6 @@ describe("a scheduled run that starts late", () => {
     expect(runtimeRun).toHaveBeenCalledOnce();
     expect(prompt(runtimeRun)).toContain("it was due Monday, 2026-03-02 08:00");
   });
-
   it("does not reclassify an on-time run after input and a schedule edit", async () => {
     const { prisma, runtimeRun, run } = await failRun({
       error: new Error("Invalid API key"),
@@ -502,7 +557,6 @@ describe("a scheduled run that starts late", () => {
     expect(lateWrites(prisma)).toEqual([]);
     expect(run.lateSince).toBeNull();
   });
-
   it("leaves an already-started legacy null row unlabelled", async () => {
     const { prisma, run } = await failRun({
       error: new Error("Invalid API key"),
@@ -512,7 +566,6 @@ describe("a scheduled run that starts late", () => {
     expect(lateWrites(prisma)).toEqual([]);
     expect(run.lateSince).toBeNull();
   });
-
   it("still runs and follows its normal outcome when the lateness lookup rejects", async () => {
     const { prisma, runtimeRun, run, send } = await failRun({
       error: new Error("Invalid API key"),
@@ -528,7 +581,6 @@ describe("a scheduled run that starts late", () => {
       expect.anything(),
     );
   });
-
   it("keeps the recorded time when a late run resumes, and records nothing for an on-time run", async () => {
     const resumed = await failRun({
       error: new Error("Invalid API key"),
@@ -552,7 +604,6 @@ describe("a scheduled run that starts late", () => {
 describe("retrying a routine run after a transient model failure", () => {
   it("schedules one retry and holds the failure notice", async () => {
     const { retries, send } = await failRun({ error: overloaded() });
-
     expect(retries).toEqual([
       {
         name: "routine.retry",
@@ -563,7 +614,6 @@ describe("retrying a routine run after a transient model failure", () => {
     ]);
     expect(send).not.toHaveBeenCalled();
   });
-
   it.each([
     ["a permanent error", { error: new Error("Invalid API key") }],
     ["a run that was already a retry", { error: overloaded(), retryOfRunId: "run-0" }],
@@ -577,7 +627,6 @@ describe("retrying a routine run after a transient model failure", () => {
     "does not retry %s and notifies instead",
     async (_label, scenario) => {
       const { retries, send } = await failRun(scenario);
-
       expect(retries).toEqual([]);
       expect(send).toHaveBeenCalledWith(
         expect.objectContaining({ kind: "failure" }),
@@ -585,19 +634,15 @@ describe("retrying a routine run after a transient model failure", () => {
       );
     },
   );
-
   it("notifies when the retry cannot be queued", async () => {
     const { send } = await failRun({ error: overloaded(), retryEnqueueFails: true });
-
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "failure" }),
       expect.anything(),
     );
   });
-
   it("does not schedule a routine retry for a chat run", async () => {
     const { retries } = await failRun({ error: overloaded(), trigger: "user" });
-
     expect(retries).toEqual([]);
   });
 });
@@ -605,24 +650,19 @@ describe("retrying a routine run after a transient model failure", () => {
 describe("backing off a routine after its model connection refuses it", () => {
   const refusedKey = () =>
     new ModelAccountError('401: {"error":{"message":"Invalid API key","code":401}}');
-
   it("counts a refusal of the user's own key", async () => {
     const { prisma } = await failRun({ error: refusedKey(), personalKey: true });
-
     // The run's lease is one transaction, the refusal count the other.
     expect(prisma.$transaction).toHaveBeenCalledTimes(2);
   });
-
   it("counts a run pinned to a provider the user has no connection for", async () => {
     const { prisma } = await failRun({
       error: refusedKey(),
       pinnedTo: { provider: "anthropic", modelId: "claude-sonnet-4-5" },
     });
-
     // The run's lease is one transaction, the refusal count the other.
     expect(prisma.$transaction).toHaveBeenCalledTimes(2);
   });
-
   it("counts a daily quota that resets hours from now, without a quick retry", async () => {
     const message = `429 ${JSON.stringify({
       error: {
@@ -635,23 +675,19 @@ describe("backing off a routine after its model connection refuses it", () => {
       error: new ModelAccountError(message),
       personalKey: true,
     });
-
     // The run's lease is one transaction, the refusal count the other.
     expect(prisma.$transaction).toHaveBeenCalledTimes(2);
     expect(retries).toEqual([]);
   });
-
   it.each([
     ["a spent computer allowance", new SandboxAllowanceUsedError()],
     ["an unusable computer provider account", new SandboxProviderAccountError()],
   ])("counts %s, without a quick retry", async (_label, error) => {
     const { prisma, retries } = await failRun({ error });
-
     // The run's lease is one transaction, the refusal count the other.
     expect(prisma.$transaction).toHaveBeenCalledTimes(2);
     expect(retries).toEqual([]);
   });
-
   it.each([
     ["the deployment's own key", { error: refusedKey() }],
     [
@@ -665,7 +701,6 @@ describe("backing off a routine after its model connection refuses it", () => {
     ["a chat run", { error: refusedKey(), personalKey: true, trigger: "user" }],
   ] satisfies Array<[string, Scenario]>)("does not count %s", async (_label, scenario) => {
     const { prisma } = await failRun(scenario);
-
     // Only the run's lease.
     expect(prisma.$transaction).toHaveBeenCalledOnce();
   });
@@ -693,7 +728,6 @@ interface RetryScenario {
 }
 
 function retryHarness(scenario: RetryScenario = {}) {
-  vi.mocked(countUnreadInboxChats).mockResolvedValue(1);
   const failedAt = new Date(NOW.getTime() - 12 * MINUTE);
   const failed = {
     id: "run-1",
@@ -715,7 +749,7 @@ function retryHarness(scenario: RetryScenario = {}) {
   };
   const tx = {
     $queryRaw: vi.fn(async () => []),
-    space: { findUnique: vi.fn(async () => null) },
+    space: { findUnique: vi.fn(async () => ({ deletingAt: null })) },
     routine: {
       updateMany: vi.fn(async () => ({
         count: scenario.pausedBeforeCreate || scenario.archivedBeforeCreate ? 0 : 1,
@@ -740,26 +774,26 @@ function retryHarness(scenario: RetryScenario = {}) {
     },
   };
   const prisma = {
-    spaceMember: { findUnique: vi.fn(async () => ({ id: "member-1" })) },
-    user: { findUnique: vi.fn(async () => null) },
+    $queryRaw: vi.fn(async () => []),
     run: {
       findUnique: vi.fn(async () => failed),
-      findFirst: vi.fn(async ({ select }: { select: { id?: boolean } }) =>
-        select.id
-          ? scenario.laterRun ||
-            (scenario.laterRunBeforeCreate && prisma.$transaction.mock.calls.length > 0)
-            ? { id: "run-later" }
-            : null
-          : {
-              bot: {
-                id: "bot-1",
-                name: "Assistant",
-                color: "blue",
-                avatarSet: "default",
-                notifyOnFinish: true,
+      findFirst: vi.fn(
+        async ({
+          select,
+        }: {
+          select: {
+            id?: boolean;
+          };
+        }) =>
+          select.id
+            ? scenario.laterRun ||
+              (scenario.laterRunBeforeCreate && prisma.$transaction.mock.calls.length > 0)
+              ? { id: "run-later" }
+              : null
+            : {
+                bot: { id: "bot-1", name: "Assistant", notifyOnFinish: true },
+                thread: { groupId: null },
               },
-              thread: { groupId: null },
-            },
       ),
     },
     routine: {
@@ -769,7 +803,7 @@ function retryHarness(scenario: RetryScenario = {}) {
           : {
               notify: scenario.routineNotify ?? true,
               active: scenario.active ?? true,
-              userId: scenario.routineOwner ?? "user-1",
+              userId: "user-1",
               crons: scenario.oneShot ? ["@once"] : ["0 9 * * *"],
               nextRunAt:
                 scenario.nextRunAt === undefined
@@ -788,7 +822,7 @@ function retryHarness(scenario: RetryScenario = {}) {
   const enqueue = vi.fn(async () => {
     if (scenario.enqueueFails) throw new Error("queue down");
   });
-  const send = vi.fn(async (_message: NotificationMessage, _context: unknown) => undefined);
+  const send = vi.fn(async () => undefined);
   const executor = createRunExecutor({
     prisma,
     jobs: { enqueue },
@@ -815,53 +849,44 @@ describe("running a routine retry", () => {
         prisma.routine.findUnique.mockRejectedValueOnce(error);
       }
       if (failure === "delivery") send.mockRejectedValueOnce(error);
-
       await expect(executor.retryRoutineRun("run-1")).rejects.toThrow(error);
       await executor.retryRoutineRun("run-1");
-
       expect(send).toHaveBeenCalledTimes(failure === "delivery" ? 2 : 1);
       expect(enqueue).not.toHaveBeenCalled();
       expect(prisma.$transaction).not.toHaveBeenCalled();
     },
   );
-
   it.each([
     ["paused", { active: false }],
     ["archived", { archived: true }],
     ["missing its routine", { missingRoutine: true }],
-    ["now someone else's", { routineOwner: "user-2" }],
     ["missing its task", { missingTask: true }],
   ] satisfies Array<[string, RetryScenario]>)(
     "notifies when the retry is abandoned because it is %s",
     async (_label, scenario) => {
       const { executor, send, prisma } = retryHarness(scenario);
-
       await executor.retryRoutineRun("run-1");
-
       expect(prisma.$transaction).not.toHaveBeenCalled();
       expect(send).toHaveBeenCalledExactlyOnceWith(
         {
           kind: "failure",
+          scheduled: true,
+          sender: { botId: "bot-1", name: "Assistant" },
+          badge: 0,
           title: "Assistant failed",
           body: overloaded().message,
-          badge: 1,
           botId: "bot-1",
           threadId: "thread-1",
-          sender: expect.objectContaining({ botId: "bot-1", name: "Assistant" }),
         },
         expect.objectContaining({ userId: "user-1" }),
       );
     },
   );
-
   it("respects the routine's notification preference when a paused retry is abandoned", async () => {
     const { executor, send } = retryHarness({ active: false, routineNotify: false });
-
     await executor.retryRoutineRun("run-1");
-
     expect(send).not.toHaveBeenCalled();
   });
-
   it.each([
     ["a later run exists", { laterRun: true }],
     ["a later run exists for a paused routine", { laterRun: true, active: false }],
@@ -870,28 +895,22 @@ describe("running a routine retry", () => {
     "does not notify when %s",
     async (_label, scenario) => {
       const { executor, send } = retryHarness(scenario);
-
       await executor.retryRoutineRun("run-1");
-
       expect(send).not.toHaveBeenCalled();
     },
   );
-
   it("releases the held notice when delivery puts the next occurrence inside the window", async () => {
     const { executor, tx, send } = retryHarness({
       nextRunAt: new Date(NOW.getTime() + 33 * MINUTE),
     });
     vi.setSystemTime(new Date(NOW.getTime() + 4 * MINUTE));
-
     await executor.retryRoutineRun("run-1");
-
     expect(tx.task.create).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ kind: "failure" }),
       expect.anything(),
     );
   });
-
   it.each([
     ["paused", { pausedBeforeCreate: true }],
     ["archived", { archivedBeforeCreate: true }],
@@ -899,9 +918,7 @@ describe("running a routine retry", () => {
     "rechecks eligibility when the routine is %s before creation",
     async (_label, scenario) => {
       const { executor, tx, enqueue, send } = retryHarness(scenario);
-
       await executor.retryRoutineRun("run-1");
-
       expect(tx.routine.updateMany).toHaveBeenCalledWith({
         where: { id: "routine-1", userId: "user-1", active: true, bot: { archivedAt: null } },
         data: { active: true },
@@ -912,12 +929,9 @@ describe("running a routine retry", () => {
       expect(send).toHaveBeenCalledOnce();
     },
   );
-
   it("abandons a retry whose destination is no longer eligible", async () => {
     const { executor, tx, enqueue, send } = retryHarness({ invalidDestination: true });
-
     await executor.retryRoutineRun("run-1");
-
     expect(tx.thread.findFirst).toHaveBeenCalledWith({
       where: {
         id: "thread-1",
@@ -934,12 +948,9 @@ describe("running a routine retry", () => {
     expect(enqueue).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledOnce();
   });
-
   it("skips creation and notification when a later run appears before the claim", async () => {
     const { executor, tx, enqueue, send } = retryHarness({ laterRunBeforeCreate: true });
-
     await executor.retryRoutineRun("run-1");
-
     expect(tx.run.findFirst).toHaveBeenCalledWith({
       where: {
         routineId: "routine-1",
@@ -955,12 +966,9 @@ describe("running a routine retry", () => {
     expect(enqueue).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
-
   it("queues one new run of the routine that points at the failed run", async () => {
     const { executor, tx, enqueue } = retryHarness();
-
     await executor.retryRoutineRun("run-1");
-
     expect(tx.task.create).toHaveBeenCalledWith({
       data: {
         spaceId: "space-1",
@@ -994,7 +1002,6 @@ describe("running a routine retry", () => {
       replaceKey: "run:run-2",
     });
   });
-
   it.each([
     ["the run did not fail", { status: "completed" }],
     ["the run was itself a retry", { retryOfRunId: "run-0" }],
@@ -1006,23 +1013,18 @@ describe("running a routine retry", () => {
     "skips the retry when %s",
     async (_label, scenario) => {
       const { executor, prisma, enqueue } = retryHarness(scenario);
-
       await executor.retryRoutineRun("run-1");
-
       expect(prisma.$transaction).not.toHaveBeenCalled();
       expect(enqueue).not.toHaveBeenCalled();
     },
   );
-
   it("retries a one-time routine, which turns itself off when it fires", async () => {
     const { executor, tx, enqueue } = retryHarness({
       active: false,
       oneShot: true,
       nextRunAt: null,
     });
-
     await executor.retryRoutineRun("run-1");
-
     expect(tx.routine.updateMany).toHaveBeenCalledWith({
       where: {
         id: "routine-1",
@@ -1035,17 +1037,13 @@ describe("running a routine retry", () => {
     });
     expect(enqueue).toHaveBeenCalledOnce();
   });
-
   it("treats a duplicate retry as already done", async () => {
     const { executor, enqueue } = retryHarness({ duplicate: true });
-
     await expect(executor.retryRoutineRun("run-1")).resolves.toBeUndefined();
     expect(enqueue).not.toHaveBeenCalled();
   });
-
   it("removes the queued retry when it cannot be handed to the job queue", async () => {
     const { executor, prisma, tx } = retryHarness({ enqueueFails: true });
-
     await expect(executor.retryRoutineRun("run-1")).rejects.toThrow("queue down");
     expect(prisma.$transaction).toHaveBeenCalledTimes(2);
     expect(tx.run.deleteMany).toHaveBeenCalledWith({
@@ -1055,15 +1053,12 @@ describe("running a routine retry", () => {
       where: { id: "task-2", status: "queued" },
     });
   });
-
   it("preserves the task when reconciliation started the retry before enqueue failed", async () => {
     const { executor, prisma, tx } = retryHarness({
       enqueueFails: true,
       retryStartedBeforeCleanup: true,
     });
-
     await expect(executor.retryRoutineRun("run-1")).rejects.toThrow("queue down");
-
     expect(prisma.$transaction).toHaveBeenCalledTimes(2);
     expect(tx.run.deleteMany).toHaveBeenCalledWith({
       where: { id: "run-2", status: "queued" },
@@ -1081,24 +1076,19 @@ describe("exhausted routine retry notification", () => {
       if (failure === "run lookup") prisma.run.findUnique.mockRejectedValueOnce(error);
       if (failure === "preference lookup") prisma.routine.findUnique.mockRejectedValueOnce(error);
       if (failure === "delivery") send.mockRejectedValueOnce(error);
-
       await expect(executor.notifyRoutineRetryAttemptsExhausted("run-1")).rejects.toThrow(error);
       await executor.notifyRoutineRetryAttemptsExhausted("run-1");
       expect(send).toHaveBeenCalledTimes(failure === "delivery" ? 2 : 1);
     },
   );
-
   it("does not notify when reconciliation started the retry before enqueue failed", async () => {
     const { executor, prisma, send } = retryHarness({
       enqueueFails: true,
       retryStartedBeforeCleanup: true,
     });
-
     await expect(executor.retryRoutineRun("run-1")).rejects.toThrow("queue down");
     prisma.run.findFirst.mockResolvedValueOnce({ id: "run-2" });
-
     await executor.notifyRoutineRetryAttemptsExhausted("run-1");
-
     expect(prisma.run.findFirst).toHaveBeenLastCalledWith({
       where: {
         OR: [
@@ -1110,22 +1100,16 @@ describe("exhausted routine retry notification", () => {
     });
     expect(send).not.toHaveBeenCalled();
   });
-
   it("does not notify when a later run of the routine exists", async () => {
     const { executor, send } = retryHarness({ laterRun: true });
-
     await executor.notifyRoutineRetryAttemptsExhausted("run-1");
-
     expect(send).not.toHaveBeenCalled();
   });
-
   it("sends the original failure notice after enqueue cleanup", async () => {
     const { executor, send } = retryHarness({ enqueueFails: true });
-
     await expect(executor.retryRoutineRun("run-1")).rejects.toThrow("queue down");
     expect(send).not.toHaveBeenCalled();
     await executor.notifyRoutineRetryAttemptsExhausted("run-1");
-
     expect(send).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         kind: "failure",
@@ -1137,33 +1121,97 @@ describe("exhausted routine retry notification", () => {
       expect.anything(),
     );
   });
-
   it("respects the routine's notification preference", async () => {
     const { executor, send } = retryHarness({ routineNotify: false });
-
     await executor.notifyRoutineRetryAttemptsExhausted("run-1");
-
     expect(send).not.toHaveBeenCalled();
   });
-
   it("ignores a missing original run", async () => {
     const { executor, prisma, send } = retryHarness();
     prisma.run.findUnique.mockResolvedValueOnce(null as never);
-
     await executor.notifyRoutineRetryAttemptsExhausted("run-1");
-
     expect(send).not.toHaveBeenCalled();
   });
-
   it.each([{ status: "completed" }, { retryOfRunId: "run-0" }])(
     "ignores an ineligible original run: %s",
     async (scenario) => {
       const { executor, send } = retryHarness(scenario);
-
       await executor.notifyRoutineRetryAttemptsExhausted("run-1");
-
       expect(send).not.toHaveBeenCalled();
     },
+  );
+});
+
+it.each([ModelAccountError, ModelOutputError, TransientModelError])(
+  "logs an expected %s run failure as a warning",
+  async (Failure) => {
+    const original = getLogger(),
+      sink = createTestSink();
+    installLogger(createLogger({ service: "rakazo-worker", sinks: [sink] }));
+    try {
+      await failRun({ error: new Failure("provider refusal"), trigger: "user" });
+      const failures = sink.events.filter((event) => event.message === "run.failed");
+      expect(failures).toHaveLength(1);
+      expect(failures[0]).toMatchObject({
+        level: "warn",
+        "run.failure": Failure.name,
+        reason: "provider refusal",
+      });
+      expect(sink.events.filter((event) => event.level === "error")).toEqual([]);
+    } finally {
+      installLogger(original);
+    }
+  },
+);
+
+it("logs an unexpected run failure as an error", async () => {
+  const original = getLogger(),
+    sink = createTestSink();
+  installLogger(createLogger({ service: "rakazo-worker", sinks: [sink] }));
+  try {
+    await failRun({ error: new Error("unexpected failure"), trigger: "user" });
+    expect(sink.events.filter((event) => event.message === "run.failed")).toMatchObject([
+      { level: "error", error: { name: "Error", message: "unexpected failure" } },
+    ]);
+  } finally {
+    installLogger(original);
+  }
+});
+
+it("keeps rejected request metadata in internal logs only", async () => {
+  const original = getLogger(),
+    sink = createTestSink();
+  installLogger(createLogger({ service: "rakazo-worker", sinks: [sink] }));
+  try {
+    const providerRequests = [
+      { provider: "fixture", model: "fixture", status: 400, transport: "auto" },
+    ];
+    const error = attachRejectedRequests(new Error("Unexpected request shape"), providerRequests);
+    const { finalizeRun, send } = await failRun({ error, trigger: "user" });
+    expect(sink.events.find((event) => event.message === "run.failed")).toMatchObject({
+      "error.details": JSON.stringify({ providerRequests }),
+    });
+    expect(JSON.stringify(finalizeRun.mock.calls)).not.toContain("providerRequests");
+    expect(JSON.stringify(finalizeRun.mock.calls)).not.toContain('"status":400');
+    expect(JSON.stringify(send.mock.calls)).not.toContain("providerRequests");
+    expect(JSON.stringify(send.mock.calls)).not.toContain('"status":400');
+  } finally {
+    installLogger(original);
+  }
+});
+
+it("persists and notifies a neutral database failure without query internals", async () => {
+  const error = new Error(
+    "Invalid `prisma.run.findUnique()` invocation: SELECT confidential_column FROM private_table",
+  );
+  const { send } = await failRun({
+    error,
+    persistedError: "Internal server error",
+    trigger: "user",
+  });
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "failure", body: "Internal server error" }),
+    expect.anything(),
   );
 });
 
@@ -1171,14 +1219,12 @@ describe("reporting a failed run", () => {
   afterEach(() => {
     installLogger(createLogger({ service: "test", level: "off", sinks: [] }));
   });
-
   async function failedRunLog(error: Error, scenario: Partial<Scenario> = {}) {
     const sink = createTestSink();
     installLogger(createLogger({ service: "test", sinks: [sink] }));
     await failRun({ ...scenario, error, trigger: "user" });
     return sink.events.filter((event) => event.message === "run.failed");
   }
-
   it.each([
     ["a provider outage that outlasted its retries", overloaded()],
     ["a rejected model key", new ModelAccountError('401: {"message":"Invalid API-key provided."}')],
@@ -1188,13 +1234,11 @@ describe("reporting a failed run", () => {
       expect.objectContaining({ level: "warn", "run.failure": error.name, reason: error.message }),
     ]);
   });
-
   it("reports any other failure as an error", async () => {
     expect(await failedRunLog(new Error("Unexpected message role"))).toEqual([
       expect.objectContaining({ level: "error" }),
     ]);
   });
-
   it.each([
     [
       "a failure the provider classified",
@@ -1214,7 +1258,6 @@ describe("reporting a failed run", () => {
       ]);
     },
   );
-
   it.each([
     ["warning", overloaded()],
     ["error", new Error("Unexpected message role")],
@@ -1227,7 +1270,6 @@ describe("reporting a failed run", () => {
       }),
     ]);
   });
-
   it.each([
     ["warning", overloaded()],
     ["error", new Error("Unexpected message role")],
@@ -1252,7 +1294,6 @@ describe("reporting a failed run", () => {
 describe("a one-time routine after its run", () => {
   it("deletes the routine once the run completes", async () => {
     const { prisma, publishSpaceChange } = await failRun({ oneShot: true, nextRunAt: null });
-
     expect(prisma.routine.deleteMany).toHaveBeenCalledWith({
       where: expect.objectContaining({
         id: "routine-1",
@@ -1265,14 +1306,12 @@ describe("a one-time routine after its run", () => {
     });
     expect(publishSpaceChange).toHaveBeenCalledWith("space-1", "routines");
   });
-
   it("keeps the routine when the run fails", async () => {
     const { prisma } = await failRun({
       error: new Error("Invalid API key"),
       oneShot: true,
       nextRunAt: null,
     });
-
     expect(prisma.routine.deleteMany).not.toHaveBeenCalled();
   });
 });

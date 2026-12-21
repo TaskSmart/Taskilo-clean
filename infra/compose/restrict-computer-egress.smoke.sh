@@ -319,11 +319,12 @@ for compose in docker-compose.yml docker-compose.images.yml docker-compose.topol
     grep -q "$flag" "$root/$compose" || fail "$compose does not pass $flag"
   done
 done
-# Self-host stacks default to auto: restricted once the rules exist, so an install from before
-# them keeps working. An explicit restricted still refuses computers until the rules exist.
-for compose in docker-compose.yml docker-compose.images.yml docker-compose.prod.docker.yml; do
-  grep -qF 'SANDBOX_COMPUTER_EGRESS: ${SANDBOX_COMPUTER_EGRESS:-auto}' "$root/$compose" ||
-    fail "$compose does not default to auto egress"
+# Only the local development stack chooses automatically.
+grep -qF 'SANDBOX_COMPUTER_EGRESS: ${SANDBOX_COMPUTER_EGRESS:-auto}' "$root/docker-compose.yml" ||
+  fail "the local stack must retain auto egress"
+for compose in docker-compose.images.yml docker-compose.prod.docker.yml docker-compose.standalone.yml; do
+  grep -qF 'SANDBOX_COMPUTER_EGRESS: ${SANDBOX_COMPUTER_EGRESS:-restricted}' "$root/$compose" ||
+    fail "$compose does not default to restricted egress"
 done
 grep -q 'SANDBOX_COMPUTER_EGRESS' "$root/../../.env.example" || fail ".env.example lacks the flag"
 grep -q 'SANDBOX_COMPUTER_EGRESS' "$root/.env.images.example" ||

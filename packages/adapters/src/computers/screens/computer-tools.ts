@@ -79,7 +79,7 @@ export function parseComputerActions(value: unknown): ComputerAction[] {
       ];
     }
     if (kind === "wait") {
-      return [{ kind: "wait", ms: boundedNumber(action.ms, 0, 5_000, 350) }];
+      return [{ kind: "wait", ms: boundedNumber(action.ms, 0, 5000, 350) }];
     }
     if (kind === "focus") {
       const application = String(action.application ?? "").trim();
@@ -248,7 +248,6 @@ function visualLoopGuidance(count: number) {
 }
 
 function finiteCoordinate(value: unknown, name: string) {
-  // Number(null), Number(""), Number(true) and Number([]) are all valid, and would click at 0.
   const given = typeof value === "number" || (typeof value === "string" && value.trim() !== "");
   const number = given ? Math.round(Number(value)) : Number.NaN;
   if (!Number.isFinite(number) || number < 0 || number > 100_000) {

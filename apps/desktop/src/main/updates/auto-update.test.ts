@@ -1,8 +1,13 @@
 import type { Deferred } from "@rakazo/core/test-async";
+
 import { deferred } from "@rakazo/core/test-async";
+
 import { describe, expect, it, vi } from "vitest";
+
 import { reportDesktopError } from "../system/monitoring.js";
+
 import type { ElectronAutoUpdater, UpdaterEvent } from "./auto-update.js";
+
 import {
   classifyUpdaterFailure,
   DesktopUpdateController,
@@ -13,13 +18,16 @@ import {
   shouldCheck,
   updaterSupport,
 } from "./auto-update.js";
+
 import { SignatureUnreachableError } from "./linux-update-signature.js";
 
 vi.mock("../system/monitoring.js", () => ({ reportDesktopError: vi.fn() }));
 
 const NOW = "2026-08-22T12:00:00.000Z";
+
 const packaged = { packaged: true, version: "0.1.0" };
-const clock = { now: () => 1_000, iso: () => NOW };
+
+const clock = { now: () => 1000, iso: () => NOW };
 
 function apply(events: UpdaterEvent[], env = packaged) {
   return events.reduce(
@@ -60,7 +68,6 @@ describe("updaterSupport", () => {
     expect(updaterSupport({ packaged: false, version: "0.1.0" }).supported).toBe(false);
     expect(updaterSupport({ ...packaged, disabled: true }).supported).toBe(false);
   });
-
   it("starts unsupported builds in a state that explains itself", () => {
     const state = initialUpdateState({ packaged: false, version: "0.1.0" });
     expect(state).toMatchObject({ phase: "unsupported", currentVersion: "0.1.0" });
@@ -132,7 +139,7 @@ describe("classifyUpdaterFailure", () => {
       classifyUpdaterFailure(
         new Error("Cannot update while running on a read-only volume. The application is on a…"),
       ),
-    ).toEqual({ kind: "read-only", message: "Move Rakazo to Applications to install updates." });
+    ).toEqual({ kind: "read-only", message: "Move Taskilo to Applications to install updates." });
     for (const message of [
       "ditto: /private/update/Rakazo.app/x.js.map: No space left on device\nditto: Couldn't read pkzip signature.",
       "未能完成该操作。设备上无剩余空间: 设备上无剩余空间",
@@ -170,7 +177,6 @@ describe("reduceUpdateState", () => {
     });
     expect(state.message).toBeNull();
   });
-
   it("clamps progress to a percentage while downloading", () => {
     expect(
       apply([
@@ -186,7 +192,6 @@ describe("reduceUpdateState", () => {
       ]).percent,
     ).toBe(100);
   });
-
   it("ignores progress outside an active download", () => {
     expect(apply([{ type: "progress", percent: 40 }])).toMatchObject({
       phase: "idle",
@@ -200,7 +205,6 @@ describe("reduceUpdateState", () => {
       ]),
     ).toMatchObject({ phase: "error", percent: null });
   });
-
   it("clears an offer when a completed check finds nothing", () => {
     const state = apply([
       { type: "available", version: "0.2.0" },
@@ -209,7 +213,6 @@ describe("reduceUpdateState", () => {
     ]);
     expect(state).toMatchObject({ phase: "idle", availableVersion: null, checkedAt: NOW });
   });
-
   it("goes quiet on a missing feed instead of nagging every launch", () => {
     const state = apply([
       { type: "check-start" },
@@ -218,9 +221,8 @@ describe("reduceUpdateState", () => {
     expect(state.phase).toBe("unsupported");
     expect(state.message).toContain("No desktop releases");
     expect(reduceUpdateState(state, { type: "check-start" }, NOW)).toBe(state);
-    expect(shouldCheck(state, 10_000_000, 0)).toBe(false);
+    expect(shouldCheck(state, 10000000, 0)).toBe(false);
   });
-
   it("keeps a verified download when the updater emits a late failure", () => {
     const ready = apply([
       { type: "downloaded", version: "0.2.0" },
@@ -228,7 +230,6 @@ describe("reduceUpdateState", () => {
     ]);
     expect(ready).toMatchObject({ phase: "ready", availableVersion: "0.2.0", percent: 100 });
   });
-
   it("keeps a verified download ready after an install failure", () => {
     const failed = apply([
       { type: "downloaded", version: "0.2.0" },
@@ -245,7 +246,6 @@ describe("reduceUpdateState", () => {
       message: "The update could not be completed. Try again later.",
     });
   });
-
   it("does not let a stray check-start interrupt an in-flight download", () => {
     const downloading = apply([
       { type: "download-start" },
@@ -254,7 +254,6 @@ describe("reduceUpdateState", () => {
     ]);
     expect(downloading).toMatchObject({ phase: "downloading", percent: 40 });
   });
-
   it("says nothing about being offline unless the user asked", () => {
     const offline = new Error("getaddrinfo ENOTFOUND github.com");
     expect(apply([{ type: "failed", error: offline, userInitiated: false }]).message).toBeNull();
@@ -262,17 +261,15 @@ describe("reduceUpdateState", () => {
       "Could not reach",
     );
   });
-
   it("stops checking from a read-only volume until the app is moved", () => {
     const readOnly = new Error("Cannot update while running on a read-only volume.");
     expect(
       apply([{ type: "check-start" }, { type: "failed", error: readOnly, userInitiated: false }]),
     ).toMatchObject({
       phase: "unsupported",
-      message: "Move Rakazo to Applications to install updates.",
+      message: "Move Taskilo to Applications to install updates.",
     });
   });
-
   it("reports other failures with a safe generic message", () => {
     const state = apply([{ type: "failed", error: new Error("disk full"), userInitiated: false }]);
     expect(state).toMatchObject({
@@ -285,11 +282,10 @@ describe("reduceUpdateState", () => {
 describe("shouldCheck", () => {
   it("allows the first check and then rate-limits", () => {
     const idle = initialUpdateState(packaged);
-    expect(shouldCheck(idle, 1_000, 0)).toBe(true);
-    expect(shouldCheck(idle, 1_000, 900)).toBe(false);
-    expect(shouldCheck(idle, MIN_CHECK_INTERVAL_MS + 1_000, 1_000)).toBe(true);
+    expect(shouldCheck(idle, 1000, 0)).toBe(true);
+    expect(shouldCheck(idle, 1000, 900)).toBe(false);
+    expect(shouldCheck(idle, MIN_CHECK_INTERVAL_MS + 1000, 1000)).toBe(true);
   });
-
   it("does not replace work, an available update, or a downloaded update", () => {
     for (const state of [
       apply([{ type: "check-start" }]),
@@ -297,23 +293,22 @@ describe("shouldCheck", () => {
       apply([{ type: "download-start" }]),
       apply([{ type: "downloaded", version: "0.2.0" }]),
     ]) {
-      expect(shouldCheck(state, 10_000_000, 0)).toBe(false);
+      expect(shouldCheck(state, 10000000, 0)).toBe(false);
     }
   });
-
   it("lets a manual check retry after an empty feed when the install supports updates", () => {
     const absent = apply([
       { type: "check-start" },
       { type: "failed", error: new Error("HttpError: 404 Not Found"), userInitiated: false },
     ]);
     expect(
-      shouldCheck(absent, 1_000, 1_000, {
+      shouldCheck(absent, 1000, 1000, {
         userInitiated: true,
         environmentSupportsUpdates: true,
       }),
     ).toBe(true);
     expect(
-      shouldCheck(absent, 1_000, 1_000, {
+      shouldCheck(absent, 1000, 1000, {
         userInitiated: true,
         environmentSupportsUpdates: false,
       }),
@@ -325,9 +320,7 @@ describe("DesktopUpdateController", () => {
   it("locks the updater to stable, upgrade-only, signed installer behavior", async () => {
     const fake = fakeUpdater();
     const controller = new DesktopUpdateController(packaged, async () => fake.updater, clock);
-
     await controller.check(false);
-
     expect(fake.updater).toMatchObject({
       autoDownload: false,
       autoInstallOnAppQuit: true,
@@ -341,7 +334,6 @@ describe("DesktopUpdateController", () => {
     const check = deferred();
     const fake = fakeUpdater({ checkForUpdates: vi.fn(() => check.promise) });
     const controller = new DesktopUpdateController(packaged, async () => fake.updater, clock);
-
     const first = controller.check(false);
     const second = controller.check(true);
     await vi.waitFor(() => expect(fake.updater.checkForUpdates).toHaveBeenCalledTimes(1));
@@ -363,7 +355,6 @@ describe("DesktopUpdateController", () => {
       }),
     });
     const controller = new DesktopUpdateController(packaged, async () => fake.updater, clock);
-
     await controller.check(false);
     await vi.waitFor(() => expect(fake.updater.downloadUpdate).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(controller.state().phase).toBe("ready"));
@@ -388,10 +379,8 @@ describe("DesktopUpdateController", () => {
     const controller = new DesktopUpdateController(packaged, async () => fake.updater, clock);
     const seen: string[] = [];
     controller.subscribe((state) => seen.push(`${state.phase}:${state.percent ?? "-"}`));
-
     await controller.check(true);
     await vi.waitFor(() => expect(controller.state().phase).toBe("ready"));
-
     expect(seen).toEqual([
       "checking:-",
       "available:-",
@@ -412,7 +401,6 @@ describe("DesktopUpdateController", () => {
       downloadUpdate: vi.fn(() => download.promise),
     });
     const controller = new DesktopUpdateController(packaged, async () => fake.updater, clock);
-
     await controller.check(false);
     const first = controller.download();
     const second = controller.download();
@@ -423,7 +411,7 @@ describe("DesktopUpdateController", () => {
   });
 
   it("does not treat later background failures as user-requested", async () => {
-    let now = 1_000;
+    let now = 1000;
     let fake: ReturnType<typeof fakeUpdater>;
     fake = fakeUpdater({
       checkForUpdates: vi.fn(async () => {
@@ -439,18 +427,16 @@ describe("DesktopUpdateController", () => {
       now: () => now,
       iso: () => NOW,
     });
-
     await controller.check(true);
     now += MIN_CHECK_INTERVAL_MS;
     await controller.check(false);
-
     expect(controller.state()).toMatchObject({ phase: "idle", message: null });
   });
 
   it.each(["event", "rejection"] as const)(
     "keeps background offline failures silent after a throttled manual check (%s)",
     async (failureMode) => {
-      let now = 1_000;
+      let now = 1000;
       let fake: ReturnType<typeof fakeUpdater>;
       fake = fakeUpdater({
         checkForUpdates: vi.fn(async () => {
@@ -468,15 +454,12 @@ describe("DesktopUpdateController", () => {
         now: () => now,
         iso: () => NOW,
       });
-
       await controller.check(false);
       const previous = controller.state();
       expect(await controller.check(true)).toBe(previous);
       expect(fake.updater.checkForUpdates).toHaveBeenCalledTimes(1);
-
       now += MIN_CHECK_INTERVAL_MS;
       await controller.check(false);
-
       expect(fake.updater.checkForUpdates).toHaveBeenCalledTimes(2);
       expect(controller.state()).toMatchObject({ phase: "idle", message: null });
     },
@@ -485,7 +468,7 @@ describe("DesktopUpdateController", () => {
   it.each(["event", "rejection"] as const)(
     "reports the cached offline result without retrying during cooldown (%s)",
     async (failureMode) => {
-      let now = 1_000;
+      let now = 1000;
       let fake: ReturnType<typeof fakeUpdater>;
       fake = fakeUpdater({
         checkForUpdates: vi.fn(async () => {
@@ -503,7 +486,6 @@ describe("DesktopUpdateController", () => {
         now: () => now,
         iso: () => NOW,
       });
-
       expect(await controller.check(false)).toMatchObject({ phase: "idle", message: null });
       expect(await controller.check(true)).toMatchObject({
         phase: "idle",
@@ -512,7 +494,6 @@ describe("DesktopUpdateController", () => {
       });
       expect(await controller.check(false)).toMatchObject({ phase: "idle", message: null });
       expect(fake.updater.checkForUpdates).toHaveBeenCalledTimes(1);
-
       now += MIN_CHECK_INTERVAL_MS;
       expect(await controller.check(true)).toMatchObject({ phase: "idle", message: null });
       const successful = controller.state();
@@ -527,7 +508,7 @@ describe("DesktopUpdateController", () => {
   ] as const)(
     "handles a %s offline check only once when the updater both emits and rejects",
     async (_name, userInitiated, message) => {
-      let now = 1_000;
+      let now = 1000;
       let attempts = 0;
       const error = new Error("net::ERR_INTERNET_DISCONNECTED");
       const fake = fakeUpdater({
@@ -543,7 +524,6 @@ describe("DesktopUpdateController", () => {
       });
       const changes: Array<[string, string | null]> = [];
       controller.subscribe((state) => changes.push([state.phase, state.message]));
-
       expect(await controller.check(userInitiated)).toMatchObject({
         phase: "idle",
         message,
@@ -553,7 +533,6 @@ describe("DesktopUpdateController", () => {
         ["checking", null],
         ["idle", message],
       ]);
-
       // Even if the updater reuses the Error object, a later rejection is a different check.
       changes.length = 0;
       now += MIN_CHECK_INTERVAL_MS;
@@ -590,7 +569,6 @@ describe("DesktopUpdateController", () => {
         },
         clock,
       );
-
       const background = controller.check(false);
       if (joinDuring === "checking") {
         loading.resolve();
@@ -600,7 +578,6 @@ describe("DesktopUpdateController", () => {
       loading.resolve();
       checking.resolve();
       await background;
-
       expect(fake.updater.checkForUpdates).toHaveBeenCalledTimes(1);
       expect(controller.state()).toMatchObject({
         phase: "idle",
@@ -623,7 +600,6 @@ describe("DesktopUpdateController", () => {
     const controller = new DesktopUpdateController(packaged, async () => fake.updater, clock);
     await controller.check(false);
     await vi.waitFor(() => expect(controller.state().phase).toBe("ready"));
-
     await Promise.all([controller.install(), controller.install()]);
     expect(fake.updater.quitAndInstall).toHaveBeenCalledTimes(1);
   });
@@ -645,7 +621,6 @@ describe("DesktopUpdateController", () => {
     const controller = new DesktopUpdateController(packaged, async () => fake.updater, clock);
     await controller.check(false);
     await vi.waitFor(() => expect(controller.state().phase).toBe("ready"));
-
     const state = await controller.install();
     expect(state).toMatchObject({
       phase: "ready",
@@ -681,10 +656,8 @@ describe("DesktopUpdateController", () => {
     );
     await controller.check(false);
     await vi.waitFor(() => expect(controller.state().phase).toBe("ready"));
-
     expect(await controller.install()).toMatchObject({ phase: "ready", message: null });
     expect(fake.updater.quitAndInstall).toHaveBeenCalledTimes(1);
-
     fake.emit("error", new Error("installer failed after returning"));
     expect(controller.state()).toMatchObject({
       phase: "ready",
@@ -692,7 +665,6 @@ describe("DesktopUpdateController", () => {
       message: "The update could not be completed. Try again later.",
     });
     expect(onInstallFailure).toHaveBeenCalledTimes(1);
-
     expect(await controller.install()).toMatchObject({ phase: "ready", message: null });
     expect(fake.updater.quitAndInstall).toHaveBeenCalledTimes(2);
     expect(fake.updater.downloadUpdate).toHaveBeenCalledTimes(1);
@@ -713,7 +685,6 @@ describe("DesktopUpdateController", () => {
     await controller.check(false);
     await vi.waitFor(() => expect(controller.state().phase).toBe("ready"));
     const ready = controller.state();
-
     fake.emit("error", new Error("socket hang up"));
     expect(controller.state()).toEqual(ready);
     expect(await controller.install()).toMatchObject({ phase: "ready", message: null });
@@ -733,10 +704,8 @@ describe("DesktopUpdateController", () => {
       }),
     });
     const controller = new DesktopUpdateController(packaged, async () => fake.updater, clock);
-
     await controller.check(false);
     expect(controller.state().phase).toBe("unsupported");
-
     await controller.check(true);
     expect(fake.updater.checkForUpdates).toHaveBeenCalledTimes(2);
     expect(controller.state()).toMatchObject({ phase: "idle", message: null });
@@ -744,7 +713,6 @@ describe("DesktopUpdateController", () => {
 
   describe("with a download verifier", () => {
     const downloaded = { version: "0.2.0", downloadedFile: "/cache/Rakazo-0.2.0.AppImage" };
-
     function verifiedUpdater() {
       let fake: ReturnType<typeof fakeUpdater>;
       fake = fakeUpdater({
@@ -758,7 +726,6 @@ describe("DesktopUpdateController", () => {
       });
       return fake;
     }
-
     it("offers the update only after the verifier passes it", async () => {
       const fake = verifiedUpdater();
       let pass!: Deferred;
@@ -781,7 +748,6 @@ describe("DesktopUpdateController", () => {
       expect(await controller.install()).toMatchObject({ phase: "downloading" });
       controller.installOnQuit();
       expect(fake.updater.quitAndInstall).not.toHaveBeenCalled();
-
       pass.resolve();
       expect(await downloading).toMatchObject({ phase: "ready", availableVersion: "0.2.0" });
       controller.installOnQuit();
@@ -789,7 +755,6 @@ describe("DesktopUpdateController", () => {
       expect(fake.updater.quitAndInstall).toHaveBeenCalledTimes(1);
       expect(fake.updater.quitAndInstall).toHaveBeenCalledWith(true, false);
     });
-
     it("never installs an update the verifier rejects", async () => {
       const fake = verifiedUpdater();
       const verify = vi.fn(async () => {
@@ -812,7 +777,6 @@ describe("DesktopUpdateController", () => {
       expect(fake.updater.autoInstallOnAppQuit).toBe(false);
       expect(fake.updater.quitAndInstall).not.toHaveBeenCalled();
     });
-
     it("stays quiet when the signature server cannot be reached", async () => {
       const fake = verifiedUpdater();
       const verify = vi.fn(async () => {
@@ -826,17 +790,17 @@ describe("DesktopUpdateController", () => {
         verify,
       );
       vi.mocked(reportDesktopError).mockClear();
-
       await controller.check(false);
       await vi.waitFor(() => expect(controller.state().phase).toBe("idle"));
-
       expect(controller.state().message).toBeNull();
       expect(reportDesktopError).not.toHaveBeenCalled();
     });
-
     it("ignores an earlier verification that finishes after a later download", async () => {
       const fake = verifiedUpdater();
-      const pending: { resolve: () => void; reject: (error: Error) => void }[] = [];
+      const pending: {
+        resolve: () => void;
+        reject: (error: Error) => void;
+      }[] = [];
       const verify = vi.fn(
         () => new Promise<void>((resolve, reject) => pending.push({ resolve, reject })),
       );
@@ -861,7 +825,6 @@ describe("DesktopUpdateController", () => {
       controller.installOnQuit();
       expect(fake.updater.quitAndInstall).not.toHaveBeenCalled();
     });
-
     it("stays failed when the updater errors while a verification is pending", async () => {
       const fake = verifiedUpdater();
       let pass!: Deferred;
@@ -885,7 +848,6 @@ describe("DesktopUpdateController", () => {
       controller.installOnQuit();
       expect(fake.updater.quitAndInstall).not.toHaveBeenCalled();
     });
-
     it("rejects a download the updater reports without a file", async () => {
       const fake = verifiedUpdater();
       vi.mocked(fake.updater.downloadUpdate).mockImplementation(async () => {
@@ -903,7 +865,6 @@ describe("DesktopUpdateController", () => {
       await vi.waitFor(() => expect(controller.state().phase).toBe("error"));
       expect(verify).not.toHaveBeenCalled();
     });
-
     it("leaves install-on-quit to the updater when nothing needs verifying", async () => {
       const fake = verifiedUpdater();
       const controller = new DesktopUpdateController(packaged, async () => fake.updater, clock);
@@ -929,7 +890,6 @@ describe("DesktopUpdateController", () => {
       });
       return fake;
     }
-
     async function readyController(installed: string | null) {
       const fake = readyUpdater();
       const env = { ...packaged, installedVersion: () => installed };
@@ -938,7 +898,6 @@ describe("DesktopUpdateController", () => {
       await vi.waitFor(() => expect(controller.state().phase).toBe("ready"));
       return { fake, controller };
     }
-
     it("stages the update itself before quitting, without relaunching", async () => {
       const { fake, controller } = await readyController("0.1.0");
       expect(fake.updater.autoInstallOnAppQuit).toBe(false);
@@ -947,20 +906,17 @@ describe("DesktopUpdateController", () => {
       expect(fake.updater.autoRunAppAfterInstall).toBe(false);
       expect(fake.updater.quitAndInstall).toHaveBeenCalledTimes(1);
     });
-
     it("skips a download once another install replaced the app on disk", async () => {
       const { fake, controller } = await readyController("0.3.0");
       expect(controller.installedElsewhere()).toBe(true);
       expect(controller.installBeforeQuit()).toBeNull();
       expect(fake.updater.quitAndInstall).not.toHaveBeenCalled();
     });
-
     it("skips a download while the app on disk is being replaced", async () => {
       const { fake, controller } = await readyController(null);
       expect(controller.installBeforeQuit()).toBeNull();
       expect(fake.updater.quitAndInstall).not.toHaveBeenCalled();
     });
-
     it("lets the app quit when staging fails", async () => {
       const { fake, controller } = await readyController("0.1.0");
       const installing = controller.installBeforeQuit();
@@ -968,7 +924,6 @@ describe("DesktopUpdateController", () => {
       await expect(installing).resolves.toBeUndefined();
       expect(controller.installBeforeQuit()).toBeNull();
     });
-
     it("lets the app quit when staging never finishes", async () => {
       const { controller } = await readyController("0.1.0");
       vi.useFakeTimers();
@@ -982,3 +937,40 @@ describe("DesktopUpdateController", () => {
     });
   });
 });
+
+it.each(["event", "rejection"] as const)(
+  "reports the cached offline result without retrying during cooldown (%s)",
+  async (failureMode) => {
+    let now = 1000;
+    let fake: ReturnType<typeof fakeUpdater>;
+    fake = fakeUpdater({
+      checkForUpdates: vi.fn(async () => {
+        fake.emit("checking-for-update");
+        if (vi.mocked(fake.updater.checkForUpdates).mock.calls.length > 1) {
+          fake.emit("update-not-available");
+          return;
+        }
+        const error = new Error("net::ERR_INTERNET_DISCONNECTED");
+        if (failureMode === "rejection") throw error;
+        fake.emit("error", error);
+      }),
+    });
+    const controller = new DesktopUpdateController(packaged, async () => fake.updater, {
+      now: () => now,
+      iso: () => NOW,
+    });
+    expect(await controller.check(false)).toMatchObject({ phase: "idle", message: null });
+    expect(await controller.check(true)).toMatchObject({
+      phase: "idle",
+      message: "Could not reach the update server.",
+      checkedAt: NOW,
+    });
+    expect(await controller.check(false)).toMatchObject({ phase: "idle", message: null });
+    expect(fake.updater.checkForUpdates).toHaveBeenCalledTimes(1);
+    now += MIN_CHECK_INTERVAL_MS;
+    expect(await controller.check(true)).toMatchObject({ phase: "idle", message: null });
+    const successful = controller.state();
+    expect(await controller.check(true)).toBe(successful);
+    expect(fake.updater.checkForUpdates).toHaveBeenCalledTimes(2);
+  },
+);

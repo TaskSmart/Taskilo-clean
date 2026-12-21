@@ -12,6 +12,7 @@ import type { ResolvedAppearance } from "../../src/lib/preferences/ui-appearance
 import { applyResolvedAppearance } from "../../src/lib/preferences/ui-appearance";
 import { queryClient } from "../../src/lib/query/query";
 import "../../src/styles.css";
+import { productCards } from "./product-fixtures";
 import { BOT, FixtureTranscript } from "./thread-fixture";
 
 // Every chat surface over fake data, so consistency can be checked without a backend.
@@ -204,6 +205,17 @@ const approvals: Scenario = {
   id: "approvals",
   label: "Approvals",
   messages: [
+    bot([
+      {
+        kind: "ask",
+        text: "Allow inbox search?",
+        approvalEffectId: "inbox-search-effect",
+        approvalReviewUnavailable: true,
+        detail: "Query: in:inbox\nMax results: 20",
+        status: "pending",
+        actions: approvalActions,
+      },
+    ]),
     bot(
       [
         {
@@ -655,6 +667,7 @@ const rich: Scenario = {
         ],
       },
     ]),
+    bot([productCards]),
     bot([
       {
         kind: "app_connect",

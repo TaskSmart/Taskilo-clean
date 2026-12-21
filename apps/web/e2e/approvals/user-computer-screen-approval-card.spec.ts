@@ -7,13 +7,13 @@ test("asks before using an app on the user's computer", async ({ page }, testInf
   await completeOnboarding(page);
 
   const composer = page.getByPlaceholder(/Message/);
-  await composer.fill("look at TextEdit on my computer");
+  await composer.fill("look at com.apple.TextEdit on my computer");
   await page.keyboard.press("Enter");
 
   const transcript = page.getByTestId("transcript");
-  await expect(transcript.getByText("Use TextEdit on your computer?", { exact: true })).toBeVisible(
-    { timeout: 60_000 },
-  );
+  await expect(
+    transcript.getByText("Use com.apple.TextEdit on your computer?", { exact: true }),
+  ).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("button", { name: "Deny", exact: true })).toBeVisible();
   await captureScreenshot(page, testInfo, "user-computer-screen-approval-card");
 
@@ -30,7 +30,7 @@ test("asks before using an app on the user's computer", async ({ page }, testInf
         request: { method: string; app?: string };
       }>;
       return requests.some(
-        ({ request }) => request.method === "screenObserve" && request.app === "TextEdit",
+        ({ request }) => request.method === "screenObserve" && request.app === "com.apple.TextEdit",
       );
     })
     .toBe(true);

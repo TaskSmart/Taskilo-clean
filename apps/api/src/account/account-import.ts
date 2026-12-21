@@ -1,8 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { WriteStream } from "node:fs";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
-import { chmod, mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -29,9 +28,15 @@ import {
   AccountExportManifestSchema,
   AccountExportRecordSchema,
   attachmentSizeLabel,
+  COACH_ACTIVE_PLAN_ID,
+  COACH_PREFERENCES_RECORD_ID,
+  coachReportRecordId,
+  GROUP_MEMBER_MAX,
+  GROUP_MEMBER_MIN,
   resolveBotAvatarSet,
 } from "@rakazo/contracts";
-import { organicAvatarFamily, STOPPED_HELPER_RESULT } from "@rakazo/core";
+import { organicAvatarFamily, parseSkillReferenceFiles, STOPPED_HELPER_RESULT } from "@rakazo/core";
+
 import {
   createRepos,
   createSpaceForMember,
@@ -42,14 +47,27 @@ import {
   runAsTenant,
   SpaceLimitError,
 } from "@rakazo/db";
+
 import { bestEffort, getLogger } from "@rakazo/logging";
+
 import { markExpectedFailure } from "@rakazo/logging/hono";
+
 import { pageViewerCode } from "@rakazo/page-kit/compile";
+
 import { checkPageSource } from "@rakazo/page-kit/validate";
+
 import type { Hono } from "hono";
+
+import { markImportedExecutable, writeImportedHome } from "../account-import-home.js";
+
+import { AccountImportLines } from "../account-import-lines.js";
+
 import { cancelBody } from "../http/http-body.js";
+
 import type { SpaceDeletionDeps } from "../spaces/space-deletion.js";
+
 import { deleteSpaceWithContent } from "../spaces/space-deletion.js";
+
 import { inflateEntry, parseZipArchive, readExact, ZipFormatError } from "./account-zip-reader.js";
 
 export const ACCOUNT_IMPORT_LIMITS = {
@@ -62,9 +80,11 @@ export const ACCOUNT_IMPORT_LIMITS = {
   recordLineBytes: 64 * 1024 * 1024,
   homeFileBytes: ACCOUNT_EXPORT_MAX_HOME_FILE_BYTES,
 };
-type ArchiveLimits = typeof ACCOUNT_IMPORT_LIMITS & { artifactBytes: number };
 
-/** Bounds what one push can inflate to (deflate expands at most ~1032x). */
+type ArchiveLimits = typeof ACCOUNT_IMPORT_LIMITS & {
+  artifactBytes: number;
+};
+
 const MESSAGE_BATCH_SIZE = 500;
 
 /** Prefix of the private spool files, exposed so tests can assert cleanup. */
@@ -82,20 +102,45 @@ export class AccountImportError extends Error {
   }
 }
 
-const unreadable = () => new AccountImportError("The file is not a readable Rakazo export.");
+const unreadable = () => new AccountImportError("The file is not a readable Taskilo export.");
+
 const invalidEntry = () => new AccountImportError("The export contains an unexpected file.");
+
 const outOfOrder = () => new AccountImportError("The export's files are out of order.");
+
 const missingRecord = () => new AccountImportError("The export refers to a missing record.");
+
 const tooLarge = () => new AccountImportError("The export is too large.", 413);
 
-export type AccountImportDeps = SpaceDeletionDeps & { maxArtifactBytes: number };
+const pathId = (id: string) => !/[\\/\0]/.test(id) && id !== "." && id !== "..";
+
+export type AccountImportDeps = SpaceDeletionDeps & {
+  maxArtifactBytes: number;
+};
 
 export type ArchiveEntry =
-  | { kind: "manifest" }
-  | { kind: "records"; spaceId: string }
-  | { kind: "artifact"; spaceId: string; artifactId: string }
-  | { kind: "home"; spaceId: string; botId: string; path: string }
-  | { kind: "executables"; spaceId: string };
+  | {
+      kind: "manifest";
+    }
+  | {
+      kind: "records";
+      spaceId: string;
+    }
+  | {
+      kind: "artifact";
+      spaceId: string;
+      artifactId: string;
+    }
+  | {
+      kind: "home";
+      spaceId: string;
+      botId: string;
+      path: string;
+    }
+  | {
+      kind: "executables";
+      spaceId: string;
+    };
 
 /** Only the documented layout is accepted; anything else, including `..` or absolute paths, fails. */
 export function parseEntryName(name: string, index: number): ArchiveEntry {
@@ -148,7 +193,10 @@ async function spoolBody(
   body: AsyncIterable<Uint8Array>,
   maxBytes: number,
   spoolDir = tmpdir(),
-): Promise<{ handle: FileHandle; path: string }> {
+): Promise<{
+  handle: FileHandle;
+  path: string;
+}> {
   const spoolPath = path.join(spoolDir, `${SPOOL_PREFIX}${randomUUID()}`);
   // Exclusive: the temp dir is shared, so a file or link already at the path is never reused.
   const handle = await open(spoolPath, "wx+", 0o600);
@@ -179,7 +227,9 @@ export async function readArchive(
   body: AsyncIterable<Uint8Array>,
   limits: ArchiveLimits,
   sink: ArchiveSink,
-  options?: { spoolDir?: string },
+  options?: {
+    spoolDir?: string;
+  },
 ): Promise<void> {
   const spool = await spoolBody(body, limits.bodyBytes, options?.spoolDir);
   try {
@@ -303,12 +353,18 @@ export function remapIds(value: unknown, ids: ReadonlyMap<string, string>): unkn
   return value;
 }
 
-type RecordOf<T extends AccountExportRecord["type"]> = Extract<AccountExportRecord, { type: T }>;
+type RecordOf<T extends AccountExportRecord["type"]> = Extract<
+  AccountExportRecord,
+  {
+    type: T;
+  }
+>;
 
 type PendingArtifact = {
   record: RecordOf<"artifact">;
   id: string;
-  stored?: { storageKey: string; hash: string; size: number };
+  storageKey: string;
+  stored: boolean;
 };
 
 /** One source space being written into a new space owned by the importer. */
@@ -316,7 +372,13 @@ class SpaceImport {
   readonly ids = new Map<string, string>();
   readonly bots = new Map<
     string,
-    { id: string; threadId: string; homeKey: string; directory: string }
+    {
+      id: string;
+      threadId: string;
+      homeKey: string;
+      directory: string;
+      active: boolean;
+    }
   >();
   readonly groupThreads = new Map<string, string>();
   readonly threadSeqs = new Map<string, number>();
@@ -324,40 +386,39 @@ class SpaceImport {
   readonly pageVersions = new Map<string, number>();
   readonly seenPageVersions = new Set<string>();
   readonly artifacts = new Map<string, PendingArtifact>();
-  readonly parentLinks: Array<{ botId: string; parentBotId: string }> = [];
+  readonly parentLinks: Array<{
+    botId: string;
+    parentBotId: string;
+  }> = [];
   readonly homes = new Map<string, string>();
   readonly receivedArtifacts = new Set<string>();
   readonly receivedHomeFiles = new Set<string>();
+  readonly stagedHomeFiles = new Set<string>();
   boardId: string | null = null;
   maxTicketNumber = 0;
   recordsDone = false;
   executablesDone = false;
-  messages: WriteStream | null = null;
-
+  messages: FileHandle | null = null;
   constructor(
     readonly sourceId: string,
     readonly actor: Actor,
     readonly tempDir: string,
+    readonly signal: AbortSignal,
   ) {}
-
   get spaceId() {
     return this.actor.spaceId;
   }
-
   get messagesPath() {
     return path.join(this.tempDir, "messages.jsonl");
   }
-
   mapped(id: string): string {
     const next = this.ids.get(id);
     if (!next) throw missingRecord();
     return next;
   }
-
   optional(id: string | null): string | null {
-    return id === null ? null : (this.ids.get(id) ?? null);
+    return id === null ? null : this.mapped(id);
   }
-
   context(botId?: string): AdapterContext {
     return {
       operationId: "account-import",
@@ -365,31 +426,42 @@ class SpaceImport {
       spaceId: this.actor.spaceId,
       userId: this.actor.userId,
       ...(botId ? { botId } : {}),
-      signal: new AbortController().signal,
+      signal: this.signal,
     };
   }
 }
 
 class AccountImporter implements ArchiveSink {
   private manifest: AccountExportManifest | null = null;
-  private readonly created: Array<{ id: string; name: string; sourceId: string }> = [];
+
+  private readonly created: Array<{
+    id: string;
+    name: string;
+    sourceId: string;
+  }> = [];
+
   private readonly finished = new Set<string>();
+
   private current: SpaceImport | null = null;
+
   private entry: ArchiveEntry | null = null;
+
   private chunks: Uint8Array[] = [];
-  private decoder = new TextDecoder();
-  private lineParts: string[] = [];
-  private lineLength = 0;
+
+  private lines: AccountImportLines | null = null;
+
   private readonly repos;
 
   constructor(
     private readonly deps: AccountImportDeps,
     private readonly actor: Actor,
+    private readonly signal: AbortSignal,
   ) {
     this.repos = createRepos(deps.prisma);
   }
 
   async open(entry: ArchiveEntry) {
+    this.signal.throwIfAborted();
     this.entry = entry;
     this.chunks = [];
     if (entry.kind === "manifest") return;
@@ -402,8 +474,9 @@ class AccountImporter implements ArchiveSink {
       if (!space) throw invalidEntry();
       await this.finishSpace();
       this.current = await this.startSpace(space);
-      this.decoder = new TextDecoder();
-      this.takeLine();
+      this.lines = new AccountImportLines(ACCOUNT_IMPORT_LIMITS.recordLineBytes, (line) =>
+        this.recordLine(line),
+      );
       return;
     }
     const space = this.current;
@@ -425,24 +498,16 @@ class AccountImporter implements ArchiveSink {
   }
 
   async write(chunk: Uint8Array) {
+    this.signal.throwIfAborted();
     if (this.entry?.kind !== "records") {
       this.chunks.push(chunk);
       return;
     }
-    const text = this.decoder.decode(chunk, { stream: true });
-    let start = 0;
-    for (let end = text.indexOf("\n"); end !== -1; end = text.indexOf("\n", start)) {
-      this.lineParts.push(text.slice(start, end));
-      await this.recordLine(this.takeLine());
-      start = end + 1;
-    }
-    const rest = text.slice(start);
-    this.lineParts.push(rest);
-    this.lineLength += rest.length;
-    if (this.lineLength > ACCOUNT_IMPORT_LIMITS.recordLineBytes) throw tooLarge();
+    await this.lines!.write(chunk);
   }
 
   async close() {
+    this.signal.throwIfAborted();
     const entry = this.entry;
     this.entry = null;
     if (!entry) return;
@@ -464,6 +529,7 @@ class AccountImporter implements ArchiveSink {
   }
 
   async finish(): Promise<AccountImportResult> {
+    this.signal.throwIfAborted();
     const manifest = this.manifest;
     if (!manifest || this.entry) throw unreadable();
     await this.finishSpace();
@@ -483,36 +549,24 @@ class AccountImporter implements ArchiveSink {
   }
 
   /** All or nothing: every space this import created goes, with its files. */
-  async rollback() {
+  async rollback(): Promise<string[]> {
     const space = this.current;
     this.current = null;
     if (space) {
-      space.messages?.destroy();
-      await Promise.allSettled(
-        [...space.artifacts.values()].flatMap((artifact) =>
-          artifact.stored
-            ? [this.deps.artifacts.remove(artifact.stored.storageKey, space.context())]
-            : [],
-        ),
-      );
-      await bestEffort(
-        "delete import temp directory",
-        rm(space.tempDir, { recursive: true, force: true }),
-      );
+      await bestEffort("account import close", space.messages?.close());
+      await bestEffort("account import rm", rm(space.tempDir, { recursive: true, force: true }));
     }
+    const pending: string[] = [];
     for (const created of [...this.created].reverse()) {
-      const owner = { spaceId: this.actor.spaceId, userId: this.actor.userId };
-      await runAsTenant({ spaceId: created.id, userId: this.actor.userId }, () =>
-        deleteSpaceWithContent(this.deps, owner, created.id),
-      ).catch((error) => getLogger().error("account import rollback failed", error));
+      try {
+        const actor = { userId: this.actor.userId, spaceId: created.id };
+        await runAsTenant(actor, () => deleteSpaceWithContent(this.deps, actor, created.id));
+      } catch (error) {
+        pending.push(created.id);
+        getLogger().error("account import rollback pending", error);
+      }
     }
-  }
-
-  private takeLine() {
-    const line = this.lineParts.join("");
-    this.lineParts = [];
-    this.lineLength = 0;
-    return line;
+    return pending;
   }
 
   private tenant<T>(fn: () => Promise<T>): Promise<T> {
@@ -522,6 +576,7 @@ class AccountImporter implements ArchiveSink {
   }
 
   private async startSpace(space: AccountExportManifest["spaces"][number]) {
+    this.signal.throwIfAborted();
     const { prisma } = this.deps;
     const userId = this.actor.userId;
     const created = await runAsSystem("create a Space for an account import", async () => {
@@ -538,11 +593,12 @@ class AccountImporter implements ArchiveSink {
       }
     });
     this.created.push({ ...created, sourceId: space.id });
-    const tempDir = await mkdtemp(path.join(tmpdir(), "rakazo-account-import-"));
-    return new SpaceImport(space.id, { ...this.actor, spaceId: created.id }, tempDir);
+    const tempDir = await mkdtemp(path.join(tmpdir(), "taskilo-account-import-"));
+    return new SpaceImport(space.id, { ...this.actor, spaceId: created.id }, tempDir, this.signal);
   }
 
   private async recordLine(line: string) {
+    this.signal.throwIfAborted();
     if (!line) throw unreadable();
     let parsed: unknown;
     try {
@@ -556,9 +612,8 @@ class AccountImporter implements ArchiveSink {
   }
 
   private async closeRecords() {
-    this.lineParts.push(this.decoder.decode());
-    const tail = this.takeLine();
-    if (tail) await this.recordLine(tail);
+    await this.lines!.finish();
+    this.lines = null;
     const space = this.current!;
     // A page without a version could never open.
     if ([...space.pageVersions.values()].includes(0)) throw missingRecord();
@@ -573,8 +628,8 @@ class AccountImporter implements ArchiveSink {
         });
       for (const link of space.parentLinks) {
         const parentBotId = space.ids.get(link.parentBotId);
-        if (parentBotId)
-          await prisma.bot.update({ where: { id: link.botId }, data: { parentBotId } });
+        if (!parentBotId) throw missingRecord();
+        await prisma.bot.update({ where: { id: link.botId }, data: { parentBotId } });
       }
       if (space.boardId)
         await prisma.board.update({
@@ -597,6 +652,65 @@ class AccountImporter implements ArchiveSink {
       return id;
     };
     switch (record.type) {
+      case "coach_entry": {
+        const { id: recordId, date, entry, revision } = record.record;
+        if (
+          recordId === COACH_PREFERENCES_RECORD_ID ||
+          recordId.startsWith("report:") ||
+          (recordId === COACH_ACTIVE_PLAN_ID) !== (entry.kind === "plan" && entry.active) ||
+          (entry.kind === "steps" && recordId !== `steps:${entry.source}:${date}`)
+        )
+          throw unreadable();
+        await prisma.coachRecord.create({
+          data: {
+            id: newId(),
+            spaceId,
+            userId,
+            recordId,
+            date,
+            revision,
+            kind: entry.kind,
+            content: entry,
+            createdAt: new Date(record.createdAt),
+            updatedAt: new Date(record.updatedAt),
+          },
+        });
+        return;
+      }
+      case "coach_report": {
+        const pageId = space.mapped(record.selector.pageId);
+        await prisma.coachRecord.create({
+          data: {
+            id: newId(),
+            spaceId,
+            userId,
+            recordId: coachReportRecordId(pageId),
+            date: record.date,
+            revision: record.revision,
+            kind: "report",
+            content: { ...record.selector, pageId },
+            createdAt: new Date(record.createdAt),
+            updatedAt: new Date(record.updatedAt),
+          },
+        });
+        return;
+      }
+      case "coach_preferences":
+        await prisma.coachRecord.create({
+          data: {
+            id: newId(),
+            spaceId,
+            userId,
+            recordId: COACH_PREFERENCES_RECORD_ID,
+            date: record.date,
+            revision: record.revision,
+            kind: "preferences",
+            content: record.preferences,
+            createdAt: new Date(record.createdAt),
+            updatedAt: new Date(record.updatedAt),
+          },
+        });
+        return;
       case "bot_section":
         await prisma.botSection.create({
           data: {
@@ -612,6 +726,13 @@ class AccountImporter implements ArchiveSink {
       case "bot":
         return this.importBot(record);
       case "chat_group": {
+        const sources = [...new Set(record.botIds)];
+        const active = sources.filter((id) => space.bots.get(id)?.active).length;
+        if (sources.some((id) => !space.bots.has(id))) throw missingRecord();
+        if (active < GROUP_MEMBER_MIN || sources.length > GROUP_MEMBER_MAX)
+          throw new AccountImportError(
+            "This export contains a group without enough active bots for this installation.",
+          );
         const id = newId();
         await prisma.chatGroup.create({
           data: {
@@ -625,16 +746,22 @@ class AccountImporter implements ArchiveSink {
             createdAt: new Date(record.createdAt),
           },
         });
-        const botIds = [...new Set(record.botIds.flatMap((botId) => space.ids.get(botId) ?? []))];
+        const botIds = sources.map((id) => space.bots.get(id)!.id);
         if (botIds.length)
           await prisma.chatGroupMember.createMany({
-            data: botIds.map((botId) => ({ groupId: id, botId })),
+            data: botIds.map((botId, index) => ({
+              groupId: id,
+              botId,
+              createdAt: new Date(new Date(record.createdAt).getTime() + index),
+            })),
           });
         const thread = await prisma.thread.create({ data: { spaceId, groupId: id, userId } });
         space.groupThreads.set(record.id, thread.id);
         return;
       }
       case "thread": {
+        if ([record.botId, record.groupId, record.helperBotId].filter(Boolean).length !== 1)
+          throw unreadable();
         if (record.helperBotId) {
           // A helper's thread is one of many per bot, so it gets a new row rather than the bot's.
           const helperBotId = space.bots.get(record.helperBotId)?.id;
@@ -676,8 +803,8 @@ class AccountImporter implements ArchiveSink {
       case "message": {
         newId();
         // Blocks may name records later in the file (artifacts), so messages wait for every id.
-        space.messages ??= createWriteStream(space.messagesPath);
-        await writeLine(space.messages, `${JSON.stringify(record)}\n`);
+        space.messages ??= await open(space.messagesPath, "wx", 0o600);
+        await space.messages.writeFile(`${JSON.stringify(record)}\n`);
         return;
       }
       case "page":
@@ -691,6 +818,7 @@ class AccountImporter implements ArchiveSink {
             groupId: space.optional(record.groupId),
             title: record.title,
             pinnedAt: date(record.pinnedAt),
+            ownerOnly: record.ownerOnly ?? false,
             currentVersion: record.currentVersion,
             createdAt: new Date(record.createdAt),
             updatedAt: new Date(record.updatedAt),
@@ -721,10 +849,42 @@ class AccountImporter implements ArchiveSink {
         });
         return;
       }
-      case "artifact":
-        space.artifacts.set(record.id, { record, id: newId() });
-        if (record.rootArtifactId) space.mapped(record.rootArtifactId);
+      case "artifact": {
+        if (record.standalone && (record.rootArtifactId !== null || record.version !== 1))
+          throw unreadable();
+        if (
+          record.rootArtifactId !== null &&
+          space.artifacts.get(record.rootArtifactId)?.record.standalone
+        )
+          throw unreadable();
+        if (!pathId(record.id)) throw invalidEntry();
+        const id = newId();
+        const storageKey = randomUUID();
+        // Register the exact provider handle before any file is written. A write or DB failure
+        // can then be recovered using the existing retained-inventory Space cleanup.
+        await prisma.artifact.create({
+          data: {
+            id,
+            spaceId,
+            userId,
+            botId: space.optional(record.botId),
+            groupId: space.optional(record.groupId),
+            name: record.name,
+            description: record.description,
+            mimeType: record.mimeType,
+            size: 0,
+            hash: "",
+            storageKey,
+            rootArtifactId:
+              record.rootArtifactId === null ? null : space.mapped(record.rootArtifactId),
+            version: record.version,
+            standalone: record.standalone,
+            createdAt: new Date(record.createdAt),
+          },
+        });
+        space.artifacts.set(record.id, { record, id, storageKey, stored: false });
         return;
+      }
       case "memory_document": {
         const botId = record.botId === null ? null : space.mapped(record.botId);
         const existing = await prisma.memoryDocument.findFirst({
@@ -789,8 +949,19 @@ class AccountImporter implements ArchiveSink {
             // What a watch read is not the owner's words, so it never runs as a turn in the chat.
             inChat: record.inChat && !record.watch,
             messageProvider: record.messageProvider,
+            // The chat trigger and the watch are the only events an import carries, so only their
+            // conditions come.
+            eventFilters: {
+              ...(record.messageProvider && record.eventFilters.chat
+                ? { chat: record.eventFilters.chat }
+                : {}),
+              ...(record.watch && record.eventFilters.watch
+                ? { watch: record.eventFilters.watch }
+                : {}),
+            },
             ...carriedRoutineModelPin(record),
             watch: jsonValue(record.watch),
+            handler: record.handler,
             endsAt: record.endsAt ? new Date(record.endsAt) : null,
             createdAt: new Date(record.createdAt),
           },
@@ -814,7 +985,15 @@ class AccountImporter implements ArchiveSink {
         });
         return;
       }
-      case "agent_skill":
+      case "agent_skill": {
+        let files: Record<string, string> | null;
+        try {
+          files = parseSkillReferenceFiles(record.files, "user");
+        } catch (error) {
+          throw new AccountImportError(
+            error instanceof Error ? error.message : "Invalid skill files.",
+          );
+        }
         // Scoped to the imported space so a second import cannot shadow skills elsewhere.
         await prisma.agentSkill.create({
           data: {
@@ -824,13 +1003,13 @@ class AccountImporter implements ArchiveSink {
             name: record.name,
             description: record.description,
             content: record.content,
-            files: jsonValue(record.files),
+            files: jsonValue(files),
             source: "user",
-            allSpaces: false,
             createdAt: new Date(record.createdAt),
           },
         });
         return;
+      }
       case "board":
         if (space.boardId) throw unreadable();
         space.boardId = newId();
@@ -914,7 +1093,10 @@ class AccountImporter implements ArchiveSink {
             teamChatAmbientEnabled: record.teamChatAmbientEnabled,
             teamChatRules: record.teamChatRules,
             crossSpaceCommunication: record.crossSpaceCommunication,
-            dailyCheckIns: record.dailyCheckIns,
+            title: record.title,
+            selfUpdateInstructions: record.selfUpdateInstructions,
+            // Imported automation stays paused until the owner opts in.
+            dailyCheckIns: false,
             replyMode: record.replyMode,
             createdAt: new Date(record.createdAt),
           },
@@ -935,6 +1117,7 @@ class AccountImporter implements ArchiveSink {
       threadId: thread.id,
       homeKey: computer.homeKey,
       directory: resolveBotWorkspacePath(parseComputerMode(computer.scope), bot.id, ""),
+      active: !record.archivedAt,
     });
     if (record.parentBotId)
       space.parentLinks.push({ botId: bot.id, parentBotId: record.parentBotId });
@@ -944,10 +1127,7 @@ class AccountImporter implements ArchiveSink {
     const stream = space.messages;
     if (!stream) return;
     space.messages = null;
-    await new Promise<void>((resolve, reject) => {
-      stream.once("error", reject);
-      stream.end(resolve);
-    });
+    await stream.close();
     let batch: Prisma.MessageCreateManyInput[] = [];
     const flush = async () => {
       if (!batch.length) return;
@@ -996,15 +1176,25 @@ class AccountImporter implements ArchiveSink {
     const artifact = space.artifacts.get(sourceId)!;
     const { record } = artifact;
     const botId = space.optional(record.botId) ?? undefined;
-    const stored = await this.deps.artifacts.put(
+    const put = this.deps.artifacts.putReserved;
+    if (!put)
+      throw new AccountImportError("The configured file store does not support account import.");
+    await put.call(
+      this.deps.artifacts,
+      artifact.storageKey,
       { name: record.name, mimeType: record.mimeType, bytes },
       space.context(botId),
     );
-    artifact.stored = {
-      storageKey: stored.id,
-      hash: createHash("sha256").update(bytes).digest("hex"),
-      size: bytes.byteLength,
-    };
+    artifact.stored = true;
+    await this.tenant(() =>
+      this.deps.prisma.artifact.update({
+        where: { id: artifact.id },
+        data: {
+          size: bytes.byteLength,
+          hash: createHash("sha256").update(bytes).digest("hex"),
+        },
+      }),
+    );
   }
 
   private async stageHomeFile(sourceBotId: string, relativePath: string, bytes: Uint8Array) {
@@ -1013,12 +1203,16 @@ class AccountImporter implements ArchiveSink {
     let staging = space.homes.get(bot.homeKey);
     if (!staging) {
       staging = path.join(space.tempDir, `home-${space.homes.size}`);
+      await mkdir(staging, { mode: 0o700 });
       await this.deps.home.checkout(bot.homeKey, staging, space.context(bot.id));
       space.homes.set(bot.homeKey, staging);
     }
-    const target = path.join(staging, bot.directory, relativePath);
-    await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, bytes);
+    await writeImportedHome(
+      staging,
+      path.posix.join(bot.directory, relativePath),
+      bytes,
+      space.stagedHomeFiles,
+    );
   }
 
   /** Only files already in this archive can be marked, after they were staged. */
@@ -1026,7 +1220,7 @@ class AccountImporter implements ArchiveSink {
     const space = this.current!;
     let parsed: unknown;
     try {
-      parsed = JSON.parse(new TextDecoder().decode(bytes));
+      parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } catch {
       throw unreadable();
     }
@@ -1043,67 +1237,64 @@ class AccountImporter implements ArchiveSink {
       const staging = bot && space.homes.get(bot.homeKey);
       if (!bot || !staging || !space.receivedHomeFiles.has(`${botId}/${relativePath}`))
         throw invalidEntry();
-      await chmod(path.join(staging, bot.directory, relativePath), 0o755);
+      await markImportedExecutable(staging, path.posix.join(bot.directory, relativePath));
     }
   }
 
   private async finishSpace() {
+    this.signal.throwIfAborted();
     const space = this.current;
     if (!space) return;
     if (!space.recordsDone) throw unreadable();
     await this.tenant(async () => {
-      const rows: Prisma.ArtifactCreateManyInput[] = [];
-      const kept = new Set<string>();
-      for (const { record, id, stored } of space.artifacts.values()) {
-        // The exporter skips files it could not read; their versions go with them.
-        if (!stored) continue;
-        if (record.rootArtifactId && !kept.has(record.rootArtifactId)) {
-          await this.deps.artifacts.remove(stored.storageKey, space.context());
-          continue;
-        }
-        kept.add(record.id);
-        rows.push({
-          id,
-          spaceId: space.spaceId,
-          userId: this.actor.userId,
-          botId: space.optional(record.botId),
-          groupId: space.optional(record.groupId),
-          name: record.name,
-          description: record.description,
-          mimeType: record.mimeType,
-          size: stored.size,
-          hash: stored.hash,
-          storageKey: stored.storageKey,
-          rootArtifactId: space.optional(record.rootArtifactId),
-          version: record.version,
-          standalone: record.standalone === true,
-          createdAt: new Date(record.createdAt),
-        });
+      for (const artifact of space.artifacts.values()) {
+        if (
+          artifact.stored &&
+          artifact.record.rootArtifactId &&
+          !space.artifacts.get(artifact.record.rootArtifactId)?.stored
+        )
+          throw new AccountImportError("An imported file version is missing its original file.");
       }
-      if (rows.length) await this.deps.prisma.artifact.createMany({ data: rows });
+      const missing = [...space.artifacts.values()]
+        .filter((artifact) => !artifact.stored)
+        .map((artifact) => artifact.id);
+      if (missing.length)
+        await this.deps.prisma.artifact.deleteMany({ where: { id: { in: missing } } });
     });
     for (const [homeKey, staging] of space.homes)
       await this.deps.home.commit(homeKey, staging, space.context());
     this.finished.add(space.sourceId);
-    this.current = null;
     await rm(space.tempDir, { recursive: true, force: true });
+    this.current = null;
   }
 }
 
 function parseManifest(bytes: Uint8Array): AccountExportManifest {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(new TextDecoder().decode(bytes));
+    parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch {
     throw unreadable();
   }
-  const format = (parsed as { format?: unknown } | null)?.format;
-  const version = (parsed as { version?: unknown } | null)?.version;
+  const format = (
+    parsed as {
+      format?: unknown;
+    } | null
+  )?.format;
+  const version = (
+    parsed as {
+      version?: unknown;
+    } | null
+  )?.version;
   if (format !== ACCOUNT_EXPORT_FORMAT) throw unreadable();
   const manifest = AccountExportManifestSchema.safeParse(parsed);
-  if (manifest.success) return manifest.data;
+  if (manifest.success) {
+    const ids = manifest.data.spaces.map((space) => space.id);
+    if (new Set(ids).size !== ids.length || ids.some((id) => !pathId(id))) throw unreadable();
+    return manifest.data;
+  }
   if (version !== ACCOUNT_EXPORT_VERSION)
-    throw new AccountImportError("This export is from a newer version of Rakazo.");
+    throw new AccountImportError("This export is from a newer version of Taskilo.");
   throw unreadable();
 }
 
@@ -1115,21 +1306,28 @@ function jsonValue(value: unknown): Prisma.InputJsonValue | typeof Prisma.DbNull
   return value === null ? Prisma.DbNull : (value as Prisma.InputJsonValue);
 }
 
-async function writeLine(stream: WriteStream, line: string) {
-  if (stream.write(line)) return;
-  await new Promise<void>((resolve, reject) => {
-    stream.once("drain", resolve);
-    stream.once("error", reject);
-  });
+export class AccountImportCleanupPendingError extends Error {
+  constructor(
+    readonly spaceIds: string[],
+    cause: unknown,
+  ) {
+    super("The import failed. Cleanup is pending for one or more imported Spaces.", { cause });
+    this.name = "AccountImportCleanupPendingError";
+  }
 }
 
 export async function importAccount(
   deps: AccountImportDeps,
   actor: Actor,
   body: AsyncIterable<Uint8Array>,
+  options: {
+    signal?: AbortSignal;
+  } = {},
 ): Promise<AccountImportResult> {
-  const importer = new AccountImporter(deps, actor);
+  const signal = options.signal ?? new AbortController().signal;
+  const importer = new AccountImporter(deps, actor, signal);
   try {
+    signal.throwIfAborted();
     await readArchive(
       body,
       { ...ACCOUNT_IMPORT_LIMITS, artifactBytes: deps.maxArtifactBytes },
@@ -1137,23 +1335,33 @@ export async function importAccount(
     );
     return await importer.finish();
   } catch (error) {
-    await importer.rollback();
+    const pending = await importer.rollback();
+    if (pending.length) throw new AccountImportCleanupPendingError(pending, error);
     throw error;
   }
 }
 
-async function* boundedBody(body: ReadableStream<Uint8Array>, maxBytes: number) {
+async function* boundedBody(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number,
+  signal: AbortSignal,
+) {
   const reader = body.getReader();
   let size = 0;
+  const abort = () => cancelBody(reader);
+  signal.addEventListener("abort", abort, { once: true });
   try {
     for (;;) {
+      signal.throwIfAborted();
       const { done, value } = await reader.read();
+      signal.throwIfAborted();
       if (done) return;
       size += value.byteLength;
       if (size > maxBytes) throw tooLarge();
       yield value;
     }
   } finally {
+    signal.removeEventListener("abort", abort);
     cancelBody(reader);
   }
 }
@@ -1164,8 +1372,15 @@ export function mountAccountImportRoute(
   authenticate: (request: Request) => Promise<Actor | null>,
 ) {
   app.post("/api/account/import", async (c) => {
+    c.header("cache-control", "no-store");
     const request = c.req.raw;
-    const actor = await authenticate(request);
+    let actor: Actor | null;
+    try {
+      actor = await authenticate(request);
+    } catch (error) {
+      cancelBody(request.body);
+      throw error;
+    }
     if (!actor) {
       cancelBody(request.body);
       return c.json({ error: "Unauthorized" }, 401);
@@ -1176,7 +1391,15 @@ export function mountAccountImportRoute(
       cancelBody(request.body);
       return c.json({ error: "Send the export as application/zip." }, 415);
     }
-    const declared = Number(request.headers.get("content-length") ?? 0);
+    const length = request.headers.get("content-length");
+    if (
+      length !== null &&
+      (!/^(0|[1-9]\d*)$/.test(length) || !Number.isSafeInteger(Number(length)))
+    ) {
+      cancelBody(request.body);
+      return c.json({ error: "Invalid content length." }, 400);
+    }
+    const declared = Number(length ?? 0);
     if (declared > ACCOUNT_IMPORT_LIMITS.bodyBytes) {
       cancelBody(request.body);
       return c.json({ error: tooLarge().message }, 413);
@@ -1186,10 +1409,13 @@ export function mountAccountImportRoute(
         await importAccount(
           deps,
           actor,
-          boundedBody(request.body, ACCOUNT_IMPORT_LIMITS.bodyBytes),
+          boundedBody(request.body, ACCOUNT_IMPORT_LIMITS.bodyBytes, request.signal),
+          { signal: request.signal },
         ),
       );
     } catch (error) {
+      if (error instanceof AccountImportCleanupPendingError)
+        return c.json({ error: error.message, cleanupPending: true }, 503);
       if (error instanceof AccountImportError)
         return c.json({ error: error.message }, error.status);
       // The store already logged its outage as a warning; the person can try again.

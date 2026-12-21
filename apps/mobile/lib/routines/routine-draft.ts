@@ -1,5 +1,7 @@
 import type { Routine, RpcInput } from "@rakazo/contracts";
+import { filtersForActiveTriggers, routineEventTriggers } from "@rakazo/contracts";
 import type { RoutineDraft } from "@rakazo/core";
+
 import {
   cronFromPreset,
   draftFromRoutine,
@@ -9,7 +11,9 @@ import {
   routineDraftEndsAt,
   routineEndUpdate,
 } from "@rakazo/core";
+
 import type { RoutineWebTrigger } from "./routine";
+
 import { routineTriggerNames } from "./routine";
 
 /**
@@ -22,7 +26,6 @@ export type MobileRoutineDraft = RoutineDraft &
     useComputer?: boolean;
   };
 
-/** The routine as this draft would leave it, for the triggers mobile can only remove. */
 export function routineWithDraftTriggers(routine: Routine, draft: MobileRoutineDraft): Routine {
   return {
     ...routine,
@@ -43,9 +46,8 @@ export function routineDraftEventTriggered(
   );
 }
 
-/** A one-shot is set up from chat with its run time; its schedule can't change here. */
 export function routineScheduleLocked(routine: Routine | null): boolean {
-  return Boolean(routine && isOneShotRoutineCrons(routine.crons));
+  return Boolean(routine && (isOneShotRoutineCrons(routine.crons) || Boolean(routine.watch)));
 }
 
 function sameCrons(a: string[], b: string[]): boolean {
@@ -59,13 +61,14 @@ function sameCrons(a: string[], b: string[]): boolean {
 function routineChanges(draft: MobileRoutineDraft, routine: Routine) {
   const crons = draft.schedules.map(cronFromPreset);
   // A schedule merely opened is not a change, even when the editor would spell it differently.
+  const locked = routineScheduleLocked(routineWithDraftTriggers(routine, draft));
   const savedCrons = draftFromRoutine(routine).schedules.map(cronFromPreset);
   const name = draft.name !== routine.name ? draft.name.trim() : undefined;
   const prompt = draft.prompt !== routine.prompt ? draft.prompt.trim() : undefined;
   return {
     ...(name !== undefined ? { name } : {}),
     ...(prompt !== undefined ? { prompt } : {}),
-    ...(!routineScheduleLocked(routine) && !sameCrons(crons, savedCrons) ? { crons } : {}),
+    ...(!locked && !sameCrons(crons, savedCrons) ? { crons } : {}),
     ...(draft.emailSenders !== routine.emailSenders ? { emailSenders: draft.emailSenders } : {}),
     ...(draft.active !== routine.active ? { active: draft.active } : {}),
     ...(draft.webhookEnabled === false && routine.webhookEnabled ? { webhookEnabled: false } : {}),
@@ -76,7 +79,7 @@ function routineChanges(draft: MobileRoutineDraft, routine: Routine) {
       routine,
       draft.endsOn,
       routineCanEnd(
-        routineScheduleLocked(routine) ? routine.crons : crons,
+        locked ? routine.crons : crons,
         draft.watch !== null && routine.watch !== null,
         routineDraftEventTriggered(draft, routine),
       ),
@@ -90,21 +93,25 @@ function routineChanges(draft: MobileRoutineDraft, routine: Routine) {
   };
 }
 
-/** Whether there is anything to save: a change to the routine, or anything in a new one. */
 export function routineDraftChanged(draft: MobileRoutineDraft, routine: Routine | null): boolean {
-  if (!routine) {
-    return Boolean(
-      draft.name.trim() || draft.prompt.trim() || draft.schedules.length || draft.emailSenders,
-    );
-  }
-  return Object.keys(routineChanges(draft, routine)).length > 0;
+  return routine
+    ? Object.keys(routineChanges(draft, routine)).length > 0
+    : Boolean(draft.name.trim() || draft.prompt.trim() || draft.schedules.length);
 }
 
 export type RoutineSaveRequest =
-  | { error: "name" | "prompt" | "trigger" }
-  | { create: RpcInput<"routines/create"> }
-  | { update: RpcInput<"routines/update"> }
-  | { unchanged: true };
+  | {
+      error: "name" | "prompt" | "trigger";
+    }
+  | {
+      create: RpcInput<"routines/create">;
+    }
+  | {
+      update: RpcInput<"routines/update">;
+    }
+  | {
+      unchanged: true;
+    };
 
 /**
  * The create or update call for a draft. An update sends only what the draft changed, so a
@@ -159,6 +166,11 @@ export function routineSaveRequest(
               messageProvider: kept.messageProvider,
               watch: kept.watch,
               inChat: kept.inChat,
+              // A copy starts on the same events as its original, so it keeps what narrows them.
+              eventFilters: filtersForActiveTriggers(
+                kept.eventFilters,
+                routineEventTriggers({ ...kept, emailSenders: draft.emailSenders }),
+              ),
             }
           : {}),
       },

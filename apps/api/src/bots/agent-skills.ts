@@ -1,4 +1,5 @@
 import { ORPCError } from "@orpc/server";
+
 import {
   BUILTIN_AGENT_SKILLS,
   MAX_SKILL_FILES,
@@ -6,9 +7,13 @@ import {
   renameSkillInRoutines,
   signalRenamedRoutines,
 } from "@rakazo/adapters";
+
 import type { Actor, AgentSkill, AgentSkillSource } from "@rakazo/contracts";
+
 import { UpdateAgentSkillInput } from "@rakazo/contracts";
+
 import type { SkillSource } from "@rakazo/core";
+
 import {
   buildSkillMd,
   ClientError,
@@ -17,7 +22,9 @@ import {
   mergeBuiltinSkills,
   parseSkillMd,
 } from "@rakazo/core";
+
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
+
 import {
   AVAILABILITY_SELECT,
   assertNameFreeWhereAvailable,
@@ -35,7 +42,9 @@ import {
   TransactionConflictError,
   withTransactionRetry,
 } from "@rakazo/db";
+
 import { z } from "zod";
+
 import { userAddedAvailability } from "../spaces/name-claims.js";
 import { signalCapabilitiesChange } from "../spaces/organization-capabilities.js";
 
@@ -45,7 +54,9 @@ type AgentSkillRow = {
   organizationId?: string | null;
   installId?: string | null;
   allSpaces: boolean;
-  availableIn?: Array<{ spaceId: string }>;
+  availableIn?: Array<{
+    spaceId: string;
+  }>;
   name: string;
   description: string;
   content: string;
@@ -95,17 +106,22 @@ export function resolveSkillContent(input: {
   name?: string;
   description?: string;
   body?: string;
-  prior?: { content: string };
-}): { name: string; description: string; content: string } {
+  prior?: {
+    content: string;
+  };
+}): {
+  name: string;
+  description: string;
+  content: string;
+} {
   const ensureContentLimit = (content: string): string => {
-    if (content.length > 100_000) {
+    if (content.length > 100000) {
       throw new ORPCError("BAD_REQUEST", {
         message: "Skill content must be at most 100000 characters.",
       });
     }
     return content;
   };
-
   if (input.content?.trim()) {
     const parsed = parseSkillMd(input.content);
     if ("error" in parsed) {
@@ -117,12 +133,10 @@ export function resolveSkillContent(input: {
       content: ensureContentLimit(buildSkillMd(parsed)),
     };
   }
-
   const priorParsed = input.prior ? parseSkillMd(input.prior.content) : null;
   if (priorParsed && "error" in priorParsed) {
     throw new ORPCError("BAD_REQUEST", { message: priorParsed.error });
   }
-
   const name = (input.name ?? priorParsed?.name ?? "").trim();
   const description = (input.description ?? priorParsed?.description ?? "").trim();
   const body = input.body ?? priorParsed?.body ?? "";
@@ -171,7 +185,6 @@ export function createAgentSkillsService(
     if (!row) throw new IsolationError();
     return row;
   }
-
   function listAvailableRows(actor: Actor) {
     return prisma.agentSkill.findMany({
       where: personalOrOrganizationItemIn(actor),
@@ -226,7 +239,6 @@ export function createAgentSkillsService(
             organizationId: existing.organizationId,
           };
         }
-
         const files = { ...current, [file.path]: file.content };
         const contents = Object.values(files);
         if (contents.length > MAX_SKILL_FILES) {
@@ -244,7 +256,6 @@ export function createAgentSkillsService(
             `Skill files can use at most ${MAX_SKILL_FILES_BYTES} UTF-8 bytes in total.`,
           );
         }
-
         // Compare the file map itself. Document edits can commit without invalidating this write.
         const updated = await tx.agentSkill.updateMany({
           where: {
@@ -266,7 +277,6 @@ export function createAgentSkillsService(
     await signalCapabilitiesChange(prisma, events, actor.userId, organizationId);
     return skill;
   }
-
   return {
     async list(actor: Actor): Promise<Omit<AgentSkill, "content">[]> {
       const rows = await listAvailableRows(actor);
@@ -278,7 +288,6 @@ export function createAgentSkillsService(
         rows.map((row) => mapAgentSkill(row, managedId)),
       ).map(({ content: _content, ...entry }) => entry);
     },
-
     async listWithContent(actor: Actor): Promise<AgentSkill[]> {
       const rows = await listAvailableRows(actor);
       const managedId = rows.some((row) => row.organizationId)
@@ -289,8 +298,13 @@ export function createAgentSkillsService(
         rows.map((row) => mapAgentSkill(row, managedId)),
       );
     },
-
-    async get(actor: Actor, input: { skillId?: string; name?: string }): Promise<AgentSkill> {
+    async get(
+      actor: Actor,
+      input: {
+        skillId?: string;
+        name?: string;
+      },
+    ): Promise<AgentSkill> {
       if (input.skillId?.startsWith("builtin:")) {
         const builtin = builtinCatalog().find((skill) => skill.id === input.skillId);
         if (!builtin) throw new IsolationError();
@@ -307,7 +321,6 @@ export function createAgentSkillsService(
       if (!builtin) throw new IsolationError();
       return builtin;
     },
-
     async create(
       actor: Actor,
       input: {
@@ -357,7 +370,6 @@ export function createAgentSkillsService(
         throw error;
       }
     },
-
     async update(actor: Actor, input: UpdateAgentSkillInput): Promise<AgentSkill> {
       if (input.file !== undefined) {
         const validated = UpdateAgentSkillInput.safeParse(input);

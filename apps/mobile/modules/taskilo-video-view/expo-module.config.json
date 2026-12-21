@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["TaskiloVideoViewModule"]
+  },
+  "android": {
+    "modules": ["com.taskilo.videoview.TaskiloVideoViewModule"]
+  }
+}

@@ -19,6 +19,7 @@ import { useCollapsedSections } from "../../lib/inbox/sections/use-collapsed-sec
 import { useInboxDay } from "../../lib/inbox/use-inbox-day";
 import { scheduleFocusPrompt } from "../../lib/notifications/focus-prompt";
 import type { SaveSend } from "../../lib/query/query";
+import type { SearchInboxSession } from "../../lib/search/search-inbox";
 import { usePublishSearchInbox } from "../../lib/search/use-publish-search-inbox";
 import type { NativeRowMenu } from "../native/native-row";
 import { useInboxRenderItem } from "./inbox-render-item";
@@ -664,11 +665,17 @@ it("collapses a section from its heading and keeps the choice for the account", 
 
 it("waits for a saved or live inbox before publishing a remounted session's search roster", () => {
   const publish = ui.setSearchInbox.mockReset();
-  function PublishRoster({ me, inboxSpaces }: { me: object | null; inboxSpaces: InboxSpace[] }) {
-    usePublishSearchInbox(inboxSpaces, me !== null);
+  function PublishRoster({
+    me,
+    inboxSpaces,
+  }: {
+    me: SearchInboxSession | null;
+    inboxSpaces: InboxSpace[];
+  }) {
+    usePublishSearchInbox(inboxSpaces, me);
     return null;
   }
-  const me = { spaceId: "space-a" };
+  const me = { generation: 7, apiBase: "http://api.test", endpointGeneration: 0 };
   const loaded = [
     { id: "space-a", bots: [{ id: "bot-a" }], groups: [] },
   ] as unknown as InboxSpace[];
@@ -676,16 +683,16 @@ it("waits for a saved or live inbox before publishing a remounted session's sear
   expect(publish).not.toHaveBeenCalled();
   // Either a verified saved inbox or the first live response supplies me and the roster.
   render(<PublishRoster key="session-1" me={me} inboxSpaces={loaded} />);
-  expect(publish).toHaveBeenLastCalledWith(loaded);
+  expect(publish).toHaveBeenLastCalledWith(loaded, me);
   publish.mockClear();
   // HomeSession remounts Home for the new generation, even behind an unfocused route.
   render(<PublishRoster key="session-2" me={null} inboxSpaces={[]} />);
   expect(publish).not.toHaveBeenCalled();
   render(<PublishRoster key="session-2" me={me} inboxSpaces={loaded} />);
-  expect(publish).toHaveBeenCalledExactlyOnceWith(loaded);
+  expect(publish).toHaveBeenCalledExactlyOnceWith(loaded, me);
   // A loaded inbox may legitimately become empty; only the initial placeholder is skipped.
   render(<PublishRoster key="session-2" me={me} inboxSpaces={[]} />);
-  expect(publish).toHaveBeenLastCalledWith([]);
+  expect(publish).toHaveBeenLastCalledWith([], me);
 });
 
 it("opens bots in each space in share mode without swipe actions or long-press menus", () => {

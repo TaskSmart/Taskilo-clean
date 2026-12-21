@@ -13,12 +13,17 @@ import {
   ROUTINE_MENTION_BATCH_MAX,
   ROUTINE_TRIGGER_REQUIRED,
   RoutineEmailSendersSchema,
+  RoutineEventFiltersSchema,
   RoutineSchema,
 } from "./routine.js";
-import { RoutineWatchSchema } from "./routine-watch.js";
+import { McpRoutineEventTypeSchema, RoutineWatchSchema } from "./routine-watch.js";
 
 export const routinesRpc = {
   routines: {
+    mcpEventServers: oc.input(botId).output(z.array(z.object({ id: Id, name: z.string() }))),
+    mcpEventTypes: oc
+      .input(z.object({ botId: Id, serverId: Id }))
+      .output(z.array(McpRoutineEventTypeSchema)),
     listForMentions: oc
       .input(z.object({ botIds: z.array(Id).min(1).max(ROUTINE_MENTION_BATCH_MAX) }))
       .output(z.array(z.object({ botId: Id, routines: z.array(RoutineSchema) }))),
@@ -61,9 +66,12 @@ export const routinesRpc = {
               .optional(),
             /** Null removes the email trigger. */
             emailSenders: RoutineEmailSendersSchema.nullable().optional(),
+            /** Replaces every trigger's condition; `{}` lets every event start it again. */
+            eventFilters: RoutineEventFiltersSchema.optional(),
             /** Null clears the routine's own model and runs it on the bot's. */
             modelProvider: z.string().trim().min(1).max(80).nullable().optional(),
             modelId: z.string().trim().min(1).max(200).nullable().optional(),
+            modelCredentialId: Id.nullable().optional(),
             thinkingLevel: ThinkingLevelSchema.nullable().optional(),
             /** ISO datetime to arm a never-run one-shot. */
             runAt: IsoDate.optional(),

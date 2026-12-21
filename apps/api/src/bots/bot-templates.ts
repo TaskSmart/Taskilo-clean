@@ -11,6 +11,7 @@ import type {
 import {
   BOT_TEMPLATE_CHANGED,
   BOT_TEMPLATE_IMPORT_KEY_PREFIX,
+  COACH_TEMPLATE_ID,
   CreateRoutineInput,
 } from "@rakazo/contracts";
 import {
@@ -18,11 +19,12 @@ import {
   BOT_TEMPLATES,
   botTemplateApps,
   buildSkillMd,
+  ClientError,
   findBotTemplate,
   renameRoutineSkillMentions,
   renameSkillMd,
 } from "@rakazo/core";
-import { availableInSpace, Prisma } from "@rakazo/db";
+import { isPrivateCoachSpace, Prisma } from "@rakazo/db";
 import type { AgentImportServices, Built } from "./agent-import.js";
 import { requestDigest, savedTimeZone, writeImportedBot } from "./agent-import.js";
 
@@ -46,20 +48,22 @@ export async function listBotTemplates(
     select: { importKey: true, botId: true },
   });
   const bots = new Map(made.map((row) => [row.importKey, row.botId]));
-  return BOT_TEMPLATES.map((template) => ({
-    ...template,
-    botId: bots.get(importKey(template.id)) ?? null,
-  }));
+  const privateSpace = await isPrivateCoachSpace(services.prisma, actor);
+  return BOT_TEMPLATES.filter((template) => template.id !== COACH_TEMPLATE_ID || privateSpace).map(
+    (template) => ({
+      ...template,
+      botId: bots.get(importKey(template.id)) ?? null,
+    }),
+  );
 }
 
 /** The same plan an agent import writes: instructions, skills, and routines that start paused. */
 export function templatePlan(template: BotTemplate, timezone: string): Built {
-  const routineInputs = new Map<string, CreateRoutineInputType>();
+  const routineInputs: Built["routineInputs"] = new Map();
   const routines = template.routines.map((routine, index) => {
     const id = `routine-${index}`;
-    routineInputs.set(
-      id,
-      CreateRoutineInput.parse({
+    routineInputs.set(id, {
+      ...CreateRoutineInput.parse({
         // Replaced by the new bot's id when the routine is written.
         botId: "pending",
         name: routine.name,
@@ -68,7 +72,8 @@ export function templatePlan(template: BotTemplate, timezone: string): Built {
         timezone,
         active: false,
       }),
-    );
+      handler: routine.handler,
+    });
     return {
       id,
       title: routine.name,
@@ -140,6 +145,9 @@ export async function createBotFromTemplate<PreparedKey>(
 ) {
   const template = findBotTemplate(input.templateId);
   if (!template) throw new ORPCError("NOT_FOUND", { message: "No template has that id." });
+  if (template.id === COACH_TEMPLATE_ID && !(await isPrivateCoachSpace(services.prisma, actor))) {
+    throw new ClientError("FORBIDDEN", "Create Coach in a Space only you can access.");
+  }
   // Skills the plan reuses instead of adding, checked again when the bot is written.
   let reusedRows: { id: string; name: string; content: string }[] = [];
   const request: Parameters<typeof writeImportedBot>[2] = {
@@ -172,7 +180,7 @@ export async function createBotFromTemplate<PreparedKey>(
       const kept = await services.prisma.agentSkill.findMany({
         where: {
           AND: [
-            availableInSpace(actor),
+            { spaceId: actor.spaceId, userId: actor.userId },
             {
               OR: template.skills.map((skill) => ({
                 name: { startsWith: skill.name, mode: "insensitive" as const },
@@ -211,9 +219,19 @@ export async function createBotFromTemplate<PreparedKey>(
     beforeWrite: async (tx) => {
       // A reused skill stays as planned until the bot is written: deleting or editing it waits.
       if (reusedRows.length) {
-        const locked = await tx.$queryRaw<{ id: string; name: string; content: string }[]>`
-          SELECT id, name, content FROM agent_skills
-          WHERE id IN (${Prisma.join(reusedRows.map((row) => row.id))}) FOR SHARE`;
+        const lockedIds = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM agent_skills
+          WHERE "spaceId" = ${actor.spaceId} AND "userId" = ${actor.userId}
+            AND id IN (${Prisma.join(reusedRows.map((row) => row.id))}) FOR SHARE`;
+        // Read content through the repository client so future content encryption remains transparent.
+        const locked = await tx.agentSkill.findMany({
+          where: {
+            spaceId: actor.spaceId,
+            userId: actor.userId,
+            id: { in: lockedIds.map((row) => row.id) },
+          },
+          select: { id: true, name: true, content: true },
+        });
         const unchanged = reusedRows.every((row) =>
           locked.some(
             (item) => item.id === row.id && item.name === row.name && item.content === row.content,

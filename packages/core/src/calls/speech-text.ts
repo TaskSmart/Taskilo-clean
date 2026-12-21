@@ -1,4 +1,6 @@
 import type { MessageBlock } from "@rakazo/contracts";
+
+import { productTextLines } from "../messages/product-text.js";
 import { isToolActivityBlock } from "../runs/tool-activity.js";
 
 /** A fenced block becomes a mention of itself, with its language if known. */
@@ -31,7 +33,9 @@ function describeCodeBlock(fence: string): string {
 }
 
 const PATH_LIKE = /[\w.@/-]+/g;
+
 const FILE_PATH = /(?:[\w.@-]+\/)+([\w.-]+\.\w{1,6})\b/g;
+
 /** Short enough that FILE_PATH's backtracking stays cheap; a longer run keeps only a trailing file name. */
 const MAX_PATH_LENGTH = 512;
 
@@ -49,7 +53,9 @@ function shortenPaths(text: string): string {
 const ENDS_SENTENCE = /[.!?:;]\s*$/;
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
+
 const SPACE = /\s/u;
+
 const LINE_END = /[\n\r\u2028\u2029]/;
 
 /**
@@ -84,7 +90,6 @@ function stripSingleEmphasis(text: string): string {
       else next[k] = next[k + 1] ?? -1;
     }
   }
-
   let out = "";
   let i = 0;
   while (i < n) {
@@ -119,21 +124,18 @@ function stripSingleEmphasis(text: string): string {
 export function speakable(input: string): string {
   if (!input) return "";
   let text = input;
-
   text = text.replace(/```([^\n]*)\n[\s\S]*?(?:```|$)/g, (_m, fence: string) =>
     describeCodeBlock(fence),
   );
   text = text.replace(/~~~([^\n]*)\n[\s\S]*?(?:~~~|$)/g, (_m, fence: string) =>
     describeCodeBlock(fence),
   );
-
   text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, (_m, alt: string) =>
     alt ? `. (image: ${alt}) ` : ". (an image) ",
   );
   text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
   text = text.replace(/<https?:\/\/[^>\s]+>/g, " a link ");
   text = text.replace(/\bhttps?:\/\/\S+/g, " a link ");
-
   text = text.replace(/^\s*\|?[\s:-]*\|[\s|:-]*$/gm, "");
   text = text.replace(/^\s*\|(.+)\|\s*$/gm, (_m, row: string) =>
     row
@@ -142,47 +144,38 @@ export function speakable(input: string): string {
       .filter(Boolean)
       .join(", "),
   );
-
   text = text.replace(/`([^`\n]+)`/g, (_m, code: string) =>
     code.length <= 40 ? code : " that snippet ",
   );
-
   text = text.replace(/^\s{0,3}#{1,6}\s+(.*)$/gm, (_m, head: string) =>
     ENDS_SENTENCE.test(head) ? head : `${head.trim()}.`,
   );
-
   text = text.replace(/^\s*(?:[-*_]\s*){3,}$/gm, "");
   text = text.replace(/^\s*[-*+]\s+/gm, "");
   text = text.replace(/^\s*\d+[.)]\s+/gm, "");
   text = text.replace(/^\s*>\s?/gm, "");
-
   text = text.replace(/(\*\*|__)(?=\S)(.*?\S)\1/g, "$2");
   text = stripSingleEmphasis(text);
   text = text.replace(/~~(.*?)~~/g, "$1");
-
   text = text.replace(/\[[ xX]\]\s*/g, "");
-
   text = shortenPaths(text);
-
   text = text.replace(
     /[\u{1F000}-\u{1FAFF}]|[\u{2600}-\u{27BF}]|[\u{FE00}-\u{FE0F}]|[\u{2190}-\u{21FF}\u{2B00}-\u{2BFF}]/gu,
     "",
   );
-
   text = text.replace(/\n{2,}/g, ". ");
   text = text.replace(/\n/g, ". ");
-
   text = text.replace(/\s+/g, " ");
   text = text.replace(/\s+([.,!?;:])/g, "$1");
   text = text.replace(/(?:\.\s*){2,}/g, ". ");
   text = text.replace(/,\s*\./g, ".");
   text = text.trim();
-
   return /[\p{L}\p{N}]/u.test(text) ? text : "";
 }
 
 const BOUNDARY =
   /(?<!\b(?:e\.g|i\.e|etc|vs|Dr|Mr|Mrs|Ms|No|approx))(?<![.\d])([.!?])(["')\]]*)\s+/g;
+
 // CJK sentences end with full-width marks and no following space. A full-width period after a
 // digit is a decimal point in a number, not a sentence end.
 const CJK_BOUNDARY = /((?:[。！？｡]|(?<!\p{N})．|…)+)(["'”’」』）】)\]]*)/gu;
@@ -220,7 +213,6 @@ export function toUtterances(input: string, { minChars = 12, maxChars = 320 } = 
     throw new RangeError("maxChars must be an integer of at least 2");
   }
   const rough = splitSentences(input);
-
   const out: string[] = [];
   for (const piece of rough) {
     const parts = piece.length <= maxChars ? [piece] : splitLong(piece, maxChars);
@@ -286,7 +278,6 @@ export function narrateTool(toolName: string): string | null {
   const name = toolName.replace(/^mcp__[^_]+__/, "").trim();
   if (!name) return null;
   if (/^(auto-approved|error):/i.test(name)) return null;
-
   const bare = name.toLowerCase();
   const verbs: Array<[RegExp, string]> = [
     [/^(bash|shell|terminal|run_command|execute|computer_exec)$/, "running a command"],
@@ -300,19 +291,16 @@ export function narrateTool(toolName: string): string | null {
     [/^(browser_navigate|browser_snapshot|browser_act)$/, "using the page"],
     [/^(click|type_text|press_key|scroll|computer_batch|computer_act)$/, "using the computer"],
     [/^open_url$/, "opening a page"],
+    [/^list_fleet$/, "checking your bots"],
+    [/^create_group$/, "creating a group"],
+    [/^update_group$/, "updating a group"],
+    [/^set_child_instructions$/, "rewriting a bot's instructions"],
     [/^list_bots$/, "checking who's around"],
     [/^ask_bot$/, "asking a teammate"],
     [/^run_subagent$/, "starting a subagent"],
     [/^spawn_bot$/, "creating a bot"],
     [/^create_space$/, "creating a space"],
-    [/^list_fleet$/, "checking your bots"],
-    [/^create_group$/, "creating a group"],
-    [/^update_group$/, "updating a group"],
-    [/^organize_bot$/, "organizing the sidebar"],
-    [/^set_child_instructions$/, "rewriting a bot's instructions"],
-    [/^set_child_bot_model$/, "setting a bot's model"],
-    [/^create_child_routine$/, "scheduling a routine"],
-    [/^archive_bot$/, "archiving a bot"],
+    [/^(archive_bot|delete_bot)$/, "archiving a bot"],
     [/^remember$/, "writing a memory"],
     [/^delete_shared_memory$/, "deleting shared memory"],
     [/^attach_file$/, "attaching a file"],
@@ -330,6 +318,7 @@ export function speechFromBlocks(blocks: MessageBlock[]): string {
   return blocks
     .map((block) => {
       if (isToolActivityBlock(block)) return "";
+      if (block.kind === "products") return productTextLines(block, { links: false }).join("\n");
       if (block.kind === "text" || block.kind === "progress" || block.kind === "meta")
         return block.text;
       if (block.kind === "ask") return block.text;
@@ -350,15 +339,18 @@ export function speechFromBlocks(blocks: MessageBlock[]): string {
     .join("\n");
 }
 
-// Without its accent "si" is Spanish for "if", so only "sí" says yes. `\b` only knows
-// ASCII letters, so a word ends wherever no letter or digit follows.
 const YES_WORDS =
   "yes|yeah|yep|yup|ok|okay|sure|do it|go ahead|approve|confirmed|affirmative|sí|vale|okey|de acuerdo|adelante|hazlo|confirmo|aprobado";
+
 const NO_WORDS =
   "no|nope|nah|cancel|stop|don't|do not|reject|deny|negative|cancela|cancelar|cancélalo|rechaza|rechazado|mejor no|detente";
+
 const WORD_END = "(?![\\p{L}\\p{N}])";
+
 const YES = new RegExp(`^¡?(${YES_WORDS})${WORD_END}`, "iu");
+
 const NO = new RegExp(`^¡?(${NO_WORDS})${WORD_END}`, "iu");
+
 const NO_ANYWHERE = new RegExp(`(?<![\\p{L}\\p{N}])(${NO_WORDS})${WORD_END}`, "iu");
 
 /** Consent must never be inferred from a sentence that merely contained "sure". */

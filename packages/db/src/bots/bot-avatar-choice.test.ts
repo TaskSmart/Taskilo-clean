@@ -1,5 +1,6 @@
 import { BOT_COLOR_LIST, BOT_COLORS } from "@rakazo/contracts";
 import {
+  botLookWithTaskiloType,
   ORGANIC_AVATAR_FAMILY_COUNT,
   ORGANIC_AVATAR_HEART_FAMILY,
   organicAvatarFamily,
@@ -48,7 +49,7 @@ describe("chooseBotAvatar", () => {
         random: seeded(seed),
         now: 0,
       });
-      expect(chosen.color).toBe(seededLogoAvatarColor(chosen.id));
+      expect(chosen.color).toBe(botLookWithTaskiloType(seededLogoAvatarColor(chosen.id)));
       expect(
         chooseBotAvatar([], undefined, { avatarSet: "rakazo", random: seeded(seed), now: 0 }),
       ).toEqual(chosen);
@@ -59,7 +60,7 @@ describe("chooseBotAvatar", () => {
     const id = "c0123456789abcdef01234567";
     expect(chooseBotAvatar([], undefined, { avatarSet: "rakazo", id })).toEqual({
       id,
-      color: seededLogoAvatarColor(id),
+      color: botLookWithTaskiloType(seededLogoAvatarColor(id)),
     });
     expect(chooseBotAvatar([], "#123456", { avatarSet: "rakazo", id })).toEqual({
       id,

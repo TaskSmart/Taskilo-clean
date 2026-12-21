@@ -24,6 +24,8 @@ describe("routine live Codex model validation", () => {
         webhookEnabled: false,
         githubEnabled: false,
         messageProvider: null,
+        emailSenders: null,
+        watch: null,
         modelProvider: null,
         modelId: null,
         thinkingLevel: null,
@@ -147,6 +149,7 @@ describe("routines.list", () => {
     webhookEnabled: false,
     githubEnabled: false,
     messageProvider: null,
+    emailSenders: null,
     modelProvider: null,
     modelId: null,
     thinkingLevel: null,
@@ -287,6 +290,8 @@ describe("routines.update", () => {
     webhookEnabled: false,
     githubEnabled: false,
     messageProvider: null,
+    emailSenders: null,
+    watch: null,
     modelProvider: null,
     modelId: null,
     thinkingLevel: null,
@@ -419,10 +424,99 @@ describe("routines.update", () => {
     expect(data.active).toBe(false);
   });
 
+  it("keeps each trigger's condition until that trigger goes, and refuses one without it", async () => {
+    const limited = {
+      crons: ["0 9 * * *"],
+      active: true,
+      nextRunAt: new Date(Date.now() + 60_000),
+      webhookEnabled: true,
+      githubEnabled: true,
+      eventFilters: { webhook: { contains: ["invoice"] }, git: { contains: ["release"] } },
+    };
+    const edit = { active: undefined, runAt: undefined };
+    const renamed = fixture(false, false, limited);
+    expect((await renamed.call({ ...edit, name: "Renamed" })).status).toBe(200);
+    expect(renamed.update.mock.calls[0]![0].data.eventFilters).toBeUndefined();
+
+    const unhooked = fixture(false, false, limited);
+    expect((await unhooked.call({ ...edit, webhookEnabled: false })).status).toBe(200);
+    expect(unhooked.update.mock.calls[0]![0].data.eventFilters).toEqual({
+      git: { contains: ["release"] },
+    });
+
+    const refused = fixture(false, false, limited);
+    const email = { email: { contains: ["invoice"] } };
+    expect((await refused.call({ ...edit, eventFilters: email })).status).toBe(400);
+    expect(refused.update).not.toHaveBeenCalled();
+  });
+
+  it("pauses, renames or clears a change trigger whose settings no longer read", async () => {
+    // The watch tick pauses such a routine; the owner must still be able to edit or fix it.
+    const broken = {
+      crons: [],
+      active: true,
+      nextRunAt: new Date(Date.now() + 60_000),
+      webhookEnabled: true,
+      eventFilters: { webhook: { contains: ["deploy"] }, watch: { contains: ["refund"] } },
+      watch: { kind: "teleport" },
+    };
+    const edit = { active: undefined, runAt: undefined };
+    for (const patch of [{ active: false }, { name: "Renamed" }]) {
+      const { call, update } = fixture(false, false, broken);
+      expect((await call({ ...edit, ...patch })).status).toBe(200);
+      const data = update.mock.calls[0]![0].data;
+      expect(data).not.toHaveProperty("watch");
+      expect(data.eventFilters).toBeUndefined();
+      if ("name" in patch) expect(data).not.toHaveProperty("nextRunAt");
+    }
+
+    const cleared = fixture(false, false, broken);
+    expect((await cleared.call({ ...edit, watch: null })).status).toBe(200);
+    expect(cleared.update.mock.calls[0]![0].data.eventFilters).toEqual({
+      webhook: { contains: ["deploy"] },
+    });
+
+    // Turned back on after the watch tick paused it, it checks again so the tick can report it.
+    const resumed = fixture(false, false, { ...broken, active: false, nextRunAt: null });
+    expect((await resumed.call({ runAt: undefined })).status).toBe(200);
+    expect(resumed.update.mock.calls[0]![0].data.nextRunAt).toBeInstanceOf(Date);
+
+    const ending = fixture(false, false, {
+      ...broken,
+      webhookEnabled: false,
+      eventFilters: {},
+      endsAt: new Date(Date.now() + 86_400_000),
+    });
+    expect((await ending.call({ ...edit, name: "Renamed" })).status).toBe(200);
+
+    const scheduled = fixture(false, false, broken);
+    expect((await scheduled.call({ ...edit, crons: ["0 9 * * *"] })).status).toBe(400);
+    expect(scheduled.update).not.toHaveBeenCalled();
+  });
+
   it("keeps its watch baseline when the owner edits it", async () => {
     const { call, update } = fixture(false);
     expect((await call({ name: "Renamed" })).status).toBe(200);
     expect(update.mock.calls[0]![0].data).not.toHaveProperty("watchState");
+  });
+
+  it("re-arms a watch when its condition changes without clearing the last reading", async () => {
+    const nextRunAt = new Date(Date.now() + 60_000);
+    const { call, update } = fixture(false, false, {
+      crons: [],
+      active: true,
+      nextRunAt,
+      watch: { kind: "tool", tool: "list_items", track: ["id", "status"] },
+      eventFilters: { watch: { contains: ["invoice"] } },
+    });
+    expect(
+      (await call({ runAt: undefined, eventFilters: { watch: { contains: ["refund"] } } })).status,
+    ).toBe(200);
+    const [{ where, data }] = update.mock.calls[0]!;
+    expect(where.nextRunAt).toEqual(nextRunAt);
+    expect(data.nextRunAt).toBeInstanceOf(Date);
+    expect(data.nextRunAt).not.toEqual(nextRunAt);
+    expect(data).not.toHaveProperty("watchState");
   });
 
   const ownModel = {
@@ -638,8 +732,14 @@ describe("routines.update", () => {
 
 describe("routines.remove", () => {
   function fixture() {
-    const routine = { id: "routine-1", botId: "bot-1", spaceId: "space-1", userId: "user-a" };
-    const remove = vi.fn(async () => routine);
+    const routine = {
+      id: "routine-1",
+      botId: "bot-1",
+      spaceId: "space-1",
+      userId: "user-a",
+      handler: null,
+    };
+    const remove = vi.fn(async () => ({ count: 1 }));
     const cancel = vi.fn(async () => undefined);
     const router = createRouter({
       prisma: {
@@ -651,7 +751,7 @@ describe("routines.remove", () => {
               ? routine
               : null,
           ),
-          delete: remove,
+          deleteMany: remove,
         },
       },
       env: { sandboxProvider: "fake" },
@@ -681,7 +781,16 @@ describe("routines.remove", () => {
     await expect(as("user-a").routines.remove({ routineId: "routine-1" })).resolves.toEqual({
       ok: true,
     });
-    expect(remove).toHaveBeenCalledWith({ where: { id: "routine-1" } });
+    expect(remove).toHaveBeenCalledWith({
+      where: {
+        id: "routine-1",
+        spaceId: "space-1",
+        userId: "user-a",
+        botId: "bot-1",
+        handler: null,
+        bot: { archivedAt: null },
+      },
+    });
     expect(cancel).toHaveBeenCalledOnce();
   });
 });

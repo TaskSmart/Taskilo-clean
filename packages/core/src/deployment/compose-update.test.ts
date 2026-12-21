@@ -479,7 +479,8 @@ describe("update plans", () => {
     const remote = steps.find((step) => step.id === "remote");
     expect(remote?.args).toEqual(["remote", "set-url", "origin", repoUrl]);
     const recreate = steps.find((step) => step.id === "recreate");
-    expect(recreate?.args.some((arg) => arg.includes(repoUrl))).toBe(false);
+    expect(recreate?.args).toBeDefined();
+    expect(recreate?.args).not.toContainEqual(expect.stringContaining(repoUrl));
   });
 });
 
@@ -637,10 +638,13 @@ describe("managed env assignments", () => {
 describe("sidecar boundary validation", () => {
   it("normalizes a request the API already validated", () => {
     expect(
-      validateUpdateRequest({ repoUrl: "https://github.com/elie222/rakazo.git", branch: " main " }),
+      validateUpdateRequest({
+        repoUrl: "https://github.com/TaskSmart/Taskilo.git",
+        branch: " main ",
+      }),
     ).toEqual({
       request: {
-        repoUrl: "https://github.com/elie222/rakazo.git",
+        repoUrl: "https://github.com/TaskSmart/Taskilo.git",
         branch: "main",
         official: true,
       },

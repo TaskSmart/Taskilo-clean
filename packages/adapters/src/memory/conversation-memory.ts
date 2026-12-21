@@ -8,6 +8,7 @@ import { memoryRetainTurnJob } from "@rakazo/adapter-kit";
 import type { MessageBlock } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import {
+  coachImportKey,
   effectiveMemoryScope,
   isPartialReplyClientNonce,
   loadMessageAuthor,
@@ -190,7 +191,11 @@ export async function retainRunConversation(
 ): Promise<RetainTurnResult> {
   const done: RetainTurnResult = {};
   const run = await deps.prisma.run.findUnique({
-    where: { id: runId },
+    // A private Coach reply can include health information, even without a summary card.
+    where: {
+      id: runId,
+      bot: { agentImports: { none: { source: "template", importKey: coachImportKey } } },
+    },
     select: {
       id: true,
       spaceId: true,

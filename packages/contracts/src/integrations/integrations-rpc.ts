@@ -316,11 +316,19 @@ export const integrationsRpc = {
     ),
     set: oc
       .input(
-        approvalRuleWriteInput.extend({
-          effect: z.enum(["always_allow", "require_approval", "deny"]),
-          matchKind: z.enum(["tool", "connector", "site"]),
-          matchValue: z.string().trim().min(1),
-        }),
+        approvalRuleWriteInput
+          .extend({
+            effect: z.enum(["always_allow", "require_approval", "deny"]),
+            matchKind: ActionApprovalRuleSchema.shape.matchKind,
+            matchValue: z.string().trim().min(1),
+          })
+          .refine(
+            (rule) =>
+              rule.matchKind !== "category" ||
+              (rule.effect !== "always_allow" &&
+                ["email", "purchase"].includes(rule.matchValue.toLowerCase())),
+            { path: ["matchValue"], message: "Unsupported approval category" },
+          ),
       )
       .output(ActionApprovalRuleSchema),
     remove: oc
@@ -344,11 +352,18 @@ export const integrationsRpc = {
     get: oc.input(settingsScopeInput.optional()).output(ActionAutoReviewSettingsSchema),
     set: oc
       .input(
-        settingsScopeInput.extend({
-          mode: ApprovalModeSchema.optional(),
-          enabled: z.boolean().optional(),
-          skipApprovals: z.boolean().optional(),
-        }),
+        settingsScopeInput
+          .extend({
+            mode: ApprovalModeSchema.optional(),
+            enabled: z.boolean().optional(),
+            skipApprovals: z.boolean().optional(),
+          })
+          .refine(({ mode, enabled, skipApprovals }) =>
+            mode === undefined
+              ? enabled !== undefined || skipApprovals !== undefined
+              : (enabled === undefined || enabled === (mode === "auto")) &&
+                (skipApprovals === undefined || skipApprovals === (mode === "never")),
+          ),
       )
       .output(ActionAutoReviewSettingsSchema),
   },

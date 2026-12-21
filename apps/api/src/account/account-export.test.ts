@@ -44,6 +44,9 @@ const botRecord = (id: string): Extract<AccountExportRecord, { type: "bot" }> =>
   type: "bot",
   id,
   name: "Chief",
+  title: "",
+  selfUpdateInstructions: false,
+  instructionHistory: [],
   description: "",
   instructions: "Be brief",
   color: "blue",
@@ -79,6 +82,7 @@ function source(): AccountExportSource {
   ) => ({
     id,
     name: `Space ${id}`,
+    assertAccess: async () => {},
     createdAt,
     records: () => generate(records),
     artifacts: () =>
@@ -225,6 +229,67 @@ describe("account export archive", () => {
     expect(names).not.toContain(accountExportPaths.executables("space-b"));
   });
 
+  it.each([
+    "../escape",
+    "/absolute",
+    "nested/../../escape",
+    "windows\\escape",
+    "bad\0name",
+    "a//b",
+  ])("rejects unsafe workspace paths: %s", async (path) => {
+    const fakes = stores();
+    fakes.home.exportHome = async function* () {
+      yield { path, content: new Uint8Array(1) };
+    };
+    await expect(unzipStream(zipStream(accountArchiveFiles(source(), fakes)))).rejects.toThrow(
+      "Invalid workspace export path",
+    );
+  });
+
+  it("rechecks access after an artifact provider read before yielding its bytes", async () => {
+    const archive = source();
+    let allowed = true;
+    archive.spaces[0]!.assertAccess = async () => {
+      if (!allowed) throw new Error("revoked");
+    };
+    const fakes = stores();
+    fakes.artifacts.get = vi.fn(async () => {
+      allowed = false;
+      return new Uint8Array([1, 2, 3]);
+    });
+    await expect(unzipStream(zipStream(accountArchiveFiles(archive, fakes)))).rejects.toThrow(
+      "revoked",
+    );
+    expect(fakes.artifacts.get).toHaveBeenCalledOnce();
+  });
+
+  it("stops before requesting a workspace file after access is revoked", async () => {
+    const archive = source();
+    let allowed = true;
+    let homeReads = 0;
+    archive.spaces[0]!.assertAccess = async () => {
+      if (!allowed) throw new Error("revoked");
+    };
+    const fakes = stores();
+    fakes.home.exportHome = async function* () {
+      homeReads++;
+      yield { path: "secret.txt", content: new Uint8Array(1) };
+    };
+    const files = accountArchiveFiles(archive, fakes);
+    await files.next();
+    await files.next();
+    const artifact = (await files.next()).value!;
+    allowed = false;
+    await expect(
+      (async () => {
+        for await (const _ of artifact.data) {
+        }
+      })(),
+    ).rejects.toThrow("revoked");
+    await expect(files.next()).rejects.toThrow("revoked");
+    expect(homeReads).toBe(0);
+  });
+
   it("compresses files that start with zero bytes into data that reads back", async () => {
     // Leading zeros (fonts, many binary formats) let unpatched streaming deflate refer back
     // into its empty window, which every inflater rejects as an invalid distance.
@@ -236,7 +301,7 @@ describe("account export archive", () => {
 
   it("fails instead of writing an archive past the zip size limit", async () => {
     const reader = zipStream(accountArchiveFiles(source(), stores()), {
-      maxBytes: 200,
+      maxBytes: 1,
     }).getReader();
     await expect(
       (async () => {
@@ -245,21 +310,23 @@ describe("account export archive", () => {
     ).rejects.toThrow("zip size limit");
   });
 
-  it("reports a size-limit failure as a failure even after the request aborts", async () => {
+  it("stops an already aborted download before pulling its files", async () => {
     const error = vi.spyOn(getLogger(), "error");
+    const warn = vi.spyOn(getLogger(), "warn");
     const controller = new AbortController();
     controller.abort();
-    const reader = zipStream(accountArchiveFiles(source(), stores()), {
-      maxBytes: 200,
-      signal: controller.signal,
-    }).getReader();
-    await expect(
-      (async () => {
-        for (;;) if ((await reader.read()).done) return;
-      })(),
-    ).rejects.toThrow("zip size limit");
-    expect(error).toHaveBeenCalledWith("account.export.failed", expect.anything());
+    let pulled = false;
+    async function* files() {
+      pulled = true;
+      yield { path: "file", data: [new Uint8Array(1)] };
+    }
+    const reader = zipStream(files(), { signal: controller.signal }).getReader();
+    await expect(reader.read()).rejects.toThrow("aborted");
+    expect(pulled).toBe(false);
+    expect(error).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith("account.export.aborted", expect.anything());
     error.mockRestore();
+    warn.mockRestore();
   });
 
   it("reads only as fast as it is consumed, and stops when cancelled", async () => {

@@ -50,6 +50,16 @@ function chatHistory(texts: readonly string[]) {
 }
 
 describe("chat export", () => {
+  it("omits private Coach cards from the conversation export", () => {
+    const blocks: ThreadMessage["blocks"] = [
+      { kind: "coach_summary", view: "nutrition", date: "2026-01-01" },
+      { kind: "coach_check_in", check: "weekly", date: "2026-01-02" },
+    ];
+    expect(chatMarkdown("Conversation", [message({ blocks })], () => "Coach")).toBe(
+      "# Conversation\n",
+    );
+  });
+
   it("writes each message's sender, time, text and files, leaving out activity and receipts", () => {
     const markdown = chatMarkdown(
       "Launch\n# team",
@@ -129,6 +139,25 @@ describe("chat export", () => {
     ).toBe(
       ["Where first?", "- [ ] A. Email\n- [x] B. Calendar", "↻ **Daily digest** ⏸"].join("\n\n"),
     );
+  });
+
+  it("exports product details as text without loading remote content", () => {
+    const markdown = blocksMarkdown([
+      {
+        kind: "products",
+        items: [
+          {
+            title: "Trail [pack]",
+            price: "$40",
+            store: "The Outlet",
+            href: "https://store.example/pack",
+            images: ["https://store.example/pack.jpg"],
+          },
+        ],
+      },
+    ]);
+    expect(markdown).toContain("- Trail \\[pack\\]: $40 (The Outlet)");
+    expect(markdown).not.toContain("store.example");
   });
 
   it("writes visible key-value card lines", () => {

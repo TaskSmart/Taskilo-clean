@@ -55,8 +55,8 @@ describe("logo-derived avatar prototype", () => {
     expect(html).not.toContain("bot-avatar-body.png");
   });
 
-  it("leaves a manually selected shape intact", () => {
-    const html = renderToString(<BotAvatar color="#8B5CF6::shape_3" avatarSet="rakazo" />);
+  it("leaves a manually selected legacy shape intact", () => {
+    const html = renderToString(<BotAvatar color="#8B5CF6::shape_3" />);
     expect(html).toContain("rakazo-shape-avatar");
     expect(html).not.toContain("bot-avatar-body.png");
   });

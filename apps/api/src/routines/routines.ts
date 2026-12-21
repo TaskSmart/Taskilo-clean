@@ -12,8 +12,12 @@ import {
   routineGroupThreadId,
   routineRunModelPin,
 } from "@rakazo/adapters";
-import type { Actor, CreateRoutineInput, Routine } from "@rakazo/contracts";
-import { canonicalPiProviderId, RoutineEmailSendersSchema } from "@rakazo/contracts";
+import type { Actor, CreateRoutineInput, Routine, RoutineHandler } from "@rakazo/contracts";
+import {
+  canonicalPiProviderId,
+  RoutineEmailSendersSchema,
+  RoutineEventFiltersSchema,
+} from "@rakazo/contracts";
 import {
   ClientError,
   displayName,
@@ -23,7 +27,7 @@ import {
   routineScheduleDelayed,
 } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
-import { IsolationError } from "@rakazo/db";
+import { IsolationError, readJsonColumn, routineOpenTo, routinesOpenTo } from "@rakazo/db";
 import type { RouterDeps } from "../router.js";
 import type { RouterContext } from "../routes/context.js";
 
@@ -52,8 +56,13 @@ export function routineNextRunAt(input: CreateRoutineInput): Date | null {
   return nextRunAt;
 }
 
-export function routineRowData(actor: Actor, input: CreateRoutineInput, nextRunAt: Date | null) {
+export function routineRowData(
+  actor: Actor,
+  input: CreateRoutineInput & { handler?: RoutineHandler },
+  nextRunAt: Date | null,
+) {
   return {
+    handler: input.handler ?? null,
     spaceId: actor.spaceId,
     botId: input.botId,
     userId: actor.userId,
@@ -69,8 +78,10 @@ export function routineRowData(actor: Actor, input: CreateRoutineInput, nextRunA
     githubEnabled: input.githubEnabled,
     messageProvider: input.messageProvider,
     emailSenders: input.emailSenders,
+    eventFilters: input.eventFilters as Prisma.InputJsonValue,
     modelProvider: input.modelProvider,
     modelId: input.modelId,
+    modelCredentialId: input.modelCredentialId ?? null,
     thinkingLevel: input.thinkingLevel,
     ...(input.watch ? { watch: input.watch as Prisma.InputJsonValue } : {}),
     nextRunAt,
@@ -104,17 +115,21 @@ export function mapRoutine(row: {
   githubEnabled: boolean;
   messageProvider: string | null;
   emailSenders: string | null;
+  eventFilters: unknown;
   modelProvider: string | null;
   modelId: string | null;
+  modelCredentialId?: string | null;
   thinkingLevel: string | null;
   watch: unknown;
   watchState: unknown;
+  handler?: string | null;
   lastRunAt: Date | null;
   nextRunAt: Date | null;
   endsAt: Date | null;
   createdAt: Date;
 }): Routine {
   return {
+    builtIn: Boolean(row.handler),
     id: row.id,
     botId: row.botId,
     name: row.name,
@@ -128,8 +143,15 @@ export function mapRoutine(row: {
     githubEnabled: row.githubEnabled,
     messageProvider: row.messageProvider,
     emailSenders: RoutineEmailSendersSchema.safeParse(row.emailSenders).data ?? null,
+    eventFilters: readJsonColumn(
+      RoutineEventFiltersSchema,
+      row.eventFilters,
+      { table: "routines", column: "eventFilters", id: row.id },
+      { fallback: {} },
+    ),
     modelProvider: row.modelProvider ? canonicalPiProviderId(row.modelProvider) : null,
     modelId: row.modelId ?? null,
+    modelCredentialId: row.modelCredentialId ?? null,
     thinkingLevel: (row.thinkingLevel as Routine["thinkingLevel"]) ?? null,
     watch: parseRoutineWatch(row.watch),
     watchState: parseRoutineWatchState(row.watchState),
@@ -145,6 +167,7 @@ export function mapRoutine(row: {
 }
 
 type RoutineRow = Parameters<typeof mapRoutine>[0] & {
+  handler: string | null;
   userId: string;
   threadId: string | null;
   computerPromptHash: string | null;
@@ -214,10 +237,11 @@ async function computerSwitches(
 export async function routineViews(
   deps: RoutineViewDeps,
   actor: Actor,
-  rows: RoutineRow[],
+  stored: RoutineRow[],
 ): Promise<Routine[]> {
-  if (rows.length === 0) return [];
   const { prisma } = deps;
+  const rows = await routinesOpenTo(prisma, actor, stored);
+  if (rows.length === 0) return [];
   const computer = await computerSwitches(deps, actor, rows);
   const owners = await prisma.spaceMember.findMany({
     where: { spaceId: actor.spaceId, userId: { in: [...new Set(rows.map((row) => row.userId))] } },
@@ -298,7 +322,9 @@ export async function routineTestTarget(
   const routine = await prisma.routine.findFirst({
     where: { id: routineId, spaceId: actor.spaceId },
   });
-  if (!routine) throw new IsolationError();
+  if (!routine || !(await routineOpenTo(prisma, actor, routine))) throw new IsolationError();
+  if (routine.handler)
+    throw new ClientError("BAD_REQUEST", "A built-in check runs only on its schedule.");
   const bot = await repos.getBot(actor, routine.botId);
   if (!bot.thread) throw new IsolationError();
   return { routine, botId: bot.id, threadId: bot.thread.id };
@@ -374,7 +400,7 @@ export async function createRoutineTestRun(
   });
   const currentModel = await tx.routine.findUnique({
     where: { id: routine.id },
-    select: { modelProvider: true, modelId: true, thinkingLevel: true },
+    select: { modelProvider: true, modelId: true, modelCredentialId: true, thinkingLevel: true },
   });
   if (!currentModel) throw new IsolationError();
   return tx.run.create({

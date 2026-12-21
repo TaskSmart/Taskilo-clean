@@ -24,10 +24,20 @@ import {
   workspaceSaveLimits,
 } from "@rakazo/adapters";
 import type { OidcConfig, SocialAuthConfig } from "@rakazo/auth";
+
 import { oidcAuthorizationParams, socialAuthFromFields } from "@rakazo/auth";
+
 import type { LabFeature, MinimumClientBuilds, NavLink } from "@rakazo/contracts";
-import { isPrivateNetworkHost, parseMinimumClientBuilds, parseNavLinks } from "@rakazo/contracts";
+
+import {
+  isPrivateNetworkHost,
+  normalizePhoneProxyOrigin,
+  parseMinimumClientBuilds,
+  parseNavLinks,
+} from "@rakazo/contracts";
+
 import { parseCrispWebsiteId } from "@rakazo/contracts/content-security-policy";
+
 import {
   attachmentCountFromEnv,
   parseEnvFlag,
@@ -35,10 +45,12 @@ import {
   SIGNUPS_ENABLED_VALUES,
   uploadSizeFromEnv,
 } from "@rakazo/core";
+
 import {
   MAX_SANDBOX_COMMAND_TIMEOUT_MS,
   sandboxCommandTimeoutExceedsMax,
 } from "@rakazo/core/node/sandbox-command";
+
 import {
   resolveAuthSecret,
   resolveContentEncryption,
@@ -46,148 +58,294 @@ import {
   resolveScreenProxySecret,
   resolveSupervisorToken,
 } from "@rakazo/core/node/secrets-guard";
+
 import { getLogger, monitoringPseudonymSecret } from "@rakazo/logging";
+
 import type { CreditCode } from "./billing/credit-codes.js";
+
 import { parseCreditCodes } from "./billing/credit-codes.js";
+
 import type { DeploymentVoice } from "./voice/deployment-config.js";
+
 import { deploymentVoiceFromEnv } from "./voice/deployment-config.js";
+import type { DeploymentLiveVoice } from "./voice/live-config.js";
+import { deploymentLiveVoiceFromEnv } from "./voice/live-config.js";
 
 export { resolveCloudAgentProvider, resolveSandboxProvider } from "@rakazo/adapters";
 
 export interface AppEnv extends MessagingEnvironmentValues {
   deploymentVoice?: DeploymentVoice;
+  deploymentLiveVoice?: DeploymentLiveVoice;
+
   passwordAuth?: boolean;
+
   /** Opt-in Have I Been Pwned check for new passwords. Default off: it calls an outside service. */
   breachedPasswordCheck?: boolean;
+
   oidc?: OidcConfig;
+
   /** Google and Apple sign-in. Absent when neither provider is configured. */
   social?: SocialAuthConfig;
+
   /** Bearer token the identity provider presents to provision accounts over SCIM. */
   scimBearerToken?: string;
+
   nodeEnv: string;
+
   desktopStackToken?: string;
+  desktopPhonePairing?: boolean;
+  phonePairingOrigin?: string;
+
   databaseUrl: string;
+
   realtimeDatabaseUrl: string;
+
   authSecret: string;
+
   authUrl: string;
+
   webOrigin: string;
+
   /** Extra browser origins trusted for sign-in and CORS, from `RAKAZO_EXTRA_AUTH_ORIGINS`. */
   extraAuthOrigins: string[];
-  /** `<TEAM_ID>.<bundle id>` of iOS apps that may use this domain's passkeys. */
-  passkeyAppleAppIds: string[];
-  /** SHA-256 signing certificate fingerprints of Android apps that may use this domain's passkeys. */
-  passkeyAndroidCertFingerprints: string[];
+
+  passkeyAppleAppIds?: string[];
+
+  passkeyAndroidCertFingerprints?: string[];
+
+  passkeyAndroidPackage?: string;
+
   privacyPolicyUrl?: string;
+
   apiUrl: string;
+
   /** The public origin outside services post webhooks to, when an ingress provider publishes one. */
   publishedInboundOrigin?: string;
+
   apiHost: string;
-  /** Proxies whose forwarded client address is believed; empty means local networks. */
+
+  userDeviceInternalUrl?: string;
+
   trustedProxies: string[];
+
   clientIpHeader: string;
+
   signupsEnabled: string | undefined;
+
   signupAllowlist: string | undefined;
+
   encryptionKey: string;
+
   contentEncryption: boolean;
+
   dataDir: string;
+
   /** Opt-in Pi JSONL session recording under DATA_DIR/pi-sessions. Default off. */
   piSessionRecording: boolean;
+
   /** Labs features this deployment turns on for every account. */
   deploymentLabs: LabFeature[];
+
   /** USER_DEVICES_ENABLED=false stops users connecting their own computers. Default on. */
   userDevicesEnabled: boolean;
+
   /** COMPUTER_SETTINGS_ENABLED=true lets Settings choose where computers run. Default off. */
   computerSettingsEnabled: boolean;
+
   /** Operator menu links that frame a same-origin page (RAKAZO_NAV_LINKS). */
   navLinks?: NavLink[];
+
   /** Verified accounts that review plugin submissions, add stdio MCP servers, and grant access
    * (RAKAZO_ADMIN_EMAILS), lowercased. */
   adminEmails: string[];
+  adminDashboardEmail?: string;
+
+  adminDashboardOrigin?: string;
+  adminDashboardProxyToken?: string;
+
   /** Codes an account owner redeems once for free credits (CREDIT_CODES), keyed by code. */
   creditCodes: Map<string, CreditCode>;
+
   phoneCallsEnabled: boolean;
+
   phoneCallRingSeconds: number;
+
   phoneCallCooldownMinutes: number;
+
   maxUploadSizeBytes: number;
+
   /** What one computer save may copy; the worker reads the same setting. */
   workspaceSaveLimits: WorkspaceExportLimits;
+
   maxAttachmentsPerMessage: number;
-  /** Bot replies longer than this are read aloud as a summary; unset reads every reply in full. */
-  voiceSummaryMinChars: number | undefined;
+
+  voiceSummaryMinChars?: number;
+
   sandboxSupervisorUrl: string;
+
   sandboxSupervisorToken: string | undefined;
+
   screenProxySecret: string;
+
   sandboxProvider: string;
+
   cloudAgentProvider: string;
+
   cloudAgentSpaceId: string | undefined;
+
   cursorApiKey: string | undefined;
+
   /** Raw PAYMENT_WALLET_* values; createPaymentWalletProvider resolves them. */
   paymentWalletProvider: string | undefined;
+
   paymentWalletClientId: string | undefined;
+
   agentRuntime: string;
+
   deploymentModelKey: string | undefined;
+
   /** The deployment default model can run; see resolveDeploymentModel. */
   deploymentModelConfigured: boolean;
+
   /** The deployment default model runs on the host's credentials rather than a key. */
   deploymentModelHostCredentials: boolean;
+
+  /** False on managed Taskilo plans so customers never handle provider credentials. */
+  userModelCredentialsEnabled: boolean;
+
+  boxApiKey?: string;
+
+  boxApiUrl?: string;
+
   /** Every computer provider's options, read through the provider's own environment bindings. */
   sandboxOptions: SandboxProviderOptions;
+
   composioApiKey: string | undefined;
+
   /** Optional integrations.sh-compatible catalog base URL. */
   integrationsCatalogUrl: string | undefined;
+
   pipedreamClientId: string | undefined;
+
   pipedreamClientSecret: string | undefined;
+
   pipedreamProjectId: string | undefined;
+
   pipedreamEnvironment: "development" | "production";
+
   expoAccessToken: string | undefined;
+
   apnsVoip?: ApnsVoipConfig;
+
   smtpUrl: string | undefined;
+
   botEmailSmtpUrl?: string;
+
   emailProvider?: string;
+
   emailApiKey?: string;
+
   emailFrom: string | undefined;
+
+  betaAccessEnabled?: boolean;
+
+  betaChallengeRequired?: boolean;
+
+  botChallengeSecret?: string;
+
+  iosBetaUrl?: string;
+
+  androidBetaUrl?: string;
+
   emailReplyTo?: string;
+
   /** Mail to bots' addresses, posted by a relay; off unless the domain and secret are both set. */
-  inboundEmail?: { domain: string; secret: string };
+  inboundEmail?: {
+    domain: string;
+    secret: string;
+  };
+
   /** Billing turns on only when all three are set; self-hosted installs leave them unset. */
   stripeSecretKey: string | undefined;
+
   stripeWebhookSecret: string | undefined;
+
   stripePriceId: string | undefined;
+
   /** Reports signups and plan payments to the affiliate program; off when unset. */
   dubApiKey: string | undefined;
+
   emailEmulator: boolean;
+
   billingEmulator: boolean;
+
   /** A/B tests this deployment runs, by key; none by default. */
   experiments: string | undefined;
+
   slackClientId?: string;
+
   slackClientSecret?: string;
+
   /** Unknown chat senders auto-provision their own accounts when true. */
   messagingOpenSignup: boolean;
+
   /** Bot that owns team/external chat rooms on the messaging surface. */
   teamChatBotId: string | undefined;
+
   /** Optional model override for ambient engagement judging. */
   teamChatJudgeProvider: string | undefined;
+
   teamChatJudgeModel: string | undefined;
+
   defaultProvider: string;
+
   defaultModel: string;
+
   wakeupDriver: string;
+
   mcpStdioEnabled: boolean;
+
   mcpStdioAllowedCommands: string[];
+
   mcpStdio: ReturnType<typeof mcpStdioOptionsFromEnv>;
+
   /** Deployment-owner escape for remote MCP on RFC1918 / Docker-network hosts. */
   mcpAllowPrivateEndpoint: boolean;
+
   port: number;
+
   gitSha: string | undefined;
+
+  /** Private Compose control-network URL for the opt-in updater sidecar. */
+  updaterUrl: string | undefined;
+
+  /** Bearer shared with the updater; never sent to the browser. */
+  updaterToken: string | undefined;
+
+  /** Current application image tag; used for compose manual-upgrade command selection. */
+  imageTag: string | undefined;
+
   /** Oldest client build per kind the API still serves (RAKAZO_MIN_CLIENT_BUILD). */
   minimumClientBuilds?: MinimumClientBuilds;
+
   /** Browser error reporting, served to the web app at runtime. The DSN is public by design. */
   browserMonitoring:
-    | { dsn: string; environment?: string; release?: string; pseudonymSecret?: string }
+    | {
+        dsn: string;
+        environment?: string;
+        release?: string;
+        pseudonymSecret?: string;
+      }
     | undefined;
+
   /** Crisp chat on the paywall, for the hosted service; self-hosted installs leave it unset. */
   crispWebsiteId?: string | null;
+
   /** DEMO_ACCOUNT_EMAIL and DEMO_ACCOUNT_PASSWORD, published to sign-in; only for throwaway demo servers. */
-  demoAccount?: { email: string; password: string } | null;
+  demoAccount?: {
+    email: string;
+    password: string;
+  } | null;
 }
 
 /** Overrides win key by key inside `sandboxOptions`, so a partial one keeps the rest of the environment's. */
@@ -277,6 +435,12 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
   const sandboxProvider = resolveSandboxProvider(source);
   const cloudAgentProvider = resolveCloudAgentProvider(source);
   const deploymentModel = resolveDeploymentModel(source);
+  const userModelCredentialsEnabled = source.USER_MODEL_CREDENTIALS_ENABLED !== "false";
+  if (!userModelCredentialsEnabled && !deploymentModel.configured) {
+    throw new Error(
+      "USER_MODEL_CREDENTIALS_ENABLED=false requires a deployment-wide model credential",
+    );
+  }
   let sandboxOptions: SandboxProviderOptions | undefined;
   return {
     passwordAuth,
@@ -288,16 +452,21 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     databaseUrl: required(source, "DATABASE_URL"),
     realtimeDatabaseUrl: source.REALTIME_DATABASE_URL ?? required(source, "DATABASE_URL"),
     desktopStackToken: optional(source.RAKAZO_DESKTOP_STACK_TOKEN),
+    desktopPhonePairing: source.RAKAZO_DESKTOP_PHONE_PAIRING === "true",
+    phonePairingOrigin:
+      normalizePhoneProxyOrigin(source.RAKAZO_PHONE_PAIRING_ORIGIN ?? "") ?? undefined,
     authSecret,
     authUrl: absoluteHttpOrigin(source.BETTER_AUTH_URL, webOrigin, "BETTER_AUTH_URL"),
     webOrigin,
     extraAuthOrigins: parseExtraAuthOrigins(source.RAKAZO_EXTRA_AUTH_ORIGINS),
     passkeyAppleAppIds: list(source.PASSKEY_APPLE_APP_IDS),
+    passkeyAndroidPackage: androidPackage(source.PASSKEY_ANDROID_PACKAGE),
     passkeyAndroidCertFingerprints: androidCertFingerprints(source.PASSKEY_ANDROID_CERT_SHA256),
     privacyPolicyUrl: optional(source.PRIVACY_POLICY_URL),
     ...messagingEnvFromProcess(source),
     apiUrl: source.API_URL ?? "http://127.0.0.1:3100",
     publishedInboundOrigin: inboundOrigin(source),
+    userDeviceInternalUrl: source.USER_DEVICE_INTERNAL_URL,
     apiHost: source.API_HOST ?? "127.0.0.1",
     trustedProxies: (source.TRUSTED_PROXIES ?? "")
       .split(/[\s,]+/)
@@ -315,6 +484,11 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     computerSettingsEnabled: source.COMPUTER_SETTINGS_ENABLED === "true",
     navLinks: parseNavLinks(source.RAKAZO_NAV_LINKS),
     adminEmails: list(source.RAKAZO_ADMIN_EMAILS).map((email) => email.toLowerCase()),
+    adminDashboardEmail: source.ADMIN_DASHBOARD_EMAIL?.trim().toLowerCase() || undefined,
+    adminDashboardOrigin: source.ADMIN_DASHBOARD_ORIGIN
+      ? absoluteHttpOrigin(source.ADMIN_DASHBOARD_ORIGIN, "", "ADMIN_DASHBOARD_ORIGIN")
+      : undefined,
+    adminDashboardProxyToken: source.ADMIN_DASHBOARD_PROXY_TOKEN,
     creditCodes: parseCreditCodes(source.CREDIT_CODES),
     ...phoneCallSettings(source),
     maxUploadSizeBytes: uploadSizeFromEnv(source),
@@ -324,6 +498,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
       source.DEPLOYMENT_VOICE,
       source.MCP_ALLOW_PRIVATE_ENDPOINT === "true",
     ),
+    deploymentLiveVoice: deploymentLiveVoiceFromEnv(source.DEPLOYMENT_LIVE_VOICE),
     voiceSummaryMinChars: voiceSummaryMinCharsFromEnv(source.VOICE_SUMMARY_MIN_CHARS),
     sandboxSupervisorUrl: source.SANDBOX_SUPERVISOR_URL ?? "http://127.0.0.1:7091",
     sandboxSupervisorToken:
@@ -337,6 +512,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     paymentWalletClientId: optional(source.PAYMENT_WALLET_CLIENT_ID),
     agentRuntime: source.AGENT_RUNTIME ?? "pi",
     // Provider, model and key resolve together: see resolveDeploymentModel.
+    userModelCredentialsEnabled,
     deploymentModelKey: deploymentModel.key,
     deploymentModelConfigured: deploymentModel.configured,
     deploymentModelHostCredentials: deploymentModel.hostCredentials,
@@ -358,6 +534,11 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     botEmailSmtpUrl: optional(source.BOT_EMAIL_SMTP_URL),
     emailProvider: optional(source.EMAIL_PROVIDER),
     emailApiKey: optional(source.EMAIL_API_KEY),
+    betaAccessEnabled: source.BETA_ACCESS_ENABLED === "true",
+    betaChallengeRequired: source.NODE_ENV === "production",
+    botChallengeSecret: optional(source.BOT_CHALLENGE_SECRET),
+    iosBetaUrl: optional(source.TASKILO_IOS_BETA_URL),
+    androidBetaUrl: optional(source.TASKILO_ANDROID_BETA_URL),
     emailFrom: optional(source.EMAIL_FROM),
     emailReplyTo: optional(source.EMAIL_REPLY_TO),
     inboundEmail: inboundEmailFromEnv(source),
@@ -389,6 +570,9 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     minimumClientBuilds: parseMinimumClientBuilds(source.RAKAZO_MIN_CLIENT_BUILD),
     browserMonitoring: browserMonitoringFromEnv(source),
     crispWebsiteId: parseCrispWebsiteId(source.CRISP_WEBSITE_ID),
+    updaterUrl: optional(source.RAKAZO_UPDATER_URL),
+    updaterToken: optional(source.RAKAZO_UPDATER_TOKEN),
+    imageTag: optional(source.RAKAZO_IMAGE_TAG),
     demoAccount: demoAccountFromEnv(source),
   };
 }
@@ -480,15 +664,25 @@ function list(value: string | undefined): string[] {
   return (value ?? "").split(/[\s,]+/).filter(Boolean);
 }
 
-/** SHA-256 signing certificate fingerprints, normalized to the `AA:BB:…` form Digital Asset Links uses. */
+function androidPackage(value: string | undefined): string | undefined {
+  const name = optional(value);
+  if (name && !/^[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+$/.test(name)) {
+    throw new Error("PASSKEY_ANDROID_PACKAGE must be a single Android application ID");
+  }
+  return name;
+}
+
+/** Normalize only explicitly configured Android app signing certificates. */
 function androidCertFingerprints(value: string | undefined): string[] {
-  return list(value).map((fingerprint) => {
-    const hex = fingerprint.replace(/:/g, "");
-    if (!/^[0-9a-f]{64}$/i.test(hex)) {
-      throw new Error("PASSKEY_ANDROID_CERT_SHA256 must list SHA-256 fingerprints");
-    }
-    return hex.toUpperCase().match(/../g)!.join(":");
-  });
+  return (value ?? "")
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .map((fingerprint) => {
+      const hex = fingerprint.replace(/:/g, "");
+      if (!/^[0-9a-f]{64}$/i.test(hex))
+        throw new Error("PASSKEY_ANDROID_CERT_SHA256 must list SHA-256 fingerprints");
+      return hex.toUpperCase().match(/../g)!.join(":");
+    });
 }
 
 function demoAccountFromEnv(source: NodeJS.ProcessEnv) {

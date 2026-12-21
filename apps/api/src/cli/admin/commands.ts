@@ -4,6 +4,7 @@ import { accountDeleteCommand } from "./account-delete.js";
 import type { AdminCommand, AdminContext, AdminResult } from "./admin-command.js";
 import { billingCancelCommand, billingRefundCommand } from "./billing-commands.js";
 import { botWebhookKeyCommand } from "./bot-webhook-key.js";
+import { paypalSandboxCommand } from "./paypal-sandbox-command.js";
 import { webhooksCheckCommand, webhooksUnpublishCommand } from "./webhooks-commands.js";
 
 export const ADMIN_COMMANDS: readonly AdminCommand[] = [
@@ -11,6 +12,7 @@ export const ADMIN_COMMANDS: readonly AdminCommand[] = [
   accountDeleteCommand,
   billingCancelCommand,
   billingRefundCommand,
+  paypalSandboxCommand,
   botWebhookKeyCommand,
   webhooksCheckCommand,
   webhooksUnpublishCommand,

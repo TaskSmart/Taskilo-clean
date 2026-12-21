@@ -80,6 +80,12 @@ describe("withShellOverlay", () => {
 });
 
 describe("shellOverlaySearch", () => {
+  it("keeps the sandbox result when the landing redirect opens Billing", () => {
+    expect(shellOverlaySearch(new URLSearchParams("?settings=billing&sandboxCheckout=paid"))).toBe(
+      "?settings=billing&sandboxCheckout=paid",
+    );
+  });
+
   it("carries only the overlay into a redirect", () => {
     expect(shellOverlaySearch(new URLSearchParams("?m=msg_1&settings=voice"))).toBe(
       "?settings=voice",

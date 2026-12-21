@@ -1,28 +1,56 @@
 import { createHash } from "node:crypto";
+
 import { copyFile, lstat, mkdir, readFile } from "node:fs/promises";
+
 import { createServer } from "node:net";
+
 import path from "node:path";
-import type { DesktopLocalStackState } from "@rakazo/contracts";
+
+import type { DesktopLocalStackState, DesktopPhoneAccessConfig } from "@rakazo/contracts";
+
 import { t } from "../i18n.js";
+
 import { readPrivateFile, writePrivateFile } from "../setup/setup-store.js";
+
 import type { DockerFailureKind, RunDocker, RunDockerResult } from "./docker-cli.js";
+
 import {
   classifyDockerFailure,
   composeSupportsWaitTimeout,
   dockerSpawnEnv,
   resolveDockerBinary,
 } from "./docker-cli.js";
+import {
+  DEFAULT_PHONE_ACCESS,
+  detectLanIpv4,
+  mergeCommaList,
+  phoneAccessStackEnv,
+  phoneAccessStackIdentity,
+  readPhoneAccessConfig,
+  recordAppliedLanBind,
+} from "./phone-access.js";
 
 export const STACK_DIR_NAME = "stack";
+
 export const STACK_PROJECT_NAME = "rakazo-desktop";
+
 export const STACK_COMPOSE_FILE = "docker-compose.images.yml";
+
 export const STACK_ENV_TEMPLATE = ".env.images.example";
+
 export const STACK_ENV_FILE = ".env";
+
 export const STACK_WEB_URL_FILE = ".desktop-web-url";
+
 export const STACK_HOST_CONFIG_FILE = ".desktop-host-config";
+const STACK_PHONE_ACCESS_APPLIED_FILE = ".desktop-phone-access-applied";
+
 export const STACK_TOKEN_FILE = ".desktop-stack-token";
+
 export const STACK_OUTPUT_LINES = 20;
-export const STACK_HEALTH_TIMEOUT_MS = 120_000;
+
+export const STACK_HEALTH_TIMEOUT_MS = 120000;
+
 export const COMPOSE_WAIT_TIMEOUT_S = 300;
 
 export async function readStackWebUrl(dir: string, fallback: string): Promise<string> {
@@ -51,6 +79,7 @@ function bindLoopback(port: number): Promise<number> {
 }
 
 /** Docker owns the final bind; a racing listener is handled by bounded up retries. */
+/** Docker owns the final bind; a racing listener is handled by bounded up retries. */
 export function allocateLoopbackPort(): Promise<number> {
   return bindLoopback(0);
 }
@@ -62,15 +91,25 @@ export function portFreeOnLoopback(port: number): Promise<boolean> {
   );
 }
 
-const HEALTH_POLL_INTERVAL_MS = 2_000;
-const COMPOSE_VERSION_TIMEOUT_MS = 15_000;
-const DOCKER_INFO_TIMEOUT_MS = 20_000;
-const PULL_TIMEOUT_MS = 30 * 60_000;
-const UP_TIMEOUT_MS = (COMPOSE_WAIT_TIMEOUT_S + 60) * 1_000;
-const LOGS_TIMEOUT_MS = 15_000;
-const STOP_TIMEOUT_MS = 90_000;
+const HEALTH_POLL_INTERVAL_MS = 2000;
+
+const COMPOSE_VERSION_TIMEOUT_MS = 15000;
+
+const DOCKER_INFO_TIMEOUT_MS = 20000;
+
+const DOCKER_READINESS_TIMEOUT_MS = 6000;
+
+const PULL_TIMEOUT_MS = 30 * 60000;
+
+const UP_TIMEOUT_MS = (COMPOSE_WAIT_TIMEOUT_S + 60) * 1000;
+
+const LOGS_TIMEOUT_MS = 15000;
+
+const STOP_TIMEOUT_MS = 90000;
+
 /** After this long, a Docker app setup opened has likely quit or is waiting on the person. */
-const DOCKER_APP_START_GRACE_MS = 90_000;
+const DOCKER_APP_START_GRACE_MS = 90000;
+
 const MAX_STACK_TOKEN_BYTES = 1024;
 
 /** The compose project lives under the app's user data, next to the `.env` it generates. */
@@ -113,6 +152,7 @@ const GENERATED_SECRETS: Record<string, number> = {
   SCREEN_PROXY_SECRET: 32,
   SANDBOX_SUPERVISOR_TOKEN: 32,
 };
+
 const LAUNCH_SUPPLIED = ["RAKAZO_IMAGE_TAG", "RAKAZO_COMPUTER_IMAGE_TAG"];
 
 /**
@@ -164,6 +204,7 @@ export function missingStackSecrets(env: string, randomHex: (bytes: number) => s
     .join("");
 }
 
+/** Keeps an existing regular `.env`, but replaces a final symlink instead of trusting its target. */
 /**
  * Keeps an existing regular `.env` (appending only secrets added since it was
  * created), but replaces a final symlink instead of trusting its target.
@@ -211,17 +252,47 @@ export async function ensureStackToken(
 }
 
 export type LocalStackEvent =
-  | { type: "check-start" }
-  | { type: "docker-missing"; message: string }
-  | { type: "docker-not-running"; message: string }
-  | { type: "prepare" }
-  | { type: "pull-start" }
-  | { type: "up-start" }
-  | { type: "wait-start" }
-  | { type: "output"; line: string }
-  | { type: "download"; name: string; bytes: number; total: number }
-  | { type: "ready" }
-  | { type: "failed"; message: string; output?: string[] };
+  | {
+      type: "check-start";
+    }
+  | {
+      type: "docker-missing";
+      message: string;
+    }
+  | {
+      type: "docker-not-running";
+      message: string;
+    }
+  | {
+      type: "prepare";
+    }
+  | {
+      type: "pull-start";
+    }
+  | {
+      type: "up-start";
+    }
+  | {
+      type: "wait-start";
+    }
+  | {
+      type: "output";
+      line: string;
+    }
+  | {
+      type: "download";
+      name: string;
+      bytes: number;
+      total: number;
+    }
+  | {
+      type: "ready";
+    }
+  | {
+      type: "failed";
+      message: string;
+      output?: string[];
+    };
 
 export function initialStackState(imageTag: string): DesktopLocalStackState {
   return { phase: "idle", message: null, output: [], layerBytes: {}, layerTotals: {}, imageTag };
@@ -229,6 +300,7 @@ export function initialStackState(imageTag: string): DesktopLocalStackState {
 
 /** `COMPOSE_PROGRESS=plain` reports a layer's downloaded size and never its total. */
 const PULL_PROGRESS = /^\s*(\S+)\s+Downloading\s+([\d.]+)\s*([kKMG]?B)\b/;
+
 const BYTE_UNITS: Record<string, number> = { B: 1, kB: 1e3, MB: 1e6, GB: 1e9 };
 
 /** Layers report a growing size, so the largest value seen for a layer is what it has pulled. */
@@ -316,6 +388,7 @@ const dockerGroupHint = () =>
   t(
     "This user cannot access Docker. Add it to the docker group (sudo usermod -aG docker $USER), then sign out and back in.",
   );
+
 export const startInterrupted = () => t("The start was interrupted. Retry to continue.");
 
 /** Docker output may contain paths and hostnames, so the person only ever sees these. */
@@ -326,29 +399,23 @@ export function stackFailureMessage(
 ): string {
   switch (kind) {
     case "image-not-found":
-      return t("Images for {tag} are not published yet. Try again in a few minutes.", {
-        tag: imageTag,
-      });
+      return `Images for ${imageTag} are not published yet. Try again in a few minutes.`;
     case "port-in-use":
-      return t("Could not bind a local port after retrying. Retry to choose another port.");
+      return "Could not bind a local port after retrying. Retry to choose another port.";
     case "address-pool-exhausted":
-      return t(
-        "Docker has no free network address pools. Remove unused Docker networks or expand Docker’s address pools, then retry.",
-      );
+      return "Docker has no free network address pools. Remove unused Docker networks or expand Docker’s address pools, then retry.";
     case "network":
-      return t("Could not reach the image registry. Check the internet connection, then retry.");
+      return "Could not reach the image registry. Check the internet connection, then retry.";
     case "daemon-down":
-      return t("Docker stopped answering. Start Docker, then retry.");
+      return "Docker stopped answering. Start Docker, then retry.";
     case "socket-permission":
       return dockerGroupHint();
     case "compose-missing":
-      return t(
-        "Docker Compose is missing. Install Docker Desktop or the docker-compose-plugin, then retry.",
-      );
+      return "Docker Compose is missing. Install Docker Desktop or the docker-compose-plugin, then retry.";
     case "other":
       return phase === "pulling"
-        ? t("Downloading Rakazo images failed. Check the output below, then retry.")
-        : t("Rakazo services did not start. Check the output below, then retry.");
+        ? "Downloading Taskilo images failed. Check the output below, then retry."
+        : "Taskilo services did not start. Check the output below, then retry.";
   }
 }
 
@@ -362,27 +429,50 @@ function interrupted(signal: AbortSignal, result: RunDockerResult): boolean {
 }
 
 export interface LocalStackDeps {
-  hostComputer?: { url: string; token: string };
+  hostComputer?: {
+    url: string;
+    token: string;
+  };
+
   platform: string;
+
   env: NodeJS.ProcessEnv;
+
+  runtimeEnvironment?: Record<string, string>;
+
   exists: (file: string) => boolean;
+
   run: RunDocker;
+
   /** Starts the app that owns `binary` (Docker Desktop, OrbStack); resolves to its name, or null. */
-  launchDockerApp?: (binary: string) => Promise<string | null>;
+  launchDockerApp?: (binary: string, reveal: boolean) => Promise<string | null>;
+
   now?: () => number;
+
   stackDir: string;
+
   resourceDir: string;
+
   localWebUrl: string;
+
   allocatePort?: () => Promise<number>;
+
   imageTag: string;
+
   /** Returns the authenticated running image tag, or null for any other listener. */
   probe: (url: string, signal: AbortSignal, token: string) => Promise<string | null>;
+
   randomHex: (bytes: number) => string;
+
   /** Called on every state change so the setup window is pushed progress instead of polling for it. */
   onState?: (state: DesktopLocalStackState) => void;
+  detectLanIp?: () => string | null;
+
   /** Called when a reuse probe confirms a running stack without a phase change, so dependent UI can refresh. */
   onReuseConfirmed?: () => void;
+
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+
   healthTimeoutMs?: number;
 }
 
@@ -393,7 +483,7 @@ export interface StackController {
   matchesDesiredStack(): Promise<boolean>;
   /** True while a stack this app manages may still be running, so the menu offers its off-switch. */
   managedStackRunning(): boolean;
-  start(): Promise<DesktopLocalStackState>;
+  start(retryRuntime?: boolean): Promise<DesktopLocalStackState>;
   stop(): Promise<DesktopLocalStackState>;
   abort(): void;
 }
@@ -426,7 +516,6 @@ export abstract class StackLifecycle implements StackController {
   private ticket = 0;
   /** Starts ticketed at or below this were superseded by a later stop and must not run. */
   private voidBefore = 0;
-
   constructor(
     imageTag: string,
     webUrl: string,
@@ -435,21 +524,17 @@ export abstract class StackLifecycle implements StackController {
     this.current = initialStackState(imageTag);
     this.currentWebUrl = webUrl;
   }
-
   abstract matchesDesiredStack(): Promise<boolean>;
   abstract managedStackRunning(): boolean;
   protected abstract attempt(signal: AbortSignal): Promise<void>;
   protected abstract attemptFailed(error: unknown, signal: AbortSignal): Promise<void>;
   protected abstract shutdown(): Promise<void>;
-
   webUrl(): string {
     return this.currentWebUrl;
   }
-
   state(): DesktopLocalStackState {
     return this.current;
   }
-
   /**
    * Idempotent while a start is in flight; otherwise begins a fresh attempt from any
    * phase, after any stop still running so a start and a stop never overlap.
@@ -465,17 +550,14 @@ export abstract class StackLifecycle implements StackController {
     this.running = attempt;
     return attempt;
   }
-
   /** True while a stop is tearing the stack down, so a probe's answer would already be stale. */
   protected stopInFlight(): boolean {
     return this.stopping !== null;
   }
-
   /** Cancels the in-flight step; whatever already started keeps running. */
   abort() {
     this.inFlight?.abort();
   }
-
   stop(): Promise<DesktopLocalStackState> {
     this.voidBefore = this.ticket;
     // Join a stop already running unless a start was queued behind it; the latest
@@ -495,17 +577,14 @@ export abstract class StackLifecycle implements StackController {
     this.stopping = stopping;
     return stopping;
   }
-
   protected push(event: LocalStackEvent) {
     this.setState(reduceStackState(this.current, event));
   }
-
   protected setState(next: DesktopLocalStackState) {
     if (next === this.current) return;
     this.current = next;
     this.onState?.(next);
   }
-
   private async run(): Promise<DesktopLocalStackState> {
     const controller = new AbortController();
     this.inFlight = controller;
@@ -526,8 +605,12 @@ export abstract class StackLifecycle implements StackController {
  */
 export class LocalStackController extends StackLifecycle {
   private currentStackToken: string | null = null;
+  private currentPhoneAccess: DesktopPhoneAccessConfig = DEFAULT_PHONE_ACCESS;
+  private currentLanIp: string | null = null;
+  private currentStackEnv = new Map<string, string>();
   /** Set once setup has tried to start the Docker app, so a re-check never reopens it on top of the person's work. */
   private dockerAppLaunch: { app: string | null; at: number } | undefined;
+  private revealDockerApp = false;
   /** True once `compose up` may have left containers running, or a launch probe confirmed
    * a reusable stack; retries and failures keep it, and only a successful stop clears it. */
   private managedStackMayRun = false;
@@ -537,6 +620,14 @@ export class LocalStackController extends StackLifecycle {
 
   constructor(private readonly deps: LocalStackDeps) {
     super(deps.imageTag, deps.localWebUrl, deps.onState);
+  }
+
+  override start(retryRuntime = false): Promise<DesktopLocalStackState> {
+    if (retryRuntime && this.current.phase === "docker-not-running") {
+      this.dockerAppLaunch = undefined;
+      this.revealDockerApp = true;
+    }
+    return super.start();
   }
 
   /**
@@ -560,6 +651,13 @@ export class LocalStackController extends StackLifecycle {
         this.hostConfigIdentity()
     )
       return false;
+    const phoneAccess = await readPhoneAccessConfig(this.deps.stackDir);
+    const appliedPhoneAccess = await readPrivateFile(
+      path.join(this.deps.stackDir, STACK_PHONE_ACCESS_APPLIED_FILE),
+      256,
+    );
+    const checkAccess = phoneAccess.mode !== "off" || appliedPhoneAccess !== null;
+    if (checkAccess && appliedPhoneAccess !== phoneAccessStackIdentity(phoneAccess)) return false;
     const token = await readStackToken(this.deps.stackDir);
     if (token === null) return false;
     this.currentStackToken = token;
@@ -609,17 +707,18 @@ export class LocalStackController extends StackLifecycle {
   }
 
   protected async attempt(signal: AbortSignal) {
+    const reveal = this.revealDockerApp;
+    this.revealDockerApp = false;
     this.push({ type: "check-start" });
     await mkdir(this.deps.stackDir, { recursive: true, mode: 0o700 });
-
     const binary = resolveDockerBinary(this.deps.platform, this.deps.env, this.deps.exists);
     if (binary === null) {
       this.push({
         type: "docker-missing",
         message:
           this.deps.platform === "linux"
-            ? t("Rakazo needs Docker to run on this computer.")
-            : t("Rakazo needs Docker Desktop to run on this computer."),
+            ? t("Taskilo needs Docker to run on this computer.")
+            : t("Taskilo needs Docker Desktop to run on this computer."),
       });
       return;
     }
@@ -633,7 +732,6 @@ export class LocalStackController extends StackLifecycle {
       return this.push({ type: "failed", message: startInterrupted() });
     if (version.code !== 0) {
       if (failureKind(version) === "compose-missing") {
-        // Docker itself is installed, so the Docker download would not help.
         this.push({
           type: "failed",
           message: t(
@@ -655,7 +753,7 @@ export class LocalStackController extends StackLifecycle {
     const info = await this.docker(
       binary,
       ["info", "--format", "{{.ServerVersion}}"],
-      DOCKER_INFO_TIMEOUT_MS,
+      DOCKER_READINESS_TIMEOUT_MS,
       signal,
     );
     if (interrupted(signal, info))
@@ -669,21 +767,23 @@ export class LocalStackController extends StackLifecycle {
       if (this.dockerAppLaunch === undefined) {
         // A daemon chosen by DOCKER_HOST or another context is not the app behind this CLI.
         const app = usesLocalDaemon(this.deps.env)
-          ? ((await this.deps.launchDockerApp?.(binary)) ?? null)
+          ? ((await this.deps.launchDockerApp?.(binary, reveal)) ?? null)
           : null;
         this.dockerAppLaunch = { app, at: now() };
       }
+      if (signal.aborted) return this.push({ type: "failed", message: startInterrupted() });
       const { app, at } = this.dockerAppLaunch;
       this.push({
         type: "docker-not-running",
         message:
-          app !== null && now() - at < DOCKER_APP_START_GRACE_MS
-            ? t("Starting {app}…", { app })
-            : notRunningMessage(this.deps.platform),
+          info.code === 124
+            ? t("Docker is taking too long to respond. Check Docker and try again.")
+            : app !== null && now() - at < DOCKER_APP_START_GRACE_MS
+              ? t("Starting {app}…", { app })
+              : notRunningMessage(this.deps.platform),
       });
       return;
     }
-    // Docker answered; if it is quit later, the next start may open it again.
     this.dockerAppLaunch = undefined;
 
     this.push({ type: "prepare" });
@@ -695,12 +795,21 @@ export class LocalStackController extends StackLifecycle {
     await ensureStackEnv(this.deps.stackDir, template, this.deps.randomHex);
     const stackToken = await ensureStackToken(this.deps.stackDir, this.deps.randomHex);
     this.currentStackToken = stackToken;
-
+    this.currentStackEnv = parseStackEnv(
+      await readFile(path.join(this.deps.stackDir, STACK_ENV_FILE), "utf8"),
+    );
+    this.currentPhoneAccess = await readPhoneAccessConfig(this.deps.stackDir);
+    this.currentLanIp = (this.deps.detectLanIp ?? detectLanIpv4)();
     const imagesCached = await this.hasLocalReleaseImages(binary, signal);
     if (signal.aborted) return this.push({ type: "failed", message: startInterrupted() });
     if (!imagesCached) {
       this.push({ type: "pull-start" });
-      const pulled = await this.compose(binary, ["pull"], PULL_TIMEOUT_MS, signal);
+      const pulled = await this.compose(
+        binary,
+        ["pull", "--policy", "missing"],
+        PULL_TIMEOUT_MS,
+        signal,
+      );
       if (interrupted(signal, pulled))
         return this.push({ type: "failed", message: startInterrupted() });
       if (pulled.code !== 0) {
@@ -711,7 +820,6 @@ export class LocalStackController extends StackLifecycle {
         return;
       }
     }
-
     const upArgs = composeSupportsWaitTimeout(version.stdout)
       ? ["up", "-d", "--wait", "--wait-timeout", String(COMPOSE_WAIT_TIMEOUT_S)]
       : ["up", "-d"];
@@ -742,7 +850,6 @@ export class LocalStackController extends StackLifecycle {
       });
       return;
     }
-
     this.push({ type: "wait-start" });
     const sleep = this.deps.sleep ?? defaultSleep;
     const deadline = Date.now() + (this.deps.healthTimeoutMs ?? STACK_HEALTH_TIMEOUT_MS);
@@ -753,6 +860,15 @@ export class LocalStackController extends StackLifecycle {
             path.join(this.deps.stackDir, STACK_HOST_CONFIG_FILE),
             this.hostConfigIdentity(),
           );
+        recordAppliedLanBind(
+          this.deps.stackDir,
+          phoneAccessStackEnv(this.currentPhoneAccess, this.currentWebUrl, this.currentLanIp)
+            .webBind === "0.0.0.0",
+        );
+        await writePrivateFile(
+          path.join(this.deps.stackDir, STACK_PHONE_ACCESS_APPLIED_FILE),
+          phoneAccessStackIdentity(this.currentPhoneAccess),
+        );
         this.push({ type: "ready" });
         return;
       }
@@ -763,7 +879,7 @@ export class LocalStackController extends StackLifecycle {
       type: "failed",
       message: signal.aborted
         ? startInterrupted()
-        : t("The stack started but the web app did not answer. Retry, and check the output below."),
+        : "The stack started but the web app did not answer. Retry, and check the output below.",
     });
   }
 
@@ -794,6 +910,19 @@ export class LocalStackController extends StackLifecycle {
   }
 
   private docker(binary: string, args: string[], timeoutMs: number, signal?: AbortSignal) {
+    const phoneNet = phoneAccessStackEnv(
+      this.currentPhoneAccess,
+      this.currentWebUrl,
+      this.currentLanIp,
+    );
+    const extraAuthOrigins = mergeCommaList(
+      this.currentStackEnv.get("RAKAZO_EXTRA_AUTH_ORIGINS"),
+      phoneNet.extraAuthOrigins,
+    );
+    const allowedHosts = mergeCommaList(
+      this.currentStackEnv.get("RAKAZO_ALLOWED_HOSTS"),
+      phoneNet.allowedHosts,
+    );
     return this.deps.run(binary, args, {
       cwd: this.deps.stackDir,
       env: dockerSpawnEnv(this.deps.platform, this.deps.env, binary, {
@@ -811,9 +940,15 @@ export class LocalStackController extends StackLifecycle {
         CONTENT_ENCRYPTION: "off",
         // Only this computer can reach the stack, so its own model and tool servers are fair game.
         MCP_ALLOW_PRIVATE_ENDPOINT: "true",
+        ...this.deps.runtimeEnvironment,
         ...(this.currentStackToken === null
           ? {}
           : { RAKAZO_DESKTOP_STACK_TOKEN: this.currentStackToken }),
+        RAKAZO_WEB_BIND: phoneNet.webBind,
+        RAKAZO_DESKTOP_PHONE_PAIRING: phoneNet.pairingEnabled ? "true" : "false",
+        RAKAZO_PHONE_PAIRING_ORIGIN: phoneNet.pairingOrigin ?? "",
+        ...(extraAuthOrigins ? { RAKAZO_EXTRA_AUTH_ORIGINS: extraAuthOrigins } : {}),
+        ...(allowedHosts ? { RAKAZO_ALLOWED_HOSTS: allowedHosts } : {}),
         RAKAZO_WEB_PORT: new URL(this.currentWebUrl).port || "80",
         // Only web needs a stable host address. Docker allocates the API host port.
         RAKAZO_API_PORT: "0",
@@ -856,7 +991,6 @@ function usesLocalDaemon(env: NodeJS.ProcessEnv): boolean {
   return !context || LOCAL_DOCKER_CONTEXTS.has(context);
 }
 
-/** Linux runs Docker Engine as a service, which is started rather than opened. */
 function notRunningMessage(platform: string): string {
   return platform === "linux"
     ? t("Docker is installed but not running. Start the Docker service to continue.")

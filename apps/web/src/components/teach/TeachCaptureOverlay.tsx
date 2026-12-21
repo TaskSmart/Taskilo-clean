@@ -1,7 +1,11 @@
 import type { TaughtSkill } from "@rakazo/contracts";
+
 import { DEFAULT_COMPUTER_SCREEN, mapTeachPointer, teachCaptureKey } from "@rakazo/core";
+
 import { useEffect, useRef } from "react";
+
 import { rpc } from "../../lib/query/rpc";
+
 import { enqueueTeachComputerInput } from "./teach-computer-input-chain";
 
 // An Escape inside one of these belongs to that popup, not to the demo.
@@ -23,7 +27,6 @@ export function TeachCaptureOverlay({
   const rootRef = useRef<HTMLDivElement>(null);
   const width = screenWidth ?? DEFAULT_COMPUTER_SCREEN.width;
   const height = screenHeight ?? DEFAULT_COMPUTER_SCREEN.height;
-
   useEffect(() => {
     if (!enabled || !skill || skill.status !== "recording") return;
     const overlay = rootRef.current;
@@ -31,18 +34,15 @@ export function TeachCaptureOverlay({
     const target: HTMLDivElement = overlay;
     // Input names its recording, so any still queued when it stops never lands in the next one.
     const skillId = skill.id;
-
     function enqueueInput(task: () => Promise<void>) {
       void enqueueTeachComputerInput(botId, task);
     }
-
     function pointerAt(event: MouseEvent) {
       return mapTeachPointer(event.clientX, event.clientY, target.getBoundingClientRect(), {
         width,
         height,
       });
     }
-
     async function sendPointer(
       type: "move" | "down" | "up" | "click",
       x: number,
@@ -55,11 +55,9 @@ export function TeachCaptureOverlay({
         payload: { x, y, button, type, skillId },
       });
     }
-
     async function sendKey(key: string) {
       await rpc.computer.input({ botId, kind: "key", payload: { key, skillId } });
     }
-
     async function sendScroll(
       direction: "up" | "down" | "left" | "right",
       amount: number,
@@ -72,11 +70,12 @@ export function TeachCaptureOverlay({
         payload: { direction, amount, x, y, skillId },
       });
     }
-
     // The computer has only left and right buttons, and one mouse: only the pointer that pressed
     // a supported button may move or release it. Middle and side buttons are not captured.
-    let pressed: { id: number; button: "left" | "right" } | null = null;
-
+    let pressed: {
+      id: number;
+      button: "left" | "right";
+    } | null = null;
     function onPointerDown(event: PointerEvent) {
       event.preventDefault();
       const button = event.button === 0 ? "left" : event.button === 2 ? "right" : null;
@@ -86,13 +85,15 @@ export function TeachCaptureOverlay({
       const { x, y } = pointerAt(event);
       enqueueInput(() => sendPointer("down", x, y, button));
     }
-
     // Each input is one request, one recording write and one sandbox action, so a raw pointer
     // stream would queue faster than it drains. Keep only the newest position and send it once
     // the previous one has landed.
-    let pendingMove: { x: number; y: number; button: "left" | "right" } | null = null;
+    let pendingMove: {
+      x: number;
+      y: number;
+      button: "left" | "right";
+    } | null = null;
     let moveInFlight = false;
-
     function pumpMove() {
       if (moveInFlight || !pendingMove) return;
       const move = pendingMove;
@@ -107,7 +108,6 @@ export function TeachCaptureOverlay({
         }
       });
     }
-
     function onPointerMove(event: PointerEvent) {
       if (pressed?.id !== event.pointerId) return;
       event.preventDefault();
@@ -120,12 +120,10 @@ export function TeachCaptureOverlay({
       pendingMove = { x, y, button: pressed.button };
       pumpMove();
     }
-
     function onPointerUp(event: PointerEvent) {
       event.preventDefault();
       if (pressed?.id === event.pointerId) release(event);
     }
-
     function release(event: PointerEvent) {
       if (!pressed) return;
       const { button } = pressed;
@@ -139,7 +137,6 @@ export function TeachCaptureOverlay({
       if (dragged) enqueueInput(() => sendPointer("move", x, y, button));
       enqueueInput(() => sendPointer("up", x, y, button));
     }
-
     function onWheel(event: WheelEvent) {
       event.preventDefault();
       // A mostly sideways wheel or trackpad swipe scrolls left or right.
@@ -151,7 +148,6 @@ export function TeachCaptureOverlay({
       const { x, y } = pointerAt(event);
       enqueueInput(() => sendScroll(direction, amount, x, y));
     }
-
     function onKeyDown(event: KeyboardEvent) {
       // Keys aimed at page controls (the Stop teaching button, dialogs) must keep working;
       // only keystrokes with no other target belong to the demo.
@@ -173,11 +169,9 @@ export function TeachCaptureOverlay({
       event.preventDefault();
       enqueueInput(() => sendKey(key));
     }
-
     function onContextMenu(event: Event) {
       event.preventDefault();
     }
-
     target.addEventListener("pointerdown", onPointerDown);
     target.addEventListener("pointermove", onPointerMove);
     target.addEventListener("pointerup", onPointerUp);
@@ -197,9 +191,7 @@ export function TeachCaptureOverlay({
       window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [botId, enabled, height, skill, width]);
-
   if (!enabled || !skill || skill.status !== "recording") return null;
-
   return (
     <div
       ref={rootRef}

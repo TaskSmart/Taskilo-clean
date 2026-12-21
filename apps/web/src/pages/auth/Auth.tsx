@@ -1,55 +1,89 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { BOT_COLOR_LIST, signInProviders } from "@rakazo/contracts";
+import { signInProviders } from "@rakazo/contracts";
 import {
   credentialIssue,
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
+  passwordStrength,
   signupRequiresEmailVerification,
   suggestEmailCorrection,
 } from "@rakazo/core";
+import { bestEffort } from "@rakazo/logging/best-effort";
 import {
   Button,
+  Field,
+  FieldGroup,
+  FieldLabel,
   Input,
   InputOTP,
   InputOTPGroup,
   InputOTPSlot,
   Label,
-  LogoAvatar,
+  TASKILO_MARK_URL,
 } from "@rakazo/ui-web";
 import { ChevronLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { AuthLanguage } from "../../components/account/AuthLanguage";
 import { PasskeySignIn, usePasskeySignIn } from "../../components/account/PasskeySignIn";
+
 import { SocialSignInButtons } from "../../components/account/SocialSignInButtons";
-import { WindowChrome } from "../../components/WindowChrome";
+
 import { authClient } from "../../lib/auth/auth";
+
 import type { AuthCapabilities } from "../../lib/auth/auth-capabilities";
+
 import { fetchAuthCapabilities } from "../../lib/auth/auth-capabilities";
+
 import { newAccountDestination, signInNext } from "../../lib/auth/sign-in-next";
+
 import { holdSsoAutoStart, ssoAutoStartAllowed } from "../../lib/auth/sso-auto-start";
+
 import { runSsoFlow } from "../../lib/auth/sso-flow";
+
 import { desktopBridge } from "../../lib/platform/desktop";
+
 import { clearSpaceSelection } from "../../lib/query/rpc";
+
 import { authErrorText, credentialIssueText } from "../../lib/query/user-error";
+import "./Auth.css";
 
 type AuthMode = "in" | "up" | "forgot";
 
 const fieldClass = "mt-2";
+
 const CODE_LENGTH = 6;
+
 export const submitClass = "mt-3 w-full";
 
-export function AuthPage({ mode }: { mode: AuthMode }) {
+export function AuthPage({
+  mode,
+  at,
+  admin = false,
+}: {
+  mode: AuthMode;
+  /** Where the form lives when another screen shows it in place of sign-in's own address. */
+  at?: string;
+  admin?: boolean;
+}) {
   const { t } = useLingui();
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const chooserPath = mode === "up" ? "/sign-up" : "/sign-in";
+  const chooserPath = at ?? (mode === "up" ? "/sign-up" : "/sign-in");
   const emailStep = location.pathname === `${chooserPath}/email`;
   const next = signInNext(searchParams.get("next"));
-  // Switching between sign-in and sign-up keeps where the person was going.
-  const nextQuery = next ? `?next=${encodeURIComponent(next)}` : "";
+  // Switching between sign-in and sign-up keeps where the person was going; a form shown in place
+  // of sign-in also keeps the rest of its own address, such as a page app's Space.
+  const kept = new URLSearchParams(at ? searchParams : undefined);
+  kept.delete("error");
+  if (next) kept.set("next", next);
+  else kept.delete("next");
+  const nextQuery = kept.toString() ? `?${kept}` : "";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
   const [name, setName] = useState("");
   const [emailBlurred, setEmailBlurred] = useState(false);
   const [warnedEmail, setWarnedEmail] = useState<string | null>(null);
@@ -66,7 +100,7 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
   // Signup triggers a session refresh that remounts the anonymous auth page.
   const sent = resetSent || searchParams.get("verify") === "email";
   const [reset, setReset] = useState<AuthCapabilities | null>(null);
-  const showAccountSwitch = mode !== "in" || reset?.registrationOpen !== false;
+  const showAccountSwitch = !admin && (mode !== "in" || reset?.registrationOpen !== false);
   const [capabilityError, setCapabilityError] = useState(false);
   const [capabilityAttempt, setCapabilityAttempt] = useState(0);
   const [codeSent, setCodeSent] = useState(false);
@@ -75,7 +109,13 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
   // A blank password asks for an emailed code, so code-only accounts need no toggle.
   const codeMode = useCode && !password;
   const codeStep = useCode && codeSent;
-  const providers = reset ? signInProviders(reset) : [];
+  const confirmPassword = mode === "up" && !codeMode && !codeStep;
+  const mismatch = confirmPassword && password !== confirmation;
+  const strength = confirmPassword && password ? passwordStrength(password, email) : null;
+  useEffect(() => {
+    setConfirmation("");
+  }, [mode]);
+  const providers = reset && !admin ? signInProviders(reset) : [];
   const chooser = Boolean(
     reset?.passwordAuth && providers.length > 0 && !emailStep && mode !== "forgot" && !codeStep,
   );
@@ -87,16 +127,17 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
   const title =
     sent || codeStep ? (
       <Trans>Check your email</Trans>
+    ) : admin ? (
+      <Trans>Admin sign in</Trans>
     ) : presented && mode === "in" ? (
       <Trans>Welcome back</Trans>
     ) : mode === "in" ? (
-      <Trans>Sign in to Rakazo</Trans>
+      <Trans>Sign in</Trans>
     ) : mode === "up" ? (
       <Trans>Create your account</Trans>
     ) : (
       <Trans>Reset your password</Trans>
     );
-
   useEffect(() => {
     setReset(null);
     setCapabilityError(false);
@@ -116,7 +157,6 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
       active = false;
     };
   }, [mode, capabilityAttempt]);
-
   // A server whose only way in is one provider starts it at once, on sign-up too since a first
   // visit lands there, but never after the provider sent back an error. Desktop keeps the click,
   // as its sign-in opens a window.
@@ -136,10 +176,10 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
       void signInWithProvider(onlyProvider);
     }
   }, [onlyProvider]);
-
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!reset?.passwordAuth) return;
+    if (mismatch) return;
     if (codeStep) {
       // An unfinished code would spend one of the code's three attempts.
       if (code.length === CODE_LENGTH) await verifyCode(code);
@@ -214,7 +254,6 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
       if (!entering.current) setPending(false);
     }
   }
-
   async function verifyCode(otp: string) {
     if (pending) return;
     setPending(true);
@@ -239,15 +278,13 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
       if (!entering.current) setPending(false);
     }
   }
-
   function enterApp() {
-    clearSpaceSelection();
+    if (!admin) clearSpaceSelection();
     // The routes move a signed-in user on once the session refetch lands. Navigating
     // first beats it, so the guards bounce through sign-in and the shell.
     entering.current = true;
     setPending(true);
   }
-
   async function signInAsDemo(account: { email: string; password: string }) {
     setPending(true);
     setError(null);
@@ -266,13 +303,11 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
       if (!entering.current) setPending(false);
     }
   }
-
   function leaveCodeStep() {
     setCodeSent(false);
     setCode("");
     setError(null);
   }
-
   async function signInWithProvider(provider: string) {
     setError(null);
     try {
@@ -283,28 +318,27 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
             provider,
             newUserCallbackURL: callbackURL(newAccountDestination(next)),
             callbackURL: callbackURL(next ?? "/app"),
-            errorCallbackURL: callbackURL("/sign-in"),
+            errorCallbackURL: callbackURL(at ? `${at}${nextQuery}` : "/sign-in"),
           }),
         ["/app", "/onboarding", "/integrations/setup", "/sign-in", ...(next ? [next] : [])],
+        providers.find((option) => option.id === provider)?.systemBrowser,
       );
       if (result.error) setError(authErrorText(result.error, t`Could not continue`));
     } catch {
       setError(t`Could not continue`);
     }
   }
-
   if (!sent && !reset && !capabilityError) {
     return <div className="h-full bg-background" />;
   }
   if (!sent && mode === "up" && reset?.registrationOpen === false) {
     return <Navigate to={`/sign-in${nextQuery}`} replace />;
   }
-
   return (
     <AuthFrame
       onSubmit={submit}
       title={title}
-      surface={presented}
+      surface={admin || presented}
       leading={
         presented && emailStep ? (
           <Button
@@ -332,6 +366,7 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
         </div>
       ) : (
         <>
+          {!admin && mode !== "forgot" ? <AuthLanguage /> : null}
           {capabilityError ? (
             <div role="alert" className="w-full text-center">
               <p>
@@ -346,7 +381,12 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
               </Button>
             </div>
           ) : null}
-          {!reset?.passwordAuth && mode !== "forgot" ? (
+          {admin && reset && !reset.passwordAuth ? (
+            <p role="alert" className="text-center text-body-sm text-muted-foreground">
+              <Trans>Email sign-in is unavailable on this server.</Trans>
+            </p>
+          ) : null}
+          {!admin && !reset?.passwordAuth && mode !== "forgot" ? (
             <SocialSignInButtons
               providers={providers}
               disabled={pending}
@@ -484,32 +524,88 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
                 </div>
               )}
               {mode !== "forgot" && !codeStep ? (
-                <div className="mt-4 w-full">
-                  <Label htmlFor={passwordFieldId} className="text-muted-foreground">
-                    <Trans>Password</Trans>
-                  </Label>
-                  <Input
-                    id={passwordFieldId}
-                    name="password"
-                    autoComplete={mode === "in" ? "current-password" : "new-password"}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={t`Password`}
-                    type="password"
-                    required={!useCode}
-                    minLength={mode === "up" ? MIN_PASSWORD_LENGTH : undefined}
-                    maxLength={MAX_PASSWORD_LENGTH}
-                    size="xl"
-                    className={fieldClass}
-                  />
-                  {mode === "in" && reset?.passwordReset ? (
-                    <div className="mt-2 text-right text-body">
-                      <Link to="/forgot-password" className="font-medium text-foreground">
-                        <Trans>Forgot password?</Trans>
-                      </Link>
+                <FieldGroup className="mt-4 gap-4">
+                  <Field>
+                    <div className="flex flex-wrap items-center justify-between gap-x-2">
+                      <FieldLabel htmlFor={passwordFieldId} className="px-0 text-muted-foreground">
+                        <Trans>Password</Trans>
+                      </FieldLabel>
+                      {mode === "up" ? (
+                        <span id="password-strength" role="status" className="text-body-sm">
+                          {strength === "weak" ? (
+                            <span className="text-destructive">{t`Weak`}</span>
+                          ) : strength === "medium" ? (
+                            <span className="text-warning">{t`Medium`}</span>
+                          ) : strength === "strong" ? (
+                            <span className="text-success">{t`Strong`}</span>
+                          ) : null}
+                        </span>
+                      ) : null}
                     </div>
+                    <Input
+                      id={passwordFieldId}
+                      name="password"
+                      autoComplete={mode === "in" ? "current-password" : "new-password"}
+                      value={password}
+                      aria-describedby={strength ? "password-strength" : undefined}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        if (!e.target.value) setConfirmation("");
+                      }}
+                      placeholder={t`Password`}
+                      type="password"
+                      required={!useCode}
+                      minLength={mode === "up" ? MIN_PASSWORD_LENGTH : undefined}
+                      maxLength={MAX_PASSWORD_LENGTH}
+                      size="xl"
+                    />
+                    {!admin && mode === "in" && reset?.passwordReset ? (
+                      <div className="mt-2 text-right text-body">
+                        <Link
+                          to={`/forgot-password${at && next ? `?next=${encodeURIComponent(next)}` : ""}`}
+                          className="font-medium text-foreground"
+                        >
+                          <Trans>Forgot password?</Trans>
+                        </Link>
+                      </div>
+                    ) : null}
+                  </Field>
+                  {confirmPassword ? (
+                    <Field>
+                      <div className="flex flex-wrap items-center justify-between gap-x-2">
+                        <FieldLabel
+                          htmlFor="confirm-password"
+                          className="px-0 text-muted-foreground"
+                        >
+                          <Trans>Confirm password</Trans>
+                        </FieldLabel>
+                        <span
+                          id="password-match"
+                          role="status"
+                          className={
+                            mismatch ? "text-body-sm text-destructive" : "text-body-sm text-success"
+                          }
+                        >
+                          {confirmation &&
+                            (mismatch ? t`Passwords do not match` : t`Passwords match`)}
+                        </span>
+                      </div>
+                      <Input
+                        id="confirm-password"
+                        type="password"
+                        autoComplete="new-password"
+                        placeholder={t`Confirm password`}
+                        value={confirmation}
+                        onChange={(e) => setConfirmation(e.target.value)}
+                        required
+                        aria-invalid={confirmation ? mismatch : undefined}
+                        aria-describedby="password-match"
+                        maxLength={MAX_PASSWORD_LENGTH}
+                        size="xl"
+                      />
+                    </Field>
                   ) : null}
-                </div>
+                </FieldGroup>
               ) : null}
               {error ? (
                 <p role="alert" className="mt-3 w-full text-body text-destructive">
@@ -519,7 +615,7 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
               <Button
                 type="submit"
                 size="xl"
-                disabled={pending || (codeStep && code.length < CODE_LENGTH)}
+                disabled={pending || mismatch || (codeStep && code.length < CODE_LENGTH)}
                 className={submitClass}
               >
                 {pending ? (
@@ -534,7 +630,7 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
                   <Trans>Create account</Trans>
                 )}
               </Button>
-              {mode === "in" && !codeStep ? (
+              {!admin && mode === "in" && !codeStep ? (
                 <PasskeySignIn
                   autoFillOnly={presented}
                   disabled={pending}
@@ -543,7 +639,7 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
                   onError={setError}
                 />
               ) : null}
-              {reset?.demoAccount && mode !== "forgot" && !codeStep ? (
+              {!admin && reset?.demoAccount && mode !== "forgot" && !codeStep ? (
                 <Button
                   type="button"
                   variant="outline"
@@ -618,7 +714,6 @@ export function PasswordResetPage() {
   const [error, setError] = useState<string | null>(
     params.get("error") || !params.get("token") ? t`This reset link is invalid or expired` : null,
   );
-
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     const token = params.get("token");
@@ -642,7 +737,6 @@ export function PasswordResetPage() {
       setPending(false);
     }
   }
-
   return (
     <AuthFrame onSubmit={submit} title={<Trans>Choose a new password</Trans>}>
       {complete ? (
@@ -693,59 +787,55 @@ export function PasswordResetPage() {
 
 export function AuthFrame({
   title,
-  surface = false,
-  leading,
   onSubmit,
   children,
+  surface = true,
+  leading,
 }: {
-  title: React.ReactNode;
   surface?: boolean;
   leading?: React.ReactNode;
+  title: React.ReactNode;
   onSubmit: (event: React.FormEvent) => void;
   children: React.ReactNode;
 }) {
   const server = desktopBridge()?.server;
   return (
-    <div
-      className="flex min-h-full flex-col bg-background text-foreground"
-      data-rakazo-surface="auth"
-    >
-      <div className="app-drag flex items-center gap-2 px-5 py-[18px]">
-        <WindowChrome />
-      </div>
-      <div className="flex flex-1 items-center justify-center px-6 pb-16">
+    <div className="taskilo-auth relative flex min-h-full flex-col overflow-hidden bg-background text-foreground">
+      <div className="flex flex-1 items-center justify-center px-5 py-10 sm:px-8">
         <form
+          data-surface={surface || undefined}
           onSubmit={onSubmit}
-          className={
-            surface
-              ? "flex w-full max-w-[520px] flex-col rounded-3xl border border-border bg-card px-8 pt-8 pb-9 shadow-sm"
-              : "flex w-full max-w-[460px] flex-col items-center"
-          }
+          className="relative flex w-full max-w-[460px] flex-col items-center rounded-xl border border-border bg-card px-6 py-8 shadow-sm sm:px-10 sm:py-10"
         >
-          {leading ? <div className="mb-4 self-start">{leading}</div> : null}
-          <div className={surface ? "flex w-full flex-col items-center" : "contents"}>
-            <LogoAvatar
-              size={74}
-              avatarValue={BOT_COLOR_LIST.find((color) => color.id === "orange")?.hex}
-              motion={false}
+          {leading}
+          <div className="flex items-center gap-2" role="img" aria-label="Taskilo">
+            <img
+              src={TASKILO_MARK_URL}
+              alt=""
+              className="size-12 object-contain"
+              draggable={false}
             />
-            <h1
-              aria-live="polite"
-              className={
-                surface
-                  ? "mt-5 mb-6 text-balance text-center text-display font-medium tracking-tight"
-                  : "mt-7 mb-9 text-balance text-center text-display font-medium tracking-tight"
-              }
-            >
-              {title}
-            </h1>
+            <span className="text-heading3 font-semibold tracking-[0.18em] text-foreground">
+              TASKILO
+            </span>
           </div>
-          {children}
+          <h1
+            aria-live="polite"
+            className="mb-8 mt-8 text-center text-heading2 font-semibold tracking-tight sm:text-display"
+          >
+            {title}
+          </h1>
+          <div className="w-full">{children}</div>
         </form>
       </div>
       {server ? (
         <div className="flex justify-center pb-6">
-          <Button type="button" variant="text" size="sm" onClick={() => void server.change()}>
+          <Button
+            type="button"
+            variant="text"
+            size="sm"
+            onClick={() => void bestEffort("open desktop server setup", server.change())}
+          >
             <Trans>Change server</Trans>
           </Button>
         </div>

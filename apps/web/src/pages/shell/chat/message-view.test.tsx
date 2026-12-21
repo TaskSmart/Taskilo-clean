@@ -23,6 +23,7 @@ vi.mock("@lingui/core/macro", () => ({
 vi.mock("@lingui/react/macro", () => ({
   Trans: ({ children }: { children: ReactNode }) => children,
   useLingui: () => ({
+    i18n: { locale: "en" },
     t: (strings: TemplateStringsArray, ...values: unknown[]) => String.raw(strings, ...values),
   }),
 }));
@@ -31,6 +32,14 @@ let container: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // The product card row measures itself to place its arrows.
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   window.matchMedia ??= ((query: string) => ({
     matches: false,
     media: query,
@@ -126,17 +135,19 @@ it("keeps a received peer marker off the user's side while user replies align to
   expect(container.querySelector(".items-end")?.textContent).toContain("Thanks.");
 });
 
-it("names a new bot inline in the reply, in its color", () => {
+it("names a new bot inline with readable link text even when its avatar color is white", () => {
   const { mention, onOpenBot } = renderMessage(
     [{ kind: "text", text: "Planner is ready." }],
-    existingBot,
+    () => ({ color: "white" }),
     [planner()],
   );
   const bubble = container.querySelector('[data-testid="message-bot-bubble"]');
   expect(bubble?.contains(mention)).toBe(true);
   expect(bubble?.textContent).toBe("Planner is ready.");
   expect(mention.tagName).toBe("BUTTON");
-  expect(mention.querySelector("span[dir]")?.getAttribute("style")).toContain("color");
+  expect(mention.classList.contains("text-foreground")).toBe(true);
+  expect(mention.querySelector("span[dir]")?.getAttribute("style")).toBeNull();
+  expect(mention.querySelector("span[dir]")?.classList.contains("underline")).toBe(true);
   expect(onOpenBot).toHaveBeenCalledWith("child");
 });
 
@@ -235,33 +246,48 @@ it("keeps an edit made after a save when the saved status arrives late", async (
     );
   act(() => render(draft));
   const card = container.querySelector('[data-testid="skill-draft-card"]')!;
-  const button = () => card.querySelector("button")!;
-  await act(async () => button().click());
-  expect(button().textContent).toBe("Saved");
-
-  const input = card.querySelector("input")!;
+  const review = () => document.body.querySelector('[data-testid="skill-draft-review"]');
+  const press = async (root: ParentNode | null, label: string) => {
+    const found = [...(root?.querySelectorAll("button") ?? [])].find(
+      (button) => button.textContent === label,
+    );
+    if (!found) throw new Error(`no button named ${label}`);
+    await act(async () => found.click());
+  };
+  const save = () =>
+    review()!.querySelector<HTMLButtonElement>('[data-slot="dialog-footer"] button:last-child')!;
+  const input = () => review()!.querySelector("input")!;
   const type = (value: string) =>
     act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
+      const field = input();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
     });
+
+  await press(card, "Review skill");
+  await act(async () => save().click());
+  expect(review()).toBeNull();
+  expect(card.textContent).toContain("Skill saved");
+
+  await press(card, "View skill");
   type("Edited");
   act(() => render({ ...draft, status: "saved" }));
-
-  expect(input.value).toBe("Edited");
-  expect(button().textContent).toBe("Save");
+  expect(input().value).toBe("Edited");
+  expect(save().textContent).toBe("Save");
 
   // A different skill always loads its own fields.
   act(() => render({ ...draft, skillId: "other", name: "Other" }));
-  expect(card.querySelector("input")!.value).toBe("Other");
+  expect(input().value).toBe("Other");
 
   // A second save is not undone when the first save's status arrives after it.
-  await act(async () => button().click());
+  await act(async () => save().click());
+  await press(card, "View skill");
   type("Newer");
-  await act(async () => button().click());
+  await act(async () => save().click());
   act(() => render({ ...draft, skillId: "other", name: "Other", status: "saved" }));
-  expect(input.value).toBe("Newer");
-  expect(button().textContent).toBe("Saved");
+  await press(card, "View skill");
+  expect(input().value).toBe("Newer");
+  expect(save().textContent).toBe("Saved");
 });
 
 const ana = { id: "user-a", name: "Ana" };
@@ -342,9 +368,17 @@ async function openMore() {
   await act(async () => trigger?.click());
 }
 
-it("reads the message aloud from its menu", async () => {
+it.each<ThreadMessage["blocks"]>([
+  [{ kind: "text", text: "Hello" }],
+  [
+    {
+      kind: "products",
+      items: [{ title: "Kettle", price: "$32", images: ["https://images.example.test/photo.png"] }],
+    },
+  ],
+])("reads the message aloud from its menu (%j)", async (...blocks) => {
   const onSpeak = vi.fn();
-  renderView("bot", [{ kind: "text", text: "Hello" }], { onSpeak, voiceReady: true });
+  renderView("bot", blocks, { onSpeak, voiceReady: true });
   await openMore();
   await act(async () => readAloudItem()?.click());
   expect(onSpeak).toHaveBeenCalledTimes(1);

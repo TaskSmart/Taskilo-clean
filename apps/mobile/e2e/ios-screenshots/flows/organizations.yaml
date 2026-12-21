@@ -1,4 +1,4 @@
-appId: com.rakazo.app
+appId: ai.taskilo.app
 name: Organizations
 ---
 # Last in the catalog: it leaves a second organization in the populated account.
@@ -6,7 +6,7 @@ name: Organizations
     file: ../subflows/sign-in.yaml
     env:
       RAKAZO_ACTIVE_EMAIL: ${RAKAZO_SCREENSHOT_EMAIL}
-- openLink: "rakazo:///account"
+- openLink: "taskilo:///account"
 - scrollUntilVisible:
     element: "Organization.*"
     direction: DOWN
@@ -51,7 +51,7 @@ name: Organizations
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 05-organization-inbox
-- openLink: "rakazo:///account"
+- openLink: "taskilo:///account"
 - extendedWaitUntil:
     visible: "Organization.*"
     timeout: 15000
@@ -72,7 +72,7 @@ name: Organizations
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 07-organization-delete-confirm
-- openLink: "rakazo:///"
+- openLink: "taskilo:///"
 - tapOn:
     id: "organization-menu"
 - extendedWaitUntil:
@@ -81,7 +81,7 @@ name: Organizations
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: 08-organization-menu
-- openLink: "rakazo:///account"
+- openLink: "taskilo:///account"
 - extendedWaitUntil:
     visible: "Organization.*"
     timeout: 15000

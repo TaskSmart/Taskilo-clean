@@ -1,25 +1,24 @@
 import type { Actor, ExternalConversation, ExternalConversationPolicy } from "@rakazo/contracts";
+
 import { AutomatedSenderPoliciesSchema } from "@rakazo/contracts";
 import type { PrismaClient } from "../database/client.js";
 import { Prisma } from "../database/client.js";
+
 import { IsolationError } from "../database/scope.js";
+
 import { withNewestThreadMessages } from "../threads/preview-messages.js";
 import { previewFromBlocks } from "../threads/thread-listing.js";
-import { readStateFor, unreadFor } from "../threads/thread-reads.js";
 
-interface ExternalBotSenderRow {
-  externalConversationId: string;
-  senderId: string;
-  senderName: string;
-}
+import { readStateFor, unreadFor } from "../threads/thread-reads.js";
 
 export function createExternalConversationRepos(prisma: PrismaClient) {
   return {
-    async listForSpaces(spaceIds: string[], userId: string): Promise<ExternalConversation[]> {
+    async listForSpaces(actor: Actor, spaceIds: string[]): Promise<ExternalConversation[]> {
       if (spaceIds.length === 0) return [];
       const rows = await prisma.externalConversation.findMany({
         where: {
           spaceId: { in: spaceIds },
+          userId: actor.userId,
           bot: { archivedAt: null },
           thread: { isNot: null },
         },
@@ -34,41 +33,33 @@ export function createExternalConversationRepos(prisma: PrismaClient) {
           teamChatRules: true,
           automatedSenderPolicies: true,
           updatedAt: true,
-          thread: { select: { id: true, reads: readStateFor(userId) } },
+          thread: { select: { id: true, reads: readStateFor(actor.userId) } },
         },
         orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
       });
-      const previewed = await withNewestThreadMessages(prisma, rows, 1);
-      const conversationIds = previewed.map((row) => row.id);
-      const senderRows =
-        conversationIds.length === 0
-          ? []
-          : await prisma.$queryRaw<ExternalBotSenderRow[]>(Prisma.sql`
-              SELECT e."externalConversationId", e."senderId", e."senderName"
-              FROM unnest(${conversationIds}::text[]) AS c(id)
-              CROSS JOIN LATERAL (
-                SELECT "externalConversationId", "senderId", "senderName", "createdAt"
-                FROM external_messages
-                WHERE "externalConversationId" = c.id AND "senderIsBot"
-                ORDER BY "createdAt" DESC
-                LIMIT 100
-              ) e
-              ORDER BY e."externalConversationId", e."createdAt" DESC
-            `);
-      const messagesByConversation = new Map<
-        string,
-        Array<{ senderId: string; senderName: string }>
-      >();
-      for (const row of senderRows) {
-        const sender = { senderId: row.senderId, senderName: row.senderName };
-        const list = messagesByConversation.get(row.externalConversationId);
-        if (list) list.push(sender);
-        else messagesByConversation.set(row.externalConversationId, [sender]);
+      if (!rows.length) return [];
+      const conversations = await withNewestThreadMessages(prisma, rows, 1);
+      // Nested Prisma limits apply after fetching all rows across the conversations.
+      const senders = await prisma.$queryRaw<
+        { externalConversationId: string; senderId: string; senderName: string }[]
+      >(Prisma.sql`
+        SELECT m."externalConversationId", m."senderId", m."senderName"
+        FROM unnest(${rows.map(({ id }) => id)}::text[]) AS c(id)
+        CROSS JOIN LATERAL (
+          SELECT "externalConversationId", "senderId", "senderName", "createdAt", id
+          FROM external_messages
+          WHERE "externalConversationId" = c.id AND "senderIsBot"
+          ORDER BY "createdAt" DESC, id DESC
+          LIMIT 100
+        ) m
+        ORDER BY m."externalConversationId", m."createdAt" DESC, m.id DESC
+      `);
+      const byConversation = new Map<string, typeof senders>();
+      for (const row of senders) {
+        const group = byConversation.get(row.externalConversationId);
+        if (group) group.push(row);
+        else byConversation.set(row.externalConversationId, [row]);
       }
-      const conversations = previewed.map((conversation) => ({
-        ...conversation,
-        messages: messagesByConversation.get(conversation.id) ?? [],
-      }));
       return conversations.map((conversation) => {
         if (!conversation.thread) {
           throw new IsolationError("External conversation is missing its thread");
@@ -87,7 +78,7 @@ export function createExternalConversationRepos(prisma: PrismaClient) {
           ),
           automatedSenders: [
             ...new Map(
-              conversation.messages.map(({ senderId, senderName }) => [
+              (byConversation.get(conversation.id) ?? []).map(({ senderId, senderName }) => [
                 senderId,
                 { id: senderId, name: senderName },
               ]),
@@ -100,14 +91,11 @@ export function createExternalConversationRepos(prisma: PrismaClient) {
         };
       });
     },
-
     async updatePolicy(
       actor: Actor,
       externalConversationId: string,
       policy: ExternalConversationPolicy,
     ): Promise<ExternalConversationPolicy> {
-      // Visible to the whole space, but the policy decides when the bot acts with the
-      // linking member's chat connection, so only that member changes it.
       const result = await prisma.externalConversation.updateMany({
         where: {
           id: externalConversationId,

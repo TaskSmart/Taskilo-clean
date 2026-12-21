@@ -58,6 +58,21 @@ suite("database push registrations", () => {
     await Promise.all([a.pool.end(), b.pool.end()]);
   });
 
+  it("keeps muted categories on the registering phone and replaces them on re-registration", async () => {
+    await api.save(user("a"), token("a"), session("a"), undefined, ["scheduledTasks"]);
+    await api.save(user("a"), token("a2"), session("a2"));
+    expect(await worker.list(user("a"))).toEqual(
+      expect.arrayContaining([
+        { token: token("a"), sessionId: session("a"), mutedCategories: ["scheduledTasks"] },
+        { token: token("a2"), sessionId: session("a2") },
+      ]),
+    );
+    await api.save(user("a"), token("a"), session("a"), undefined, []);
+    expect(
+      (await worker.list(user("a"))).find((row) => row.sessionId === session("a"))?.mutedCategories,
+    ).toBeUndefined();
+  });
+
   it("shares encrypted registrations across independent connections and restricts row access", async () => {
     await api.save(user("a"), token("a"), session("a"));
     expect(await worker.list(user("a"))).toEqual([{ token: token("a"), sessionId: session("a") }]);
@@ -68,6 +83,28 @@ suite("database push registrations", () => {
     expect(row.tokenDigest).toBe(credentialDigest(token("a")));
     await runAsTenant({ userId: user("b"), spaceId: "unused" }, async () => {
       expect(await a.prisma.pushRegistration.findMany()).toEqual([]);
+    });
+  });
+
+  it("removes both live card registrations only for the phone opting out", async () => {
+    await runAsSystem("seed and inspect fixture live cards", async () => {
+      for (const id of ["a", "a2"]) {
+        const data = {
+          userId: user("a"),
+          sessionId: session(id),
+          tokenDigest: credentialDigest(token(id)),
+          ciphertext: "fixture",
+        };
+        await a.prisma.workActivityToken.create({ data });
+        await a.prisma.workActivityStartToken.create({ data });
+      }
+    });
+    await api.endSession(user("a"), session("a"));
+    await runAsSystem("inspect fixture live cards", async () => {
+      const query = { where: { userId: user("a") }, select: { sessionId: true } };
+      const expected = [{ sessionId: session("a2") }];
+      expect(await a.prisma.workActivityToken.findMany(query)).toEqual(expected);
+      expect(await a.prisma.workActivityStartToken.findMany(query)).toEqual(expected);
     });
   });
 

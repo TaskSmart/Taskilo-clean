@@ -86,12 +86,12 @@ class ChangedAreasTests(unittest.TestCase):
             ("apps/www/src/page.astro", expect("www", unit="[1]")),
             ("apps/www/package.json", expect(*EVERY_BROWSER_AREA, "all_packages")),
             ("apps/worker/src/index.ts", expect("web")),
-            ("packages/adapters/src/slack.ts", expect("web", "e2e")),
-            ("packages/adapters/src/runtime/scripted-runtime.ts", expect("web", "e2e")),
-            ("packages/adapters/src/computers/host/host-computer-runner.ts", expect("web", "e2e", "native")),
-            ("packages/adapters/src/computers/computer-workspace.ts", expect("web", "e2e", "native")),
-            ("packages/adapters/src/storage/file-handle-path.ts", expect("web", "e2e", "native")),
-            ("packages/adapters/src/storage/workspace-save-policy.ts", expect("web", "e2e", "native")),
+            ("packages/adapters/src/slack.ts", expect(*EVERY_BROWSER_AREA)),
+            ("packages/adapters/src/runtime/scripted-runtime.ts", expect(*EVERY_BROWSER_AREA)),
+            ("packages/adapters/src/computers/host/host-computer-runner.ts", expect(*EVERY_BROWSER_AREA, "native")),
+            ("packages/adapters/src/computers/computer-workspace.ts", expect(*EVERY_BROWSER_AREA, "native")),
+            ("packages/adapters/src/storage/file-handle-path.ts", expect(*EVERY_BROWSER_AREA, "native")),
+            ("packages/adapters/src/storage/workspace-save-policy.ts", expect(*EVERY_BROWSER_AREA, "native")),
             ("packages/core/src/node/desktop-runtime.ts", expect(*EVERY_BROWSER_AREA, "native")),
             (
                 "infra/compose/docker-compose.prod.yml",
@@ -168,7 +168,7 @@ class ChangedAreasTests(unittest.TestCase):
         cases = [
             ("apps/web/src/app.ts", expect("web", "e2e")),
             ("packages/ui-web/src/button.tsx", expect("web", "e2e", "www")),
-            ("packages/chat-ui/src/thread.tsx", expect("web", "e2e")),
+            ("packages/chat-ui/src/thread.tsx", expect(*EVERY_BROWSER_AREA)),
             ("apps/desktop/src/main/main.ts", expect("web", "e2e", "native")),
             ("apps/web/package.json", expect(*PRODUCT, "all_packages")),
             ("packages/ui-tokens/src/tokens.ts", expect(*EVERY_BROWSER_AREA)),
@@ -209,7 +209,7 @@ class ChangedAreasTests(unittest.TestCase):
     def test_marketing_screenshots_follow_the_packages_the_site_imports(self):
         cases = [
             ("packages/contracts/src/clients/client-build.ts", expect(*EVERY_BROWSER_AREA)),
-            ("packages/db/src/database/client.ts", expect(*PRODUCT)),
+            ("packages/db/src/database/client.ts", expect(*EVERY_BROWSER_AREA)),
             ("apps/api/src/server.ts", expect(*PRODUCT)),
         ]
         for path, expected in cases:

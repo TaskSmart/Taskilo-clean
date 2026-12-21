@@ -1,6 +1,9 @@
 import { createRequire } from "node:module";
+
 import { expectLinearTime } from "@rakazo/contracts/test-timing";
+
 import { describe, expect, it } from "vitest";
+
 import {
   closeUnterminatedFence,
   inlineMarkdownImageSrc,
@@ -19,7 +22,12 @@ import {
   withMentions,
 } from "./markdown";
 
-type Token = { type: string; attrGet(name: string): string | null; children: Token[] | null };
+type Token = {
+  type: string;
+  attrGet(name: string): string | null;
+  children: Token[] | null;
+};
+
 type Parser = Parameters<typeof linkifyExplicitUrls>[0] & {
   parseInline(source: string, env: object): Token[];
 };
@@ -28,6 +36,7 @@ type Parser = Parameters<typeof linkifyExplicitUrls>[0] & {
 const rendererRequire = createRequire(
   createRequire(import.meta.url).resolve("@ronradtke/react-native-markdown-display/package.json"),
 );
+
 const markdownIt = rendererRequire("markdown-it") as (options: { typographer: boolean }) => Parser;
 
 function linkHrefs(text: string) {
@@ -44,7 +53,6 @@ describe("linkifyExplicitUrls", () => {
       linkHrefs("see http://example.test and https://example.com/a?b=1, or bob@example.com"),
     ).toEqual(["http://example.test", "https://example.com/a?b=1", "mailto:bob@example.com"]);
   });
-
   it("leaves file names, bare domains and unopenable schemes as text", () => {
     expect(
       linkHrefs(
@@ -78,7 +86,7 @@ describe("plainTextLinkParts", () => {
       { type: "page", value: "A [draft]", pageId: "p1" },
       { type: "text", value: " after" },
     ]);
-    const text = `[${String.raw`\[`.repeat(100_000)}`;
+    const text = `[${String.raw`\[`.repeat(100000)}`;
     expectLinearTime(() => expect(visible(text)).toBe(text));
   });
 
@@ -92,7 +100,6 @@ describe("plainTextLinkParts", () => {
   it("keeps balanced parentheses inside a url and drops a prose closer", () => {
     const wiki = "https://en.wikipedia.org/wiki/Foo_(bar)";
     expect(plainTextLinkParts(wiki)).toEqual([{ type: "link", value: wiki, href: wiki }]);
-
     const wrapped = "(see https://example.com)";
     expect(plainTextLinkParts(wrapped)).toEqual([
       { type: "text", value: "(see " },
@@ -130,7 +137,7 @@ describe("plainTextLinkParts", () => {
   });
 
   it("scans a long alphanumeric run without an at-sign quickly", () => {
-    const text = "a".repeat(400_000);
+    const text = "a".repeat(400000);
     expectLinearTime(() =>
       expect(plainTextLinkParts(text)).toEqual([{ type: "text", value: text }]),
     );
@@ -144,7 +151,6 @@ describe("sanitizeMarkdownUrl", () => {
     expect(sanitizeMarkdownUrl("/docs", true)).toBe("/docs");
     expect(sanitizeMarkdownUrl("#section", true)).toBe("#section");
   });
-
   it("rejects executable and embedded-data URLs", () => {
     expect(sanitizeMarkdownUrl("javascript:alert(1)", true)).toBeUndefined();
     expect(sanitizeMarkdownUrl("data:text/html,<script>alert(1)</script>", true)).toBeUndefined();
@@ -154,7 +160,6 @@ describe("sanitizeMarkdownUrl", () => {
 
 describe("markdownLinkRequiresConfirmation", () => {
   const origin = "https://app.example.test";
-
   it("asks before an http(s) url on another origin", () => {
     expect(markdownLinkRequiresConfirmation("https://evil.example/a?b=1", origin)).toBe(true);
     expect(markdownLinkRequiresConfirmation("http://evil.example", origin)).toBe(true);
@@ -164,7 +169,6 @@ describe("markdownLinkRequiresConfirmation", () => {
     expect(markdownLinkRequiresConfirmation("https://app.example.test:8443/a", origin)).toBe(true);
     expect(markdownLinkRequiresConfirmation("http://app.example.test/a", origin)).toBe(true);
   });
-
   it("opens same-origin and in-app routes without asking", () => {
     expect(markdownLinkRequiresConfirmation("https://app.example.test/threads/1", origin)).toBe(
       false,
@@ -181,7 +185,6 @@ describe("markdownLinkRequiresConfirmation", () => {
     expect(markdownLinkRequiresConfirmation("#section", origin)).toBe(false);
     expect(markdownLinkRequiresConfirmation("?tab=files", origin)).toBe(false);
   });
-
   it("opens mailto and tel without asking", () => {
     expect(markdownLinkRequiresConfirmation("mailto:hello@example.test", origin)).toBe(false);
     expect(markdownLinkRequiresConfirmation("mailto:hello@example.test?subject=Hi", origin)).toBe(
@@ -189,13 +192,11 @@ describe("markdownLinkRequiresConfirmation", () => {
     );
     expect(markdownLinkRequiresConfirmation("tel:+15551212", origin)).toBe(false);
   });
-
   it("treats absolute http(s) urls as external when the app origin is unknown", () => {
     expect(markdownLinkRequiresConfirmation("https://evil.example/a", null)).toBe(true);
     expect(markdownLinkRequiresConfirmation("/threads/1", null)).toBe(false);
     expect(markdownLinkRequiresConfirmation("mailto:hello@example.test", null)).toBe(false);
   });
-
   it("does not ask for schemes the sanitizer will not open", () => {
     expect(markdownLinkRequiresConfirmation("javascript:alert(1)", origin)).toBe(false);
     expect(markdownLinkRequiresConfirmation("data:text/html,hi", origin)).toBe(false);
@@ -205,14 +206,12 @@ describe("markdownLinkRequiresConfirmation", () => {
 
 describe("markdownLinkNeedsPrompt", () => {
   const origin = "https://app.example.test";
-
   it("opens a trusted site and its subdomains without asking", () => {
     const trusted = ["example.com"];
     expect(markdownLinkNeedsPrompt("https://example.com/a", origin, trusted)).toBe(false);
     expect(markdownLinkNeedsPrompt("https://docs.example.com/a?b=1", origin, trusted)).toBe(false);
     expect(markdownLinkNeedsPrompt("http://WWW.Example.com.", origin, trusted)).toBe(false);
   });
-
   it("still asks for any other site", () => {
     const trusted = ["example.com"];
     expect(markdownLinkNeedsPrompt("https://example.org/a", origin, trusted)).toBe(true);
@@ -220,13 +219,11 @@ describe("markdownLinkNeedsPrompt", () => {
     expect(markdownLinkNeedsPrompt("https://example.com@evil.test/a", origin, trusted)).toBe(true);
     expect(markdownLinkNeedsPrompt("https://example.com/a", origin)).toBe(true);
   });
-
   it("keeps each tenant of a shared host its own site", () => {
     const trusted = ["alice.github.io"];
     expect(markdownLinkNeedsPrompt("https://alice.github.io/a", origin, trusted)).toBe(false);
     expect(markdownLinkNeedsPrompt("https://bob.github.io/a", origin, trusted)).toBe(true);
   });
-
   it("leaves links that never ask unchanged", () => {
     expect(markdownLinkNeedsPrompt("https://app.example.test/threads/1", origin, [])).toBe(false);
     expect(markdownLinkNeedsPrompt("mailto:hello@example.test", origin, [])).toBe(false);
@@ -261,7 +258,6 @@ describe("markdownLinkDisplayParts", () => {
       after: "/a",
     });
   });
-
   it("returns nothing for addresses that are not web links", () => {
     expect(markdownLinkDisplayParts("mailto:hello@example.test")).toBeUndefined();
     expect(markdownLinkDisplayParts("/threads/1")).toBeUndefined();
@@ -275,7 +271,6 @@ describe("sanitizeMarkdownImageUrl", () => {
     );
     expect(sanitizeMarkdownImageUrl("HTTP://example.test/a.png")).toBe("HTTP://example.test/a.png");
   });
-
   it("rejects schemes a browser link would open outside http(s)", () => {
     expect(sanitizeMarkdownImageUrl("mailto:user@example.test")).toBeUndefined();
     expect(sanitizeMarkdownImageUrl("tel:+15551212")).toBeUndefined();
@@ -294,7 +289,6 @@ describe("inlineMarkdownImageSrc", () => {
       "data:image/jpeg;base64,/9j/4AAQ",
     );
   });
-
   it("rejects anything that would fetch, run, or exceed the size cap", () => {
     expect(inlineMarkdownImageSrc("https://attacker.example.test/p.gif?d=secret")).toBeUndefined();
     expect(inlineMarkdownImageSrc("/api/v1/p.gif")).toBeUndefined();
@@ -313,41 +307,34 @@ describe("closeUnterminatedFence", () => {
       "Before\n```ts\nconst value = 1;\n```",
     );
   });
-
   it("leaves complete markdown unchanged", () => {
     const markdown = "```ts\nconst value = 1;\n```\n\nDone";
     expect(closeUnterminatedFence(markdown)).toBe(markdown);
   });
-
   it("closes a partial fence in CRLF text", () => {
     expect(closeUnterminatedFence("```ts\r\nconst value = 1;\r\n")).toBe(
       "```ts\r\nconst value = 1;\r\n\n```",
     );
   });
-
   it("recognises the closing fence in CRLF text", () => {
     const markdown = "```ts\r\nconst value = 1;\r\n```\r\n\r\nDone";
     expect(closeUnterminatedFence(markdown)).toBe(markdown);
   });
-
   it("keeps a CRLF fence open while the closing line carries text", () => {
     expect(closeUnterminatedFence("```ts\r\ncode\r\n``` not closing\r\n")).toBe(
       "```ts\r\ncode\r\n``` not closing\r\n\n```",
     );
   });
-
   it("does not add a second fence when a stream stops between \\r and \\n", () => {
     const closed = "```ts\r\ncode\r\n```\r";
     expect(closeUnterminatedFence(closed)).toBe(closed);
     expect(closeUnterminatedFence("```ts\r\ncode\r")).toBe("```ts\r\ncode\r\n```");
   });
-
   it("does not open a backtick fence whose info string has a backtick", () => {
     for (const markdown of ["```npm``` is great\nmore", "```a`b\ntext", "   ``` `x`\ntext"]) {
       expect(closeUnterminatedFence(markdown)).toBe(markdown);
     }
   });
-
   it("still opens a tilde fence whose info string has a backtick", () => {
     expect(closeUnterminatedFence("~~~ a`b\ncode")).toBe("~~~ a`b\ncode\n~~~");
   });
@@ -380,13 +367,11 @@ describe("withMentions", () => {
   const planner = { id: "bot-1", name: "Planner" };
   const link = "[Planner](rakazo-mention:bot-1)";
   const added = "[Planner](rakazo-mention:bot-1#added)";
-
   it("links the first appearance of the name across the message", () => {
     expect(
       withMentions(["Working.", "Planner is ready. Ask Planner.", "Planner again."], [planner]),
     ).toEqual(["Working.", `${link} is ready. Ask Planner.`, "Planner again."]);
   });
-
   it("puts the mention once at the start when the message does not name it", () => {
     expect(withMentions(["Ready when you are.", "Done."], [planner])).toEqual([
       `${added} Ready when you are.`,
@@ -394,7 +379,6 @@ describe("withMentions", () => {
     ]);
     expect(withMentions(["- first step"], [planner])).toEqual([`${added}\n\n- first step`]);
   });
-
   it("leaves code, links, and longer words alone", () => {
     const text =
       "`Planner` [Planner](https://example.test) Planners\n\n```\nPlanner\n```\n\n    Planner\n\nPlanner is ready.";
@@ -402,7 +386,6 @@ describe("withMentions", () => {
       text.replace("Planner is ready.", `${link} is ready.`),
     ]);
   });
-
   it.each([
     "``Planner `literal` example``",
     "`Planner\nexample`",
@@ -414,12 +397,10 @@ describe("withMentions", () => {
       `${code}\n\n${link} is ready.`,
     ]);
   });
-
   it("keeps an unclosed streaming fence intact and prepends the mention", () => {
     const code = "```md\nPlanner\n\nPlanner is ready.";
     expect(withMentions([code], [planner])).toEqual([`${added}\n\n${code}`]);
   });
-
   it.each([
     "``[Planner](rakazo-mention:bot-1) `literal` ``",
     "`[Planner](rakazo-mention:bot-1)\nexample`",
@@ -430,18 +411,15 @@ describe("withMentions", () => {
       `${code}\n\n${link} is ready.`,
     ]);
   });
-
   it("preserves literal mention syntax in an ordinary link's code label", () => {
     const text = "[`[Planner](rakazo-mention:bot-1)`](https://example.com)";
     expect(withMentions([text], [planner])).toEqual([`${added} ${text}`]);
   });
-
   it("strips a model mention wrapper while preserving inline code in its label", () => {
     expect(withMentions(["[Use `Planner`](rakazo-mention:bot-1) is ready."], [planner])).toEqual([
       `${added} Use \`Planner\` is ready.`,
     ]);
   });
-
   it("continues processing valid blocks after a malformed block", () => {
     const nested = `${"> ".repeat(10000)}Planner`;
     expect(withMentions([nested, "Planner is ready."], [planner])).toEqual([
@@ -449,12 +427,10 @@ describe("withMentions", () => {
       `${link} is ready.`,
     ]);
   });
-
   it("preserves deeply nested Markdown when preprocessing cannot parse it", () => {
     const text = `${"> ".repeat(10000)}Planner`;
     expect(withMentions([text], [planner])).toEqual([text]);
   });
-
   it("keeps a mention link already in the text as its name", () => {
     expect(withMentions(["[Planner](rakazo-mention:bot-1) is ready."], [planner])).toEqual([
       `${link} is ready.`,
@@ -462,7 +438,6 @@ describe("withMentions", () => {
     const code = "`[Planner](rakazo-mention:bot-1)`\n\n```\n[Planner](rakazo-mention:bot-1)\n```";
     expect(withMentions([code], [planner])).toEqual([`${added} ${code}`]);
   });
-
   it("escapes markdown in the name and encodes the id", () => {
     expect(withMentions(["hi"], [{ id: "a/b", name: "[x]_y" }])).toEqual([
       "[\\[x\\]\\_y](rakazo-mention:a%2Fb#added) hi",
@@ -473,7 +448,6 @@ describe("withMentions", () => {
     expect(markdownMentionAdded("rakazo-mention:a%2Fb")).toBe(false);
     expect(markdownMentionId("https://example.test")).toBeUndefined();
   });
-
   it("rewrites only prose blocks", () => {
     const blocks = withBlockMentions(
       [

@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startWorkerHealth, workerHealthIsFresh } from "./health.js";
 
@@ -17,10 +19,12 @@ describe("worker health", () => {
     vi.useFakeTimers();
     const stop = startWorkerHealth(() => 123);
     await vi.advanceTimersByTimeAsync(30_000);
-    const heartbeat = JSON.parse(files.writeFile.mock.calls.at(-1)![1] as string);
+    const [path, data] = files.writeFile.mock.calls.at(-1)!;
+    expect(path).toBe(join(tmpdir(), "rakazo-worker-health.json"));
+    const heartbeat = JSON.parse(data);
     expect(heartbeat.reconciled).toBe(123);
     await stop();
-    expect(files.unlink).toHaveBeenCalled();
+    expect(files.unlink).toHaveBeenCalledWith(path);
     const calls = files.writeFile.mock.calls.length;
     await vi.advanceTimersByTimeAsync(60_000);
     expect(files.writeFile).toHaveBeenCalledTimes(calls);

@@ -8,8 +8,15 @@ import { rpc } from "../api/api";
 import { useChatOnScreen, usePageCardDetail } from "./page-card-detail";
 
 const screen = vi.hoisted(() => ({ refocus: () => {} }));
-vi.mock("../api/api", () => ({ rpc: vi.fn() }));
-vi.mock("../api/session", () => ({ registerSessionDiskCache: () => undefined }));
+vi.mock("../api/api", () => ({
+  currentApiBase: () => "https://api.example.test",
+  selectedSpaceId: () => "space-1",
+  rpc: vi.fn(),
+}));
+vi.mock("../api/session", () => ({
+  currentSessionGeneration: () => 1,
+  registerSessionDiskCache: () => undefined,
+}));
 vi.mock("expo-secure-store", () => ({}));
 vi.mock("expo-router", () => ({
   useFocusEffect: (effect: () => void) => {

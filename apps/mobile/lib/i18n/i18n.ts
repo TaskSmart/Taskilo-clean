@@ -1,5 +1,7 @@
 import type { Messages } from "@lingui/core";
 import { i18n } from "@lingui/core";
+import { compileMessage } from "@rakazo/i18n/compile-message";
+import { messages as am } from "@rakazo/i18n/locales/am/messages.po";
 import { messages as de } from "@rakazo/i18n/locales/de/messages.po";
 import { messages as en } from "@rakazo/i18n/locales/en/messages.po";
 import { messages as es } from "@rakazo/i18n/locales/es/messages.po";
@@ -16,6 +18,7 @@ import { messages as th } from "@rakazo/i18n/locales/th/messages.po";
 import { messages as tr } from "@rakazo/i18n/locales/tr/messages.po";
 import { messages as zhCN } from "@rakazo/i18n/locales/zh-CN/messages.po";
 import { messages as zhTW } from "@rakazo/i18n/locales/zh-TW/messages.po";
+import { generateMessageId } from "@rakazo/i18n/message-id";
 import { bestEffort } from "@rakazo/logging/best-effort";
 import { useSyncExternalStore } from "react";
 import { installPluralRules } from "./plural-rules";
@@ -39,9 +42,13 @@ const catalogs: Record<UiLocale, Messages> = {
   "pt-BR": ptBR,
   tr,
   th,
+  am,
 };
 
 installPluralRules();
+// Release builds ship only the strings the catalogs list. One added since they were last updated
+// falls back to its English source, which must be compiled here to fill in its placeholders.
+i18n.setMessagesCompiler(compileMessage);
 i18n.load(catalogs);
 i18n.activate("en");
 
@@ -169,7 +176,7 @@ export async function bootstrapI18n(): Promise<UiLocale> {
     typeof process !== "undefined" && typeof process.env.EXPO_PUBLIC_DEFAULT_UI_LOCALE === "string"
       ? process.env.EXPO_PUBLIC_DEFAULT_UI_LOCALE
       : null;
-  const locale = resolveUiLocale({ stored, envDefault, deviceLanguage: await deviceLanguage() });
+  const locale = resolveUiLocale({ stored, envDefault });
   await refreshDeviceDateFormat();
   activateUiLocale(locale);
   await applyDirection(locale);
@@ -209,4 +216,13 @@ export function resetI18nForTests(locale: UiLocale = "en"): void {
   i18n.activate(locale);
   uiLocaleWriteChain = Promise.resolve();
   emit();
+}
+
+export function t(message: string, values?: Record<string, string | number>): string {
+  const id = Object.hasOwn(catalogs[activeLocale], message) ? message : generateMessageId(message);
+  return i18n._({ id, message, values });
+}
+
+export function useI18n(): { locale: UiLocale; t: typeof t } {
+  return { locale: useUiLocale(), t };
 }

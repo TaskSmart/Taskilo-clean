@@ -1,7 +1,15 @@
 import type { MessageBlock } from "@rakazo/contracts";
-import { AGENT_IMPORT_ASK_ACTION_ID } from "@rakazo/contracts";
+
+import {
+  AGENT_IMPORT_ASK_ACTION_ID,
+  REPLY_QUOTE_MAX_LENGTH,
+  truncateReplyQuote as truncateQuoteExcerpt,
+} from "@rakazo/contracts";
+
 import type * as MessageQuote from "@rakazo/core/message-quote";
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
 import {
   applyLocalChoiceDismissals,
   askOptions,
@@ -17,6 +25,7 @@ import {
 } from "./message-presentation";
 
 const parsedMarkdown = vi.hoisted(() => vi.fn());
+
 vi.mock("@rakazo/core/message-quote", async (importOriginal) => {
   const actual = await importOriginal<typeof MessageQuote>();
   return {
@@ -27,6 +36,7 @@ vi.mock("@rakazo/core/message-quote", async (importOriginal) => {
     },
   };
 });
+
 beforeEach(() => parsedMarkdown.mockClear());
 
 describe("mobile message presentation", () => {
@@ -50,7 +60,6 @@ describe("mobile message presentation", () => {
       },
       { kind: "routine_event", change: "created", name: "Morning joke" },
     ] as MessageBlock[];
-
     for (const block of blocks) expect(isCenteredAgentEvent([block])).toBe(true);
     expect(isCenteredAgentEvent([{ kind: "text", text: "Hello" }])).toBe(false);
   });
@@ -66,7 +75,6 @@ describe("mobile message presentation", () => {
       },
       { kind: "bot_message_sent", toBotId: "b", toBotName: "Research", text: "Go" },
     ] as MessageBlock[];
-
     expect(messagePresentationSegments(blocks)).toEqual([
       {
         kind: "content",
@@ -83,12 +91,15 @@ describe("mobile message presentation", () => {
   it("hides marked activity without treating Using narration as a tool", () => {
     const activity = { kind: "progress", text: "Using browser", activity: true } as const;
     const narration = { kind: "progress", text: "Using browser is optional." } as const;
-
     expect(messagePresentationSegments([activity, narration])).toEqual([
       { kind: "content", blocks: [narration] },
     ]);
-
-    const mixed: Extract<MessageBlock, { kind: "progress" }> = {
+    const mixed: Extract<
+      MessageBlock,
+      {
+        kind: "progress";
+      }
+    > = {
       kind: "progress",
       text: "Let me check",
       pendingToolNames: ["browser"],
@@ -97,11 +108,15 @@ describe("mobile message presentation", () => {
   });
 
   it("keeps only response content around tool activity", () => {
-    const tool: Extract<MessageBlock, { kind: "steps" }> = {
+    const tool: Extract<
+      MessageBlock,
+      {
+        kind: "steps";
+      }
+    > = {
       kind: "steps",
       steps: [{ label: "Read file", count: 1 }],
     };
-
     expect(
       messagePresentationSegments([
         { kind: "text", text: "Checking." },
@@ -117,7 +132,6 @@ describe("mobile message presentation", () => {
         ],
       },
     ]);
-
     expect(
       messagePresentationSegments([
         { kind: "steps", steps: [{ label: "Message bot", count: 1 }] },
@@ -126,7 +140,12 @@ describe("mobile message presentation", () => {
     ).toEqual([{ kind: "content", blocks: [{ kind: "text", text: "Done." }] }]);
   });
 
-  const choice: Extract<MessageBlock, { kind: "choice" }> = {
+  const choice: Extract<
+    MessageBlock,
+    {
+      kind: "choice";
+    }
+  > = {
     kind: "choice",
     question: "What do you want me on first?",
     options: [
@@ -176,12 +195,16 @@ describe("mobile message presentation", () => {
   });
 
   it("keeps the computer takeover card out of the text bubble", () => {
-    const computer: Extract<MessageBlock, { kind: "computer" }> = {
+    const computer: Extract<
+      MessageBlock,
+      {
+        kind: "computer";
+      }
+    > = {
       kind: "computer",
       state: "Needs you",
       text: "Sign in to continue.",
     };
-
     expect(messagePresentationSegments([computer])).toEqual([]);
     expect(hasVisibleMessagePresentation([computer])).toBe(true);
     expect(messagePresentationSegments([{ kind: "text", text: "Opening." }, computer])).toEqual([
@@ -190,7 +213,12 @@ describe("mobile message presentation", () => {
   });
 
   it("keeps choice and computer cards out of the text bubble together", () => {
-    const computer: Extract<MessageBlock, { kind: "computer" }> = {
+    const computer: Extract<
+      MessageBlock,
+      {
+        kind: "computer";
+      }
+    > = {
       kind: "computer",
       state: "Needs you",
       text: "Sign in to continue.",
@@ -198,6 +226,25 @@ describe("mobile message presentation", () => {
     expect(messagePresentationSegments([{ kind: "text", text: "Hi." }, choice, computer])).toEqual([
       { kind: "content", blocks: [{ kind: "text", text: "Hi." }] },
     ]);
+  });
+
+  it("keeps charts out of the text bubble for the native chart renderer", () => {
+    const chart: Extract<
+      MessageBlock,
+      {
+        kind: "chart";
+      }
+    > = {
+      kind: "chart",
+      name: "plot.png",
+      spec: { marks: [{ type: "lineY", options: { x: "time", y: "price" } }] },
+      data: [{ time: "10:00", price: 100 }],
+    };
+    expect(messagePresentationSegments([chart])).toEqual([]);
+    expect(messagePresentationSegments([{ kind: "text", text: "Here it is." }, chart])).toEqual([
+      { kind: "content", blocks: [{ kind: "text", text: "Here it is." }] },
+    ]);
+    expect(hasVisibleMessagePresentation([chart])).toBe(true);
   });
 
   it("draws a setup checklist as its own card and hides a retired one", () => {
@@ -228,14 +275,12 @@ describe("quotableMessageSegments", () => {
     ]);
     expect(segments).toEqual(['run pnpm dev -- --watch ... say "hi" -- soon...']);
   });
-
   it("keeps user text verbatim since replies validate it as plain text", () => {
     const segments = quotableMessageSegments("user", [
       { kind: "text", text: "look at **this** commit" } as MessageBlock,
     ]);
     expect(segments).toEqual(["look at **this** commit"]);
   });
-
   it("keeps text blocks as separate segments and drops non-text blocks", () => {
     const segments = quotableMessageSegments("bot", [
       { kind: "text", text: "first" } as MessageBlock,
@@ -250,15 +295,13 @@ describe("quotableMessageSegments", () => {
     ]);
     expect(segments).toEqual(["first", "second"]);
   });
-
   it("yields no segments past the server's source bound", () => {
     const segments = quotableMessageSegments("bot", [
-      { kind: "text", text: "x".repeat(90_000) } as MessageBlock,
-      { kind: "text", text: "y".repeat(90_000) } as MessageBlock,
+      { kind: "text", text: "x".repeat(90000) } as MessageBlock,
+      { kind: "text", text: "y".repeat(90000) } as MessageBlock,
     ]);
     expect(segments).toEqual([]);
   });
-
   it("memoizes segments so row chrome does not reparse markdown", () => {
     const blocks = [{ kind: "text", text: "**bold** words" } as MessageBlock];
     expect(quotableMessageSegments("bot", blocks)).toBe(quotableMessageSegments("bot", blocks));
@@ -268,9 +311,25 @@ describe("quotableMessageSegments", () => {
   });
 });
 
+describe("truncateQuoteExcerpt", () => {
+  it("leaves short excerpts untouched", () => {
+    expect(truncateQuoteExcerpt("short")).toBe("short");
+  });
+  it("caps at the contract limit", () => {
+    expect(truncateQuoteExcerpt("x".repeat(REPLY_QUOTE_MAX_LENGTH + 50))).toHaveLength(
+      REPLY_QUOTE_MAX_LENGTH,
+    );
+  });
+  it("does not split a surrogate pair at the boundary", () => {
+    const excerpt = "x".repeat(REPLY_QUOTE_MAX_LENGTH - 1) + "😀";
+    const truncated = truncateQuoteExcerpt(excerpt + "tail");
+    expect(truncated).toHaveLength(REPLY_QUOTE_MAX_LENGTH - 1);
+    expect(truncated).toBe("x".repeat(REPLY_QUOTE_MAX_LENGTH - 1));
+  });
+});
+
 describe("hasQuotableText", () => {
   const text = (value: string) => [{ kind: "text", text: value } as MessageBlock];
-
   it("agrees with the quote sheet's segments", () => {
     const samples = [
       "Plain words",
@@ -305,9 +364,8 @@ describe("hasQuotableText", () => {
       }
     }
     expect(hasQuotableText("bot", [])).toBe(false);
-    expect(hasQuotableText("bot", text("x".repeat(100_001)))).toBe(false);
+    expect(hasQuotableText("bot", text("x".repeat(100001)))).toBe(false);
   });
-
   it("skips the Markdown parse when the words plainly show", () => {
     const blocks = text("**Done**, the report is ready.");
     expect(hasQuotableText("bot", blocks)).toBe(true);
@@ -321,7 +379,6 @@ describe("messageHasInlineControls", () => {
   it("leaves a plain message to the row gestures", () => {
     expect(messageHasInlineControls([{ kind: "text", text: "hello" } as MessageBlock])).toBe(false);
   });
-
   it("keeps the taps of cards that render their own controls", () => {
     expect(
       messageHasInlineControls([

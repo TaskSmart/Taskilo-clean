@@ -1,5 +1,7 @@
 import type { MessageBlock } from "@rakazo/contracts";
+
 import { canonicalPiProviderId } from "@rakazo/contracts";
+
 import {
   ACTIVE_RUN_STATUSES,
   BACKGROUND_HELPER_TRIGGER,
@@ -7,7 +9,9 @@ import {
   isApprovalAskBlock,
   isConversationalRun,
   STOPPED_HELPER_RESULT,
+  stuckWorkStatusMessages,
 } from "@rakazo/core";
+
 import {
   appendEventInTransaction,
   assertRunCanWriteHistory,
@@ -16,21 +20,45 @@ import {
   storedMessageBlocks,
   THREAD_LOCK_TRANSACTION_OPTIONS,
 } from "@rakazo/db";
+
+import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
+
+import { clipToolResultText } from "../runtime/pi/pi-runtime-limits.js";
+
+export const MAX_BACKGROUND_HELPERS = 4;
+
+export const BACKGROUND_HELPER_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "web_search",
+  "web_fetch",
+  "recall_memory",
+  "reflect_memory",
+  "skill_read",
+  "task_catalog",
+  "scratchpad_list",
+  "board_tickets",
+  "ticket_get",
+  "cloud_agent_status",
+]);
+
 import { resolveModelChoice } from "../models/model-choice.js";
+
 import {
   PINNED_PROVIDER_NOT_CONNECTED,
   validateBotModelChange,
 } from "../models/model-selection.js";
+
 import type { RunContext } from "../runs/assembly/run-context.js";
+
 import { runLeaseFor } from "../runs/assembly/run-messages.js";
-import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
+
 import { fleetPrepareDeps } from "../runs/turn/run-model.js";
+
 import { wakeRun } from "../runs/wakeups/wake-run.js";
+
 import { listPiCatalog } from "../runtime/pi/models/pi-models.js";
-import {
-  helperResultText,
-  MAX_PARALLEL_SUBAGENTS,
-} from "../runtime/pi/tools/pi-runtime-subagent.js";
+
+import { MAX_PARALLEL_SUBAGENTS } from "../runtime/pi/tools/pi-runtime-subagent.js";
+
 import {
   backgroundHelperLimitNote,
   helperPrompt,
@@ -39,14 +67,20 @@ import {
   startedNote,
 } from "./background-helpers.prompt.js";
 
-const RESULT_LIMIT = 12_000;
+const RESULT_LIMIT = 12000;
 
 // Stop only settles a card, so it brings no job queue.
 type HelperDeps = Pick<ExecutorDeps, "prisma"> & {
   events: Pick<ExecutorDeps["events"], "notify">;
   jobs?: ExecutorDeps["jobs"];
 };
-type HelperBlock = Extract<MessageBlock, { kind: "subagent" }>;
+
+type HelperBlock = Extract<
+  MessageBlock,
+  {
+    kind: "subagent";
+  }
+>;
 
 /** Delegation has one behavior in every conversation, without recursive result chains. */
 export function backgroundHelpersAllowed(turn: { trigger: string }): boolean {
@@ -59,16 +93,28 @@ function isCatalogProviderId(provider: string): boolean {
   return listPiCatalog().some((entry) => entry.provider === canonical);
 }
 
+type HelperContext = Pick<RunContext, "deps" | "run" | "runId" | "thread"> & {
+  bot: Pick<RunContext["bot"], "id">;
+};
+
 /**
  * Resolve a caller-supplied pair before a helper exists. The model id is the query, and a
  * `provider/id` string matches the catalog. The provider filter is only a catalog id: a display
  * label would match no connection and then be returned unchanged.
  */
 async function resolveHelperModelPin(
-  ctx: RunContext,
+  ctx: HelperContext,
   modelProvider: string,
   modelId: string,
-): Promise<{ provider: string; model: string } | { error: string }> {
+): Promise<
+  | {
+      provider: string;
+      model: string;
+    }
+  | {
+      error: string;
+    }
+> {
   const prepared = await fleetPrepareDeps(ctx.deps, {
     userId: ctx.run.userId,
     spaceId: ctx.run.spaceId,
@@ -91,7 +137,7 @@ async function resolveHelperModelPin(
 }
 
 export async function startBackgroundHelper(
-  ctx: RunContext,
+  ctx: HelperContext,
   input: {
     name: string;
     task: string;
@@ -123,6 +169,7 @@ export async function startBackgroundHelper(
   const clientNonce = `background-helper:${input.effectKey}`;
   const started = { ok: true as const, name: input.name, note: startedNote(input.name) };
   const card: HelperBlock = {
+    background: true,
     kind: "subagent",
     agentId: input.executionId,
     name: input.name,
@@ -194,7 +241,16 @@ export async function startBackgroundHelper(
         sourceMessageId: message.id,
         delegatedFromRunId: runId,
         clientNonce,
-        ...(modelProvider && modelId ? { modelProvider, modelId, modelPinned: true } : {}),
+        ...(modelProvider && modelId
+          ? {
+              modelProvider,
+              modelId,
+              modelPinned: true,
+              ...(!input.modelProvider && run.modelCredentialId
+                ? { modelCredentialId: run.modelCredentialId }
+                : {}),
+            }
+          : {}),
       },
       select: { id: true },
     });
@@ -262,7 +318,10 @@ export async function returnHelperOutcome(
     userId: string;
     sourceMessageId?: string | null;
   },
-  outcome: { status: "completed" | "failed" | "stopped"; text: string },
+  outcome: {
+    status: "completed" | "failed" | "stopped";
+    text: string;
+  },
 ) {
   // The card's chat, read first so the lock below can come before any other row.
   const source = run.sourceMessageId
@@ -278,7 +337,15 @@ export async function returnHelperOutcome(
       where: {
         id: run.id,
         trigger: BACKGROUND_HELPER_TRIGGER,
-        status: { in: ["completed", "failed", "cancelled"] },
+        // Expiry cancels the row but returns a failure. Never wake a chat for a manual Stop.
+        ...(outcome.status === "failed"
+          ? {
+              OR: [
+                { status: "failed" },
+                { status: "cancelled", error: { in: [...stuckWorkStatusMessages()] } },
+              ],
+            }
+          : { status: outcome.status === "stopped" ? "cancelled" : outcome.status }),
         botOutcomeReturnedAt: null,
       },
       data: { botOutcomeReturnedAt: new Date() },
@@ -336,7 +403,7 @@ export async function returnHelperOutcome(
     const result =
       outcome.status === "stopped"
         ? STOPPED_HELPER_RESULT
-        : helperResultText(outcome.text.trim() || "done.", undefined, RESULT_LIMIT);
+        : clipToolResultText(outcome.text.trim() || "done.", RESULT_LIMIT - 1);
     const settled: HelperBlock = {
       ...helper,
       status: outcome.status === "completed" ? "completed" : "failed",

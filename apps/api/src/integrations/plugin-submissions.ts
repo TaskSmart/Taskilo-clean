@@ -1,7 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
+
 import { ORPCError } from "@orpc/server";
-import type { TransactionalEmail } from "@rakazo/adapter-kit";
-import { parsePluginSource, previewPluginInstall } from "@rakazo/adapters";
+
+import type { TransactionalEmail, TransactionalEmailProvider } from "@rakazo/adapter-kit";
+
+import { assertSafeRemoteUrl, parsePluginSource, previewPluginInstall } from "@rakazo/adapters";
+
 import {
   emailLocale,
   integrationClaimConfirmEmail,
@@ -9,6 +13,7 @@ import {
   pluginSubmissionReceivedEmail,
   pluginSubmissionReviewedEmail,
 } from "@rakazo/auth";
+
 import type {
   IntegrationClaim,
   PluginMarketplaceEntry,
@@ -16,6 +21,7 @@ import type {
   PluginSubmissionReview,
   PluginSubmissionStatus,
 } from "@rakazo/contracts";
+
 import {
   INTEGRATION_CLAIM_CONFIRM_PATH,
   INTEGRATION_CLAIMS_PATH,
@@ -24,34 +30,61 @@ import {
   PLUGIN_SUBMISSIONS_PATH,
   PluginSubmissionInputSchema,
 } from "@rakazo/contracts";
+
 import { ClientError, pluginCategory } from "@rakazo/core";
+
 import type { PluginSubmission as PluginSubmissionRow, PrismaClient } from "@rakazo/db";
+
+import { runAsSystem } from "@rakazo/db";
+
 import type { Context } from "hono";
+
 import { Hono } from "hono";
+
 import { readBoundedBody } from "../http/http-body.js";
+
 import { throttleKey, windowCounter } from "../http/window-counter.js";
+
 import type { RouterDeps } from "../router.js";
-import { assertMcpRemoteEndpoint } from "./mcp-servers.js";
+
 import { rethrowUnlessPluginSourceFailed } from "./plugin-installs.js";
 
-const PLUGIN_REGISTRY = "Rakazo";
+const PLUGIN_REGISTRY = "Taskilo";
+
 const MAX_BODY_BYTES = 32 * 1024;
-const HOUR_MS = 60 * 60_000;
+
+const HOUR_MS = 60 * 60000;
+
 const SUBMISSIONS_PER_IP_PER_HOUR = 10;
+
 // Anyone can type any address, so one inbox gets at most a few confirmations a day.
 const CONFIRMATIONS_PER_EMAIL_PER_DAY = 3;
+
 // Submissions are public and each one mails every admin, so one operator inbox gets a bounded
 // number of review notices a day. Past it the submission is still queued for review; only the
 // mail is skipped, which keeps a flood from burying the operator's inbox.
 const ADMIN_NOTICES_PER_EMAIL_PER_DAY = 20;
+
 const CLAIM_LINK_MS = 24 * HOUR_MS;
 
-type EmailDeps = Pick<RouterDeps, "email" | "onEmailError">;
+export type PluginSubmissionEmailDeps = {
+  email?: TransactionalEmailProvider;
+  onEmailError?: (error: unknown) => void;
+};
+
+type EmailDeps = PluginSubmissionEmailDeps;
+
 type SourceRef = ReturnType<typeof parsePluginSource>;
 
 // The provider tracks the send, so shutdown drains it; requests do not wait on delivery.
-function sendLater({ email, onEmailError }: EmailDeps, message: Promise<TransactionalEmail>) {
-  if (email) void message.then((built) => email.send(built)).catch((e) => onEmailError?.(e));
+function sendLater(
+  { email, onEmailError }: EmailDeps,
+  message: Promise<TransactionalEmail | null>,
+) {
+  if (email)
+    void message
+      .then((built) => (built ? email.send(built) : undefined))
+      .catch((e) => onEmailError?.(e));
 }
 
 function sourceString(ref: SourceRef, pin: string | undefined): string {
@@ -69,7 +102,7 @@ function browseUrl(source: string): string {
 function emailMatchesWebsite(email: string, website: string): boolean {
   const domain = email.slice(email.lastIndexOf("@") + 1).toLowerCase();
   const host = new URL(website).hostname.toLowerCase().replace(/^www\./, "");
-  return domain === host || domain.endsWith(`.${host}`) || host.endsWith(`.${domain}`);
+  return domain === host || domain.endsWith(`.${host}`);
 }
 
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -77,6 +110,7 @@ const hashToken = (token: string) => createHash("sha256").update(token).digest("
 function pluginSubmissionDto(row: PluginSubmissionRow): PluginSubmission {
   return {
     id: row.id,
+    revision: row.revision,
     email: row.email,
     name: row.name,
     website: row.website,
@@ -92,9 +126,17 @@ function pluginSubmissionDto(row: PluginSubmissionRow): PluginSubmission {
   };
 }
 
-type Issue = { field: string; message: string };
+type Issue = {
+  field: string;
+  message: string;
+};
 
-const issuesOf = (error: { issues: Array<{ path: PropertyKey[]; message: string }> }): Issue[] =>
+const issuesOf = (error: {
+  issues: Array<{
+    path: PropertyKey[];
+    message: string;
+  }>;
+}): Issue[] =>
   error.issues.map((issue) => ({
     field: issue.path.map(String).join("."),
     message: issue.message,
@@ -151,7 +193,6 @@ export function pluginSubmissionRoutes(
       sendLater(deps, pluginSubmissionAdminEmail(admin, row, reviewUrl));
     }
   };
-
   app.post(PLUGIN_SUBMISSIONS_PATH, async (c) => {
     if (submissions(throttleKey(deps.clientIp(c))) > SUBMISSIONS_PER_IP_PER_HOUR) {
       return c.json({ error: "Too many submissions. Try again later." }, 429, {
@@ -195,7 +236,7 @@ export function pluginSubmissionRoutes(
       (
         await deps.prisma.pluginSubmission.updateMany({
           where: { id: pending.id, status: { in: waiting } },
-          data,
+          data: { ...data, revision: { increment: 1 } },
         })
       ).count > 0;
     const row = updated
@@ -214,7 +255,6 @@ export function pluginSubmissionRoutes(
     if (!updated && !claim) notifyAdmins(row);
     return c.json({ id: row.id, status: row.status }, updated ? 200 : 201);
   });
-
   // Opening the link proves the claimant reads mail at the app's domain; only then is it reviewed.
   app.get(INTEGRATION_CLAIM_CONFIRM_PATH, async (c) => {
     const token = c.req.query("token");
@@ -227,23 +267,21 @@ export function pluginSubmissionRoutes(
       return c.text("This link was already used or is invalid.", 404);
     }
     if (row.confirmExpiresAt.getTime() < Date.now()) {
-      return c.redirect(`${integrationPageUrl(row.claim)}claim/?expired`, 303);
+      return c.redirect(`${integrationPageUrl(row.claim, deps.webOrigin)}claim/?expired`, 303);
     }
     const confirmed = await deps.prisma.pluginSubmission.updateMany({
       where: { id: row.id, status: "unconfirmed", confirmToken: row.confirmToken },
       data: { status: "pending", confirmToken: null, confirmExpiresAt: null },
     });
     if (confirmed.count > 0) notifyAdmins(row);
-    return c.redirect(`${integrationPageUrl(row.claim)}claim/?confirmed`, 303);
+    return c.redirect(`${integrationPageUrl(row.claim, deps.webOrigin)}claim/?confirmed`, 303);
   });
-
   // The marketing site reads this when it builds; a few minutes of staleness is fine.
   app.get(INTEGRATION_CLAIMS_PATH, async (c) =>
     c.json({ claims: await approvedIntegrationClaims(deps.prisma) }, 200, {
       "cache-control": "public, max-age=300",
     }),
   );
-
   return app;
 }
 
@@ -260,12 +298,16 @@ export async function listPluginSubmissions(
 }
 
 export async function reviewPluginSubmission(
-  deps: EmailDeps & Pick<RouterDeps, "prisma" | "pluginRepoFetcher" | "remoteConnectors" | "env">,
+  deps: EmailDeps & Pick<RouterDeps, "prisma" | "pluginRepoFetcher" | "remoteConnectors">,
   input: PluginSubmissionReview,
+  reviewerId: string,
   signal?: AbortSignal,
 ): Promise<PluginSubmission> {
+  signal?.throwIfAborted();
   const row = await deps.prisma.pluginSubmission.findUnique({ where: { id: input.id } });
   if (!row) throw new ORPCError("NOT_FOUND", { message: "Submission not found" });
+  if (row.revision !== input.revision)
+    throw new ORPCError("CONFLICT", { message: "Submission changed. Reload to review it." });
   if (row.status !== "pending") throw new ORPCError("CONFLICT", { message: "Already reviewed" });
   let listing = {};
   // A claim only changes how its page reads, so there is no plugin to check.
@@ -282,7 +324,16 @@ export async function reviewPluginSubmission(
         "Could not preview a supported plugin from this repository",
       );
     });
-    for (const server of preview.mcpServers) await assertMcpRemoteEndpoint(server.endpoint, deps);
+    for (const server of preview.mcpServers) {
+      try {
+        await assertSafeRemoteUrl(server.endpoint, deps.remoteConnectors?.resolveHostname);
+      } catch {
+        throw new ClientError(
+          "BAD_REQUEST",
+          "Plugin MCP endpoints must use public HTTPS destinations",
+        );
+      }
+    }
     if (preview.skipped.some((part) => part.kind !== "unsupported_field")) {
       throw new ORPCError("BAD_REQUEST", { message: "This plugin would only install in part" });
     }
@@ -299,24 +350,29 @@ export async function reviewPluginSubmission(
   const reason = input.decision === "reject" ? input.reason : null;
   // During the preview another admin may decide or the author may resubmit; only the reviewed
   // version is decided, once.
-  const decided = await deps.prisma.pluginSubmission.updateMany({
-    where: { id: row.id, status: "pending", updatedAt: row.updatedAt },
-    data: { ...listing, status, reason, reviewedAt: new Date() },
+  signal?.throwIfAborted();
+  const decided = await deps.prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM deployment_settings WHERE id = 'default' FOR UPDATE`;
+    const settings = await tx.deploymentSettings.findUnique({
+      where: { id: "default" },
+      select: { ownerUserId: true },
+    });
+    if (settings?.ownerUserId !== reviewerId) throw new ORPCError("FORBIDDEN");
+    signal?.throwIfAborted();
+    return tx.pluginSubmission.updateMany({
+      where: { id: row.id, status: "pending", revision: row.revision },
+      data: { ...listing, status, reason, reviewedAt: new Date(), revision: { increment: 1 } },
+    });
   });
   if (decided.count === 0)
     throw new ORPCError("CONFLICT", { message: "Changed or already reviewed. Reload to see it." });
-  // The decision is saved: the author's language (English without an account) only shapes the email.
+  // The decision is saved; use the language recorded with the submission for its receipt.
   sendLater(
     deps,
-    deps.prisma.user
-      .findUnique({ where: { email: row.email }, select: { locale: true } })
-      .catch(() => null)
-      .then((author) =>
-        pluginSubmissionReviewedEmail(
-          { email: row.email, name: row.name, status, reason, claim: row.claim !== null },
-          emailLocale(author?.locale),
-        ),
-      ),
+    pluginSubmissionReviewedEmail(
+      { email: row.email, name: row.name, status, reason, claim: row.claim !== null },
+      row.locale,
+    ),
   );
   return pluginSubmissionDto(
     await deps.prisma.pluginSubmission.findUniqueOrThrow({ where: { id: row.id } }),
@@ -327,10 +383,22 @@ export async function reviewPluginSubmission(
 export async function approvedPluginEntries(
   prisma: PrismaClient,
 ): Promise<PluginMarketplaceEntry[]> {
-  const rows = await prisma.pluginSubmission.findMany({
-    where: { status: "approved", pinnedSource: { not: null } },
-    orderBy: { reviewedAt: "desc" },
-  });
+  const rows = await runAsSystem("read only approved public marketplace listing fields", () =>
+    prisma.pluginSubmission.findMany({
+      where: { status: "approved", claim: null, pinnedSource: { not: null } },
+      orderBy: [{ reviewedAt: "desc" }, { id: "asc" }],
+      take: 1000,
+      select: {
+        pinnedSource: true,
+        name: true,
+        description: true,
+        logo: true,
+        website: true,
+        hasConnector: true,
+        skillCount: true,
+      },
+    }),
+  );
   const listed = new Set<string>();
   return rows.flatMap((row) => {
     const source = row.pinnedSource!;
@@ -364,11 +432,14 @@ export async function approvedPluginEntries(
 
 /** The newest approved claim for each integration page. */
 export async function approvedIntegrationClaims(prisma: PrismaClient): Promise<IntegrationClaim[]> {
-  const rows = await prisma.pluginSubmission.findMany({
-    where: { status: "approved", claim: { not: null } },
-    orderBy: { reviewedAt: "desc" },
-    select: { claim: true, website: true },
-  });
+  const rows = await runAsSystem("read only approved public integration claim fields", () =>
+    prisma.pluginSubmission.findMany({
+      where: { status: "approved", claim: { not: null } },
+      orderBy: [{ reviewedAt: "desc" }, { id: "asc" }],
+      take: 1000,
+      select: { claim: true, website: true },
+    }),
+  );
   const claimed = new Set<string>();
   return rows.flatMap((row) => {
     if (!row.claim || !row.website || claimed.has(row.claim)) return [];

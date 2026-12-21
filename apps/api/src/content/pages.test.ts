@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
+
 import { getPage, listPages, removePage, setPageVisibility } from "./pages.js";
 
-type Row = { id: string; title: string; visibility: string; shareSecretId: string | null };
+type Row = {
+  id: string;
+  title: string;
+  visibility: string;
+  shareSecretId: string | null;
+};
 
 /** An in-memory page and its secrets, with transactions that roll back on a throw. */
 function fakeDeps(hooks: { onUpdate?: (attempt: number) => void } = {}) {
@@ -11,7 +17,13 @@ function fakeDeps(hooks: { onUpdate?: (attempt: number) => void } = {}) {
     visibility: "private",
     shareSecretId: null,
   };
-  let secrets = new Map<string, { id: string; ciphertext: string }>();
+  let secrets = new Map<
+    string,
+    {
+      id: string;
+      ciphertext: string;
+    }
+  >();
   const tokens = new Map<string, string>();
   let sealed = 0;
   let updates = 0;
@@ -47,11 +59,30 @@ function fakeDeps(hooks: { onUpdate?: (attempt: number) => void } = {}) {
     },
     pageImage: { findMany: async () => [] },
     secret: {
-      create: async ({ data }: { data: { id: string; ciphertext: string } }) => {
+      create: async ({
+        data,
+      }: {
+        data: {
+          id: string;
+          ciphertext: string;
+        };
+      }) => {
         secrets.set(data.id, { id: data.id, ciphertext: data.ciphertext });
       },
-      findUnique: async ({ where }: { where: { id: string } }) => secrets.get(where.id) ?? null,
-      deleteMany: async ({ where }: { where: { id: string } }) => {
+      findUnique: async ({
+        where,
+      }: {
+        where: {
+          id: string;
+        };
+      }) => secrets.get(where.id) ?? null,
+      deleteMany: async ({
+        where,
+      }: {
+        where: {
+          id: string;
+        };
+      }) => {
         secrets.delete(where.id);
       },
     },
@@ -102,7 +133,9 @@ function fakeDeps(hooks: { onUpdate?: (attempt: number) => void } = {}) {
 }
 
 const actor = { userId: "user-1", spaceId: "space-1" } as never;
+
 const signal = new AbortController().signal;
+
 const share = (deps: unknown, visibility: "link" | "private") =>
   setPageVisibility(deps as never, actor, { pageId: "page-1", visibility }, signal);
 
@@ -114,7 +147,6 @@ describe("page links", () => {
     expect(second.shareUrl).toBe(first.shareUrl);
     expect(fake.store.put).toHaveBeenCalledTimes(1);
     expect(fake.secretIds()).toEqual(["secret-1"]);
-
     // Another turn-on lands after this one read the page and before its swap.
     const raced = fakeDeps({
       onUpdate: (attempt) => {
@@ -132,7 +164,6 @@ describe("page links", () => {
     );
     expect(raced.store.delete).not.toHaveBeenCalledWith("ref-winner", expect.anything());
   });
-
   it("removes a turned-off or deleted page's token from the secret store", async () => {
     const fake = fakeDeps();
     await share(fake.deps, "link");
@@ -149,7 +180,6 @@ describe("page links", () => {
     );
     expect(fake.secretIds()).toEqual([]);
   });
-
   it("keeps the page working when the store cannot drop a retired token", async () => {
     const fake = fakeDeps();
     fake.store.delete.mockRejectedValue(new Error("provider down"));
@@ -160,7 +190,6 @@ describe("page links", () => {
     });
     expect(fake.page()?.shareSecretId).toBeNull();
   });
-
   it("issues a new link when the page's link token cannot be read", async () => {
     const fake = fakeDeps();
     await share(fake.deps, "link");
@@ -177,7 +206,6 @@ describe("page links", () => {
     // The new link reads back on the next turn-on.
     await expect(share(fake.deps, "link")).resolves.toEqual(result);
   });
-
   it("reads a shared page's link from the secret store only when asked for it", async () => {
     const fake = fakeDeps();
     const { shareUrl } = await share(fake.deps, "link");
@@ -189,7 +217,6 @@ describe("page links", () => {
     expect(opened.shareUrl).toBe(shareUrl);
     expect(fake.store.load).toHaveBeenCalledTimes(1);
   });
-
   it("opens a shared page for its owner when its link token cannot be read", async () => {
     const fake = fakeDeps();
     await share(fake.deps, "link");
@@ -218,7 +245,6 @@ describe("page title search", () => {
       }),
     );
   });
-
   it("omits the title filter for an empty query", async () => {
     const findMany = vi.fn().mockResolvedValue([]);
     await listPages({ page: { findMany } } as never, actor, { query: "" });

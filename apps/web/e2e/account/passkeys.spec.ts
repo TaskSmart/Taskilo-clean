@@ -17,6 +17,10 @@ const test = base.extend({
   },
 });
 
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 test("adds a passkey after signup and signs in with it", async ({ page }, testInfo) => {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("WebAuthn.enable");

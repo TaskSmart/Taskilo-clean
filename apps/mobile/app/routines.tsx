@@ -2,12 +2,13 @@ import { ph } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import type { Routine } from "@rakazo/contracts";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { ActivityIndicator, Alert, StyleSheet, Text, View } from "react-native";
 import { GlassIconButton } from "../components/native/glass-icon-button";
 import { NativeActionButton } from "../components/native/native-action-button";
 import { RoutineList } from "../components/routines/routine-list";
 import { errorText } from "../lib/api/user-error";
+import { mobileRequestOwner, subscribeMobileRequestOwner } from "../lib/api-request-owner";
 import { useSideInsets } from "../lib/layout/side-insets";
 import { native, useThemedStyles } from "../lib/native/native";
 import { iosAtLeast } from "../lib/native/native-controls";
@@ -19,12 +20,26 @@ import {
   useBotRoutines,
 } from "../lib/routines/routine-store";
 
-export default function Routines() {
+export default function RoutinesScreen() {
+  const owner = useSyncExternalStore(
+    subscribeMobileRequestOwner,
+    mobileRequestOwner,
+    mobileRequestOwner,
+  );
+  const { botId = "" } = useLocalSearchParams<{ botId?: string }>();
+  return <Routines key={`${owner}:${botId}`} />;
+}
+function Routines() {
   const sideInsets = useSideInsets();
   const { t } = useLingui();
   const router = useRouter();
   const styles = useThemedStyles(createStyles);
-  const { botId = "", name } = useLocalSearchParams<{ botId?: string; name?: string }>();
+  const {
+    botId = "",
+    name: givenName,
+    botName,
+  } = useLocalSearchParams<{ botId?: string; name?: string; botName?: string }>();
+  const name = givenName ?? botName;
   const { routines, error } = useBotRoutines(botId);
   const [deleting, setDeleting] = useState(false);
 

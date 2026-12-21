@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
+
 import { BOT_INSTRUCTIONS_MAX_LENGTH, InstructionVersionSchema } from "@rakazo/contracts";
+
 import { ClientError } from "@rakazo/core";
+
 import type { Prisma } from "../database/client.js";
 
 export class InstructionConflictError extends ClientError {
@@ -19,6 +22,7 @@ export async function writeBotInstructions(
     reason: string;
     versionId?: string;
     expectedInstructions?: string;
+    expectedVersion?: string;
     undo?: boolean;
   },
 ) {
@@ -33,6 +37,14 @@ export async function writeBotInstructions(
     );
   }
   const history = InstructionVersionSchema.array().parse(bot.instructionHistory);
+  if (
+    input.expectedVersion !== undefined &&
+    (history[0]?.id ?? "initial") !== input.expectedVersion
+  ) {
+    throw new InstructionConflictError(
+      "Instructions changed; review the current instructions first.",
+    );
+  }
   if (input.versionId && input.undo && history[0]?.id !== input.versionId)
     throw new InstructionConflictError(
       "Instructions changed; review the current instructions first.",

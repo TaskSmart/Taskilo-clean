@@ -23,12 +23,7 @@ export function AgentImportDialog({
         if (!next && !creating.current) onClose();
       }}
     >
-      <DialogContent
-        showCloseButton={false}
-        size="md"
-        className="bg-card"
-        data-testid="agent-import-dialog"
-      >
+      <DialogContent showCloseButton={false} className="bg-card" data-testid="agent-import-dialog">
         <DialogTitle className="sr-only">
           <Trans>Import an agent</Trans>
         </DialogTitle>

@@ -390,11 +390,12 @@ const HOME = [
   {
     // `-a` shows the hidden folders too.
     match:
-      /^\s*ls\b(?:\s+-\w+)*\s+-\w*a\w*(?:\s+-\w+)*(?:\s+(?:~|"?\$HOME"?|\/home\/rakazo)\/?)?\s*(?:[0-9&]?>\S*\s*)*$/,
+      /^\s*ls\b(?:\s+-[A-Zb-z0-9_]+)*\s+-[A-Zb-z0-9_]*a\w*(?:\s+-\w+)*(?:\s+(?:~|"?\$HOME"?|\/home\/rakazo)\/?)?(?:[0-9&]?>\S*)?(?:\s+[0-9&]?>\S*)*\s*$/,
     output: ".\n..\n.cache\n.config\nDesktop\nDownloads\nattachments",
   },
   {
-    match: /^\s*ls\b(?:\s+-\w+)*(?:\s+(?:~|"?\$HOME"?|\/home\/rakazo)\/?)?\s*(?:[0-9&]?>\S*\s*)*$/,
+    match:
+      /^\s*ls\b(?:\s+-\w+)*(?:\s+(?:~|"?\$HOME"?|\/home\/rakazo)\/?)?(?:[0-9&]?>\S*)?(?:\s+[0-9&]?>\S*)*\s*$/,
     output: "Desktop\nDownloads\nattachments",
   },
   { match: /\bls\b[^;&|]*\.config\/?["']?(?:\s|$)/, output: "chromium" },

@@ -48,10 +48,13 @@ export function macOsSayAvailable(): boolean {
 export function parseSayVoices(output: string): VoiceInfo[] {
   const voices: VoiceInfo[] = [];
   for (const line of output.split("\n")) {
-    const match = /^(.+?)\s+([a-z]{2,3}[_-][A-Za-z0-9_-]+)\s+#/.exec(line);
-    const name = match?.[1]?.trim();
-    if (!name || !match?.[2]) continue;
-    voices.push({ id: name, label: name, description: match[2] });
+    const marker = line.indexOf("#");
+    if (marker < 1 || !/\s/.test(line[marker - 1]!)) continue;
+    const fields = line.slice(0, marker).trim().split(/\s+/);
+    const description = fields.pop();
+    const name = fields.join(" ");
+    if (!name || !description || !/^[a-z]{2,3}[_-][A-Za-z0-9_-]+$/.test(description)) continue;
+    voices.push({ id: name, label: name, description });
   }
   const rank = (voice: VoiceInfo) => (/\((?:Premium|Enhanced)\)$/.test(voice.id) ? 0 : 1);
   return voices.sort((left, right) => rank(left) - rank(right));
@@ -98,7 +101,7 @@ export class MacOsVoiceProvider implements VoiceProvider {
     if (!voices.some((voice) => voice.id === request.voiceId)) {
       throw new Error("That voice is not installed on this Mac.");
     }
-    const dir = await mkdtemp(join(tmpdir(), "rakazo-say-"));
+    const dir = await mkdtemp(join(tmpdir(), "taskilo-say-"));
     try {
       const file = join(dir, "speech.wav");
       await this.run(
@@ -179,6 +182,7 @@ function runSay(
 
 export const macOsVoice: VoiceProviderDefinition = {
   catalog: {
+    logo: "apple",
     name: "Server (Mac)",
     description: "Voices installed on the Mac running the server.",
     transcribe: false,

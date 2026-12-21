@@ -68,6 +68,14 @@ function deps({
 }
 
 describe("notifyRun chat alerts", () => {
+  it("identifies routine completions before sending the push", async () => {
+    const { value, send } = deps();
+    await notifyRun(value, { ...run, trigger: "routine" }, message);
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ scheduled: true }),
+      expect.anything(),
+    );
+  });
   it("publishes the alert for open apps alongside the push", async () => {
     const { value, publish, send } = deps();
     await notifyRun(value, run, message);

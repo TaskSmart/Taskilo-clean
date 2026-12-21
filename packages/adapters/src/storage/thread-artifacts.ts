@@ -6,7 +6,7 @@ import type {
   ComputerRef,
   SandboxProvider,
 } from "@rakazo/adapter-kit";
-import type { AttachmentImageMimeType, ComputerMode, MessageBlock } from "@rakazo/contracts";
+import type { ComputerMode, MessageBlock } from "@rakazo/contracts";
 import {
   ARTIFACT_DESCRIPTION_MAX_LENGTH,
   ARTIFACT_NAME_MAX_LENGTH,
@@ -14,6 +14,7 @@ import {
   attachmentMaxCount,
   attachmentSizeLabel,
   HISTORY_ATTACHMENTS_PER_RESPONSE,
+  isAttachmentImageMimeType,
   MCP_APP_MIME_TYPE,
   stepScreenshotMimeType,
 } from "@rakazo/contracts";
@@ -30,7 +31,9 @@ import {
   withResolvedArtifactVersion,
   withTransactionRetry,
 } from "@rakazo/db";
+
 import { bestEffort, getLogger } from "@rakazo/logging";
+
 import { resolveBotWorkspacePath } from "../computers/screens/computer-support.js";
 
 export type MaterializedThreadFile = {
@@ -59,10 +62,19 @@ export async function attachWorkspaceFileToThread(
     operationId: string;
     name?: string;
     description?: string;
+    beforeAttach?: (tx: Prisma.TransactionClient) => Promise<void>;
     /** Checkpoint a caller's durable state atomically with attachment creation. */
     onAttached?: (tx: Prisma.TransactionClient, artifact: Artifact) => Promise<void>;
   },
-): Promise<{ artifactId: string; block: Extract<MessageBlock, { kind: "image" | "file" }> }> {
+): Promise<{
+  artifactId: string;
+  block: Extract<
+    MessageBlock,
+    {
+      kind: "image" | "file";
+    }
+  >;
+}> {
   const fileName = path.posix.basename(input.filePath.replace(/\\/g, "/")) || input.filePath;
   const mimeType = inferAttachmentMimeType(fileName);
   if (!mimeType) {
@@ -79,7 +91,6 @@ export async function attachWorkspaceFileToThread(
       `file exceeds the ${attachmentSizeLabel(deps.maxUploadSizeBytes ?? ATTACHMENT_MAX_BYTES)} attachment limit`,
     );
   }
-
   const context = {
     operationId: input.operationId,
     traceId: input.operationId,
@@ -102,6 +113,7 @@ export async function attachWorkspaceFileToThread(
         name,
       },
       async (tx, { rootArtifactId, version }) => {
+        await input.beforeAttach?.(tx);
         const artifact = await tx.artifact.create({
           data: {
             spaceId: input.spaceId,
@@ -141,15 +153,28 @@ export async function attachWorkspaceFileToThread(
 function attachmentBlocks(blocks: MessageBlock[] | undefined) {
   return (
     blocks?.filter(
-      (block): block is Extract<MessageBlock, { kind: "file" | "image" }> =>
-        block.kind === "file" || block.kind === "image",
+      (
+        block,
+      ): block is Extract<
+        MessageBlock,
+        {
+          kind: "file" | "image";
+        }
+      > => block.kind === "file" || block.kind === "image",
     ) ?? []
   );
 }
 
 async function attachedArtifacts(
   prisma: PrismaClient,
-  blocks: Array<Extract<MessageBlock, { kind: "file" | "image" }>>,
+  blocks: Array<
+    Extract<
+      MessageBlock,
+      {
+        kind: "file" | "image";
+      }
+    >
+  >,
   context: AdapterContext,
 ) {
   const rows = await prisma.artifact.findMany({
@@ -174,7 +199,10 @@ function threadFileMetadata(
 
 /** Resolve current attachments without reading their bytes or waking a computer. */
 export async function listCurrentTurnFiles(
-  deps: { prisma: PrismaClient; maxUploadSizeBytes?: number },
+  deps: {
+    prisma: PrismaClient;
+    maxUploadSizeBytes?: number;
+  },
   blocks: MessageBlock[] | undefined,
   context: AdapterContext,
 ): Promise<MaterializedThreadFile[]> {
@@ -202,7 +230,9 @@ export async function materializeCurrentTurnFiles(
   },
   blocks: MessageBlock[] | undefined,
   input: {
-    context: AdapterContext & { botId: string };
+    context: AdapterContext & {
+      botId: string;
+    };
     /** Starts the computer; called only when there is a file to copy onto it. */
     computer: () => Promise<ComputerRef>;
     computerMode: ComputerMode;
@@ -224,7 +254,6 @@ async function materializeThreadFiles(
   if (!fileBlocks.length) return [];
   const byId = await attachedArtifacts(deps.prisma, fileBlocks, input.context);
   const materialized: MaterializedThreadFile[] = [];
-
   for (const block of fileBlocks) {
     const row = byId.get(block.artifactId);
     if (!row) throw new Error(`Attached file is unavailable: ${block.name}`);
@@ -256,19 +285,26 @@ async function materializeThreadFiles(
     }
     materialized.push(metadata);
   }
-
   return materialized;
 }
 
 type RecentThreadFileDeps = Pick<
   Parameters<typeof materializeCurrentTurnFiles>[0],
   "prisma" | "maxUploadSizeBytes"
-> & { maxAttachmentsPerMessage?: number };
+> & {
+  maxAttachmentsPerMessage?: number;
+};
 
 export async function materializeRecentThreadFiles(
   deps: Parameters<typeof materializeCurrentTurnFiles>[0] & RecentThreadFileDeps,
-  history: ReadonlyArray<{ id?: string; role: string }>,
-  messages: ReadonlyArray<{ id: string; blocks: MessageBlock[] }>,
+  history: ReadonlyArray<{
+    id?: string;
+    role: string;
+  }>,
+  messages: ReadonlyArray<{
+    id: string;
+    blocks: MessageBlock[];
+  }>,
   input: Parameters<typeof materializeCurrentTurnFiles>[2] & {
     skipMessageId?: string | null;
     maxTurns: number;
@@ -291,7 +327,12 @@ export const EARLIER_FILES_PENDING = HISTORY_ATTACHMENTS_PER_RESPONSE;
  * current computer is not queued again; one whose copy failed is, the next time it is listed.
  */
 export function createEarlierFileQueue(limit = EARLIER_FILES_PENDING) {
-  type FileBlock = Extract<MessageBlock, { kind: "file" | "image" }>;
+  type FileBlock = Extract<
+    MessageBlock,
+    {
+      kind: "file" | "image";
+    }
+  >;
   let pending: FileBlock[] = [];
   let copied = new Set<string>();
   return {
@@ -332,7 +373,14 @@ export function createEarlierFileQueue(limit = EARLIER_FILES_PENDING) {
  */
 export async function materializeEarlierFiles(
   deps: Parameters<typeof materializeCurrentTurnFiles>[0],
-  blocks: ReadonlyArray<Extract<MessageBlock, { kind: "file" | "image" }>>,
+  blocks: ReadonlyArray<
+    Extract<
+      MessageBlock,
+      {
+        kind: "file" | "image";
+      }
+    >
+  >,
   input: Parameters<typeof materializeCurrentTurnFiles>[2],
   limit = Number.POSITIVE_INFINITY,
 ): Promise<MaterializedThreadFile[]> {
@@ -357,8 +405,14 @@ export async function materializeEarlierFiles(
  */
 export async function listRecentThreadFiles(
   deps: RecentThreadFileDeps,
-  history: ReadonlyArray<{ id?: string; role: string }>,
-  messages: ReadonlyArray<{ id: string; blocks: MessageBlock[] }>,
+  history: ReadonlyArray<{
+    id?: string;
+    role: string;
+  }>,
+  messages: ReadonlyArray<{
+    id: string;
+    blocks: MessageBlock[];
+  }>,
   input: {
     context: AdapterContext;
     skipMessageId?: string | null;
@@ -380,12 +434,36 @@ export async function listRecentThreadFiles(
 
 /** The newest attachments across the last `maxTurns` user turns, with or without attachments. */
 function recentAttachmentBlocks(
-  history: ReadonlyArray<{ id?: string; role: string }>,
-  messages: ReadonlyArray<{ id: string; blocks: MessageBlock[] }>,
-  input: { skipMessageId?: string | null; maxTurns: number },
-): Array<Extract<MessageBlock, { kind: "file" | "image" }>> {
+  history: ReadonlyArray<{
+    id?: string;
+    role: string;
+  }>,
+  messages: ReadonlyArray<{
+    id: string;
+    blocks: MessageBlock[];
+  }>,
+  input: {
+    skipMessageId?: string | null;
+    maxTurns: number;
+  },
+): Array<
+  Extract<
+    MessageBlock,
+    {
+      kind: "file" | "image";
+    }
+  >
+> {
   const blocksByMessageId = new Map(messages.map((message) => [message.id, message.blocks]));
-  const selected = new Map<string, Extract<MessageBlock, { kind: "file" | "image" }>>();
+  const selected = new Map<
+    string,
+    Extract<
+      MessageBlock,
+      {
+        kind: "file" | "image";
+      }
+    >
+  >();
   let turns = 0;
   for (let index = history.length - 1; index >= 0 && turns < input.maxTurns; index -= 1) {
     const entry = history[index];
@@ -414,9 +492,16 @@ type HiddenArtifactOwner = {
  * versioned, because its type is one of HIDDEN_ARTIFACT_MIME_TYPES. One copy per content.
  */
 async function storeHiddenArtifact(
-  deps: { prisma: PrismaClient; artifacts: ArtifactStore },
+  deps: {
+    prisma: PrismaClient;
+    artifacts: ArtifactStore;
+  },
   input: HiddenArtifactOwner,
-  file: { name: string; mimeType: string; bytes: Uint8Array },
+  file: {
+    name: string;
+    mimeType: string;
+    bytes: Uint8Array;
+  },
 ): Promise<string> {
   const hash = createHash("sha256").update(file.bytes).digest("hex");
   const owner = {
@@ -468,8 +553,14 @@ async function storeHiddenArtifact(
 
 /** Keeps an MCP app's HTML as a hidden artifact, so its chat card can load it later. */
 export function storeMcpAppHtml(
-  deps: { prisma: PrismaClient; artifacts: ArtifactStore },
-  input: HiddenArtifactOwner & { server: string; html: string },
+  deps: {
+    prisma: PrismaClient;
+    artifacts: ArtifactStore;
+  },
+  input: HiddenArtifactOwner & {
+    server: string;
+    html: string;
+  },
 ): Promise<string> {
   return storeHiddenArtifact(deps, input, {
     name: `${input.server} app.html`,
@@ -478,16 +569,21 @@ export function storeMcpAppHtml(
   });
 }
 
-/**
- * Keeps the screenshot a reply's call returned last, so the bot's later turns see it again. It is
- * deleted with the run's messages when the chat is cleared.
- */
+/** Hidden screenshot evidence, encrypted by the same store as thread attachments. */
 export function storeStepScreenshot(
-  deps: { prisma: PrismaClient; artifacts: ArtifactStore },
+  deps: {
+    prisma: PrismaClient;
+    artifacts: ArtifactStore;
+  },
   input: HiddenArtifactOwner & {
-    image: { mimeType: AttachmentImageMimeType; data: Uint8Array };
+    image: {
+      mimeType: string;
+      data: Uint8Array;
+    };
   },
 ): Promise<string> {
+  if (!isAttachmentImageMimeType(input.image.mimeType))
+    throw new Error("Unsupported screenshot image type");
   return storeHiddenArtifact(deps, input, {
     name: "screenshot",
     mimeType: stepScreenshotMimeType(input.image.mimeType),

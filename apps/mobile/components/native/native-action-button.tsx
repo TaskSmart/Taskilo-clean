@@ -1,14 +1,21 @@
 import { ActivityIndicator, Platform, Pressable, Text } from "react-native";
+
 import type { mobileTokens } from "../../lib/appearance/appearance";
+
 import { androidRipple, withAlpha } from "../../lib/appearance/ripple";
+
 import { native, useMobileTokens } from "../../lib/native/native";
+
 import { actionPressHandler } from "../../lib/native/native-control-actions";
+
 import type { ActionProminence, NativeActionButtonProps } from "../../lib/native/native-controls";
+
 import {
   actionAccessibilityState,
   actionFills,
   actionProminence,
 } from "../../lib/native/native-controls";
+
 import { NativeSymbol } from "./native-symbol";
 
 /** Android (and non-iOS) form buttons. iOS uses the SwiftUI button in the platform file. */
@@ -21,6 +28,7 @@ export function NativeActionButton({
   disabled = false,
   busy = false,
   prominence = "primary",
+  tone,
   variant,
   fill,
   style,
@@ -42,7 +50,7 @@ export function NativeActionButton({
           label: prominence === "destructive" ? tokens.destructive : tokens.link,
           border: undefined,
         }
-      : buttonColors(effectiveProminence, stretches, tokens);
+      : buttonColors(effectiveProminence, stretches, tokens, tone);
   return (
     <Pressable
       accessibilityActions={accessibilityActions}
@@ -118,9 +126,12 @@ function buttonColors(
   prominence: ActionProminence,
   fill: boolean,
   tokens: ReturnType<typeof mobileTokens>,
+  tone: NativeActionButtonProps["tone"],
 ) {
   if (prominence === "primary") {
-    return { background: tokens.primary, label: tokens.primaryForeground, border: undefined };
+    return tone === "brand"
+      ? { background: tokens.brand, label: tokens.brandForeground, border: undefined }
+      : { background: tokens.primary, label: tokens.primaryForeground, border: undefined };
   }
   if (prominence === "destructive" && fill) {
     return {

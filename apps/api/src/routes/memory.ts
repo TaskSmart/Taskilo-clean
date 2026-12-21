@@ -65,6 +65,7 @@ export function memoryRoutes(ctx: RouterContext) {
         const doc = await deps.prisma.memoryDocument.findFirst({
           where: {
             id: input.documentId,
+            userId: context.actor.userId,
             spaceId: context.actor.spaceId,
           },
         });
@@ -76,7 +77,7 @@ export function memoryRoutes(ctx: RouterContext) {
               botId: doc.botId ?? undefined,
               path: doc.path,
               content: input.content,
-              expectedRevision: input.expectedRevision,
+              expectedRevision: input.expectedRevision ?? doc.revision,
             },
             {
               operationId: "mem",
@@ -106,6 +107,7 @@ export function memoryRoutes(ctx: RouterContext) {
         const doc = await deps.prisma.memoryDocument.findFirst({
           where: {
             id: input.documentId,
+            userId: context.actor.userId,
             spaceId: context.actor.spaceId,
           },
         });
@@ -115,21 +117,29 @@ export function memoryRoutes(ctx: RouterContext) {
             message: `${doc.path} cannot be deleted; edit its content instead.`,
           });
         }
-        await deps.memory.remove(
-          {
-            id: doc.id,
-            scope: doc.scope as "bot" | "user",
-            botId: doc.botId ?? undefined,
-            path: doc.path,
-          },
-          {
-            operationId: "mem",
-            traceId: "mem",
-            spaceId: context.actor.spaceId,
-            userId: context.actor.userId,
-            signal: new AbortController().signal,
-          },
-        );
+        await deps.memory
+          .remove(
+            {
+              id: doc.id,
+              expectedRevision: input.expectedRevision ?? doc.revision,
+              scope: doc.scope as "bot" | "user",
+              botId: doc.botId ?? undefined,
+              path: doc.path,
+            },
+            {
+              operationId: "mem",
+              traceId: "mem",
+              spaceId: context.actor.spaceId,
+              userId: context.actor.userId,
+              signal: new AbortController().signal,
+            },
+          )
+          .catch((error: unknown) => {
+            if (error instanceof MemoryRevisionConflictError) {
+              throw new ClientError("CONFLICT", error.message);
+            }
+            throw error;
+          });
         return { ok: true as const };
       }),
       exportMarkdown: authed.memory.exportMarkdown.handler(async ({ context, input }) => {

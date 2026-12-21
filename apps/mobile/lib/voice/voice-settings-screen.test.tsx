@@ -1,12 +1,20 @@
 // @vitest-environment jsdom
 import { deferred } from "@rakazo/core/test-async";
+
 import type { ReactNode } from "react";
+
 import { act, useEffect } from "react";
+
 import type { Root } from "react-dom/client";
+
 import { createRoot } from "react-dom/client";
+
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
 import VoiceSettings from "../../app/(settings)/voice";
+
 import { queryClient } from "../query/query";
+
 import { saveDeviceVoiceEnabled } from "./device-voice";
 
 const mocks = vi.hoisted(() => ({
@@ -26,7 +34,11 @@ const mocks = vi.hoisted(() => ({
   typed: {} as Record<string, (value: string) => void>,
   t: (text: string) => text,
 }));
+
+vi.mock("../../components/model-settings-scope", () => ({ ModelSettingsScope: () => null }));
+
 vi.mock("../layout/side-insets", () => ({ useSideInsets: () => ({}) }));
+
 vi.mock("expo-router", () => ({
   useFocusEffect: (callback: () => void) => {
     useEffect(() => {
@@ -36,6 +48,7 @@ vi.mock("expo-router", () => ({
   useLocalSearchParams: () => ({}),
   useRouter: () => ({ push: vi.fn() }),
 }));
+
 vi.mock("../calls/call-sounds", () => ({
   loadCallSoundsEnabled: mocks.calls,
   loadWaitSoundEnabled: mocks.waiting,
@@ -45,6 +58,7 @@ vi.mock("../calls/call-sounds", () => ({
   saveWaitSoundEnabled: mocks.saveWaiting,
   playCallCue: mocks.cue,
 }));
+
 vi.mock("expo-secure-store", () => ({
   getItemAsync: async () => mocks.callLanguage,
   setItemAsync: async (_key: string, value: string) => {
@@ -54,6 +68,7 @@ vi.mock("expo-secure-store", () => ({
     mocks.callLanguage = null;
   },
 }));
+
 vi.mock("../api/api", () => ({
   currentApiBase: () => "https://app.example.test",
   selectedSpaceId: () => "space-fixture",
@@ -67,21 +82,30 @@ vi.mock("../api/api", () => ({
     return method === "voice/status" ? { configured: false, ready: false, provider: null } : [];
   },
 }));
+
 vi.mock("../api/session", () => ({ currentSessionGeneration: () => 1 }));
+
 vi.mock("./device-voice", () => ({
   loadDeviceVoiceEnabled: mocks.loadDevice,
   saveDeviceVoiceEnabled: vi.fn(),
 }));
+
 vi.mock("./voice", () => ({ speakText: vi.fn() }));
+
+vi.mock("../i18n/i18n", () => ({ t: mocks.t, useI18n: () => ({ t: mocks.t }) }));
+
 vi.mock("../appearance/appearance", () => ({ mobileTokens: () => ({ destructive: "red" }) }));
+
 vi.mock("../native/native", () => ({
   native: {},
   useThemedStyles: (factory: () => unknown) => factory(),
 }));
+
 vi.mock("../../components/ui/row-accessories", () => ({
   Checkmark: () => null,
   Chevron: () => null,
 }));
+
 vi.mock("../../components/native/native-action-button", () => ({
   NativeActionButton: ({ label, onPress }: { label: string; onPress: () => void }) => (
     <button type="button" onClick={onPress}>
@@ -89,9 +113,11 @@ vi.mock("../../components/native/native-action-button", () => ({
     </button>
   ),
 }));
+
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
+
 vi.mock("../../components/ui/menu-picker", () => ({
   MenuPicker: ({
     choices,
@@ -100,7 +126,10 @@ vi.mock("../../components/ui/menu-picker", () => ({
     disabled,
   }: {
     disabled?: boolean;
-    choices: { key: string; label: string }[];
+    choices: {
+      key: string;
+      label: string;
+    }[];
     value: string;
     onChange: (key: string) => void;
   }) => (
@@ -120,6 +149,7 @@ vi.mock("../../components/ui/menu-picker", () => ({
     </div>
   ),
 }));
+
 vi.mock("../../components/native/native-switch", () => ({
   NativeSwitch: (props: {
     accessibilityLabel: string;
@@ -136,6 +166,7 @@ vi.mock("../../components/native/native-switch", () => ({
     />
   ),
 }));
+
 vi.mock("react-native", () => {
   const View = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
@@ -169,39 +200,75 @@ vi.mock("react-native", () => {
 });
 
 let container: HTMLDivElement;
+
 let root: Root;
+
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
   vi.clearAllMocks();
+
   queryClient.clear();
+
   mocks.focused = true;
+
   mocks.failStatus = false;
+
   mocks.loadDevice.mockReset().mockResolvedValue(false);
+
   mocks.reads.length = 0;
+
   mocks.rpc = null;
+
   mocks.calls.mockResolvedValue(true);
+
   mocks.waiting.mockResolvedValue(true);
+
   mocks.greeting.mockResolvedValue(true);
+
   mocks.saveGreeting.mockResolvedValue(undefined);
+
   mocks.saveCalls.mockResolvedValue(undefined);
+
   mocks.saveWaiting.mockResolvedValue(undefined);
+
   mocks.callLanguage = null;
+
   mocks.cue.mockResolvedValue(undefined);
+
   container = document.createElement("div");
+
   document.body.appendChild(container);
+
   root = createRoot(container);
 });
+
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
 });
+
 async function render() {
   await act(async () => root.render(<VoiceSettings />));
 }
+
 function toggle(label: string) {
   return container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
 }
+
+it.each([
+  ["Call sounds", "calls", "Waiting sound"],
+  ["Waiting sound", "waiting", "Call sounds"],
+] as const)("keeps %s off and disabled when its read fails", async (label, read, other) => {
+  mocks[read].mockRejectedValue(new Error("Could not load voice settings"));
+  await render();
+  expect(toggle(label).checked).toBe(false);
+  expect(toggle(label).disabled).toBe(true);
+  expect(toggle(other).checked).toBe(true);
+  expect(toggle(other).disabled).toBe(false);
+  expect(container.textContent).toContain("Could not load voice settings");
+});
 
 it.each([
   ["Call sounds", "calls", "Waiting sound"],
@@ -284,7 +351,6 @@ it("offers a retry when the first load fails, then loads the providers again", a
   expect(container.textContent).not.toContain("ElevenLabs");
   const statusReads = () => mocks.reads.filter((method) => method === "voice/status").length;
   expect(statusReads()).toBe(0);
-
   mocks.failStatus = false;
   await act(async () => retry()!.click());
   expect(statusReads()).toBe(1);
@@ -303,7 +369,6 @@ it("clears a failed refresh's banner once a provider choice succeeds", async () 
   mocks.focused = true;
   await render();
   expect(container.textContent).toContain("offline");
-
   mocks.failStatus = false;
   const provider = [...container.querySelectorAll("button")].find((node) =>
     node.textContent?.includes("ElevenLabs"),
@@ -318,12 +383,10 @@ it("keeps Retry when saving 'This device' fails before the first load succeeds",
   const button = (label: string) =>
     [...container.querySelectorAll("button")].find((node) => node.textContent?.includes(label));
   expect(button("Retry")).toBeDefined();
-
   vi.mocked(saveDeviceVoiceEnabled).mockRejectedValueOnce(new Error("write failed"));
   await act(async () => button("This device")!.click());
   expect(container.textContent).toContain("write failed");
   expect(button("Retry")).toBeDefined();
-
   mocks.failStatus = false;
   await act(async () => button("Retry")!.click());
   expect(container.textContent).toContain("ElevenLabs");
@@ -338,7 +401,6 @@ it("keeps Retry when saving 'This device' succeeds before the first load does", 
   await act(async () => button("This device")!.click());
   expect(saveDeviceVoiceEnabled).toHaveBeenCalledWith(true);
   expect(button("Retry")).toBeDefined();
-
   mocks.failStatus = false;
   await act(async () => button("Retry")!.click());
   expect(container.textContent).toContain("ElevenLabs");
@@ -352,7 +414,6 @@ it("keeps a device-voice read error after Retry reloads the providers", async ()
   const retry = () =>
     [...container.querySelectorAll("button")].find((node) => node.textContent === "Retry");
   expect(container.textContent).toContain("device read failed");
-
   mocks.failStatus = false;
   await act(async () => retry()!.click());
   expect(container.textContent).toContain("ElevenLabs");
@@ -385,7 +446,6 @@ it("drops a speech model typed for the provider an opening refresh replaces", as
   const field = () =>
     container.querySelector<HTMLInputElement>('input[aria-label="Speech model"]')!;
   expect(field().value).toBe("s1");
-
   mocks.focused = false;
   await render();
   const switched = deferred<unknown>();
@@ -399,7 +459,6 @@ it("drops a speech model typed for the provider an opening refresh replaces", as
   expect(field().value).toBe("s2");
   // The handler of the field as it showed Fish Audio, for typing that lands after the switch.
   const typeIntoFish = mocks.typed["Speech model"]!;
-
   await act(async () =>
     switched.resolve({ configured: true, ready: true, provider: "elevenlabs" }),
   );
@@ -440,7 +499,11 @@ it("picks a listed speech model and moves to a voice the new model has", async (
         ? [{ id: "alloy", label: "alloy" }]
         : [{ id: "en_paul", label: "en_paul" }];
     if (method === "voice/setSpeechModel") {
-      speechModel = (input as { speechModel: string }).speechModel;
+      speechModel = (
+        input as {
+          speechModel: string;
+        }
+      ).speechModel;
       return { ...credential(), voiceId: "en_paul" };
     }
     if (method === "voice/setVoice")
@@ -452,9 +515,7 @@ it("picks a listed speech model and moves to a voice the new model has", async (
     [...container.querySelectorAll("button")].find((node) => node.textContent?.startsWith(label));
   expect(button("Default")).toBeTruthy();
   expect(button("Voxtral")).toBeTruthy();
-
   await act(async () => button("Voxtral")!.click());
-
   expect(calls).toContainEqual([
     "voice/setSpeechModel",
     { provider: "openrouter", scope: "account", speechModel: "mistral/voxtral" },

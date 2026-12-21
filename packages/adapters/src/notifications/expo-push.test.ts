@@ -34,6 +34,29 @@ function jsonResponse(body: unknown, status = 200) {
   return Response.json(body, { status });
 }
 
+it("filters categories per phone before sending and keeps routine failures under attention", async () => {
+  const store = new MemoryPushTokenStore();
+  const list = vi.spyOn(store, "list").mockResolvedValue([
+    { token: "first", mutedCategories: ["scheduledTasks", "needsAttention"] },
+    { token: "second", mutedCategories: ["messages"] },
+  ]);
+  const requests = vi.fn(async (_url: string, _init: RequestInit) =>
+    jsonResponse({ data: { status: "ok", id: "ticket" } }),
+  );
+  vi.stubGlobal("fetch", requests);
+  const provider = new ExpoPushProvider(store);
+  const base = { title: "test", body: "test", botId: "bot", threadId: "thread" };
+  await provider.deliver({ ...base, kind: "completion" }, notifyContext);
+  await provider.deliver({ ...base, kind: "completion", scheduled: true }, notifyContext);
+  await provider.deliver({ ...base, kind: "failure", scheduled: true }, notifyContext);
+  expect(requests.mock.calls.map(([, options]) => JSON.parse(String(options.body)).to)).toEqual([
+    "first",
+    "second",
+    "second",
+  ]);
+  list.mockRestore();
+});
+
 describe("expo push tickets", () => {
   it("reads a single Expo ticket and a ticket array", () => {
     expect(expoPushErrorMessage({ data: { status: "ok", id: "1" } }, 200)).toBeUndefined();

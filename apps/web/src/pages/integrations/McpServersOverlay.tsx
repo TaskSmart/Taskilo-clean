@@ -126,7 +126,6 @@ export function McpServersOverlay({
   const assignmentsReady = assignmentsQuery.isSuccess && !assignmentsQuery.isFetching;
   const loadFailed = serversQuery.isError || botsQuery.isError || assignmentsQuery.isError;
   const shownError = error ?? (loadFailed ? errorDetails(t`Could not load MCP servers`) : null);
-
   /** Reads everything again with requests sent after a change. */
   async function refresh() {
     await Promise.all([
@@ -135,7 +134,6 @@ export function McpServersOverlay({
       fetchFresh(queryClient, assignmentsOptions),
     ]);
   }
-
   const openedEditServer = useRef(false);
   useEffect(() => {
     if (!editServerId || openedEditServer.current) return;
@@ -144,20 +142,25 @@ export function McpServersOverlay({
     openedEditServer.current = true;
     startEditing(server);
   }, [editServerId, servers]);
-
   useEffect(() => {
     // BroadcastChannel instead of window.opener messaging: provider login
     // pages with COOP sever the opener link, but the channel is origin-scoped
     // and unaffected.
     const channel = new BroadcastChannel(MCP_OAUTH_CHANNEL);
     channel.onmessage = (event: MessageEvent) => {
-      if ((event.data as { type?: string } | null)?.type !== "mcp-oauth-complete") return;
+      if (
+        (
+          event.data as {
+            type?: string;
+          } | null
+        )?.type !== "mcp-oauth-complete"
+      )
+        return;
       setOauthPending(null);
       void refresh().catch(() => undefined);
     };
     return () => channel.close();
   }, [queries]);
-
   function resetForm() {
     setEditing(null);
     setAdding(false);
@@ -165,7 +168,6 @@ export function McpServersOverlay({
       emptyMcpServerDraft(stdioEnabled ? current.transport : "streamable_http"),
     );
   }
-
   function startEditing(server: McpServer, showOAuthClient = needsOAuthClient(server)) {
     resetForm();
     setError(null);
@@ -173,13 +175,11 @@ export function McpServersOverlay({
     setDraft(mcpServerDraftFor(server, accessOf(server), showOAuthClient));
     if (showOAuthClient) setFocusOAuthClient(true);
   }
-
   useEffect(() => {
     if (!focusOAuthClient || !draft.advancedOpen) return;
     oauthClientIdInput.current?.focus();
     setFocusOAuthClient(false);
   }, [focusOAuthClient, draft.advancedOpen]);
-
   async function saveServer() {
     if (draft.transport === "stdio" && duplicateEnvNames(draft.envRows).size > 0) return;
     setError(null);
@@ -233,7 +233,6 @@ export function McpServersOverlay({
       setSaving(false);
     }
   }
-
   async function connectOAuth(server: McpServer) {
     setError(null);
     setOauthPending(server.id);
@@ -264,7 +263,6 @@ export function McpServersOverlay({
       setError(errorDetails(err, t`Could not start OAuth`));
     }
   }
-
   async function setServerAgents(server: McpServer, access: AgentAccess) {
     if (!assignmentsReady) return;
     setError(null);
@@ -283,7 +281,6 @@ export function McpServersOverlay({
       setError(errorDetails(err, t`Could not update bot access`));
     }
   }
-
   function accessOf(server: McpServer): AgentAccess {
     return {
       allBots: server.allBots ?? false,
@@ -294,7 +291,6 @@ export function McpServersOverlay({
         .map((bot) => bot.id),
     };
   }
-
   async function deleteServer(server: McpServer) {
     setDeleting(null);
     setError(null);
@@ -308,7 +304,6 @@ export function McpServersOverlay({
       setError(errorDetails(err, t`Could not delete MCP server`));
     }
   }
-
   async function testServer(server: McpServer, announce = true) {
     setError(null);
     setTestingIds((current) => new Set(current).add(server.id));
@@ -333,7 +328,6 @@ export function McpServersOverlay({
       });
     }
   }
-
   async function disconnectOAuth(server: McpServer) {
     setError(null);
     try {
@@ -348,11 +342,9 @@ export function McpServersOverlay({
       setOauthPending(null);
     }
   }
-
   // A save refreshes the list before it resets the form, so the form waits for the reset.
   const formOpen =
     saving || adding || editing !== null || (serversQuery.isSuccess && servers.length === 0);
-
   function renderServer(server: McpServer) {
     const oauth =
       (server.transport !== "stdio" || server.oauthClientId) && !needsOAuthClient(server);
@@ -462,7 +454,6 @@ export function McpServersOverlay({
       </li>
     );
   }
-
   return (
     <Dialog
       open
@@ -470,8 +461,8 @@ export function McpServersOverlay({
         if (!open) onClose();
       }}
     >
-      <DialogContent showCloseButton={false} size="md">
-        <DialogHeader className="flex-row items-center justify-between gap-3 border-b border-border px-6 py-5">
+      <DialogContent size="md" showCloseButton={false}>
+        <DialogHeader className="shrink-0 flex-row items-center justify-between gap-3 border-b border-border px-6 py-5">
           <DialogTitle className="text-heading2 text-foreground">
             <Trans>MCP servers</Trans>
           </DialogTitle>

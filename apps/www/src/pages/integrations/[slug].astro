@@ -1,0 +1,20 @@
+---
+import SiteFrame from "../../components/SiteFrame.astro";
+import { INTEGRATIONS, integrationClaimPath, integrationPath, integrationUrlSlug, type Integration } from "../../integrations";
+import { WEB_APP_URL } from "../../site";
+export function getStaticPaths() { return INTEGRATIONS.map(integration => ({ params: { slug: integrationUrlSlug(integration.slug) }, props: { integration } })); }
+const { integration } = Astro.props as { integration: Integration };
+const related = INTEGRATIONS.filter(item => item.slug !== integration.slug && item.categories.some(category => integration.categories.includes(category))).slice(0, 6);
+---
+<SiteFrame title={`${integration.name} integration for Taskilo`} description={integration.description} markdownAlternate={`/integrations/${integrationUrlSlug(integration.slug)}.md`}>
+  <nav aria-label="Breadcrumb"><a href="/integrations/">Integrations</a> / {integration.name}</nav>
+  <h1>{integration.name} integration</h1>
+  <p>{integration.description}</p>
+  <p>{integration.auth === "oauth" ? "Connect by signing in to your account." : integration.auth === "key" ? "Connect with your own API key in Taskilo." : "This integration needs no account sign-in."} Review permissions and approve access for each bot.</p>
+  <p><a href={WEB_APP_URL}>Open Taskilo to connect {integration.name}</a></p>
+  {integration.website ? <p><a href={integration.website} rel="noreferrer">Visit {integration.name}</a></p> : <p>Own this app? <a href={integrationClaimPath(integration.slug)}>Claim this page</a>.</p>}
+  <h2>Available actions ({integration.actions.length})</h2>
+  <ul class="actions">{integration.actions.map(action => <li><h3>{action.name}</h3><p>{action.description}</p><small>{action.readOnly ? "Read-only" : "Can make changes"}</small></li>)}</ul>
+  {related.length > 0 && <><h2>Related integrations</h2><ul>{related.map(item => <li><a href={integrationPath(item.slug)}>{item.name}</a></li>)}</ul></>}
+</SiteFrame>
+<style>.actions { padding-left: 1.3rem; } .actions li { margin: 1.5rem 0; overflow-wrap: anywhere; }</style>

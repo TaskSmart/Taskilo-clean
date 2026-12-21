@@ -1,12 +1,14 @@
 import { requireOptionalNativeModule } from "expo-modules-core";
 import { AppState, Platform } from "react-native";
-import { rpc } from "../api/api";
+import { currentApiBase, rpc } from "../api/api";
 import {
   currentReadySessionGeneration,
   currentSessionGeneration,
   snapshotSessionToken,
   subscribeSessionGeneration,
 } from "../api/session";
+
+import { localOnly, remoteRegistration } from "./delivery";
 
 type NativeWorkActivities = {
   startWorkActivity(
@@ -15,6 +17,7 @@ type NativeWorkActivities = {
     botId: string | null,
     groupId: string | null,
   ): Promise<void>;
+  setWorkActivityServer?(base: string | null): Promise<void>;
   refreshWorkActivity(): Promise<void>;
   endWorkActivity(): Promise<void>;
   /** Ends the card unless a request newer than this one asked whether it is followed. Missing on
@@ -48,13 +51,13 @@ export function startWorkActivities(): () => void {
   // so the server can say the work the card shows has ended.
   const tokens = card.addListener("onWorkActivityToken", ({ token, request }) => {
     const generation = currentSessionGeneration();
-    rpc("notifications/followWorkActivity", { token })
-      .then(({ following }) => {
+    remoteRegistration(() => rpc("notifications/followWorkActivity", { token }))
+      .then((result) => {
         // A reply for an account signed out since speaks for no card shown now.
         if (generation !== currentSessionGeneration()) return;
         // Nothing would update it: no bot is at work or this server cannot reach the phone. The
         // native side skips an answer a newer request has overtaken, from here or the background.
-        if (following) return;
+        if (result?.following && !localOnly()) return;
         if (request !== undefined && card.endUnfollowedWorkActivity) {
           return card.endUnfollowedWorkActivity(request);
         }
@@ -65,9 +68,11 @@ export function startWorkActivities(): () => void {
   });
   // The phone's token for starting cards, on each refresh and whenever iOS changes it.
   const starts = card.addListener("onWorkActivityStartToken", ({ token }) => {
-    rpc("notifications/registerWorkActivityStarts", { token }).catch(() => undefined);
+    remoteRegistration(() => rpc("notifications/registerWorkActivityStarts", { token })).catch(
+      () => undefined,
+    );
   });
-  const refresh = () => void card.refreshWorkActivity().catch(() => undefined);
+  const refresh = () => void syncWorkActivityDelivery().catch(() => undefined);
   const opens = AppState.addEventListener("change", (state) => {
     if (state === "active") refresh();
   });
@@ -102,14 +107,21 @@ export function startWorkActivity(input: {
   spaceId: string;
   target: { botId: string } | { groupId: string };
 }): void {
-  if (!activities) return;
+  if (!activities || localOnly()) return;
   const { botId = null, groupId = null } = input.target as { botId?: string; groupId?: string };
   const generation = currentSessionGeneration();
   void rpc("notifications/followWorkActivity", {})
     .then(({ following }) => {
-      if (!following || generation !== currentSessionGeneration()) return;
+      if (localOnly() || !following || generation !== currentSessionGeneration()) return;
       return activities.startWorkActivity(input.title, input.spaceId, botId, groupId);
     })
     // An older server without the preflight, or an unreachable one, cannot confirm support.
     .catch(() => undefined);
+}
+
+export async function syncWorkActivityDelivery() {
+  if (activities?.setWorkActivityServer)
+    await activities.setWorkActivityServer(localOnly() ? null : currentApiBase());
+  if (localOnly()) await activities?.endWorkActivity();
+  else await activities?.refreshWorkActivity();
 }

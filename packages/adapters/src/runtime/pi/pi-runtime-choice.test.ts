@@ -109,10 +109,15 @@ describe("Pi choice asks", () => {
     const runtime = new PiAgentRuntime();
     const events: AgentRuntimeEvent[] = [];
 
-    for await (const event of runtime.run(runRequest, runContext)) events.push(event);
+    for await (const event of runtime.run(
+      { ...runRequest, onCheckpoint: async () => {} },
+      runContext,
+    ))
+      events.push(event);
 
     expect(events).toContainEqual({
       type: "ask",
+      executionId: JSON.stringify(["pi-tool", "main", "call-choice-1"]),
       text: "Which city should I use?",
       actions: [
         { id: "choice-1", label: "Berlin" },

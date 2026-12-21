@@ -1,10 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
+
 import type { ComputerMode } from "@rakazo/contracts";
+
 import { ComputerModeSchema } from "@rakazo/contracts";
+
 import { ClientError } from "@rakazo/core";
+
 import type { PrismaClient } from "../database/client.js";
+
 import { Prisma } from "../database/client.js";
+
 import { runAsSystem, runAsSystemInTransaction } from "../database/row-security.js";
+
 import { withTransactionRetry } from "../database/transaction-retry.js";
 
 export type { ComputerMode } from "@rakazo/contracts";
@@ -15,7 +22,10 @@ export type { ComputerMode } from "@rakazo/contracts";
  * were recorded, the person the computer is kept for.
  */
 export function holdsUserControl(
-  computer: { controlUserId?: string | null; userId?: string | null },
+  computer: {
+    controlUserId?: string | null;
+    userId?: string | null;
+  },
   userId: string,
 ): boolean {
   const holder = computer.controlUserId || computer.userId;
@@ -112,7 +122,10 @@ type ComputerDb = Pick<PrismaClient, "computer">;
  */
 export async function teamComputerUserId(
   db: Pick<PrismaClient, "spaceMember">,
-  input: { spaceId: string; userId: string },
+  input: {
+    spaceId: string;
+    userId: string;
+  },
 ): Promise<string> {
   const owner = await db.spaceMember.findFirst({
     where: { spaceId: input.spaceId, role: { contains: "owner" } },
@@ -121,12 +134,24 @@ export async function teamComputerUserId(
   });
   return owner?.userId ?? input.userId;
 }
+
 type ComputerTx = Pick<Prisma.TransactionClient, "computer" | "$queryRaw">;
+
 type ComputerClient = ComputerDb & Partial<Pick<PrismaClient, "$transaction" | "$queryRaw">>;
+
 type RestoreTx = ComputerTx & Pick<Prisma.TransactionClient, "bot">;
+
 type RestoreClient = ComputerClient & Pick<PrismaClient, "bot">;
+
 type ExecutionLeaseDb = Pick<PrismaClient, "computerExecutionLease">;
 
+/**
+ * Per-user ceiling on Computer records that still back a live bot, or 0 when unset.
+ *
+ * Each Computer row becomes a sandbox container once provisioned, so an unbounded
+ * record count means an unbounded container fleet for one user. A team computer is
+ * one row per space shared by its bots and counts once, not per bot.
+ */
 /**
  * Per-user ceiling on Computer records that still back a live bot, or 0 when unset.
  *
@@ -163,7 +188,7 @@ export function resolveDefaultComputerMode(
  * route saves that choice, and the API clears it under a provider that cannot offer it.
  */
 export function newComputerKind(envKind: string, computerHost: string | null | undefined) {
-  return computerHost === "this-mac" ? "desktop" : envKind;
+  return computerHost === "this-mac" ? "desktop" : envKind.trim() || "none";
 }
 
 export class ComputerLimitError extends ClientError {
@@ -181,7 +206,7 @@ export class ComputerLimitError extends ClientError {
  * intermediate reference must not count against the final live set.
  */
 async function countInUseComputersForUser(
-  prisma: ComputerDb & Partial<Pick<PrismaClient, "$queryRaw">>,
+  prisma: ComputerDb,
   userId: string,
   excludeBotId?: string,
 ): Promise<number> {
@@ -196,10 +221,11 @@ async function countInUseComputersForUser(
         },
       },
     });
-  // The quota is per person, so it counts the computers of all their Spaces.
-  const reason = "computer quota across the user's Spaces";
-  return prisma.$queryRaw
-    ? runAsSystemInTransaction(prisma as Pick<PrismaClient, "$queryRaw">, reason, count)
+  // The ceiling spans all of this user's Spaces; expose only the aggregate.
+  const reason = "count computers against an authorized user's quota";
+  return isTransactionClient(prisma) &&
+    typeof Reflect.get(prisma, "$rowSecurityBypassKey") === "function"
+    ? runAsSystemInTransaction(prisma, reason, count)
     : runAsSystem(reason, count);
 }
 
@@ -217,13 +243,24 @@ async function lockUserForComputerQuota(
 }
 
 /**
+ * Refuse a restore that would push a user past the cap.
+ *
+ * A restore re-links the bot to its Computer row, which reactivates the quota
+ * if that row was only referenced by archived bots (the dedicated case; a team
+ * row shared with live bots keeps counting). Throws ComputerLimitError when the
+ * restore would exceed the configured SANDBOX_MAX_COMPUTERS_PER_USER.
+ */
+/**
  * A restore re-links the bot to its Computer row, which reactivates the quota
  * if that row was only referenced by archived bots (the dedicated case; a team
  * row shared with live bots keeps counting).
  */
 export async function assertComputerQuotaForRestore(
   prisma: ComputerDb,
-  input: { userId: string; computerId: string },
+  input: {
+    userId: string;
+    computerId: string;
+  },
 ): Promise<void> {
   const limit = resolveMaxComputersPerUser();
   if (limit <= 0) return;
@@ -249,10 +286,13 @@ export async function assertComputerQuotaForRestore(
  */
 export async function restoreBotUnderComputerQuota(
   prisma: RestoreClient,
-  input: { userId: string; botId: string; computerId: string },
+  input: {
+    userId: string;
+    botId: string;
+    computerId: string;
+  },
 ): Promise<void> {
   const limit = resolveMaxComputersPerUser();
-
   async function restore(tx: RestoreTx) {
     if (limit > 0) {
       await lockUserForComputerQuota(tx, input.userId);
@@ -260,7 +300,6 @@ export async function restoreBotUnderComputerQuota(
     }
     await tx.bot.update({ where: { id: input.botId }, data: { archivedAt: null } });
   }
-
   if (isTransactionClient(prisma)) {
     return restore(prisma);
   }
@@ -368,7 +407,13 @@ async function ensureComputerRecordWithQuota(
 }
 
 function isTransactionClient(prisma: ComputerClient): prisma is ComputerTx {
-  return typeof prisma.$queryRaw === "function" && typeof prisma.$transaction !== "function";
+  // Prisma 7.10 retains $transaction on transaction clients for nested scopes.
+  const scope = Reflect.get(prisma, Symbol.for("prisma.client.transaction.scope_context"));
+  return (
+    typeof prisma.$queryRaw === "function" &&
+    (typeof prisma.$transaction !== "function" ||
+      (scope !== null && typeof scope === "object" && Reflect.get(scope, "kind") === "nested"))
+  );
 }
 
 export async function ensureComputerRecord(
@@ -384,7 +429,6 @@ export async function ensureComputerRecord(
   const limit = resolveMaxComputersPerUser();
   const scopeKey = computerScopeKey(input);
   if (limit <= 0) return upsertComputerRecord(prisma, input, scopeKey);
-
   // Cap is set: hold a per-user advisory lock across find + count + create so
   // concurrent creates for different spaces cannot both pass the check.
   if (isTransactionClient(prisma)) {

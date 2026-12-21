@@ -105,7 +105,14 @@ function quoteLayout(value: string) {
     .join("");
 }
 export function shellQuote(value: string) {
-  return `'${value.replaceAll("'", `'"'"'`)}'`;
+  if (typeof value !== "string" || value.includes("\0"))
+    throw new TypeError("Invalid shell argument");
+  // Each literal contains no apostrophes. Join the single-quoted words with a
+  // double-quoted apostrophe so punctuation and even empty arguments stay literal.
+  return value
+    .split("'")
+    .map((literal) => `'${literal}'`)
+    .join(`"'"`);
 }
 
 function browserKeyForScreen(screenId: string) {
@@ -157,12 +164,12 @@ function browserRunningFunction(profile: string, pidFile: string) {
     // Drop the profile flag first so "--type=" or a port inside that path is not a flag.
     `    if ! has_prefix "$1" '--remote-debugging-port=' ${flag}; then return 1; fi`,
     `    if has_prefix "$1" '--type=' ${flag}; then return 1; fi`,
-    `    mkdir -p "$(dirname ${pidFile})" 2>/dev/null || true`,
+    `    mkdir -p "$(dirname -- ${pidFile})" 2>/dev/null || true`,
     `    printf %s "$1" >${pidFile} 2>/dev/null || true`,
     "    return 0",
     "  }",
     "browser_running() {",
-    `  tracked=$(cat ${pidFile} 2>/dev/null || true)`,
+    `  tracked=$(cat -- ${pidFile} 2>/dev/null || true)`,
     `  lock=$(readlink ${profileQuoted}/SingletonLock 2>/dev/null || true)`,
     // Pid files and SingletonLock miss the browser after a supervisor restart or a wrapper
     // whose lock does not point at the process that still has --user-data-dir.
@@ -537,6 +544,10 @@ export function stopBrowserCommand(screenId: string, env = DEFAULT_DESKTOP_ENV) 
 
 /** Close one Chromium profile with Browser.close, then SIGTERM, before a checkpoint copies it. */
 export function stopBrowserProfileCommand(profile: string, pidFile: string) {
+  return stopProfile(profile, shellQuote(pidFile));
+}
+
+function stopProfile(profile: string, pidFile: string) {
   return [
     ...browserRunningFunction(profile, pidFile),
     `if browser_running; then`,
@@ -548,14 +559,14 @@ export function stopBrowserProfileCommand(profile: string, pidFile: string) {
     // A supervisor may have replaced the selected PID while it was closing.
     // Rediscover once before removing lock state rather than on every close poll.
     `if browser_running; then echo 'browser still running' >&2; exit ${BROWSER_STILL_RUNNING_EXIT}; fi`,
-    `rm -f ${pidFile}`,
-    `rm -f ${shellQuote(profile)}/SingletonLock ${shellQuote(profile)}/SingletonCookie ${shellQuote(profile)}/SingletonSocket`,
+    `rm -f -- ${pidFile}`,
+    `rm -f -- ${shellQuote(profile)}/SingletonLock ${shellQuote(profile)}/SingletonCookie ${shellQuote(profile)}/SingletonSocket`,
   ].join("\n");
 }
 
 function stopProfileDirectoriesCommand(profileList: string) {
   const placeholder = "RAKAZO_INTERNAL_PROFILE";
-  const stop = stopBrowserProfileCommand(placeholder, '"$pid_file"')
+  const stop = stopProfile(placeholder, '"$pid_file"')
     .replaceAll(shellQuote(`--user-data-dir=${placeholder}`), '"--user-data-dir=$profile"')
     .replaceAll(shellQuote(placeholder), '"$profile"');
   return [
@@ -823,7 +834,9 @@ function renderEnsureScreenCommand(
           "fi",
         ];
   const targetFile = `${TARGETS}/view-${layout.displayNumber}`;
-  const socket = `/tmp/rakazo/sockets/view-${layout.displayNumber}-\${desktop_view_token}`;
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: generated shell parameter expansion
+  const tokenVariable = "${desktop_view_token}";
+  const socket = `/tmp/rakazo/sockets/view-${layout.displayNumber}-${tokenVariable}`;
   const setupView = [
     `mkdir -p ${TARGETS} /tmp/rakazo/sockets`,
     // The viewer takes no keys: -repeat leaves X key autorepeat to the control process, which

@@ -1,11 +1,16 @@
+import type { TaskiloBotType } from "@rakazo/contracts";
 import { parseBotAvatarValue } from "@rakazo/contracts";
-import type { LogoAvatarActivity } from "@rakazo/core";
+import type { LogoAvatarActivity, LogoAvatarReplyBeat } from "@rakazo/core";
 import {
   LOGO_AVATAR_BODY_Y,
   LOGO_AVATAR_EYES,
   LOGO_AVATAR_VIEWBOX,
   logoAvatarEyeInk,
   logoAvatarTraits,
+  superbotAvatarSource,
+  TASKILO_AVATAR_BLINK_MS,
+  taskiloAvatarBodyMotion,
+  taskiloBotAvatarSource,
 } from "@rakazo/core";
 import { botEyeColor, tokens } from "@rakazo/ui-tokens";
 import type { CSSProperties } from "react";
@@ -14,6 +19,7 @@ import { useAvatarMotionVisibility } from "./hooks/use-avatar-motion-visibility.
 import { useLogoAvatarLayers } from "./hooks/use-logo-avatar-layers.js";
 import { cn } from "./lib/utils.js";
 import { LogoAvatarBody } from "./logo-avatar-body.js";
+import { TaskiloAvatarArtwork } from "./taskilo-avatar-artwork.js";
 import "./logo-avatar.css";
 
 /** Generated vector logo renderer. BotAvatar owns set selection and custom images. */
@@ -23,18 +29,22 @@ export const LogoAvatar = memo(function LogoAvatar({
   activity = "idle",
   size = 38,
   avatarValue,
+  robot,
   identity,
   label,
   motion = true,
   className,
+  replyBeat,
 }: {
   activity?: LogoAvatarActivity;
   size?: number;
   avatarValue?: string;
+  robot?: { identity: string; shapeIndex?: number; taskiloType?: TaskiloBotType };
   identity?: string;
   label?: string;
   motion?: boolean;
   className?: string;
+  replyBeat?: LogoAvatarReplyBeat;
 }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const parsed = useMemo(
@@ -68,6 +78,7 @@ export const LogoAvatar = memo(function LogoAvatar({
       data-activity={activity}
       data-working={activity !== "idle" && activity !== "error"}
       data-vector-body="true"
+      data-taskilo-type={robot?.taskiloType}
       data-motion={canMove}
       data-small={size < 24}
       data-compact={size <= 38}
@@ -84,6 +95,9 @@ export const LogoAvatar = memo(function LogoAvatar({
           "--logo-blink-duration": `${traits.blinkMs}ms`,
           "--logo-blink-delay": `${traits.blinkDelayMs}ms`,
           "--logo-side": traits.side,
+          "--taskilo-blink-duration": robot?.taskiloType
+            ? `${TASKILO_AVATAR_BLINK_MS}ms`
+            : undefined,
         } as CSSProperties
       }
     >
@@ -98,71 +112,113 @@ export const LogoAvatar = memo(function LogoAvatar({
         </linearGradient>
       </defs>
       <g clipPath={`url(#logo-plate-${id})`}>
-        <rect className="logo-avatar-plate" width="100" height="100" rx="23" />
-        {layers.map((layer) => (
-          <g
-            key={layer.key}
-            className="logo-avatar-layer"
-            data-logo-layer={layer.key}
-            data-activity={layer.activity}
-            data-entering={layer.entering}
-            data-outgoing={layer.outgoing}
-            style={
-              {
-                "--logo-move-duration": `${traits.periods[layer.activity]}ms`,
-                "--logo-move-delay": `${-Math.round(traits.periods[layer.activity] * traits.phase * 1000) / 1000}ms`,
-                "--logo-exit-from": layer.opacity,
-              } as CSSProperties
-            }
-            onAnimationEnd={(event) => {
-              if (event.target === event.currentTarget) finish(layer.key, event.animationName);
-            }}
-          >
-            <g className="logo-avatar-body">
-              <g transform={`translate(0 ${LOGO_AVATAR_BODY_Y})`}>
-                <LogoAvatarBody
-                  id={`${id}-${layer.key}`}
-                  color={traits.color}
-                  originalOrange={traits.originalOrange}
-                />
-                <g className="logo-avatar-gaze">
-                  <g className="logo-avatar-scan">
-                    {[eyes.leftCx, eyes.rightCx].map((x, index) => (
-                      <g
-                        className={`logo-avatar-eye-lid logo-avatar-eye-${index}`}
-                        key={x}
-                        style={{ transformOrigin: `${x}px ${eyes.cy}px` }}
-                      >
-                        <g
-                          className="logo-avatar-eye"
-                          style={{ transformOrigin: `${x}px ${eyes.cy}px` }}
-                        >
-                          <ellipse
-                            cx={x}
-                            cy={eyes.cy}
-                            rx={eyes.width / 2}
-                            ry={eyes.height / 2}
-                            fill={`url(#logo-eye-${id})`}
-                          />
-                          <ellipse
-                            className="logo-avatar-glint"
-                            cx={x - 1.2}
-                            cy={eyes.cy - 3.6}
-                            rx="1.4"
-                            ry="2.2"
-                          />
-                        </g>
+        {robot ? null : <rect className="logo-avatar-plate" width="100" height="100" rx="23" />}
+        {layers.map((layer) => {
+          const period = traits.periods[layer.activity];
+          const taskiloMotion = robot?.taskiloType
+            ? taskiloAvatarBodyMotion(layer.activity, size, traits)
+            : undefined;
+          return (
+            <g
+              key={layer.key}
+              className="logo-avatar-layer"
+              data-logo-layer={layer.key}
+              data-activity={layer.activity}
+              data-entering={layer.entering}
+              data-outgoing={layer.outgoing}
+              style={
+                {
+                  "--logo-move-duration": `${period}ms`,
+                  "--logo-move-delay": `${-Math.round(period * traits.phase * 1000) / 1000}ms`,
+                  "--logo-exit-from": layer.opacity,
+                } as CSSProperties
+              }
+              onAnimationEnd={(event) => {
+                if (event.target === event.currentTarget) finish(layer.key, event.animationName);
+              }}
+            >
+              <g className="logo-avatar-body">
+                {robot?.taskiloType &&
+                canMove &&
+                (taskiloMotion ||
+                  layer.activity === "waiting" ||
+                  (layer.activity === "idle" && robot.taskiloType.startsWith("echo-"))) ? (
+                  <TaskiloAvatarArtwork
+                    activity={layer.activity}
+                    animate={visible && !reducedMotion}
+                    bodyMotion={taskiloMotion}
+                    color={traits.color}
+                    replyBeat={visible && !layer.outgoing ? replyBeat : undefined}
+                    type={robot.taskiloType}
+                  />
+                ) : robot ? (
+                  <image
+                    href={
+                      robot.taskiloType
+                        ? taskiloBotAvatarSource(traits.color, robot.taskiloType, layer.activity)
+                        : superbotAvatarSource(
+                            traits.color,
+                            robot.identity,
+                            robot.shapeIndex,
+                            layer.activity,
+                          )
+                    }
+                    x="4"
+                    y="4"
+                    width="92"
+                    height="92"
+                  />
+                ) : (
+                  <g transform={`translate(0 ${LOGO_AVATAR_BODY_Y})`}>
+                    <LogoAvatarBody
+                      id={`${id}-${layer.key}`}
+                      color={traits.color}
+                      originalOrange={traits.originalOrange}
+                    />
+                    <g className="logo-avatar-gaze">
+                      <g className="logo-avatar-scan">
+                        {[eyes.leftCx, eyes.rightCx].map((x, index) => (
+                          <g
+                            className={`logo-avatar-eye-lid logo-avatar-eye-${index}`}
+                            key={x}
+                            style={{ transformOrigin: `${x}px ${eyes.cy}px` }}
+                          >
+                            <g
+                              className="logo-avatar-eye"
+                              style={{ transformOrigin: `${x}px ${eyes.cy}px` }}
+                            >
+                              <ellipse
+                                cx={x}
+                                cy={eyes.cy}
+                                rx={eyes.width / 2}
+                                ry={eyes.height / 2}
+                                fill={`url(#logo-eye-${id})`}
+                              />
+                              <ellipse
+                                className="logo-avatar-glint"
+                                cx={x - 1.2}
+                                cy={eyes.cy - 3.6}
+                                rx="1.4"
+                                ry="2.2"
+                              />
+                            </g>
+                          </g>
+                        ))}
                       </g>
-                    ))}
+                    </g>
                   </g>
-                </g>
+                )}
+                {robot?.taskiloType ? null : (
+                  <LogoAvatarTask activity={layer.activity} id={`${id}-${layer.key}`} />
+                )}
               </g>
-              <LogoAvatarTask activity={layer.activity} id={`${id}-${layer.key}`} />
             </g>
-          </g>
-        ))}
+          );
+        })}
       </g>
-      <rect className="logo-avatar-outline" x="0.5" y="0.5" width="99" height="99" rx="22.5" />
+      {robot ? null : (
+        <rect className="logo-avatar-outline" x="0.5" y="0.5" width="99" height="99" rx="22.5" />
+      )}
     </svg>
   );
 });

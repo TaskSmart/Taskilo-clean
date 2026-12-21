@@ -1,3 +1,5 @@
+import type { ThreadSnapshotEvent } from "@rakazo/core";
+import { reduceThreadSnapshot } from "@rakazo/core";
 import type { MobileGroup, MobileSnapshot } from "../api/mobile-types";
 
 function equalValue(previous: unknown, next: unknown): boolean {
@@ -73,4 +75,23 @@ export function threadGroupMembers(
   return groupId
     ? (snap?.members ?? groups.find((group) => group.id === groupId)?.members)
     : undefined;
+}
+
+// The phone keeps the computer in its thread snapshot. A takeover hands control
+// to the user, so don't keep showing the previous holder while the refresh loads.
+export function applyMobileThreadEvent(
+  previous: MobileSnapshot | null,
+  event: ThreadSnapshotEvent,
+): MobileSnapshot | null {
+  const next = reduceThreadSnapshot(previous, event);
+  if (
+    event.type !== "computer.takeover.requested" ||
+    next === previous ||
+    !next?.computer?.busyBotName ||
+    !event.runId ||
+    next.run?.id !== event.runId ||
+    next.run.status !== "waiting_takeover"
+  )
+    return next;
+  return { ...next, computer: { ...next.computer, busyBotName: null } };
 }

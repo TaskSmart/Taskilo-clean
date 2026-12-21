@@ -1,3 +1,5 @@
+import { BILLING_SANDBOX_OUTCOME_QUERY } from "@rakazo/contracts";
+
 const SETTINGS_SECTIONS = [
   "general",
   "organization",
@@ -12,6 +14,7 @@ const SETTINGS_SECTIONS = [
   "wallet",
   "usage",
   "computer",
+  "phone",
   "labs",
   "billing",
   "updates",
@@ -70,6 +73,8 @@ export function readShellOverlay(params: URLSearchParams): ShellOverlay {
 export function withShellOverlay(params: URLSearchParams, overlay: ShellOverlay): URLSearchParams {
   const next = new URLSearchParams(params);
   for (const key of OVERLAY_KEYS) next.delete(key);
+  if (overlay?.kind !== "settings" || overlay.section !== "billing")
+    next.delete(BILLING_SANDBOX_OUTCOME_QUERY);
   if (overlay?.kind === "settings") {
     next.set("settings", overlay.section);
     if (overlay.spaceId) next.set("space", overlay.spaceId);
@@ -90,6 +95,9 @@ export function searchString(params: URLSearchParams): string {
 /** Only the overlay params, for redirects that change the route but should keep the overlay open. */
 export function shellOverlaySearch(params: URLSearchParams): string {
   const next = withShellOverlay(new URLSearchParams(), readShellOverlay(params));
+  const billingOutcome = params.get(BILLING_SANDBOX_OUTCOME_QUERY);
+  if (next.get("settings") === "billing" && billingOutcome)
+    next.set(BILLING_SANDBOX_OUTCOME_QUERY, billingOutcome);
   // The plan choice opens above the shell from its own link, so it survives the redirect too.
   if (params.has("plans")) next.set("plans", "");
   return searchString(next);

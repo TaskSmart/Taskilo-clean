@@ -9,7 +9,9 @@ import type {
   ThinkingLevel,
 } from "@rakazo/contracts";
 import { cancelModelOAuthAttempt, finishModelOAuthAttempt } from "@rakazo/core";
+import { bestEffort } from "@rakazo/logging/best-effort";
 import { useEffect, useRef, useState } from "react";
+
 import {
   analyticsSurface,
   desktopBridge,
@@ -22,14 +24,14 @@ import { waitForModelOAuth } from "./model-auth";
 
 export type ModelOAuthSignInBegin = {
   provider: string;
-  /** The connection to sign in again; null adds another. */
   credentialId?: string | null;
   modelId?: string;
   thinkingLevel?: ThinkingLevel | null;
-  makeDefault?: boolean;
+  label?: string;
   /** Where makeDefault sets the main model. */
   scope?: SettingsScope;
-  label?: string;
+
+  makeDefault?: boolean;
 };
 
 /**
@@ -49,7 +51,7 @@ export function useModelOAuthSignIn(options: {
   const [pasteCode, setPasteCode] = useState("");
   const [oauthPending, setOauthPending] = useState(false);
   const oauthAbortRef = useRef<AbortController | null>(null);
-  const oauthLoginIdRef = useRef<string | null>(null);
+  const oauthAttemptRef = useRef<ModelOAuthBegin | null>(null);
   const oauthCodeSubmittingRef = useRef(false);
   const oauthCaptureRef = useRef<(() => void) | null>(null);
   const reportedStepsRef = useRef(new Set<string>());
@@ -59,40 +61,45 @@ export function useModelOAuthSignIn(options: {
   onFinishedRef.current = onFinished;
   onErrorRef.current = onError;
   onClearErrorRef.current = onClearError;
-
   /** Tells the server a step only this app sees, once per sign-in. A caller that waits
    *  before reporting names the sign-in it began with, so a newer one never inherits it. */
   function reportSignInStep(
     step: AnalyticsModelSignInStep,
-    loginId: string | null = oauthLoginIdRef.current,
+    loginId: string | null = oauthAttemptRef.current?.loginId ?? null,
   ) {
     const key = `${loginId}:${step}`;
     if (!loginId || reportedStepsRef.current.has(key)) return;
     reportedStepsRef.current.add(key);
     void rpc.analytics.modelSignInStep({ loginId, step }).catch(() => undefined);
   }
-
   function releaseOAuthCapture(expected?: (() => void) | null) {
     if (expected !== undefined && oauthCaptureRef.current !== expected) return;
     oauthCaptureRef.current?.();
     oauthCaptureRef.current = null;
   }
-
-  /** Stops the sign-in in progress; `reason` says why for measurement only. */
+  /** Stops watching the attempt and cancels it unless the person has moved to device approval. */
   function cancelOAuthAttempt(reason: ModelSignInCancelReason = "cancelled", resetState = true) {
     releaseOAuthCapture();
     oauthCodeSubmittingRef.current = false;
-    const loginId = oauthLoginIdRef.current;
-    oauthLoginIdRef.current = null;
+    const attempt = oauthAttemptRef.current;
+    oauthAttemptRef.current = null;
     cancelModelOAuthAttempt(oauthAbortRef, () => {
       if (resetState) {
         setOauth(null);
         setOauthPending(false);
       }
     });
-    if (loginId) void rpc.models.cancelOAuth({ loginId, reason }).catch(() => undefined);
+    if (!attempt) return;
+    const { loginId, mode } = attempt;
+    if (
+      reason === "left" &&
+      mode === "device-code" &&
+      reportedStepsRef.current.has(`${loginId}:page_opened`)
+    ) {
+      return;
+    }
+    void bestEffort("cancel model sign-in", rpc.models.cancelOAuth({ loginId, reason }));
   }
-
   async function finishSubscriptionSignIn(login: ModelOAuthBegin, controller: AbortController) {
     await waitForModelOAuth(login, controller.signal, rpc);
     if (controller.signal.aborted) return;
@@ -101,7 +108,7 @@ export function useModelOAuthSignIn(options: {
       { signal: controller.signal },
     );
     if (controller.signal.aborted) return;
-    oauthLoginIdRef.current = null;
+    oauthAttemptRef.current = null;
     setOauth(null);
     // Keep post-connect UI work outside the OAuth try/catch so a refresh failure
     // is not reported as a failed sign-in (finishOAuth already persisted).
@@ -112,7 +119,6 @@ export function useModelOAuthSignIn(options: {
       onErrorRef.current(errorText(err, "Connected, but could not refresh"));
     }
   }
-
   async function submitOAuthCode(captured?: string, login?: ModelOAuthBegin) {
     const attempt = login ?? oauth;
     if (attempt?.mode !== "auth-url" || oauthCodeSubmittingRef.current) return;
@@ -135,7 +141,7 @@ export function useModelOAuthSignIn(options: {
     } catch (err) {
       if (controller.signal.aborted) return;
       if (submitted) {
-        oauthLoginIdRef.current = null;
+        oauthAttemptRef.current = null;
         setOauth(null);
         void rpc.models
           .cancelOAuth({ loginId: attempt.loginId, reason: "interrupted" })
@@ -158,7 +164,6 @@ export function useModelOAuthSignIn(options: {
       }
     }
   }
-
   async function startSubscriptionSignIn(begin: ModelOAuthSignInBegin) {
     onClearErrorRef.current?.();
     setOauthPending(true);
@@ -183,7 +188,7 @@ export function useModelOAuthSignIn(options: {
         { signal: controller.signal },
       );
       if (controller.signal.aborted) return;
-      oauthLoginIdRef.current = started.loginId;
+      oauthAttemptRef.current = started;
       setPasteCode("");
       setOauth(started);
       // Only desktop opens the page here; a browser blocks a tab opened after this await,
@@ -216,8 +221,8 @@ export function useModelOAuthSignIn(options: {
       if (!waitingForCode) await finishSubscriptionSignIn(started, controller);
     } catch (err) {
       if (controller.signal.aborted) return;
-      const loginId = oauthLoginIdRef.current;
-      oauthLoginIdRef.current = null;
+      const loginId = oauthAttemptRef.current?.loginId;
+      oauthAttemptRef.current = null;
       if (loginId) {
         void rpc.models.cancelOAuth({ loginId, reason: "interrupted" }).catch(() => undefined);
       }
@@ -230,7 +235,6 @@ export function useModelOAuthSignIn(options: {
       }
     }
   }
-
   // Nothing asks the server about a code waiting to be pasted, so the card ends on the code's
   // own clock. A device code's expiry arrives with its status.
   useTimeout(
@@ -242,9 +246,7 @@ export function useModelOAuthSignIn(options: {
     oauth?.mode === "auth-url" ? oauth.expiresInSeconds * 1000 : null,
     oauth?.loginId,
   );
-
   useEffect(() => () => cancelOAuthAttempt("left", false), []);
-
   return {
     oauth,
     pasteCode,

@@ -6,7 +6,13 @@ import type {
   ModelCatalogEntry,
   ThinkingLevel,
 } from "@rakazo/contracts";
-import { BOT_NAME_MAX_LENGTH, isBuiltinToolName, resolveBotAvatarSet } from "@rakazo/contracts";
+import {
+  BOT_DESCRIPTION_MAX_LENGTH,
+  BOT_NAME_MAX_LENGTH,
+  BOT_TITLE_MAX_LENGTH,
+  isBuiltinToolName,
+  resolveBotAvatarSet,
+} from "@rakazo/contracts";
 import { botModelState, modelOptionKey } from "@rakazo/core";
 import { localizeModelEntry } from "@rakazo/i18n/model-provider";
 import {
@@ -17,21 +23,34 @@ import {
   DropdownMenuTrigger,
   Input,
   SectionHeading,
+  Textarea,
 } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronLeft, ChevronRight, MoreHorizontal, Plus, X } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
-import { Suspense, useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { BotEmailAddressField } from "../../../components/BotEmailAddressField";
 import { ComputerHomeVersions } from "../../../components/computers/ComputerHomeVersions";
 import { ErrorBoundary, SectionLoadFailed } from "../../../components/ErrorBoundary";
 import { PagesList } from "../../../components/pages/PagesList";
 import { botProfilePatch } from "../../../lib/bots/bot-profile-patch";
-import { lazyComponent } from "../../../lib/platform/preload-recovery";
-import { useSpaceQueries } from "../../../lib/query/query";
+import { useSave, useSpaceQueries } from "../../../lib/query/query";
 import { errorText } from "../../../lib/query/user-error";
 import { ROUTINE_PREVIEW_COUNT, RoutineList } from "../../routines/RoutineList";
+import { ComputerModePicker } from "../computer-mode-picker";
 import { AvatarStudioPopover } from "./avatar-studio-popover";
+import { InlineProfileField } from "./inline-profile-field";
+
+const BotTemplatesForm = lazy(() =>
+  import("../../../components/bot-templates/bot-templates-form").then((module) => ({
+    default: module.BotTemplatesForm,
+  })),
+);
+
+const AgentImportForm = lazy(() =>
+  import("./agent-import").then((module) => ({ default: module.AgentImportForm })),
+);
+
 import {
   DescriptionGroup,
   ModelRow,
@@ -41,20 +60,157 @@ import {
   ToolsGroup,
   VoiceRow,
 } from "./bot-settings-sections";
+
 import { InstructionSettings } from "./instruction-settings";
 
-const ScratchpadSection = lazyComponent(() =>
-  import("../../space/ScratchpadSection").then((module) => module.ScratchpadSection),
+const ScratchpadSection = lazy(() =>
+  import("../../space/ScratchpadSection").then((module) => ({ default: module.ScratchpadSection })),
 );
 
-const KnowledgeSection = lazyComponent(() =>
-  import("../../space/KnowledgeSection").then((module) => module.KnowledgeSection),
+const KnowledgeSection = lazy(() =>
+  import("../../space/KnowledgeSection").then((module) => ({ default: module.KnowledgeSection })),
 );
+
+export function CreateBotForm({
+  onCreate,
+  onCancel,
+  onImported,
+}: {
+  onCreate: (input: {
+    name: string;
+    title: string;
+    description: string;
+    computerMode: ComputerMode;
+  }) => Promise<void>;
+  onCancel: () => void;
+  onImported?: (bot: Bot) => void;
+}) {
+  const { t } = useLingui();
+  const ids = useId();
+  const [name, setName] = useState("");
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [computerMode, setComputerMode] = useState<ComputerMode>("team");
+
+  const [importing, setImporting] = useState(false);
+  const [templates, setTemplates] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { pending: submitting, run: handleSubmit } = useSave({
+    save: async () => {
+      if (!name.trim()) return;
+      setError(null);
+      await onCreate({
+        name: name.trim(),
+        title: title.trim(),
+        description: description.trim(),
+        computerMode,
+      });
+    },
+    onFailed: (err) => setError(errorText(err, t`Could not create bot`)),
+  });
+  if (templates && onImported)
+    return (
+      <Suspense fallback={null}>
+        <BotTemplatesForm onClose={() => setTemplates(false)} onCreated={onImported} />
+      </Suspense>
+    );
+  if (importing && onImported)
+    return (
+      <Suspense fallback={null}>
+        <AgentImportForm onClose={() => setImporting(false)} onCreated={onImported} />
+      </Suspense>
+    );
+  return (
+    <div data-testid="create-bot-form">
+      {onImported ? (
+        <Button variant="outline" className="mb-3" onClick={() => setImporting(true)}>
+          <Trans>Import a bot</Trans>
+        </Button>
+      ) : null}
+      {onImported ? (
+        <Button variant="outline" className="mb-3 ms-2" onClick={() => setTemplates(true)}>
+          <Trans>Bot templates</Trans>
+        </Button>
+      ) : null}
+      <div className="mb-4 flex items-center justify-between">
+        <span className="text-body text-muted-foreground">
+          <Trans>New bot</Trans>
+        </span>
+        <Button variant="ghost" size="icon-sm" aria-label={t`Cancel new bot`} onClick={onCancel}>
+          <X size={16} strokeWidth={1.8} />
+        </Button>
+      </div>
+      {error ? (
+        <p
+          role="alert"
+          data-testid="create-bot-error"
+          className="mb-3 text-body-sm text-destructive"
+        >
+          {error}
+        </p>
+      ) : null}
+      <label htmlFor={`${ids}-name`} className="mt-6 block text-body text-muted-foreground">
+        <Trans>Name</Trans>
+        <Input
+          id={`${ids}-name`}
+          value={name}
+          maxLength={BOT_NAME_MAX_LENGTH}
+          onChange={(e) => setName(e.target.value)}
+          placeholder={t`Name this bot`}
+          className="mt-2"
+        />
+      </label>
+      <label htmlFor={`${ids}-title`} className="mt-6 block text-body-sm text-muted-foreground">
+        <Trans>Title</Trans>
+        <Input
+          id={`${ids}-title`}
+          value={title}
+          maxLength={BOT_TITLE_MAX_LENGTH}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder={t`Describe what this bot does`}
+          className="mt-2"
+        />
+      </label>
+      <label
+        htmlFor={`${ids}-description`}
+        className="mt-6 block text-body-sm text-muted-foreground"
+      >
+        <Trans>Description</Trans>
+        <Textarea
+          id={`${ids}-description`}
+          value={description}
+          maxLength={BOT_DESCRIPTION_MAX_LENGTH}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder={t`What this bot is for`}
+          rows={4}
+          className="mt-2"
+        />
+      </label>
+      <div data-testid="create-bot-computer">
+        <ComputerModePicker
+          value={computerMode}
+          onChange={setComputerMode}
+          teamTestId="create-bot-team"
+          privateTestId="create-bot-private"
+        />
+      </div>
+      <Button
+        className="mt-5"
+        disabled={!name.trim() || submitting}
+        onClick={() => void handleSubmit()}
+      >
+        {submitting ? <Trans>Creating…</Trans> : <Trans>Create</Trans>}
+      </Button>
+    </div>
+  );
+}
 
 /** The fields saved together as soon as one changes, in the order their saved snapshot keeps them. */
 function advancedValues(bot: Bot) {
   return [
-    bot.modelProvider && bot.modelId ? modelOptionKey(bot.modelProvider, bot.modelId) : "",
+    bot.modelProvider && bot.modelId
+      ? modelOptionKey(bot.modelProvider, bot.modelId, bot.modelCredentialId)
+      : "",
     bot.thinkingLevel ?? "",
     bot.computerMode,
     bot.autoSpeak,
@@ -102,6 +258,7 @@ export function BotSettings({
     dailyCheckIns?: boolean;
     voiceId?: string | null;
     modelProvider?: string | null;
+    modelCredentialId?: string | null;
     modelId?: string | null;
     thinkingLevel?: ThinkingLevel | null;
     disabledBuiltinTools?: string[];
@@ -137,7 +294,7 @@ export function BotSettings({
     avatarSet: resolveBotAvatarSet(bot.avatarSet),
     notifyOnFinish: bot.notifyOnFinish ?? true,
   });
-  const automaticRevision = useRef({ color: 0, avatarSet: 0, notifyOnFinish: 0 });
+  const automaticRevision = useRef({ color: 0, avatarSet: 0, notifyOnFinish: 0, dailyCheckIns: 0 });
   const [computerMode, setComputerMode] = useState(bot.computerMode);
   const [autoSpeak, setAutoSpeak] = useState(bot.autoSpeak);
   const [crossSpaceCommunication, setCrossSpaceCommunication] = useState(
@@ -148,14 +305,14 @@ export function BotSettings({
     [bot.crossSpaceCommunication],
   );
   const [dailyCheckIns, setDailyCheckIns] = useState(bot.dailyCheckIns ?? true);
-  useEffect(() => setDailyCheckIns(bot.dailyCheckIns ?? true), [bot.dailyCheckIns]);
+  const acceptedCheckIns = useRef(bot.dailyCheckIns ?? true);
   const [fleetManagement, setFleetManagement] = useState(bot.fleetManagement);
   useEffect(() => setFleetManagement(bot.fleetManagement), [bot.fleetManagement]);
   // A setting this panel no longer offers still shows while the bot has it changed from the
   // default, so it can be put back. Decided once, so the row stays to undo a change.
   const changedNow = {
     readAloud: bot.autoSpeak || Boolean(bot.voiceId),
-    dailyCheckIns: bot.dailyCheckIns === false,
+    dailyCheckIns: typeof bot.dailyCheckIns === "boolean",
     crossSpaceCommunication: bot.crossSpaceCommunication === false,
     fleetManagement: !bot.fleetManagement,
     tools: (bot.disabledBuiltinTools ?? []).length > 0,
@@ -184,7 +341,9 @@ export function BotSettings({
   const [claimingEmail, setClaimingEmail] = useState(false);
   const [voiceId, setVoiceId] = useState(bot.voiceId ?? "");
   const [modelKey, setModelKey] = useState(
-    bot.modelProvider && bot.modelId ? modelOptionKey(bot.modelProvider, bot.modelId) : "",
+    bot.modelProvider && bot.modelId
+      ? modelOptionKey(bot.modelProvider, bot.modelId, bot.modelCredentialId)
+      : "",
   );
   const [thinkingLevel, setThinkingLevel] = useState(bot.thinkingLevel ?? "");
   const [disabledBuiltinTools, setDisabledBuiltinTools] = useState<string[]>(
@@ -242,7 +401,12 @@ export function BotSettings({
         disabledBuiltinTools?: string[];
         baseDisabledBuiltinTools?: string[];
       },
-      revisions?: { color: number; avatarSet: number; notifyOnFinish: number },
+      revisions?: {
+        color: number;
+        avatarSet: number;
+        notifyOnFinish: number;
+        dailyCheckIns: number;
+      },
     ) => Promise<void>
   >(async () => undefined);
   // The panel can open on a cached bot. When a newer copy arrives, every field not edited since
@@ -256,6 +420,8 @@ export function BotSettings({
     savedNameRef.current = bot.name;
     if (description.trim() === savedDescriptionRef.current) setDescription(bot.description);
     savedDescriptionRef.current = bot.description ?? "";
+    if (dailyCheckIns === acceptedCheckIns.current) setDailyCheckIns(bot.dailyCheckIns ?? true);
+    acceptedCheckIns.current = bot.dailyCheckIns ?? true;
     const accepted = acceptedAutomatic.current;
     const nextNotify = bot.notifyOnFinish ?? true;
     if (color === accepted.color) setColor(bot.color);
@@ -276,7 +442,6 @@ export function BotSettings({
     if (voiceId === saved[4]) setVoiceId(next[4]);
     setSavedAdvanced(JSON.stringify(next));
   }, [bot]);
-
   const {
     selectedModel,
     shownKey,
@@ -291,7 +456,6 @@ export function BotSettings({
     me,
     modelKey,
   });
-
   async function executeSave(
     patchOverrides?: {
       name?: string;
@@ -305,7 +469,12 @@ export function BotSettings({
       disabledBuiltinTools?: string[];
       baseDisabledBuiltinTools?: string[];
     },
-    revisions?: { color: number; avatarSet: number; notifyOnFinish: number },
+    revisions?: {
+      color: number;
+      avatarSet: number;
+      notifyOnFinish: number;
+      dailyCheckIns: number;
+    },
   ) {
     try {
       setSaving(true);
@@ -316,6 +485,7 @@ export function BotSettings({
       }
       if (patchOverrides?.dailyCheckIns !== undefined) {
         await onSave({ dailyCheckIns: patchOverrides.dailyCheckIns });
+        acceptedCheckIns.current = patchOverrides.dailyCheckIns;
         return;
       }
       if (patchOverrides?.fleetManagement !== undefined) {
@@ -333,7 +503,6 @@ export function BotSettings({
         patchOverrides?.notifyOnFinish !== undefined
           ? patchOverrides.notifyOnFinish
           : notifyOnFinish;
-
       if (nextName) setName(nextName);
       setDescription(nextDescription);
       const patch = {
@@ -351,9 +520,11 @@ export function BotSettings({
         autoSpeak,
         voiceId: voiceId || null,
         modelProvider: selected?.provider ?? null,
+        modelCredentialId: selected?.credentialId ?? null,
         modelId: selected?.modelId ?? null,
         ...(modelMetaReady &&
         (thinkingOptions.length > 0 ||
+          (selected?.credentialId ?? null) !== (bot.modelCredentialId ?? null) ||
           (selected?.provider ?? null) !== bot.modelProvider ||
           (selected?.modelId ?? null) !== bot.modelId)
           ? {
@@ -421,8 +592,11 @@ export function BotSettings({
         setNotifyOnFinish(acceptedAutomatic.current.notifyOnFinish);
       if (patchOverrides?.crossSpaceCommunication !== undefined)
         setCrossSpaceCommunication(!patchOverrides.crossSpaceCommunication);
-      if (patchOverrides?.dailyCheckIns !== undefined)
-        setDailyCheckIns(!patchOverrides.dailyCheckIns);
+      if (
+        patchOverrides?.dailyCheckIns !== undefined &&
+        revisions?.dailyCheckIns === automaticRevision.current.dailyCheckIns
+      )
+        setDailyCheckIns(acceptedCheckIns.current);
       if (patchOverrides?.fleetManagement !== undefined)
         setFleetManagement(!patchOverrides.fleetManagement);
       // A refused model, computer or voice change goes back to what the server still holds.
@@ -444,7 +618,6 @@ export function BotSettings({
     }
   }
   executeSaveRef.current = executeSave;
-
   function disableBuiltinTool(raw: string) {
     const name = raw.trim();
     if (!name) return;
@@ -455,7 +628,6 @@ export function BotSettings({
     setDisabledBuiltinTools(next);
     void enqueueSave({ disabledBuiltinTools: next });
   }
-
   function enqueueSave(patchOverrides?: {
     name?: string;
     description?: string;
@@ -474,6 +646,7 @@ export function BotSettings({
     if (patchOverrides?.color !== undefined) automaticRevision.current.color += 1;
     if (patchOverrides?.avatarSet !== undefined) automaticRevision.current.avatarSet += 1;
     if (patchOverrides?.notifyOnFinish !== undefined) automaticRevision.current.notifyOnFinish += 1;
+    if (patchOverrides?.dailyCheckIns !== undefined) automaticRevision.current.dailyCheckIns += 1;
     const revisions = { ...automaticRevision.current };
     const queuedPatch =
       patchOverrides?.disabledBuiltinTools === undefined
@@ -487,12 +660,10 @@ export function BotSettings({
       .then(() => executeSaveRef.current(queuedPatch, revisions));
     return saveQueueRef.current;
   }
-
   // The model, thinking level, computer and voice save as soon as one of them changes.
   useEffect(() => {
     if (advancedSnapshot !== savedAdvanced) void enqueueSave();
   }, [advancedSnapshot]);
-
   const email = useQuery(queries.bots.emailAddress.queryOptions({ input: { botId: bot.id } })).data;
   const routineCount = routines?.routines.length ?? 0;
   const headerButtons = (
@@ -500,7 +671,6 @@ export function BotSettings({
       <X className="size-4.5" strokeWidth={1.75} />
     </Button>
   );
-
   return (
     <div data-testid="bot-settings">
       {view !== "settings" ? (
@@ -711,7 +881,6 @@ export function BotSettings({
                   id={`${ids}-daily-check-ins`}
                   label={<Trans>Daily check-ins on unfinished work</Trans>}
                   checked={dailyCheckIns}
-                  disabled={saving}
                   onChange={(checked) => {
                     setDailyCheckIns(checked);
                     void enqueueSave({ dailyCheckIns: checked });
@@ -776,71 +945,9 @@ export function BotSettings({
 }
 
 const NO_CREDENTIALS: never[] = [];
+
 const NO_CATALOG: ModelCatalogEntry[] = [];
 
 function sameStringList(left: readonly string[], right: readonly string[]) {
   return left.length === right.length && left.every((entry, index) => entry === right[index]);
-}
-
-function InlineProfileField({
-  label,
-  editLabel,
-  value,
-  maxLength,
-  className,
-  onCommit,
-}: {
-  label: string;
-  editLabel: string;
-  value: string;
-  maxLength: number;
-  className: string;
-  onCommit: (value: string) => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value);
-  const cancelled = useRef(false);
-  function commit() {
-    if (cancelled.current) return;
-    setEditing(false);
-    if (draft.trim() !== value.trim()) onCommit(draft);
-  }
-  return editing ? (
-    <Input
-      autoFocus
-      aria-label={label}
-      value={draft}
-      maxLength={maxLength}
-      className={`h-auto border-transparent bg-transparent p-0 text-center shadow-none ${className}`}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing || event.keyCode === 229) {
-          if (event.key === "Escape") event.stopPropagation();
-          return;
-        }
-        if (event.key === "Enter") {
-          event.preventDefault();
-          commit();
-        }
-        if (event.key === "Escape") {
-          cancelled.current = true;
-          setEditing(false);
-        }
-      }}
-    />
-  ) : (
-    <button
-      type="button"
-      aria-label={editLabel}
-      className={`min-w-0 max-w-full cursor-text break-words rounded px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring ${className}`}
-      onClick={() => {
-        cancelled.current = false;
-        setDraft(value);
-        setEditing(true);
-      }}
-    >
-      {value}
-    </button>
-  );
 }

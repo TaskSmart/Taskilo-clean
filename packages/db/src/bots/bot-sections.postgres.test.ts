@@ -151,6 +151,27 @@ describePostgres("deleteBotSection (PostgreSQL)", () => {
     ).rejects.toBeInstanceOf(BotSectionNameConflictError);
   });
 
+  it("denies section reads with a Space id but no membership", async () => {
+    const section = await asSystem(prisma).botSection.create({
+      data: { spaceId: owner.spaceId, userId: owner.userId, name: "Members only" },
+    });
+    await expect(
+      runAsTenant({ spaceId: owner.spaceId, userId: neighborId }, () =>
+        prisma.botSection.findUnique({ where: { id: section.id } }),
+      ),
+    ).resolves.toBeNull();
+  });
+
+  it("does not let a member assign section authorship to another user", async () => {
+    await expect(
+      runAsTenant(owner, () =>
+        prisma.botSection.create({
+          data: { spaceId: owner.spaceId, userId: neighborId, name: "Forged" },
+        }),
+      ),
+    ).rejects.toThrow(/row-level security/i);
+  });
+
   it("treats another space's section as not found", async () => {
     const repos = createRepos(prisma);
     const { strangerBot, strangerSection } = await runAsTenant(stranger, async () => {

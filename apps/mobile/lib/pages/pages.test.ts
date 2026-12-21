@@ -1,17 +1,33 @@
 import type { PageDetail } from "@rakazo/contracts";
+
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../api/api", () => ({ rpc: vi.fn() }));
+const scope = vi.hoisted(() => ({
+  apiBase: "https://api.example.test",
+  spaceId: "space-1",
+  generation: 1,
+}));
+
+vi.mock("../api/api", () => ({
+  currentApiBase: () => scope.apiBase,
+  selectedSpaceId: () => scope.spaceId,
+  rpc: vi.fn(),
+}));
+
 const sessionCaches: Array<() => void> = [];
+
 vi.mock("../api/session", () => ({
+  currentSessionGeneration: () => scope.generation,
   registerSessionDiskCache: (clear: () => void) => sessionCaches.push(clear),
 }));
 
 vi.mock("./page-runtime", () => ({ loadPageRuntime: async () => "" }));
+
 vi.mock("../i18n/i18n", () => ({ getActiveUiLocale: () => "en" }));
 
 const { pageCardState, pageDocument, pageMessage, pageReadFailure, pagePreviewLayout } =
   await import("./pages");
+
 const { rpc } = await import("../api/api");
 
 const detail = (overrides: Partial<PageDetail> = {}): PageDetail => ({
@@ -93,7 +109,6 @@ describe("getLatestPage", () => {
     read.mockResolvedValueOnce(at(2) as never);
     expect((await getLatestPage("p1", { atLeastVersion: 2 })).currentVersion).toBe(2);
     expect(read).toHaveBeenCalledTimes(2);
-
     for (const clear of sessionCaches) clear();
     read.mockResolvedValueOnce(at(2) as never);
     await getLatestPage("p1");
@@ -112,9 +127,42 @@ describe("removePage", () => {
   });
 });
 
+describe("page cache scope", () => {
+  it("isolates cached reads and pending replies by Space, account generation and server", async () => {
+    const { rpc } = await import("../api/api");
+    const { getLatestPage, offerPageReply, takePageReply } = await import("./pages");
+    vi.mocked(rpc).mockResolvedValue(detail());
+    const read = await getLatestPage("scope-page");
+    const calls = vi.mocked(rpc).mock.calls.length;
+    expect(await getLatestPage("scope-page")).toBe(read);
+    expect(vi.mocked(rpc).mock.calls).toHaveLength(calls);
+    offerPageReply("bot-1", { page: { id: "scope-page", title: "Plan" }, text: "Review" });
+    scope.spaceId = "space-2";
+    expect(takePageReply("bot-1")).toBeNull();
+    await getLatestPage("scope-page");
+    scope.generation++;
+    await getLatestPage("scope-page");
+    scope.apiBase = "https://other.example.test";
+    await getLatestPage("scope-page");
+    expect(vi.mocked(rpc).mock.calls).toHaveLength(calls + 3);
+    // Asking for a link never populates the card cache with a sharing capability.
+    await getLatestPage("scope-page", { link: true });
+    expect(vi.mocked(rpc).mock.calls).toHaveLength(calls + 4);
+    sessionCaches.forEach((clear) => {
+      clear();
+    });
+    expect(takePageReply("bot-1")).toBeNull();
+  });
+});
+
 describe("pageDocument", () => {
   it("reads each picture once and leaves out one that cannot be read", async () => {
-    vi.mocked(rpc).mockImplementation((async (_proc: string, input: { imageId: string }) => {
+    vi.mocked(rpc).mockImplementation((async (
+      _proc: string,
+      input: {
+        imageId: string;
+      },
+    ) => {
       if (input.imageId === "i2") throw new Error("gone");
       return { src: "data:image/webp;base64,AAAA" };
     }) as never);
@@ -127,9 +175,14 @@ describe("pageDocument", () => {
     const html = await pageDocument("https://api.example.test", page, "light", "Error");
     expect(html).toContain('"images":{"hotel":"data:image/webp;base64,AAAA"}');
     await pageDocument("https://api.example.test", page, "light", "Error");
-    const reads = vi
-      .mocked(rpc)
-      .mock.calls.map(([, input]) => (input as { imageId: string }).imageId);
+    const reads = vi.mocked(rpc).mock.calls.map(
+      ([, input]) =>
+        (
+          input as {
+            imageId: string;
+          }
+        ).imageId,
+    );
     expect(reads.filter((id) => id === "i1")).toHaveLength(1);
     expect(reads.filter((id) => id === "i2")).toHaveLength(2);
   });

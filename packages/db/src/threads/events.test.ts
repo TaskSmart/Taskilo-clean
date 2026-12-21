@@ -110,6 +110,7 @@ describe("finalizeRun", () => {
       const conflict = Object.assign(new Error("serialization conflict"), { code: "P2034" });
       const createEvent = vi.fn(async () => ({ threadId: "thread-1", seq: 0 }));
       const tx = {
+        $rowSecurityBypassKey: () => "fixture",
         externalEffect: { deleteMany: vi.fn(async () => ({ count: 0 })) },
         $queryRaw: vi.fn(async () => []),
         run: {
@@ -179,6 +180,7 @@ describe("finalizeRun", () => {
 
   it("saves the reply a failure cut short before the error, as no answer to steering", async () => {
     const tx = {
+      $rowSecurityBypassKey: () => "fixture",
       $executeRaw: vi.fn(async () => 0),
       externalEffect: { deleteMany: vi.fn(async () => ({ count: 0 })) },
       $queryRaw: vi.fn(async () => []),
@@ -546,6 +548,7 @@ describe("thread lock transaction budget", () => {
 
   it("clears a thread with the explicit budget", async () => {
     const tx = {
+      $rowSecurityBypassKey: () => "fixture",
       $queryRaw: vi.fn(async () => []),
       $executeRaw: vi.fn(async () => 0),
       threadRead: {
@@ -848,6 +851,7 @@ function takeoverTx(runUpdates: Array<{ count: number }>) {
   const runUpdate = vi.fn();
   for (const result of runUpdates) runUpdate.mockResolvedValueOnce(result);
   return {
+    $rowSecurityBypassKey: () => "fixture",
     $queryRaw: vi.fn().mockResolvedValue([{ id: "group-thread" }]),
     run: {
       findFirst: vi.fn().mockResolvedValue({ threadId: "group-thread" }),
@@ -1038,6 +1042,7 @@ describe("answerTakeoverRequest", () => {
 describe("releaseUserControl", () => {
   function controlTx(cleared: number, recordings: string[] = []) {
     return {
+      $rowSecurityBypassKey: () => "fixture",
       $queryRaw: vi.fn().mockResolvedValue(recordings.map((id) => ({ id }))),
       $executeRaw: vi.fn().mockResolvedValue(0),
       message: { create: vi.fn(async () => ({ id: "draft-message" })) },
@@ -1255,6 +1260,7 @@ describe("pauseRunForInput", () => {
       const fanout = new TestFanout();
       const publish = vi.spyOn(fanout, "publish");
       const tx = {
+        $rowSecurityBypassKey: () => "fixture",
         $executeRaw: vi.fn(async () => 0),
         $queryRaw: vi.fn().mockResolvedValue([{ id: "thread-1" }]),
         run: {
@@ -1391,6 +1397,7 @@ describe("pauseRunForInput", () => {
   it("stores offered choice actions on the run checkpoint for resume", async () => {
     const fanout = new TestFanout();
     const tx = {
+      $rowSecurityBypassKey: () => "fixture",
       $executeRaw: vi.fn(async () => 0),
       $queryRaw: vi.fn().mockResolvedValue([{ id: "thread-1" }]),
       run: {
@@ -1896,6 +1903,7 @@ describe("answerRunInput", () => {
   it("records a spoken call answer as a user utterance with the call identity", async () => {
     const fanout = new TestFanout();
     const tx = {
+      $rowSecurityBypassKey: () => "fixture",
       $executeRaw: vi.fn(async () => 0),
       user: { findMany: vi.fn().mockResolvedValue([]) },
       $queryRaw: vi.fn().mockResolvedValue([{ id: "thread-1" }]),
@@ -1986,6 +1994,7 @@ describe("answerRunInput", () => {
       const fanout = new TestFanout();
       const secret = "sk-live-choice-secret";
       const tx = {
+        $rowSecurityBypassKey: () => "fixture",
         $executeRaw: vi.fn(async () => 0),
         user: { findMany: vi.fn().mockResolvedValue([]) },
         $queryRaw: vi.fn().mockResolvedValue([{ id: "thread-1" }]),
@@ -2269,6 +2278,7 @@ describe("answerWaitingRunWithTextInTransaction", () => {
     async (scenario) => {
       const latest = scenario !== "older" && scenario !== "reply";
       const tx = {
+        $rowSecurityBypassKey: () => "fixture",
         $queryRaw: vi.fn().mockResolvedValue([{ id: "thread-1" }]),
         message: {
           findMany: vi.fn().mockResolvedValue([
@@ -2430,6 +2440,7 @@ describe("answerWaitingRunWithTextInTransaction", () => {
 describe("answerRunInput approvals", () => {
   function expiringCard() {
     const tx = {
+      $rowSecurityBypassKey: () => "fixture",
       $queryRaw: vi.fn().mockResolvedValue([{ id: "thread-1" }]),
       message: {
         findFirst: vi.fn().mockResolvedValue({
@@ -2756,6 +2767,7 @@ describe("answerRunInput approvals", () => {
     async (kind, request, matchKind, matchValue, spaceOverridesConfirmations) => {
       const fanout = new TestFanout();
       const tx = {
+        $rowSecurityBypassKey: () => "fixture",
         $queryRaw: vi.fn().mockResolvedValue([{ id: "thread-1" }]),
         message: {
           findFirst: vi.fn().mockResolvedValue({
@@ -2898,6 +2910,7 @@ describe("answerRunInput approvals", () => {
     ],
   ])("always allows each action of %s, never the batch tool", async (_, batchActions, saved) => {
     const tx = {
+      $rowSecurityBypassKey: () => "fixture",
       $queryRaw: vi.fn().mockResolvedValue([{ id: "thread-1" }]),
       message: {
         findFirst: vi.fn().mockResolvedValue({
@@ -3307,6 +3320,7 @@ describe("answerRunInput approvals", () => {
     const fanout = new TestFanout();
     const store = vi.fn().mockResolvedValue(undefined);
     const tx = {
+      $rowSecurityBypassKey: () => "fixture",
       $queryRaw: vi.fn().mockResolvedValue([{ id: "thread-1" }]),
       message: {
         findFirst: vi.fn().mockResolvedValue({
@@ -3416,6 +3430,7 @@ describe("answerRunInput approvals", () => {
         : { name: "example_api", origin: "https://api.example.test", auth: { type: "bearer" } };
     const store = vi.fn().mockResolvedValue(undefined);
     const tx = {
+      $rowSecurityBypassKey: () => "fixture",
       $queryRaw: vi.fn().mockResolvedValue([{ id: "thread-1" }]),
       message: {
         findFirst: vi.fn().mockResolvedValue({
@@ -3546,6 +3561,7 @@ describe("answerRunInput approvals", () => {
     function codeCard() {
       const store = vi.fn().mockResolvedValue(undefined);
       const tx = {
+        $rowSecurityBypassKey: () => "fixture",
         $queryRaw: vi.fn().mockResolvedValue([{ id: "thread-1" }]),
         message: {
           findFirst: vi.fn().mockResolvedValue({
@@ -3652,6 +3668,7 @@ describe("answerRunInput approvals", () => {
         status: "pending",
       };
       const tx = {
+        $rowSecurityBypassKey: () => "fixture",
         $queryRaw: vi.fn().mockResolvedValue([{ id: "thread-1" }]),
         message: {
           findFirst: vi.fn().mockResolvedValue({ id: "message-1", blocks: [block] }),
@@ -3823,6 +3840,7 @@ describe("answerRunInput approvals", () => {
     function loginFixture(credential: object = login, loginFields?: string[]) {
       const store = vi.fn().mockResolvedValue(undefined);
       const tx = {
+        $rowSecurityBypassKey: () => "fixture",
         $queryRaw: vi.fn().mockResolvedValue([{ id: "thread-1" }]),
         message: {
           findFirst: vi.fn().mockResolvedValue({
@@ -4487,6 +4505,7 @@ describe("sendUserMessage", () => {
     "handles a message arriving at a $waiting takeover request ($trigger, group: $group)",
     async ({ waiting, trigger, group }) => {
       const tx = {
+        $rowSecurityBypassKey: () => "fixture",
         $queryRaw: vi.fn(async () => []),
         space: { findUnique: vi.fn() },
         thread: {
@@ -4750,6 +4769,7 @@ describe("sendUserMessage", () => {
     "keeps the message pending when the busy run is a %s turn",
     async (trigger) => {
       const tx = {
+        $rowSecurityBypassKey: () => "fixture",
         $queryRaw: vi.fn(async () => []),
         space: { findUnique: vi.fn() },
         thread: {
@@ -4980,6 +5000,7 @@ describe("sendUserMessage", () => {
           ]
         : [{ kind: "text" as const, text: "hello" }];
     const tx = {
+      $rowSecurityBypassKey: () => "fixture",
       $queryRaw: vi.fn(async () => []),
       space: { findUnique: vi.fn() },
       thread: {
@@ -5076,6 +5097,7 @@ describe("claimSteering", () => {
     "marks a message from %s by its sender",
     async (_, originTrigger, userId, blocks, origin) => {
       const tx = {
+        $rowSecurityBypassKey: () => "fixture",
         $queryRaw: vi.fn(),
         run: {
           findFirst: vi
@@ -5247,6 +5269,7 @@ describe("claimSteering", () => {
     "leaves pending user messages alone while a %s turn is running",
     async (trigger) => {
       const tx = {
+        $rowSecurityBypassKey: () => "fixture",
         $queryRaw: vi.fn(),
         run: { findFirst: vi.fn().mockResolvedValue({ id: "run-routine", trigger }) },
         steeringMessage: {
@@ -5281,6 +5304,7 @@ describe("claimSteering", () => {
     "keeps held webhook deliveries out of a %s turn",
     async (trigger) => {
       const tx = {
+        $rowSecurityBypassKey: () => "fixture",
         $queryRaw: vi.fn(),
         run: {
           findFirst: vi.fn(async () => ({
@@ -5388,6 +5412,7 @@ describe("clearThread", () => {
     const fanout = new TestFanout();
     const publish = vi.spyOn(fanout, "publish");
     const tx = {
+      $rowSecurityBypassKey: () => "fixture",
       $queryRaw: vi.fn(async () => []),
       $executeRaw: vi.fn(async () => 0),
       threadRead: {
@@ -5404,6 +5429,7 @@ describe("clearThread", () => {
           .mockResolvedValue({ nextEventSeq: 1 }),
       },
       run: {
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         findMany: vi
           .fn()
           .mockResolvedValue([
@@ -5477,6 +5503,7 @@ describe("clearThread", () => {
   it("scopes group clear lease cleanup to cancelled run ids", async () => {
     const fanout = new TestFanout();
     const tx = {
+      $rowSecurityBypassKey: () => "fixture",
       $executeRaw: vi.fn(async () => 0),
       threadRead: {
         deleteMany: vi.fn(async () => ({ count: 0 })),
@@ -5493,6 +5520,7 @@ describe("clearThread", () => {
           .mockResolvedValue({ nextEventSeq: 1 }),
       },
       run: {
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         findMany: vi.fn().mockResolvedValue([
           { id: "group-run-1", taskId: "task-1" },
           { id: "group-run-2", taskId: "task-2" },
@@ -5736,6 +5764,7 @@ describe("held instruction answers", () => {
       ],
     };
     const tx = {
+      $rowSecurityBypassKey: () => "fixture",
       $queryRaw: vi.fn(async () => []),
       run: {
         findFirst: vi.fn(async () => ({ botId: "bot-1", userId: "owner" })),

@@ -1,23 +1,9 @@
 export const HE_MESSAGES: Record<string, string> = {
-  "About {name}": "אודות {name}",
-  "Check for Updates…": "בדיקת עדכונים…",
-  "Computer Access…": "גישה למחשב…",
-  "Revoke Local Computer Access": "ביטול הגישה למחשב המקומי",
-  "Change Rakazo Server…": "החלפת שרת Rakazo…",
-  "Hide {name}": "הסתרת {name}",
-  "Hide Others": "הסתרת אחרים",
-  "Show All": "הצגת הכל",
-  "Quit {name}": "יציאה מ-{name}",
-  "Quit and Stop Bots": "יציאה ועצירת הבוטים",
-  File: "קובץ",
-  Exit: "יציאה",
-  Quit: "יציאה",
   Edit: "עריכה",
   Undo: "ביטול פעולה",
   Redo: "ביצוע מחדש",
   Cut: "גזירה",
   Copy: "העתקה",
-  "Copy Link Address": "העתקת כתובת הקישור",
   Paste: "הדבקה",
   "Paste and Match Style": "הדבקה והתאמת סגנון",
   Delete: "מחיקה",
@@ -25,212 +11,218 @@ export const HE_MESSAGES: Record<string, string> = {
   Speech: "דיבור",
   "Start Speaking": "התחלת הקראה",
   "Stop Speaking": "הפסקת הקראה",
-  View: "תצוגה",
-  "Actual Size": "גודל אמיתי",
-  "Zoom In": "הגדלת תצוגה",
-  "Zoom Out": "הקטנת תצוגה",
-  "Toggle Full Screen": "מסך מלא",
   Window: "חלון",
   Minimize: "מזעור",
   Zoom: "הגדלה/הקטנה",
-  Close: "סגירה",
   "Close Window": "סגירת החלון",
+  Close: "סגירה",
   "Bring All to Front": "הבאת הכל לחזית",
-  "Checking for Updates…": "בודק עדכונים…",
-  "Downloading Update…": "מוריד עדכון…",
-  "Restart to Update…": "הפעלה מחדש לעדכון…",
-  "Downloading Rakazo {version}…": "מוריד את Rakazo {version}…",
-  "Rakazo {version} is ready to install.": "Rakazo {version} מוכן להתקנה.",
-  Restart: "הפעלה מחדש",
-  Later: "אחר כך",
-  "Could not install the update.": "לא ניתן היה להתקין את העדכון.",
-  "Could not check for updates.": "לא ניתן היה לבדוק אם יש עדכונים.",
-  "Rakazo is up to date.": "Rakazo מעודכן.",
-  "Version {version}": "גרסה {version}",
-  "Automatic updates are turned off for this install.": "העדכונים האוטומטיים כבויים בהתקנה הזו.",
-  "Automatic updates only run in an installed build.": "עדכונים אוטומטיים פועלים רק בגרסה מותקנת.",
-  "No desktop releases are published for this build yet.":
-    "עדיין לא פורסמו גרסאות שולחן עבודה עבור ה-build הזה.",
-  "Move Rakazo to Applications to install updates.":
-    "יש להעביר את Rakazo לתיקיית ״יישומים״ כדי להתקין עדכונים.",
-  "Free up disk space to install updates.": "יש לפנות מקום בדיסק כדי להתקין עדכונים.",
-  "This update could not be verified. Reinstall Rakazo from a trusted download.":
-    "לא ניתן היה לאמת את העדכון הזה. יש להתקין מחדש את Rakazo מהורדה מהימנה.",
-  "The update could not be completed. Try again later.":
-    "לא ניתן היה להשלים את העדכון. כדאי לנסות שוב מאוחר יותר.",
-  "Could not reach the update server.": "לא ניתן היה להתחבר לשרת העדכונים.",
-  "Allow local computer access?": "לאפשר גישה למחשב המקומי?",
-  "Allow bots to use this computer?": "לאפשר לבוטים להשתמש במחשב הזה?",
-  Cancel: "ביטול",
-  Allow: "אישור",
-  "Bots on {host} can run commands, read and change files, and launch apps with your account’s permissions. You can revoke access in Settings.":
-    "בוטים ב-{host} יכולים להריץ פקודות, לקרוא ולשנות קבצים ולפתוח אפליקציות עם ההרשאות של החשבון שלך. אפשר לבטל את הגישה בהגדרות.",
-  "Bots on this local instance can run commands, read and change files, and launch apps with your account’s permissions. You can revoke access from the app menu.":
-    "בוטים במופע המקומי הזה יכולים להריץ פקודות, לקרוא ולשנות קבצים ולפתוח אפליקציות עם ההרשאות של החשבון שלך. אפשר לבטל את הגישה מתפריט האפליקציה.",
-  "Local computer access requires an app-managed local instance.":
-    "גישה למחשב המקומי דורשת מופע מקומי שהאפליקציה מנהלת.",
+  Go: "מעבר",
+  Help: "עזרה",
   "Local server is unavailable": "השרת המקומי לא זמין",
-  "A sign-in attempt is already active. Cancel it and retry.":
-    "כבר מתבצע ניסיון התחברות. יש לבטל אותו ולנסות שוב.",
-  "Could not open browser sign-in. Close other sign-in attempts and retry.":
-    "לא ניתן היה לפתוח התחברות בדפדפן. יש לסגור ניסיונות התחברות אחרים ולנסות שוב.",
-  "Sign-in callback rejected. Return to Rakazo to retry.":
-    "תגובת ההתחברות נדחתה. יש לחזור ל-Rakazo כדי לנסות שוב.",
-  "You can close this tab and return to Rakazo.": "אפשר לסגור את הכרטיסייה הזו ולחזור ל-Rakazo.",
-  "Set up Rakazo": "הגדרת Rakazo",
-  "Quit Rakazo": "יציאה מ-Rakazo",
-  "Welcome to Rakazo": "ברוכים הבאים ל-Rakazo",
-  "Choose where Rakazo runs.": "בחרו איפה Rakazo יפעל.",
-  Instance: "מופע",
-  "This computer": "המחשב הזה",
-  "Existing instance": "מופע קיים",
-  "Technical details": "פרטים טכניים",
-  "Setup progress": "התקדמות ההגדרה",
-  "Server address": "כתובת השרת",
-  Headers: "כותרות",
-  "Name: value": "שם: ערך",
-  "Check connection": "בדיקת חיבור",
-  Continue: "המשך",
-  Retry: "ניסיון חוזר",
+  "Enter a valid http:// or https:// address.": "יש להזין כתובת http:// או https:// תקינה.",
+  "That address redirects elsewhere. Enter the final Taskilo server address.":
+    "הכתובת הזו מפנה למקום אחר. יש להזין את הכתובת הסופית של שרת Taskilo.",
+  "The server answered with HTTP {status}.": "השרת הגיב עם HTTP {status}.",
+  "That address did not respond like a Taskilo server.": "הכתובת הזו לא הגיבה כמו שרת Taskilo.",
+  "Run Taskilo without Docker?": "להפעיל את Taskilo בלי Docker?",
+  "Your bots and data move over. Docker is stopped, not removed.":
+    "הבוטים והנתונים שלכם יועברו. Docker ייעצר, לא יוסר.",
+  Move: "העברה",
+  "Keep Docker": "להשאיר את Docker",
+  "The server page did not become ready.": "דף השרת לא הגיע למצב מוכן.",
+  "Could not open that server. {detail}": "לא ניתן היה לפתוח את השרת הזה. {detail}",
+  "Could not open that server. Renderer stopped. The previous instance was restored for the next launch.":
+    "לא ניתן היה לפתוח את השרת הזה. תהליך העיבוד נעצר. המופע הקודם שוחזר להפעלה הבאה.",
+  "Could not open that server. Renderer stopped.":
+    "לא ניתן היה לפתוח את השרת הזה. תהליך העיבוד נעצר.",
+  "Mac app control": "שליטה ביישומי Mac",
+  "Restart Taskilo to finish setup": "הפעילו מחדש את Taskilo כדי להשלים את ההגדרה",
+  "Set up Mac app control": "הגדרת שליטה ביישומי Mac",
+  "Commands already work. To use apps, allow Accessibility and Screen Recording for Taskilo in System Settings, then restart Taskilo.":
+    "פקודות כבר פועלות. כדי להשתמש ביישומים, אפשרו ל-Taskilo גישה לנגישות ולהקלטת מסך בהגדרות המערכת, ואז הפעילו מחדש את Taskilo.",
+  "Restart Taskilo": "הפעלה מחדש של Taskilo",
+  "Not Now": "לא עכשיו",
+  "Open System Settings": "פתיחת הגדרות המערכת",
+  "Could not reconnect to the saved server. {detail}":
+    "לא ניתן היה להתחבר מחדש לשרת השמור. {detail}",
+  "Header name": "שם ה-header",
+  Value: "ערך",
+  "Remove header": "הסרת header",
   "Getting ready…": "מתכוננים…",
-  "Downloading Rakazo…": "מוריד את Rakazo…",
-  "Starting Rakazo…": "מפעיל את Rakazo…",
+  "Downloading Taskilo…": "מוריד את Taskilo…",
+  "Starting Taskilo…": "מפעיל את Taskilo…",
   "Almost ready…": "כמעט מוכן…",
-  "Rakazo is ready.": "Rakazo מוכן.",
+  "Taskilo is ready.": "Taskilo מוכן.",
   "{size} downloaded": "הורדו {size}",
+  Continue: "המשך",
+  "Check again": "בדיקה חוזרת",
+  Retry: "ניסיון חוזר",
   "{done} of {total}": "{done} מתוך {total}",
+  "Starting {app}…": "{app} מופעל…",
+  "Taskilo needs Docker to run on this computer.": "Taskilo צריך את Docker כדי לפעול במחשב הזה.",
+  "Taskilo needs Docker Desktop to run on this computer.":
+    "Taskilo צריך את Docker Desktop כדי לפעול במחשב הזה.",
+  "Docker is installed, but Docker Compose is missing. Install Docker Desktop or the docker-compose-plugin.":
+    "Docker מותקן, אבל Docker Compose חסר. יש להתקין את Docker Desktop או את docker-compose-plugin.",
+  "Could not check Docker Compose. Check the output below, then retry.":
+    "לא ניתן היה לבדוק את Docker Compose. יש לעיין בפלט שלמטה ולנסות שוב.",
+  "Docker is taking too long to respond. Check Docker and try again.":
+    "לוקח ל-Docker יותר מדי זמן להגיב. יש לבדוק את Docker ולנסות שוב.",
+  "Docker is installed but not running. Start the Docker service to continue.":
+    "Docker מותקן אבל לא פועל. יש להפעיל את שירות Docker כדי להמשיך.",
+  "Docker is installed but not running. Open it to continue.":
+    "Docker מותקן אבל לא פועל. פותחים אותו כדי להמשיך.",
+  "Download Docker Desktop": "הורדת Docker Desktop",
+  "Install Docker": "התקנת Docker",
+  "Docker Desktop is a free app that runs Taskilo in the background. Install it and open it once.":
+    "Docker Desktop היא אפליקציה חינמית שמפעילה את Taskilo ברקע. מתקינים ופותחים אותה פעם אחת.",
+  "Install Docker Engine and start it.": "מתקינים את Docker Engine ומפעילים אותו.",
   "Connecting…": "מתחבר…",
-  "Checking…": "בודק…",
-  "Rakazo answered at {url}.": "Rakazo הגיב בכתובת {url}.",
-  "Enter a server address first.": "יש להזין קודם כתובת שרת.",
   "Could not save that address.": "לא ניתן היה לשמור את הכתובת הזו.",
   "Could not save that address. Try again.": "לא ניתן היה לשמור את הכתובת הזו. כדאי לנסות שוב.",
   "Could not follow the local stack. Try again.":
     "לא ניתן היה לעקוב אחרי ה-Stack המקומי. כדאי לנסות שוב.",
   "Could not start the local stack. Try again.":
     "לא ניתן היה להפעיל את ה-Stack המקומי. כדאי לנסות שוב.",
+  "Enter a server address first.": "יש להזין קודם כתובת שרת.",
+  "Invalid custom headers": "כותרות מותאמות אישית לא תקינות",
+  "Checking…": "בודק…",
+  "Taskilo answered at {url}.": "Taskilo הגיב בכתובת {url}.",
+  "Could not reach that address.": "לא ניתן היה להגיע לכתובת הזו.",
   "Could not run the connection check. Try again.": "לא ניתן היה לבדוק את החיבור. כדאי לנסות שוב.",
   "Setup bridge unavailable.": "גשר ההגדרה לא זמין.",
-  "Setup could not start. Quit Rakazo and try again.":
-    "לא ניתן היה להתחיל את ההגדרה. יש לצאת מ-Rakazo ולנסות שוב.",
-  "Enter a server address.": "יש להזין כתובת שרת.",
-  "Enter a valid http:// or https:// address.": "יש להזין כתובת http:// או https:// תקינה.",
-  "Enter a valid server address. Public servers require HTTPS; a new local instance must use localhost.":
-    "יש להזין כתובת שרת תקינה. שרתים ציבוריים מחייבים HTTPS; מופע מקומי חדש חייב להשתמש ב-localhost.",
-  "Invalid custom headers": "כותרות מותאמות אישית לא תקינות",
-  "That address redirects elsewhere. Enter the final Rakazo server address.":
-    "הכתובת הזו מפנה למקום אחר. יש להזין את הכתובת הסופית של שרת Rakazo.",
-  "That address did not respond like a Rakazo server.": "הכתובת הזו לא הגיבה כמו שרת Rakazo.",
-  "The server answered with HTTP {status}.": "השרת הגיב עם HTTP {status}.",
+  "Setup could not start. Quit Taskilo and try again.":
+    "לא ניתן היה להתחיל את ההגדרה. יש לצאת מ-Taskilo ולנסות שוב.",
+  "A sign-in attempt is already active. Cancel it and retry.":
+    "כבר מתבצע ניסיון התחברות. יש לבטל אותו ולנסות שוב.",
+  "Could not open browser sign-in. Close other sign-in attempts and retry.":
+    "לא ניתן היה לפתוח התחברות בדפדפן. יש לסגור ניסיונות התחברות אחרים ולנסות שוב.",
   "Timed out reaching that address.": "תם הזמן לחיבור לכתובת הזו.",
   "Nothing is listening at that address yet.": "עדיין אין שום דבר שמאזין בכתובת הזו.",
   "That host could not be found.": "המארח הזה לא נמצא.",
   "The server's HTTPS certificate was rejected.": "אישור ה-HTTPS של השרת נדחה.",
-  "Could not reach that address.": "לא ניתן היה להגיע לכתובת הזו.",
+  "Enter a server address.": "יש להזין כתובת שרת.",
   "A connection attempt is already running.": "כבר מתבצע ניסיון חיבור.",
-  "Could not open that server. {detail}": "לא ניתן היה לפתוח את השרת הזה. {detail}",
-  "Could not reconnect to the saved server. {detail}":
-    "לא ניתן היה להתחבר מחדש לשרת השמור. {detail}",
-  "The server page did not become ready.": "דף השרת לא הגיע למצב מוכן.",
-  "Page failed to load.": "טעינת הדף נכשלה.",
-  "Renderer stopped ({reason}).": "תהליך העיבוד נעצר ({reason}).",
-  "Renderer stopped after load.": "תהליך העיבוד נעצר אחרי הטעינה.",
-  "Could not open that server. Renderer stopped.":
-    "לא ניתן היה לפתוח את השרת הזה. תהליך העיבוד נעצר.",
-  "Could not open that server. Renderer stopped. The previous instance was restored for the next launch.":
-    "לא ניתן היה לפתוח את השרת הזה. תהליך העיבוד נעצר. המופע הקודם שוחזר להפעלה הבאה.",
+  "Enter a valid server address. Public servers require HTTPS; a new local instance must use localhost.":
+    "יש להזין כתובת שרת תקינה. שרתים ציבוריים מחייבים HTTPS; מופע מקומי חדש חייב להשתמש ב-localhost.",
+  "The app-managed Taskilo services are not ready. Retry setup.":
+    "שירותי Taskilo שהאפליקציה מנהלת אינם מוכנים. יש לנסות את ההגדרה שוב.",
   "Could not open that server. The previous instance was left unchanged.":
     "לא ניתן היה לפתוח את השרת הזה. המופע הקודם נשאר ללא שינוי.",
   "Could not save setup. The previous instance was restored.":
     "לא ניתן היה לשמור את ההגדרה. המופע הקודם שוחזר.",
   "Connected, but could not save setup for the next launch. Try Continue again.":
     "החיבור הצליח, אבל לא ניתן היה לשמור את ההגדרה להפעלה הבאה. יש ללחוץ שוב על ״המשך״.",
-  "The app-managed Rakazo services are not ready. Retry setup.":
-    "שירותי Rakazo שהאפליקציה מנהלת אינם מוכנים. יש לנסות את ההגדרה שוב.",
-  "Docker is installed, but Docker Compose is missing. Install Docker Desktop or the docker-compose-plugin.":
-    "Docker מותקן, אבל Docker Compose חסר. יש להתקין את Docker Desktop או את docker-compose-plugin.",
-  "Could not check Docker Compose. Check the output below, then retry.":
-    "לא ניתן היה לבדוק את Docker Compose. יש לעיין בפלט שלמטה ולנסות שוב.",
+  "Allow local computer access?": "לאפשר גישה למחשב המקומי?",
+  "Allow bots to use this computer?": "לאפשר לבוטים להשתמש במחשב הזה?",
+  Cancel: "ביטול",
+  Allow: "אישור",
+  "Bots on {host} can run commands, read and change files, and launch apps with your account’s permissions. You can revoke access in Settings.":
+    "בוטים ב-{host} יכולים להריץ פקודות, לקרוא ולשנות קבצים ולפתוח אפליקציות עם ההרשאות של החשבון שלך. אפשר לבטל את הגישה בהגדרות.",
+  "Local computer access requires an app-managed local instance.":
+    "גישה למחשב המקומי דורשת מופע מקומי שהאפליקציה מנהלת.",
+  "Bots on this local instance can run commands, read and change files, and launch apps with your account’s permissions. You can revoke access from the app menu.":
+    "בוטים במופע המקומי הזה יכולים להריץ פקודות, לקרוא ולשנות קבצים ולפתוח אפליקציות עם ההרשאות של החשבון שלך. אפשר לבטל את הגישה מתפריט האפליקציה.",
   "This user cannot access Docker. Add it to the docker group (sudo usermod -aG docker $USER), then sign out and back in.":
     "למשתמש הזה אין גישה ל-Docker. יש להוסיף אותו לקבוצה docker (sudo usermod -aG docker $USER), ואז לצאת מהמערכת ולהיכנס שוב.",
   "The start was interrupted. Retry to continue.": "ההפעלה נקטעה. יש לנסות שוב כדי להמשיך.",
-  "Images for {tag} are not published yet. Try again in a few minutes.":
-    "האימג׳ים עבור {tag} עדיין לא פורסמו. כדאי לנסות שוב בעוד כמה דקות.",
-  "Could not bind a local port after retrying. Retry to choose another port.":
-    "לא ניתן היה להשתמש ביציאה מקומית אחרי כמה ניסיונות. יש לנסות שוב כדי לבחור יציאה אחרת.",
-  "Docker has no free network address pools. Remove unused Docker networks or expand Docker’s address pools, then retry.":
-    "ל-Docker אין מאגרי כתובות רשת פנויים. יש להסיר רשתות Docker שאינן בשימוש או להרחיב את מאגרי הכתובות של Docker, ואז לנסות שוב.",
-  "Could not reach the image registry. Check the internet connection, then retry.":
-    "לא ניתן היה להגיע למאגר האימג׳ים. יש לבדוק את החיבור לאינטרנט ולנסות שוב.",
-  "Docker stopped answering. Start Docker, then retry.":
-    "Docker הפסיק להגיב. יש להפעיל את Docker ולנסות שוב.",
-  "Docker Compose is missing. Install Docker Desktop or the docker-compose-plugin, then retry.":
-    "Docker Compose חסר. יש להתקין את Docker Desktop או את docker-compose-plugin ולנסות שוב.",
-  "Downloading Rakazo images failed. Check the output below, then retry.":
-    "הורדת האימג׳ים של Rakazo נכשלה. יש לעיין בפלט שלמטה ולנסות שוב.",
-  "Rakazo services did not start. Check the output below, then retry.":
-    "שירותי Rakazo לא הופעלו. יש לעיין בפלט שלמטה ולנסות שוב.",
-  "The stack started but the web app did not answer. Retry, and check the output below.":
-    "ה-Stack הופעל, אבל אפליקציית האינטרנט לא הגיבה. יש לנסות שוב ולעיין בפלט שלמטה.",
-  "Could not prepare the local stack. Retry.":
-    "לא ניתן היה להכין את ה-Stack המקומי. כדאי לנסות שוב.",
   "Could not stop the local stack. Check that Docker is running, then try again.":
     "לא ניתן היה לעצור את ה-Stack המקומי. יש לוודא ש-Docker פועל ולנסות שוב.",
+  "Could not prepare the local stack. Retry.":
+    "לא ניתן היה להכין את ה-Stack המקומי. כדאי לנסות שוב.",
+  "Downloading Taskilo failed. Check the internet connection, then retry.":
+    "ההורדה של Taskilo נכשלה. בדקו את החיבור לאינטרנט ונסו שוב.",
+  "Taskilo services did not start. Check the output below, then retry.":
+    "שירותי Taskilo לא הופעלו. יש לעיין בפלט שלמטה ולנסות שוב.",
+  "The computer runtime already running is too old. Update or quit it, then retry.":
+    "סביבת ההרצה של המחשבים שכבר פועלת ישנה מדי. עדכנו או סגרו אותה ונסו שוב.",
+  "Could not move your data from Docker. Check the output below, then retry.":
+    "לא ניתן להעביר את הנתונים מ-Docker. בדקו את הפלט למטה ונסו שוב.",
+  "The stack started but the web app did not answer. Retry, and check the output below.":
+    "ה-Stack הופעל, אבל אפליקציית האינטרנט לא הגיבה. יש לנסות שוב ולעיין בפלט שלמטה.",
+  "Your Taskilo data is in a different computer runtime. Quit the one running, then retry.":
+    "הנתונים שלכם ב-Taskilo נמצאים בסביבת הרצה אחרת של המחשבים. סגרו את זו שפועלת ונסו שוב.",
+  "Quit and Stop Bots": "יציאה ועצירת הבוטים",
+  "Automatic updates are turned off for this install.": "העדכונים האוטומטיים כבויים בהתקנה הזו.",
+  "Automatic updates only run in an installed build.": "עדכונים אוטומטיים פועלים רק בגרסה מותקנת.",
+  "No desktop releases are published for this build yet.":
+    "עדיין לא פורסמו גרסאות שולחן עבודה עבור ה-build הזה.",
+  "Move Taskilo to Applications to install updates.":
+    "יש להעביר את Taskilo לתיקיית ״יישומים״ כדי להתקין עדכונים.",
+  "Free up disk space to install updates.": "יש לפנות מקום בדיסק כדי להתקין עדכונים.",
+  "This update could not be verified. Reinstall Taskilo from a trusted download.":
+    "לא ניתן היה לאמת את העדכון הזה. יש להתקין מחדש את Taskilo מהורדה מהימנה.",
+  "The update could not be completed. Try again later.":
+    "לא ניתן היה להשלים את העדכון. כדאי לנסות שוב מאוחר יותר.",
+  "Could not reach the update server.": "לא ניתן היה להתחבר לשרת העדכונים.",
+  "The window closed before the app loaded.": "החלון נסגר לפני שהאפליקציה נטענה.",
+  "Renderer stopped after load.": "תהליך העיבוד נעצר אחרי הטעינה.",
+  "Downloading Taskilo {version}…": "מוריד את Taskilo {version}…",
+  "Taskilo {version} is ready to install.": "Taskilo {version} מוכן להתקנה.",
+  Restart: "הפעלה מחדש",
+  Later: "אחר כך",
+  "Could not install the update.": "לא ניתן היה להתקין את העדכון.",
+  "Could not check for updates.": "לא ניתן היה לבדוק אם יש עדכונים.",
+  "Taskilo is up to date.": "Taskilo מעודכן.",
+  "Version {version}": "גרסה {version}",
+  "Checking for Updates…": "בודק עדכונים…",
+  "Downloading Update…": "מוריד עדכון…",
+  "Restart to Update…": "הפעלה מחדש לעדכון…",
+  "Check for Updates…": "בדיקת עדכונים…",
+  "Computer Access…": "גישה למחשב…",
+  "Revoke Local Computer Access": "ביטול הגישה למחשב המקומי",
   "Settings…": "הגדרות…",
+  "Change Taskilo Server…": "החלפת שרת Taskilo…",
   "New…": "חדש…",
-  Go: "מעבר",
+  "New Group Chat": "צ׳אט קבוצתי חדש",
+  "Connect Apps…": "חיבור אפליקציות…",
+  "Keyboard Shortcuts": "קיצורי מקלדת",
+  "Find…": "חיפוש…",
+  "Search Bots…": "חיפוש בוטים…",
   Back: "אחורה",
   Forward: "קדימה",
   "Next Bot": "הבוט הבא",
   "Previous Bot": "הבוט הקודם",
   "Command Menu…": "תפריט פקודות…",
+  View: "תצוגה",
   "Toggle Sidebar": "הצגה/הסתרה של סרגל הצד",
-  "Find…": "חיפוש…",
-  "Search Bots…": "חיפוש בוטים…",
-  "The window closed before the app loaded.": "החלון נסגר לפני שהאפליקציה נטענה.",
-  "New Group Chat": "צ׳אט קבוצתי חדש",
-  "Connect Apps…": "חיבור אפליקציות…",
   "Chat Details": "פרטי הצ׳אט",
-  Help: "עזרה",
-  "Keyboard Shortcuts": "קיצורי מקלדת",
-  "Downloading Rakazo failed. Check the internet connection, then retry.":
-    "ההורדה של Rakazo נכשלה. בדקו את החיבור לאינטרנט ונסו שוב.",
-  "Could not move your data from Docker. Check the output below, then retry.":
-    "לא ניתן להעביר את הנתונים מ-Docker. בדקו את הפלט למטה ונסו שוב.",
-  "The computer runtime already running is too old. Update or quit it, then retry.":
-    "סביבת ההרצה של המחשבים שכבר פועלת ישנה מדי. עדכנו או סגרו אותה ונסו שוב.",
-  "Your Rakazo data is in a different computer runtime. Quit the one running, then retry.":
-    "הנתונים שלכם ב-Rakazo נמצאים בסביבת הרצה אחרת של המחשבים. סגרו את זו שפועלת ונסו שוב.",
-  "Run Rakazo without Docker?": "להפעיל את Rakazo בלי Docker?",
-  "Your bots and data move over. Docker is stopped, not removed.":
-    "הבוטים והנתונים שלכם יועברו. Docker ייעצר, לא יוסר.",
-  Move: "העברה",
-  "Keep Docker": "להשאיר את Docker",
+  "Actual Size": "גודל אמיתי",
+  "Zoom In": "הגדלת תצוגה",
+  "Zoom Out": "הקטנת תצוגה",
+  "Toggle Full Screen": "מסך מלא",
+  "About {name}": "אודות {name}",
+  "Hide {name}": "הסתרת {name}",
+  "Hide Others": "הסתרת אחרים",
+  "Show All": "הצגת הכל",
+  "Quit {name}": "יציאה מ-{name}",
+  File: "קובץ",
+  Exit: "יציאה",
+  Quit: "יציאה",
+  "Page failed to load.": "טעינת הדף נכשלה.",
+  "Renderer stopped ({reason}).": "תהליך העיבוד נעצר ({reason}).",
+  "Copy Link Address": "העתקת כתובת הקישור",
+  "Taskilo stopped unexpectedly.": "Taskilo נעצר באופן בלתי צפוי.",
+  Reload: "טען מחדש",
+  "Set up Taskilo": "הגדרת Taskilo",
+  "Welcome to Taskilo": "ברוכים הבאים ל-Taskilo",
+  "Choose where Taskilo runs.": "בחרו איפה Taskilo יפעל.",
+  Instance: "מופע",
   "Nothing to install.": "אין מה להתקין.",
+  "This computer": "המחשב הזה",
   "Your data stays on this computer.": "הנתונים שלכם נשארים במחשב הזה.",
+  "Existing instance": "מופע קיים",
   "Connect to a server you or your team already run.":
     "התחברות לשרת שאתם או הצוות שלכם כבר מפעילים.",
-  "Rakazo needs Docker Desktop to run on this computer.":
-    "Rakazo צריך את Docker Desktop כדי לפעול במחשב הזה.",
-  "Rakazo needs Docker to run on this computer.": "Rakazo צריך את Docker כדי לפעול במחשב הזה.",
-  "Docker Desktop is a free app that runs Rakazo in the background. Install it and open it once.":
-    "Docker Desktop היא אפליקציה חינמית שמפעילה את Rakazo ברקע. מתקינים ופותחים אותה פעם אחת.",
-  "Install Docker Engine and start it.": "מתקינים את Docker Engine ומפעילים אותו.",
-  "Download Docker Desktop": "הורדת Docker Desktop",
-  "Install Docker": "התקנת Docker",
-  "Docker is installed but not running. Open it to continue.":
-    "Docker מותקן אבל לא פועל. פותחים אותו כדי להמשיך.",
-  "Starting {app}…": "{app} מופעל…",
-  "Docker is installed but not running. Start the Docker service to continue.":
-    "Docker מותקן אבל לא פועל. יש להפעיל את שירות Docker כדי להמשיך.",
-  "Rakazo stopped unexpectedly.": "Rakazo נעצר באופן בלתי צפוי.",
-  Reload: "טען מחדש",
-  "Mac app control": "שליטה ביישומי Mac",
-  "Set up Mac app control": "הגדרת שליטה ביישומי Mac",
-  "Commands already work. To use apps, allow Accessibility and Screen Recording for Rakazo in System Settings, then restart Rakazo.":
-    "פקודות כבר פועלות. כדי להשתמש ביישומים, אפשרו ל-Rakazo גישה לנגישות ולהקלטת מסך בהגדרות המערכת, ואז הפעילו מחדש את Rakazo.",
-  "Open System Settings": "פתיחת הגדרות המערכת",
-  "Restart Rakazo": "הפעלה מחדש של Rakazo",
-  "Not Now": "לא עכשיו",
-  "Restart Rakazo to finish setup": "הפעילו מחדש את Rakazo כדי להשלים את ההגדרה",
+  "Server address": "כתובת השרת",
+  Headers: "כותרות",
+  "Check connection": "בדיקת חיבור",
+  "Quit Taskilo": "יציאה מ-Taskilo",
+  "Technical details": "פרטים טכניים",
+  "Setup progress": "התקדמות ההגדרה",
+  "Name: value": "שם: ערך",
+  "Replace headers": "החלפת כותרות",
+  "Add header": "הוספת כותרת",
+  "Clear headers": "ניקוי הכותרות",
 };

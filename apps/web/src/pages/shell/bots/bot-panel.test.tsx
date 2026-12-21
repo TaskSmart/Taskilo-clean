@@ -1,15 +1,22 @@
 // @vitest-environment jsdom
-
 import { i18n } from "@lingui/core";
+// @vitest-environment jsdom
 import { ORPCError } from "@orpc/client";
 import type { Bot, BotAvatarSet } from "@rakazo/contracts";
-import { flush } from "@rakazo/core/test-async";
+import { deferred, flush } from "@rakazo/core/test-async";
+
 import type * as UiWeb from "@rakazo/ui-web";
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
 import type { ComponentProps, ReactNode } from "react";
+
 import { act } from "react";
+
 import type { Root } from "react-dom/client";
+
 import { createRoot } from "react-dom/client";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../lib/query/rpc", () => {
@@ -39,28 +46,34 @@ vi.mock("../../../lib/query/rpc", () => {
     selectedSpaceId: () => null,
   };
 });
+
 vi.mock("@lingui/react/macro", () => {
   const t = (parts: TemplateStringsArray, ...values: unknown[]) =>
     parts.reduce((text, part, index) => `${text}${index > 0 ? values[index - 1] : ""}${part}`, "");
   return { useLingui: () => ({ t }), Trans: ({ children }: { children: ReactNode }) => children };
 });
+
 vi.mock("@rakazo/ui-web", async (importOriginal) => {
   const { OptionSelect } = await importOriginal<typeof UiWeb>();
   const { createContext, useContext } = await import("react");
   const PopoverOpen = createContext<(open: boolean) => void>(() => undefined);
   return {
+    ModelProviderLogo: () => null,
     useCopyText: () => [false, () => {}],
     SectionHeading: ({
       variant: _variant,
       ...props
-    }: ComponentProps<"h3"> & { variant?: string }) => <h3 {...props} />,
+    }: ComponentProps<"h3"> & {
+      variant?: string;
+    }) => <h3 {...props} />,
     Button: ({
       variant: _variant,
       size: _size,
       ...props
-    }: ComponentProps<"button"> & { variant?: string; size?: string }) => (
-      <button type="button" {...props} />
-    ),
+    }: ComponentProps<"button"> & {
+      variant?: string;
+      size?: string;
+    }) => <button type="button" {...props} />,
     Input: (props: ComponentProps<"input">) => <input {...props} />,
     Textarea: (props: ComponentProps<"textarea">) => <textarea {...props} />,
     OptionSelect,
@@ -88,7 +101,9 @@ vi.mock("@rakazo/ui-web", async (importOriginal) => {
     DropdownMenuItem: ({
       variant: _variant,
       ...props
-    }: ComponentProps<"button"> & { variant?: string }) => <button type="button" {...props} />,
+    }: ComponentProps<"button"> & {
+      variant?: string;
+    }) => <button type="button" {...props} />,
     Popover: ({
       onOpenChange,
       children,
@@ -109,13 +124,16 @@ vi.mock("@rakazo/ui-web", async (importOriginal) => {
       value,
       onSelect,
       ...props
-    }: Omit<ComponentProps<"button">, "onSelect"> & { value: string; onSelect: () => void }) => (
-      <button type="button" role="option" data-value={value} onClick={onSelect} {...props} />
-    ),
+    }: Omit<ComponentProps<"button">, "onSelect"> & {
+      value: string;
+      onSelect: () => void;
+    }) => <button type="button" role="option" data-value={value} onClick={onSelect} {...props} />,
     ListSearchInput: () => null,
   };
 });
+
 vi.mock("../../../components/pages/PagesList", () => ({ PagesList: () => null }));
+
 vi.mock("./avatar-studio-popover", () => ({
   AvatarStudioPopover: ({
     value,
@@ -143,17 +161,24 @@ vi.mock("./avatar-studio-popover", () => ({
     </>
   ),
 }));
+
+vi.mock("../bot-credentials", () => ({ BotCredentialsSection: () => null }));
+
 vi.mock("../../space/ScratchpadSection", () => ({ ScratchpadSection: () => <h3>Open work</h3> }));
+
 vi.mock("../../space/KnowledgeSection", () => ({
   KnowledgeSection: () => <h3>Memory and skills</h3>,
 }));
 
 import { spaceQueries } from "../../../lib/query/query";
+
 import { rpc } from "../../../lib/query/rpc";
+
 import { BotSettings } from "./bot-panel";
+
 import { InstructionSettings } from "./instruction-settings";
 
-const longInstructions = "I".repeat(4_000);
+const longInstructions = "I".repeat(4000);
 
 function bot(description = "Billing", overrides: Partial<Bot> = {}): Bot {
   return {
@@ -195,11 +220,16 @@ function bot(description = "Billing", overrides: Partial<Bot> = {}): Bot {
 }
 
 let container: HTMLDivElement;
+
 let root: Root;
+
 let queryClient: QueryClient;
+
 const onSave = vi.fn(
-  async (_patch: Parameters<ComponentProps<typeof BotSettings>["onSave"]>[0]) => undefined,
+  async (_patch: Parameters<ComponentProps<typeof BotSettings>["onSave"]>[0]): Promise<void> =>
+    undefined,
 );
+
 const onExport = vi.fn(async () => undefined);
 
 async function render(description = "Billing", overrides: Partial<Bot> = {}, focusModel = 0) {
@@ -278,13 +308,21 @@ async function selectThinking(label: string) {
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
   onSave.mockReset().mockResolvedValue(undefined);
+
   onExport.mockReset().mockResolvedValue(undefined);
+
   vi.mocked(rpc.bots.update).mockReset();
+
   vi.mocked(rpc.bots.get).mockReset().mockResolvedValue(bot());
+
   container = document.createElement("div");
+
   document.body.append(container);
+
   root = createRoot(container);
+
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 });
 
@@ -333,7 +371,6 @@ describe("BotSettings model choices", () => {
     expect(document.querySelector<HTMLInputElement>('[data-testid="bot-email"] input')?.value).toBe(
       "ada",
     );
-
     vi.mocked(rpc.bots.emailAddress).mockResolvedValueOnce({
       domain: "bots.test",
       address: "scout@bots.test",
@@ -417,7 +454,6 @@ describe("BotSettings thinking options", () => {
     await saveProfile();
     expect(onSave.mock.lastCall?.[0]).not.toHaveProperty("thinkingLevel");
   });
-
   it("shows the thinking levels the bot's own model offers on its connection", async () => {
     i18n.load("en", {});
     i18n.activate("en");
@@ -474,7 +510,6 @@ describe("BotSettings model autosave", () => {
     await render("Billing", { modelProvider: "openai-compatible", modelId: "beta" });
     await act(() => flush());
   }
-
   it("saves a thinking change at once and puts back a refused one", async () => {
     await renderWithModels();
     await selectThinking("High");
@@ -486,7 +521,6 @@ describe("BotSettings model autosave", () => {
     expect(thinkingField().textContent).toBe("High");
     expect(container.textContent).toContain("offline");
   });
-
   it("saves a model change at once and puts back a refused one", async () => {
     await renderWithModels();
     const alpha = (await openModelPicker()).find(
@@ -507,7 +541,6 @@ describe("BotSettings model autosave", () => {
     expect(checked?.dataset.value).toBe("openai-compatible::alpha");
     expect(onSave).toHaveBeenCalledTimes(2);
   });
-
   it("saves Own computer at once and puts back a refused change", async () => {
     await render();
     const toggle = () => container.querySelector<HTMLButtonElement>('button[id$="-own-computer"]')!;
@@ -527,7 +560,6 @@ describe("BotSettings bot management saves", () => {
     await saveProfile();
     expect(onSave.mock.lastCall?.[0]).not.toHaveProperty("fleetManagement");
   });
-
   it("restores the toggle when the immediate save fails", async () => {
     await render("Billing", { fleetManagement: false });
     onSave.mockRejectedValueOnce(new Error("offline"));
@@ -538,7 +570,6 @@ describe("BotSettings bot management saves", () => {
     });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
   });
-
   it("shows a failed export instead of leaving it unhandled", async () => {
     await render();
     onExport.mockRejectedValueOnce(Object.assign(new Error("Bad Gateway"), { status: 502 }));
@@ -551,7 +582,6 @@ describe("BotSettings bot management saves", () => {
     });
     expect(container.textContent).toContain("Could not reach the server");
   });
-
   it("saves only the bot management toggle, both ways", async () => {
     await render("Billing", { fleetManagement: false });
     const toggle = container.querySelector<HTMLButtonElement>('button[id$="-fleet-management"]');
@@ -572,7 +602,6 @@ describe("BotSettings description saves", () => {
     expect(onSave.mock.calls[0]?.[0]).not.toHaveProperty("description");
     expect(onSave.mock.calls[0]?.[0]).not.toHaveProperty("instructions");
   });
-
   it("does not resend instructions when the bot prop stays on the old description", async () => {
     await render();
     await setDescription("Invoices");
@@ -581,7 +610,6 @@ describe("BotSettings description saves", () => {
       description: "Invoices",
     });
     expect(onSave.mock.lastCall?.[0]).not.toHaveProperty("instructions");
-
     // The parent still passes the description from when the panel opened.
     await render();
     await saveProfile();
@@ -589,7 +617,6 @@ describe("BotSettings description saves", () => {
     expect(onSave.mock.calls[1]?.[0]).not.toHaveProperty("description");
     expect(onSave.mock.calls[1]?.[0]).not.toHaveProperty("instructions");
   });
-
   it("still saves a description edited back to the stale prop value", async () => {
     await render();
     await setDescription("Invoices");
@@ -602,7 +629,6 @@ describe("BotSettings description saves", () => {
     });
     expect(onSave.mock.lastCall?.[0]).not.toHaveProperty("instructions");
   });
-
   it("keeps the previous description as the baseline when a save fails", async () => {
     onSave.mockRejectedValueOnce(new Error("offline"));
     await render();
@@ -739,6 +765,46 @@ describe("instruction settings refresh", () => {
   });
 });
 
+describe("daily check-in settings", () => {
+  const toggle = () =>
+    container.querySelector<HTMLButtonElement>('button[id$="-daily-check-ins"]')!;
+  it("sends an explicit opt-in and leaves it off unrelated saves", async () => {
+    await render("Billing", { dailyCheckIns: false });
+    await openSettings();
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    await act(async () => toggle().click());
+    expect(onSave.mock.lastCall?.[0]).toMatchObject({ dailyCheckIns: true });
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    const notifications = container.querySelector<HTMLButtonElement>('[id$="-notify-finish"]')!;
+    await act(async () => notifications.click());
+    expect(onSave.mock.lastCall?.[0]).not.toHaveProperty("dailyCheckIns");
+  });
+  it("restores the saved value after a rejected opt-in", async () => {
+    await render("Billing", { dailyCheckIns: false });
+    await openSettings();
+    onSave.mockRejectedValueOnce(new Error("Synthetic save rejected"));
+    await act(async () => toggle().click());
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(container.textContent).toContain("Synthetic save rejected");
+  });
+  it("serializes rapid preference changes without losing the final value", async () => {
+    await render("Billing", { dailyCheckIns: false });
+    await openSettings();
+    let release!: () => void;
+    onSave.mockImplementationOnce(() => {
+      const pendingResult = deferred<void>();
+      release = pendingResult.resolve;
+      return pendingResult.promise;
+    });
+    await act(async () => toggle().click());
+    await act(async () => toggle().click());
+    expect(onSave).toHaveBeenCalledTimes(1);
+    await act(async () => release());
+    expect(onSave.mock.calls.map(([patch]) => patch.dailyCheckIns)).toEqual([true, false]);
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+  });
+});
+
 it("cancels an inline name edit", async () => {
   await render();
   await act(async () =>
@@ -850,7 +916,6 @@ describe("BotSettings avatar set persistence", () => {
     ).toBe("organic");
     expect(onSave).not.toHaveBeenCalled();
   });
-
   it("saves an explicit set switch atomically with its generated colour and retains it after reload", async () => {
     await render("Billing", { color: "#10B981" });
     const control = () => container.querySelector<HTMLButtonElement>('[aria-label="Avatar set"]')!;
@@ -862,7 +927,6 @@ describe("BotSettings avatar set persistence", () => {
     await render("Billing", { color: "#F97316", avatarSet: "rakazo" });
     expect(control().getAttribute("data-avatar-set")).toBe("rakazo");
   });
-
   it("restores the accepted colour and set when switching fails", async () => {
     await render("Billing", { color: "#10B981" });
     onSave.mockRejectedValueOnce(new Error("offline"));
@@ -874,7 +938,6 @@ describe("BotSettings avatar set persistence", () => {
     expect(control.getAttribute("data-color")).toBe("#10B981");
     expect(container.textContent).toContain("offline");
   });
-
   it("keeps a colour edit in its existing set", async () => {
     await render("Billing", { avatarSet: "rakazo" });
     await act(async () =>
@@ -902,7 +965,6 @@ describe("BotSettings cached data", () => {
     expect(voices.map((option) => option.textContent)).toContain("Cached voice");
     expect(rpc.voice.voices).toHaveBeenCalledTimes(1);
   });
-
   it("follows a newer bot in fields not edited and keeps the ones that were", async () => {
     await render("Billing", { computerMode: "team" });
     await setDescription("Invoices");

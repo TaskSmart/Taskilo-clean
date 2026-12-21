@@ -1,46 +1,68 @@
 import { describe, expect, it } from "vitest";
-import { parseServerHeaders, serverHeadersFromRows } from "./server-headers.js";
+import {
+  parseServerHeaders,
+  serverHeadersForOrigin,
+  serverHeadersFromRows,
+} from "./server-headers.js";
 
-describe("server request headers", () => {
-  it("keeps access proxy credentials and ignores blank rows", () => {
+describe("server access headers", () => {
+  it("preserves credential bytes and trims names", () => {
     expect(
       serverHeadersFromRows([
-        { name: " CF-Access-Client-Id ", value: "id.access" },
-        { name: "CF-Access-Client-Secret", value: "secret" },
+        { name: " X-Access-Key ", value: " fake value " },
         { name: "", value: "" },
       ]),
-    ).toEqual({ "CF-Access-Client-Id": "id.access", "CF-Access-Client-Secret": "secret" });
-    expect(serverHeadersFromRows([])).toEqual({});
+    ).toEqual({ "X-Access-Key": " fake value " });
   });
-
-  it("refuses headers Rakazo or the transport own, without echoing values", () => {
-    for (const name of ["Authorization", "Cookie", "Origin", "X-Rakazo-Space-Id", "Host"]) {
-      expect(() => serverHeadersFromRows([{ name, value: "secret" }])).toThrow(
-        /^Invalid custom headers$/,
-      );
-    }
-    expect(() => serverHeadersFromRows([{ name: "x-a", value: "" }])).toThrow(
-      /^Invalid custom headers$/,
+  it.each([
+    "authorization",
+    "Origin",
+    "Cookie",
+    "x-rakazo-space-id",
+    "X-Taskilo-Session",
+    "x-forwarded-host",
+    "Content-Length",
+    "sec-fetch-site",
+  ])("rejects reserved %s", (name) => {
+    expect(parseServerHeaders({ [name]: "fake" })).toBeNull();
+  });
+  it("rejects duplicates, excessive rows, control characters and incomplete rows without echoing values", () => {
+    expect(parseServerHeaders({ "X-Key": "fake", "x-key": "other" })).toBeNull();
+    expect(parseServerHeaders({ "X-Key": "fake\r\nInjected: value" })).toBeNull();
+    expect(
+      parseServerHeaders(
+        Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`x-${i}`, "fake"])),
+      ),
+    ).toBeNull();
+    expect(() => serverHeadersFromRows([{ name: "", value: "fake-secret" }])).toThrow(
+      "Invalid custom headers",
     );
   });
-
-  it("rejects injection, duplicate names, reserved prefixes and oversized inputs", () => {
-    for (const name of ["a:b", "a b", "pRoXy-Test", "sEc-Test", "oRiGiN", "x-RAKAZO-test"]) {
-      expect(parseServerHeaders({ [name]: "secret" })).toBeNull();
-    }
-    for (const value of ["a\r", "a\n", "a\0", "a\t", "a\x7f", "a".repeat(1025)]) {
-      expect(parseServerHeaders({ "x-test": value })).toBeNull();
-    }
-    expect(parseServerHeaders({ "x-a": "1", "X-A": "2" })).toBeNull();
+  it("limits credentials to the exact encrypted origin or HTTP loopback", () => {
+    const headers = { "X-Access": "fake" };
     expect(
-      parseServerHeaders(Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`x-${i}`, "v"]))),
-    ).toBeNull();
-  });
-
-  it("drops a damaged saved value", () => {
-    expect(parseServerHeaders({ "x-a": "1" })).toEqual({ "x-a": "1" });
-    expect(parseServerHeaders({ origin: "rakazo://" })).toBeNull();
-    expect(parseServerHeaders("x-a: 1")).toBeNull();
-    expect(parseServerHeaders({ "x-a": "line\nbreak" })).toBeNull();
+      serverHeadersForOrigin("https://app.example.com/rpc/me", "https://app.example.com", headers),
+    ).toEqual(headers);
+    expect(
+      serverHeadersForOrigin("wss://app.example.com/socket", "https://app.example.com", headers),
+    ).toEqual(headers);
+    expect(
+      serverHeadersForOrigin("ws://app.example.com/socket", "https://app.example.com", headers),
+    ).toEqual({});
+    for (const target of [
+      "https://other.example.com",
+      "https://app.example.com:444",
+      "http://app.example.com",
+    ])
+      expect(serverHeadersForOrigin(target, "https://app.example.com", headers)).toEqual({});
+    for (const base of [
+      "http://192.168.1.8",
+      "http://app.example.com",
+      "https://user:fake@app.example.com",
+    ])
+      expect(serverHeadersForOrigin(base, base, headers)).toEqual({});
+    expect(
+      serverHeadersForOrigin("http://127.0.0.1:3100/rpc/me", "http://127.0.0.1:3100", headers),
+    ).toEqual(headers);
   });
 });

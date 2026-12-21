@@ -156,7 +156,7 @@ export function formRead<T>(read: {
 export type SaveSend = <P extends RpcPath>(
   proc: P,
   input: RpcInput<P>,
-  options?: { timeoutMs?: number },
+  options?: { timeoutMs?: number | null; skipSpaceAuthRecovery?: boolean },
 ) => Promise<RpcOutput<P>>;
 
 /** Writes with this request context, or with the current one when there is none. */
@@ -271,6 +271,8 @@ export function useSave<Input = void, Saved = unknown>(options: {
       );
     },
     pending: current?.pending ?? false,
+    /** A native confirmation can outlive its render or race a second action in the same tick. */
+    isRunning: () => inFlight.current.has(scopeKey()),
     /** What the pending or failed save was sent with. */
     input: current?.input,
     error: current?.error ?? null,

@@ -27,6 +27,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    env:
+      RAKAZO_EXPO_PROJECT_ID: ${{ vars.RAKAZO_EXPO_PROJECT_ID }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -35,6 +37,7 @@ jobs:
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
+          : "${RAKAZO_EXPO_PROJECT_ID:?Set the mobile release project}"
           if [[ -z "$EXPO_TOKEN" ]]; then
             echo "Add an EXPO_TOKEN repository secret with access to the mobile project." >&2
             exit 1

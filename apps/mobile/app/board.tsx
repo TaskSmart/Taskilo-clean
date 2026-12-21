@@ -1,16 +1,29 @@
 import { useLingui } from "@lingui/react/macro";
+
 import type { Ticket, TicketStatus } from "@rakazo/contracts";
+
 import { useState } from "react";
+
 import { ActivityIndicator, Alert, StyleSheet, Text, View } from "react-native";
+
 import { NativeActionButton } from "../components/native/native-action-button";
+
 import { LoadFailure } from "../components/ui/load-failure";
+
 import { errorText } from "../lib/api/user-error";
+
 import { boardSections } from "../lib/board/board";
+
 import { BoardList } from "../lib/board/board-list";
+
 import { useSideInsets } from "../lib/layout/side-insets";
+
 import { native, useThemedStyles } from "../lib/native/native";
+
 import { queryClient, rpcQuery, useSave } from "../lib/query/query";
+
 import { useScreenQuery } from "../lib/query/screen-query";
+
 import { useBackToSettings } from "../lib/settings/back-to-settings";
 
 /** The Space's ticket board: every column, with the status changed in place. */
@@ -23,7 +36,13 @@ export default function BoardScreen() {
   const listRead = rpcQuery("tickets/list", {});
   const list = useScreenQuery(listRead);
   const move = useSave({
-    save: async (change: { ticket: Ticket; status: TicketStatus }, send) => {
+    save: async (
+      change: {
+        ticket: Ticket;
+        status: TicketStatus;
+      },
+      send,
+    ) => {
       const updated = await send("tickets/move", { id: change.ticket.id, status: change.status });
       // The moved row stays moved even if the read after it fails.
       queryClient.setQueryData(
@@ -40,7 +59,6 @@ export default function BoardScreen() {
   });
   const tickets = list.data?.tickets;
   const error = list.error ? errorText(list.error, t`Try again.`) : "";
-
   if (!tickets || tickets.length === 0) {
     const loading = !tickets && (list.isFetching || !list.error);
     async function refreshEmpty() {
@@ -92,6 +110,7 @@ function createStyles() {
       flex: 1,
       alignItems: "center",
       justifyContent: "center",
+      gap: 16,
       paddingHorizontal: 32,
       backgroundColor: native.groupedPage,
     },

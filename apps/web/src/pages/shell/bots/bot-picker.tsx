@@ -9,13 +9,14 @@ import {
   CommandList,
   CommandSeparator,
 } from "@rakazo/ui-web";
-import { Import, Info, Lock, Plus, Users } from "lucide-react";
+import { Import, Info, LayoutTemplate, Lock, Plus, Users } from "lucide-react";
 import { useMemo, useState } from "react";
 import { IconTooltip } from "../../../components/IconTooltip";
 
 export function BotCreatePicker({
   bots,
   onCreateBot,
+  onOpenTemplates,
   onImportAgent,
   onOpenBot,
   onCreateGroup,
@@ -23,6 +24,7 @@ export function BotCreatePicker({
 }: {
   bots: Bot[];
   onCreateBot: () => void;
+  onOpenTemplates: () => void;
   /** The other way to get a bot: bring one over from another assistant. */
   onImportAgent: () => void;
   onOpenBot: (botId: string) => void;
@@ -37,6 +39,7 @@ export function BotCreatePicker({
     return bots.filter((bot) => bot.name.toLowerCase().includes(needle));
   }, [bots, needle]);
   const createLabel = t`New bot`;
+  const templatesLabel = t`Bot templates`;
   const importLabel = t`Import an agent`;
   const terms = needle.split(/\s+/);
   const showCreate =
@@ -47,6 +50,11 @@ export function BotCreatePicker({
   const showImport =
     !needle ||
     [importLabel.toLowerCase(), "import an agent"].some((label) =>
+      terms.every((part) => label.includes(part)),
+    );
+  const showTemplates =
+    !needle ||
+    [templatesLabel.toLocaleLowerCase(), "bot templates"].some((label) =>
       terms.every((part) => label.includes(part)),
     );
 
@@ -84,6 +92,19 @@ export function BotCreatePicker({
                   <Plus size={16} strokeWidth={1.8} aria-hidden="true" />
                 </span>
                 {createLabel}
+              </CommandItem>
+            ) : null}
+            {showTemplates ? (
+              <CommandItem
+                value="bot-templates"
+                data-testid="create-bot-templates"
+                onSelect={onOpenTemplates}
+                className="gap-2"
+              >
+                <span className="flex size-[22px] shrink-0 items-center justify-center">
+                  <LayoutTemplate size={16} strokeWidth={1.8} aria-hidden="true" />
+                </span>
+                {templatesLabel}
               </CommandItem>
             ) : null}
             {showImport ? (

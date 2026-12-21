@@ -1,6 +1,6 @@
 import { useLingui } from "@lingui/react/macro";
 import { useTimeout } from "@rakazo/chat-ui/hooks";
-import { botColors, typeScale } from "@rakazo/ui-tokens";
+import { botColors } from "@rakazo/ui-tokens";
 import type { NativeStackNavigationProp } from "expo-router";
 import { useFocusEffect, useNavigation, useRouter } from "expo-router";
 import {
@@ -32,18 +32,29 @@ import { GroupAvatar } from "../components/bots/group-avatar";
 import { GlassIconButton } from "../components/native/glass-icon-button";
 import { NativeActionButton } from "../components/native/native-action-button";
 import { NativeSymbol } from "../components/native/native-symbol";
-import { currentApiBase, selectedSpaceId, spaceSelectionSeq } from "../lib/api/api";
+import {
+  currentApiBase,
+  currentApiEndpointGeneration,
+  selectedSpaceId,
+  spaceSelectionSeq,
+} from "../lib/api/api";
 import { selectSpace } from "../lib/api/api-server";
 import { currentSessionGeneration } from "../lib/api/session";
+import { errorText } from "../lib/api/user-error";
 import { mobileTokens, resolveMobileAppearance } from "../lib/appearance/appearance";
 import { CallKeyboardContext } from "../lib/calls/call-keyboard-context";
 import { useUiLocale } from "../lib/i18n/i18n";
 import { readableGutters } from "../lib/layout/adaptive-layout";
 import { useContentBottomInset } from "../lib/layout/content-bottom-inset";
+
 import { native, useThemedStyles } from "../lib/native/native";
+
 import { getSearchInbox, subscribeSearchInbox } from "../lib/search/search-inbox";
+
 import type { SearchSheetRow } from "../lib/search/search-sheet";
+
 import { searchSheetRows } from "../lib/search/search-sheet";
+
 import { useSearch } from "../lib/search/use-search";
 
 const kindIcons = {
@@ -88,13 +99,11 @@ export default function SearchSheet() {
       }
     }
   }, [loading]);
-
   const cancelOpen = useCallback(() => {
     attempt.current += 1;
     focused.current = false;
     opening.current = true;
   }, []);
-
   useFocusEffect(
     useCallback(() => {
       const arm = () => {
@@ -114,20 +123,24 @@ export default function SearchSheet() {
       };
     }, [navigation, cancelOpen]),
   );
-
   // Native formSheet may finish attaching after TextInput's autoFocus runs.
   useTimeout(() => {
     if (focused.current && !opening.current) field.current?.focus();
   }, 350);
-
   const open = async (row: SearchSheetRow) => {
     if (!focused.current || opening.current) return;
     opening.current = true;
     const currentAttempt = ++attempt.current;
-    const isCurrent = () => focused.current && attempt.current === currentAttempt;
     const previousSpaceId = selectedSpaceId();
     const generation = currentSessionGeneration();
     const apiBase = currentApiBase();
+    const endpointGeneration = currentApiEndpointGeneration();
+    const isCurrent = () =>
+      focused.current &&
+      attempt.current === currentAttempt &&
+      generation === currentSessionGeneration() &&
+      apiBase === currentApiBase() &&
+      endpointGeneration === currentApiEndpointGeneration();
     let selected = false;
     let selectionSeq: number | undefined;
     let navigated = false;
@@ -157,6 +170,8 @@ export default function SearchSheet() {
       // Replace removes the sheet from history while preserving messageId search jumps.
       navigated = true;
       router.replace(row.destination);
+    } catch (error) {
+      if (isCurrent()) Alert.alert(t`Could not open chat`, errorText(error));
     } finally {
       // Native dismissal can outlive the switch; newer selections (even pending) own it now.
       if (
@@ -167,14 +182,14 @@ export default function SearchSheet() {
         previousSpaceId !== row.spaceId &&
         selectedSpaceId() === row.spaceId &&
         generation === currentSessionGeneration() &&
-        apiBase === currentApiBase()
+        apiBase === currentApiBase() &&
+        endpointGeneration === currentApiEndpointGeneration()
       ) {
         await selectSpace(previousSpaceId ?? "").catch(() => false);
       }
       if (isCurrent()) opening.current = false;
     }
   };
-
   // Preserve this container so the native sheet does not stretch the list over the header.
   return (
     <View
@@ -357,13 +372,14 @@ function createStyles() {
     name: {
       flex: 1,
       color: native.label,
-      ...typeScale.cardTitle,
+      fontSize: 17,
+      fontWeight: "600",
       writingDirection: "auto",
     },
-    time: { color: native.secondaryLabel, ...typeScale.caption },
+    time: { color: native.secondaryLabel, fontSize: 12 },
     preview: {
       color: native.secondaryLabel,
-      ...typeScale.secondary,
+      fontSize: 14,
       writingDirection: "auto",
     },
     empty: { color: native.secondaryLabel, fontSize: 16, paddingHorizontal: 20, paddingTop: 28 },

@@ -1,6 +1,7 @@
 import { SecretNotFoundError, SecretStoreUnavailableError } from "@rakazo/adapter-kit";
 import type { BotSecretDestination, VaultPolicy } from "@rakazo/contracts";
 import {
+  authenticatorKey,
   BLOCKED_ITEM_ANSWER,
   encodeCardSecret,
   encodeContactSecret,
@@ -32,6 +33,7 @@ import {
 } from "../bot-secrets.js";
 import { fakeDatabase } from "../bot-secrets.test-support.js";
 import { EncryptedSecretStore } from "../secrets.js";
+import { totpCode, totpCodeEnd } from "./totp.js";
 import { listVaultItemUses } from "./vault-activity.js";
 import type { VaultLoginUse } from "./vault-card-use.js";
 import {
@@ -1085,6 +1087,7 @@ describe("a save that leaves out the authenticator key", () => {
   });
 
   it("fails, changing nothing, when the saved key can't be read, and keeps it on a retry", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(59_000);
     const secretStore = new EncryptedSecretStore("test-only-encryption-key");
     const scope = { userId: "user-1", spaceId: "space-1" };
     const destination = {
@@ -1117,10 +1120,12 @@ describe("a save that leaves out the authenticator key", () => {
     expect(await revealBotSecret({ prisma: db.prisma, secretStore, scope, name: "shop" })).toEqual({
       fields: [{ ...fields[0]!, value: "fake-pass-2" }],
       otp,
+      code: { value: "287082", endsAt: 60_000 },
     });
   });
 
   it("keeps the key as saved when it commits, not as it was before the lock", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(59_000);
     const secretStore = new EncryptedSecretStore("test-only-encryption-key");
     const scope = { userId: "user-1", spaceId: "space-1" };
     const destination = {
@@ -1159,7 +1164,18 @@ describe("a save that leaves out the authenticator key", () => {
         scope,
         name: "shop",
       });
-      expect(revealed).toEqual(kept ? { fields, otp: kept } : { fields });
+      expect(revealed).toEqual(
+        kept
+          ? {
+              fields,
+              otp: kept,
+              code: {
+                value: totpCode(authenticatorKey(kept)!, 59_000),
+                endsAt: totpCodeEnd(authenticatorKey(kept)!, 59_000),
+              },
+            }
+          : { fields },
+      );
     }
   });
 });

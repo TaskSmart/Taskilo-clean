@@ -5,82 +5,243 @@ import Constants from "expo-constants";
 import * as SecureStore from "expo-secure-store";
 import { Alert, Platform } from "react-native";
 import type * as NativePasskeys from "react-native-passkeys";
-import { authHeaders, currentApiBase, fetchMobileJson } from "../api/api";
-import { clearSpace } from "../api/api-server";
 import {
-  currentSessionGeneration,
-  replaceSessionTokenIfCurrent,
-  tokenFromAuthResponse,
-} from "../api/session";
-import { authResponseErrorText, errorText, sessionSaveErrorText } from "../api/user-error";
+  authHeaders,
+  beginMobileAuthentication,
+  currentApiBase,
+  fetchMobileJson,
+} from "../api/api";
+import { authResponseErrorText, errorText } from "../api/user-error";
+import { t as translate } from "../i18n/i18n";
+
 import { passwordResetCapabilities } from "./api-auth";
 
-export type MobilePasskey = { id: string; name: string | null; createdAt: string };
+export type MobilePasskey = {
+  id: string;
+  name: string | null;
+  createdAt?: string;
+};
 
 type CreationOptions = Parameters<typeof NativePasskeys.create>[0];
+
 type RequestOptions = Parameters<typeof NativePasskeys.get>[0];
 
-let nativeModule: Promise<typeof NativePasskeys | null> | undefined;
+let native: Promise<typeof NativePasskeys | null> | undefined;
 
-/** Deferred so a JS update on a binary without the native module hides passkeys instead of crashing. */
-function loadNative(): Promise<typeof NativePasskeys | null> {
-  nativeModule ??= import("react-native-passkeys")
+function loadNative() {
+  // OTA updates must remain usable on an older binary without this module.
+  native ??= import("react-native-passkeys")
     .then((module) => (module.isSupported() ? module : null))
     .catch(() => null);
-  return nativeModule;
+  return native;
 }
 
-/** Relying parties this binary is associated with (app.config.ts). */
-function associatedRpIds(): string[] {
-  const ids: unknown = Constants.expoConfig?.extra?.passkeyRpIds;
-  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+function serverMatchesRp(apiBase: string, rpId: string | null | undefined) {
+  const associated: unknown = Constants.expoConfig?.extra?.passkeyRpIds;
+  if (!rpId || !Array.isArray(associated) || !associated.includes(rpId.toLowerCase())) return false;
+  const url = new URL(apiBase);
+  return url.protocol === "https:" && hostMatchesPasskeyRpId(url.hostname, rpId);
 }
 
-/** Native association alone does not bind a server-supplied challenge to the API host. */
-function serverMatchesRp(apiBase: string, rpId: string | undefined | null): boolean {
-  if (!rpId || !associatedRpIds().includes(rpId.toLowerCase())) return false;
-  const server = new URL(apiBase);
-  return server.protocol === "https:" && hostMatchesPasskeyRpId(server.hostname, rpId);
-}
-
-/**
- * Passkeys work only on a device that supports them, for a server this binary is associated
- * with, whose domain also vouches for this platform's app. Older servers omit that, so: hidden.
- */
 export async function passkeysAvailable(
   capabilities: Pick<AuthCapabilities, "passkeyRpId" | "nativePasskeys"> | null | undefined,
-): Promise<boolean> {
-  const rpId = capabilities?.passkeyRpId;
-  if (!serverMatchesRp(currentApiBase(), rpId)) return false;
+) {
+  if (!serverMatchesRp(currentApiBase(), capabilities?.passkeyRpId)) return false;
   const platform = Platform.OS === "ios" ? "ios" : Platform.OS === "android" ? "android" : null;
-  if (!platform || capabilities?.nativePasskeys?.[platform] !== true) return false;
-  return (await loadNative()) !== null;
+  return Boolean(platform && capabilities?.nativePasskeys?.[platform] && (await loadNative()));
 }
 
-/** A dismissed native sheet resolves to null or rejects with a cancellation, never an error to show. */
-function cancelled(error: unknown): boolean {
-  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
-  return /cancel|NotAllowedError|AbortError/i.test(
-    `${String(code ?? "")} ${String(message ?? "")}`,
+function httpsHostMatchesRp(url: string, rpId: string | undefined | null): boolean {
+  if (!rpId) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  return (
+    !parsed.username &&
+    !parsed.password &&
+    parsed.protocol === "https:" &&
+    hostMatchesPasskeyRpId(parsed.hostname, rpId)
   );
 }
 
-function challengeCookie(response: Response): string {
-  // Sent back exactly as issued: the server reads it as a signed cookie.
+function browserPasskeyUrl(
+  apiBase: string,
+  capabilities: Pick<AuthCapabilities, "passkeyRpId" | "passkeySignInUrl"> | null | undefined,
+): string | null {
+  const rpId = capabilities?.passkeyRpId;
+  const signInUrl = capabilities?.passkeySignInUrl;
+  if (!signInUrl || !httpsHostMatchesRp(apiBase, rpId) || !httpsHostMatchesRp(signInUrl, rpId)) {
+    return null;
+  }
+  const url = new URL(signInUrl);
+  return url.pathname === "/api/auth/mobile-passkey" && !url.search && !url.hash ? url.href : null;
+}
+
+type SignInCapabilities = Pick<
+  AuthCapabilities,
+  "passkeyRpId" | "nativePasskeys" | "passkeySignInUrl"
+>;
+export async function passkeySignInAvailable(capabilities: SignInCapabilities | null) {
+  return (
+    Boolean(browserPasskeyUrl(currentApiBase(), capabilities)) || passkeysAvailable(capabilities)
+  );
+}
+
+async function signInWithBrowserPasskey(
+  flow: ReturnType<typeof beginMobileAuthentication>,
+  expectedUrl: string,
+): Promise<boolean> {
+  const start = await fetchMobileJson<{ url?: string; verifier?: string }>(
+    `${flow.apiBase}/api/auth/mobile-passkey/start`,
+    { credentials: "omit", redirect: "error", method: "POST", headers: { origin: "rakazo://" } },
+    {},
+  );
+  if (
+    !start.response.ok ||
+    start.invalidJson ||
+    typeof start.body.url !== "string" ||
+    typeof start.body.verifier !== "string" ||
+    !start.body.verifier
+  ) {
+    throw new Error(passkeyErrorText(start.response.status, start.body, start.invalidJson));
+  }
+  flow.requireCurrent();
+  const destination = new URL(start.body.url);
+  if (!/^[A-Za-z0-9_-]{43}$/.test(destination.searchParams.get("challenge") ?? ""))
+    throw new Error(t`Could not continue`);
+  destination.searchParams.delete("challenge");
+  if (destination.href !== expectedUrl) throw new Error(t`Could not continue`);
+  const scheme = Constants.expoConfig?.scheme === "taskilo-staging" ? "taskilo-staging" : "taskilo";
+  const { openAuthSessionAsync } = await import("expo-web-browser").catch(() => {
+    throw new Error(t`Could not continue`);
+  });
+  flow.requireCurrent();
+  const page = new URL(start.body.url);
+  if (scheme === "taskilo-staging") page.searchParams.set("app", "staging");
+  const result = await openAuthSessionAsync(page.href, `${scheme}://sign-in`, {
+    preferEphemeralSession: true,
+  });
+  if (result.type !== "success") return false;
+  const callback = new URL(result.url);
+  if (
+    callback.protocol !== `${scheme}:` ||
+    callback.username ||
+    callback.password ||
+    callback.hash ||
+    callback.searchParams.getAll("code").length !== 1 ||
+    callback.host !== "sign-in" ||
+    (callback.pathname && callback.pathname !== "/")
+  ) {
+    throw new Error(t`Could not continue`);
+  }
+  const code = callback.searchParams.get("code");
+  if (!code) throw new Error(t`Could not continue`);
+  flow.requireCurrent();
+  const { response, body, invalidJson } = await fetchMobileJson<{ token?: string }>(
+    `${flow.apiBase}/api/auth/mobile-passkey/exchange`,
+    {
+      credentials: "omit",
+      redirect: "error",
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "rakazo://" },
+      body: JSON.stringify({ code, verifier: start.body.verifier }),
+    },
+    {},
+  );
+  if (!response.ok || invalidJson)
+    throw new Error(passkeyErrorText(response.status, body, invalidJson));
+  await flow.accept(response, body);
+  return true;
+}
+
+function cancelled(error: unknown) {
+  if (!error || typeof error !== "object") return false;
+  const code = "code" in error ? error.code : "";
+  const message = "message" in error ? error.message : "";
+  return /cancel|NotAllowedError|AbortError/i.test(`${String(code)} ${String(message)}`);
+}
+
+let inFlight = false;
+
+async function ceremony(
+  register: boolean,
+  capabilities?: SignInCapabilities | null,
+): Promise<boolean> {
+  if (inFlight) return false;
+  inFlight = true;
+  try {
+    const flow = beginMobileAuthentication();
+    if (!register && capabilities && !(await passkeysAvailable(capabilities))) {
+      flow.requireCurrent();
+      const url = browserPasskeyUrl(flow.apiBase, capabilities);
+      if (!url) throw new Error(t`Could not continue`);
+      return await signInWithBrowserPasskey(flow, url);
+    }
+    const module = await loadNative();
+    if (!module) throw new Error(translate("Could not continue"));
+    const headers = register ? await authHeaders() : {};
+    flow.requireCurrent();
+    // Keep the OS cookie jar out: iOS otherwise appends the challenge cookie twice.
+    const request = { credentials: "omit" as const, headers: { origin: "rakazo://", ...headers } };
+    const options = await fetchMobileJson<CreationOptions & RequestOptions>(
+      `${flow.apiBase}/api/auth/passkey/generate-${register ? "register" : "authenticate"}-options`,
+      request,
+      {} as CreationOptions & RequestOptions,
+    );
+    if (!options.response.ok || options.invalidJson)
+      throw new Error(passkeyErrorText(options.response.status, options.body, options.invalidJson));
+    if (!serverMatchesRp(flow.apiBase, register ? options.body.rp?.id : options.body.rpId))
+      throw new Error(translate("Could not continue"));
+    const cookie = challengeCookie(options.response);
+    flow.requireCurrent();
+    let credential:
+      | Awaited<ReturnType<typeof NativePasskeys.create>>
+      | Awaited<ReturnType<typeof NativePasskeys.get>>;
+    try {
+      credential = register ? await module.create(options.body) : await module.get(options.body);
+    } catch (error) {
+      if (cancelled(error)) return false;
+      throw new Error(translate("Could not continue"));
+    }
+    if (!credential) return false;
+    flow.requireCurrent();
+    const verified = await fetchMobileJson<unknown>(
+      `${flow.apiBase}/api/auth/passkey/verify-${register ? "registration" : "authentication"}`,
+      {
+        credentials: "omit",
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "rakazo://", cookie, ...headers },
+        body: JSON.stringify({ response: credential }),
+      },
+      {},
+    );
+    if (register) flow.requireCurrent();
+    if (!verified.response.ok || verified.invalidJson)
+      throw new Error(
+        passkeyErrorText(verified.response.status, verified.body, verified.invalidJson),
+      );
+    if (!register) await flow.accept(verified.response, verified.body);
+    return true;
+  } finally {
+    inFlight = false;
+  }
+}
+
+export const signInWithPasskey = (capabilities?: SignInCapabilities | null) =>
+  ceremony(false, capabilities);
+
+export const addPasskey = () => ceremony(true);
+
+function challengeCookie(response: Response) {
   const match = response.headers
     .get("set-cookie")
     ?.match(/(?:^|,\s*)((?:__Secure-)?better-auth\.better-auth-passkey)=([^;,]*)/);
-  if (!match?.[2]) throw new Error(t`Could not continue`);
+  if (!match?.[2]) throw new Error(translate("Could not continue"));
   return `${match[1]}=${match[2]}`;
 }
-
-/**
- * Challenge requests keep the platform cookie jar out. With cookies on, React Native's iOS
- * networking first fills Cookie from the shared jar (which already holds the challenge cookie
- * from the options response) and then appends ours with a comma, so the signed value no longer
- * parses and the server answers CHALLENGE_NOT_FOUND. The cookie is sent explicitly instead.
- */
-const WITHOUT_COOKIE_JAR = { credentials: "omit" } as const;
 
 function passkeyErrorText(status: number, body: unknown, invalidJson?: boolean): string {
   const code = body && typeof body === "object" && "code" in body ? body.code : undefined;
@@ -88,156 +249,36 @@ function passkeyErrorText(status: number, body: unknown, invalidJson?: boolean):
   return authResponseErrorText(status, body, invalidJson);
 }
 
-/** Server and session must not change while the native sheet is open. */
-function captureFlow() {
-  const apiBase = currentApiBase();
-  const generation = currentSessionGeneration();
-  return {
-    apiBase,
-    generation,
-    requireCurrent() {
-      if (apiBase !== currentApiBase() || generation !== currentSessionGeneration())
-        throw new Error(t`Could not continue`);
-    },
-  };
-}
-
-let inFlight = false;
-
-async function exclusive<T>(run: () => Promise<T>, idle: T): Promise<T> {
-  if (inFlight) return idle;
-  inFlight = true;
-  try {
-    return await run();
-  } finally {
-    inFlight = false;
-  }
-}
-
-/** Signs in with a passkey. Resolves false when the person dismisses the system sheet. */
-export function signInWithPasskey(): Promise<boolean> {
-  return exclusive(async () => {
-    const flow = captureFlow();
-    const passkeys = await loadNative();
-    if (!passkeys) throw new Error(t`Could not continue`);
-    const options = await fetchMobileJson<RequestOptions>(
-      `${flow.apiBase}/api/auth/passkey/generate-authenticate-options`,
-      { ...WITHOUT_COOKIE_JAR, headers: { origin: "rakazo://" } },
-      {} as RequestOptions,
-    );
-    if (!options.response.ok || options.invalidJson)
-      throw new Error(passkeyErrorText(options.response.status, options.body, options.invalidJson));
-    if (!serverMatchesRp(flow.apiBase, options.body.rpId)) throw new Error(t`Could not continue`);
-    const cookie = challengeCookie(options.response);
-    let credential: Awaited<ReturnType<typeof passkeys.get>>;
-    try {
-      credential = await passkeys.get(options.body);
-    } catch (error) {
-      if (cancelled(error)) return false;
-      throw new Error(t`Could not continue`);
-    }
-    if (!credential) return false;
-    flow.requireCurrent();
-    const { response, body, invalidJson } = await fetchMobileJson<unknown>(
-      `${flow.apiBase}/api/auth/passkey/verify-authentication`,
-      {
-        ...WITHOUT_COOKIE_JAR,
-        method: "POST",
-        headers: { "content-type": "application/json", origin: "rakazo://", cookie },
-        body: JSON.stringify({ response: credential }),
-      },
-      {},
-    );
-    if (!response.ok || invalidJson)
-      throw new Error(passkeyErrorText(response.status, body, invalidJson));
-    const token = tokenFromAuthResponse(response, body);
-    if (!token) throw new Error(t`Sign-in did not return a session`);
-    flow.requireCurrent();
-    try {
-      if (!(await clearSpace()))
-        throw new Error(t`Could not save your sign-in on this device. Try again.`);
-      return await replaceSessionTokenIfCurrent(flow.generation, token);
-    } catch (error) {
-      throw new Error(sessionSaveErrorText(error));
-    }
-  }, false);
-}
-
-/** Registers a passkey for the signed-in account. Resolves false when the sheet is dismissed. */
-export function addPasskey(): Promise<boolean> {
-  return exclusive(async () => {
-    const flow = captureFlow();
-    const passkeys = await loadNative();
-    if (!passkeys) throw new Error(t`Could not continue`);
-    const headers = await authHeaders();
-    flow.requireCurrent();
-    const options = await fetchMobileJson<CreationOptions>(
-      `${flow.apiBase}/api/auth/passkey/generate-register-options`,
-      { ...WITHOUT_COOKIE_JAR, headers: { origin: "rakazo://", ...headers } },
-      {} as CreationOptions,
-    );
-    if (!options.response.ok || options.invalidJson)
-      throw new Error(passkeyErrorText(options.response.status, options.body, options.invalidJson));
-    if (!serverMatchesRp(flow.apiBase, options.body.rp?.id)) throw new Error(t`Could not continue`);
-    const cookie = challengeCookie(options.response);
-    let credential: Awaited<ReturnType<typeof passkeys.create>>;
-    try {
-      credential = await passkeys.create(options.body);
-    } catch (error) {
-      if (cancelled(error)) return false;
-      throw new Error(t`Could not continue`);
-    }
-    if (!credential) return false;
-    flow.requireCurrent();
-    const { response, body, invalidJson } = await fetchMobileJson<unknown>(
-      `${flow.apiBase}/api/auth/passkey/verify-registration`,
-      {
-        ...WITHOUT_COOKIE_JAR,
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          origin: "rakazo://",
-          cookie,
-          ...headers,
-        },
-        body: JSON.stringify({ response: credential }),
-      },
-      {},
-    );
-    if (!response.ok || invalidJson)
-      throw new Error(passkeyErrorText(response.status, body, invalidJson));
-    return true;
-  }, false);
-}
-
-async function passkeyRequest<T>(path: string, body?: unknown): Promise<T> {
-  const { response, body: result } = await fetchMobileJson<unknown>(
-    `${currentApiBase()}/api/auth/passkey/${path}`,
+async function passkeyRequest(path: string, body?: unknown) {
+  const flow = beginMobileAuthentication();
+  const headers = await authHeaders();
+  flow.requireCurrent();
+  const result = await fetchMobileJson<unknown>(
+    `${flow.apiBase}/api/auth/passkey/${path}`,
     {
+      credentials: "omit",
       method: body === undefined ? "GET" : "POST",
-      headers: {
-        origin: "rakazo://",
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
-        ...(await authHeaders()),
-      },
+      headers: { "content-type": "application/json", origin: "rakazo://", ...headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     },
-    null,
+    {},
   );
-  if (!response.ok) throw new Error(passkeyErrorText(response.status, result));
-  return result as T;
+  flow.requireCurrent();
+  if (!result.response.ok || result.invalidJson)
+    throw new Error(passkeyErrorText(result.response.status, result.body, result.invalidJson));
+  return result.body;
 }
 
 export async function listPasskeys(): Promise<MobilePasskey[]> {
-  const result = await passkeyRequest<unknown>("list-user-passkeys");
-  if (!Array.isArray(result)) throw new Error(t`Could not continue`);
-  return result.flatMap((item: Record<string, unknown> | null) =>
-    item && typeof item.id === "string"
+  const result = await passkeyRequest("list-user-passkeys");
+  if (!Array.isArray(result)) throw new Error(translate("Could not continue"));
+  return result.flatMap((key) =>
+    key && typeof key.id === "string"
       ? [
           {
-            id: item.id,
-            name: typeof item.name === "string" && item.name.trim() ? item.name : null,
-            createdAt: typeof item.createdAt === "string" ? item.createdAt : "",
+            id: key.id,
+            name: typeof key.name === "string" && key.name.trim() ? key.name : null,
+            createdAt: typeof key.createdAt === "string" ? key.createdAt : undefined,
           },
         ]
       : [],
@@ -260,8 +301,13 @@ async function passkeyOfferDue(userId: string): Promise<boolean> {
   if (!(await passkeysAvailable(capabilities))) return false;
   if ((await SecureStore.getItemAsync(passkeyOfferDismissedKey(userId))) === "1") return false;
   const { response, body } = await fetchMobileJson<{
-    user?: { id?: string; createdAt?: string };
-    session?: { createdAt?: string };
+    user?: {
+      id?: string;
+      createdAt?: string;
+    };
+    session?: {
+      createdAt?: string;
+    };
   } | null>(
     `${currentApiBase()}/api/auth/get-session`,
     { headers: { origin: "rakazo://", ...(await authHeaders()) } },
@@ -316,7 +362,7 @@ export async function offerPasskeyOnce(userId: string, isActive: () => boolean):
 
 /** Test-only: forget the loaded native module and in-process offer state. */
 export function resetPasskeysForTests(): void {
-  nativeModule = undefined;
+  native = undefined;
   inFlight = false;
   offered.clear();
 }

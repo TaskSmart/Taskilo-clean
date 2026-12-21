@@ -30,6 +30,7 @@ import {
   endRoutinePastItsEnd,
   runBeforeEnd,
 } from "../../routines/routine-end.js";
+import { runBuiltInRoutine } from "../../routines/routine-handlers.js";
 import { routineGroupThreadId } from "../../routines/routine-thread.js";
 import {
   nextRoutineWatchAt,
@@ -192,8 +193,14 @@ export async function wakeRoutine(deps: ExecutorDeps, routineId: string, schedul
     return;
   }
   if (!bot?.thread) return;
+  // A built-in check runs the service's own check, never a model run with its prompt.
+  if (routine.handler) {
+    await runBuiltInRoutine(deps, routine, bot.thread.id, scheduledAt, scheduledFor);
+    return;
+  }
   const targetThreadId = await routineGroupThreadId(deps.prisma, routine, bot.id);
   const thread = targetThreadId ? { id: targetThreadId } : bot.thread;
+  const mcpEvent = parseRoutineWatch(routine.watch)?.mcpEvent;
   // A change trigger checks first, without a model; only news becomes a run.
   const watchTick =
     routine.watch == null
@@ -239,13 +246,33 @@ export async function wakeRoutine(deps: ExecutorDeps, routineId: string, schedul
       },
     });
     if (updated.count !== 1) return null;
+    if (
+      watchTick?.run &&
+      watchTick.state.mcp &&
+      mcpEvent &&
+      !(await deps.mcpEvents?.stillAuthorized(
+        tx,
+        routine,
+        mcpEvent.serverId,
+        watchTick.state.mcp.revision,
+      ))
+    ) {
+      // Retry the same wakeup so it reads the new connection or reports lost access.
+      throw new Error("MCP event access changed during the routine check.");
+    }
     // The claim locks the row, so the prompt and the model are the versions
     // committed when it fired; a prompt edit that lands while the tick gathers
     // its context must not pair with the newer model. Skill expansion runs on
     // the already-loaded list.
     const current = await tx.routine.findUnique({
       where: { id: routine.id },
-      select: { prompt: true, modelProvider: true, modelId: true, thinkingLevel: true },
+      select: {
+        prompt: true,
+        modelProvider: true,
+        modelId: true,
+        modelCredentialId: true,
+        thinkingLevel: true,
+      },
     });
     if (!current) return null;
     const routinePrompt =

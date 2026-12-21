@@ -44,11 +44,18 @@ html[data-platform="darwin"] .titlebar {
   padding-left: 88px;
 }
 
+.titlebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .titlebar-name {
   font-size: 12px;
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--muted-foreground);
+  color: var(--foreground);
 }
 
 .titlebar-quit {
@@ -180,9 +187,30 @@ html[data-platform="darwin"] .titlebar {
   color: var(--muted-foreground);
 }
 
-.headers .field {
-  margin-top: 6px;
-  resize: vertical;
+.header-editor {
+  border: 0;
+  padding: 0;
+  margin: 8px 0 0;
+  min-width: 0;
+}
+
+#saved-header-names:not([hidden]) {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.header-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  margin-block: 6px;
+}
+
+.header-row .field {
+  min-width: 0;
 }
 
 .field:focus-visible {

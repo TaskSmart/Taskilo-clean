@@ -8,26 +8,38 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { CallToolResult, ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { isLocalhostOrLoopbackIp, MCP_APP_READ_TIMEOUT_MS } from "@rakazo/contracts";
+
 import { cancelResponseBody } from "@rakazo/core";
 import { Agent } from "undici";
+
 import { combineSignals } from "../integrations/connector-safety.js";
+
 import { dispatcherFetch, isNodeFetch } from "../network/undici-fetch.js";
+
 import { closeMcpResource } from "./mcp-close.js";
+
 import type { McpCallAsker } from "./mcp-elicitation.js";
+
 import {
   callMcpToolAsking,
   McpElicitationRouter,
   mcpClientCapabilities,
 } from "./mcp-elicitation.js";
+
 import { createMcpClient } from "./mcp-output-schema.js";
+
 import type { InstalledMcpBin } from "./mcp-package-installer.js";
+
 import {
   isInstalledMcpBin,
   isNpxCommand,
   isPackageRunnerCommand,
 } from "./mcp-package-installer.js";
+
 import { limitMcpResponseBody } from "./mcp-response-limit.js";
+
 import type { RemoteTransportDependencies, SafeRemoteFetch } from "./remote-mcp.js";
+
 import {
   createSafeRemoteFetch,
   listMcpTools,
@@ -66,10 +78,7 @@ export interface McpRemoteOptions {
   allowLegacySse?: boolean;
   /** Fall back to SSE only after a fresh Streamable HTTP client fails. */
   fallbackToSse?: boolean;
-  /**
-   * Let the official SDK own re-authentication and request retry. `wrapFetch`
-   * lets the provider serve the SDK's token refresh itself.
-   */
+  /** Let the official SDK own token refresh, re-authentication, and request retry. */
   authProvider?: OAuthClientProvider & {
     wrapFetch?: (fetch: typeof globalThis.fetch) => typeof globalThis.fetch;
   };
@@ -85,11 +94,7 @@ export interface McpStdioOptions {
   env?: Record<string, string>;
   /** Exact executable allowlist. Stdio is otherwise disabled. */
   allowedCommands: readonly string[];
-  /**
-   * Launch this managed package bin instead of `command`, with `args` as the bin's own
-   * arguments. The allowlist still applies to `command` (the configured launcher, such as
-   * `npx`); only bins issued by `ensureMcpPackage` are accepted here.
-   */
+  /** Only launch bins issued by the managed installer. */
   installedBin?: InstalledMcpBin;
   maxBufferSize?: number;
   signal?: AbortSignal;
@@ -108,18 +113,17 @@ export class McpStdioLaunchError extends Error {
   }
 }
 
-const STDERR_TAIL_CHARS = 4_096;
+const STDERR_TAIL_CHARS = 4096;
+
 /** Terminal colour/cursor sequences (ESC [ ... letter) that npm and friends print. */
 const ANSI_ESCAPE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[A-Za-z]`, "g");
 
 /** Keeps the last few KB a process wrote to stderr, without terminal escapes. */
 class StderrTail {
   private text = "";
-
   push(chunk: Buffer | string): void {
     this.text = (this.text + chunk.toString()).slice(-STDERR_TAIL_CHARS * 2);
   }
-
   toString(): string {
     return this.text.replace(ANSI_ESCAPE, "").trim().slice(-STDERR_TAIL_CHARS);
   }
@@ -135,14 +139,21 @@ export interface McpClientOptions {
 }
 
 const DEFAULT_HEADERS = ["accept", "content-type", "authorization", "user-agent"];
-const RESOURCE_HEADERS = new Set(["mcp-session-id", "mcp-protocol-version", "last-event-id"]);
+const RESOURCE_HEADERS = new Set([
+  "mcp-session-id",
+  "mcp-protocol-version",
+  "mcp-method",
+  "mcp-name",
+  "last-event-id",
+]);
 const DEFAULT_MAX_URL_LENGTH = 2_048;
 /**
  * An authorization URL is opened by the browser, not fetched by the server, and carries
  * every scope the MCP server publishes (PostHog lists over 150, about 3,000 characters).
  * Bound it separately from MCP endpoints, at a size browsers and common web servers accept.
  */
-export const MAX_AUTHORIZATION_URL_LENGTH = 8_192;
+export const MAX_AUTHORIZATION_URL_LENGTH = 8192;
+
 // A Request owns the abort link for its signal in affected Node versions. Keep
 // that owner alive while a fetch/body still retains the signal, without keeping
 // completed requests alive once the signal is no longer used.
@@ -235,7 +246,7 @@ export function secureFetch(
     const headers = new Headers();
     for (const [name, value] of source.headers) {
       const normalized = name.toLowerCase();
-      if (RESOURCE_HEADERS.has(normalized)) {
+      if (RESOURCE_HEADERS.has(normalized) || normalized.startsWith("mcp-param-")) {
         if (url.origin !== resourceUrl.origin) continue;
       } else if (!allowed.has(normalized)) continue;
       if (url.origin !== resourceUrl.origin && configuredCredentialValues.has(value)) continue;
@@ -260,8 +271,7 @@ export function secureFetch(
       headers,
       body,
       redirect: "manual",
-      // Request's derived signal can lose its abort link when the temporary
-      // Request is collected. Forward the caller's signal for the whole SSE body.
+      // Keep the original abort link alive until the response stream closes.
       signal:
         init?.signal !== undefined
           ? init.signal
@@ -317,7 +327,7 @@ export function withEndpointOriginFallback(
       // connect timeout before the fallback gets a chance.
       return await fetchImpl(input, {
         ...init,
-        signal: combineSignals(init?.signal ?? undefined, AbortSignal.timeout(4_000)),
+        signal: combineSignals(init?.signal ?? undefined, AbortSignal.timeout(4000)),
       });
     } catch {
       init?.signal?.throwIfAborted();
@@ -333,7 +343,10 @@ export function isAllowedStdioCommand(command: string, allowed: readonly string[
 }
 
 /** The deployment's stdio settings, as MCP_STDIO_ENABLED and MCP_STDIO_ALLOWED_COMMANDS set them. */
-export type McpStdioPolicy = { stdioEnabled?: boolean; allowedCommands?: readonly string[] };
+export type McpStdioPolicy = {
+  stdioEnabled?: boolean;
+  allowedCommands?: readonly string[];
+};
 
 export function mcpStdioAvailable(policy: McpStdioPolicy): boolean {
   return policy.stdioEnabled === true && (policy.allowedCommands?.length ?? 0) > 0;
@@ -356,10 +369,10 @@ function stdioParams(options: McpStdioOptions): StdioServerParameters {
   }
   if (isPackageRunnerCommand(options.command)) throw new Error(PACKAGE_RUNNER_REFUSAL);
   if (options.installedBin !== undefined && !isInstalledMcpBin(options.installedBin)) {
-    throw new Error("MCP stdio bin was not installed by Rakazo");
+    throw new Error("MCP stdio bin was not installed by Taskilo");
   }
   if (options.installedBin === undefined && isNpxCommand(options.command)) {
-    throw new Error("npx only launches a package bin Rakazo installed");
+    throw new Error("npx only launches a package bin Taskilo installed");
   }
   const command = options.installedBin?.binPath ?? options.command.trim();
   const env: Record<string, string> = {};
@@ -376,7 +389,6 @@ function stdioParams(options: McpStdioOptions): StdioServerParameters {
   };
 }
 
-/** A narrow seam around the official SDK, suitable for the agent tool layer. */
 export class McpSession {
   client: Client;
   private readonly clientOptions: McpClientOptions;

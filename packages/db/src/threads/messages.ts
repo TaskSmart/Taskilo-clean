@@ -1,5 +1,5 @@
 import type { MessageAuthor, MessageBlock, ToolHistory } from "@rakazo/contracts";
-import { splitToolHistory } from "@rakazo/core";
+import { isBackgroundRunTrigger, splitToolHistory } from "@rakazo/core";
 import type { PrismaClient } from "../database/client.js";
 import { Prisma } from "../database/client.js";
 import {
@@ -63,7 +63,7 @@ export function routineReadableSql(ownerId: string, botId: string): Prisma.Sql {
  */
 export async function loadRunHistoryMessages(
   prisma: PrismaClient,
-  run: { id: string; threadId: string; botId: string; userId: string },
+  run: { id: string; threadId: string; botId: string; userId: string; spaceId?: string },
   limit: number,
   groupTurn?: GroupTurnHistory,
   /**
@@ -71,20 +71,30 @@ export async function loadRunHistoryMessages(
    * words, so it reads only what its owner wrote and this bot replied in turns they started, plus
    * the latest replies of the routine's earlier runs, however far back they are.
    */
-  routine?: { routineId: string; earlierResults: number },
+  routine?: { routineId: string; earlierResults: number; ownerMessages?: number },
 ) {
+  const ownerLimit = limit > 0 ? (routine?.ownerMessages ?? 0) : 0;
   const readableIds = routine
     ? (
         await prisma.$queryRaw<Array<{ id: string }>>`
-          SELECT m.id FROM messages m
-          WHERE m."threadId" = ${run.threadId} AND ${routineReadableSql(run.userId, run.botId)}
-          ORDER BY m.seq DESC
-          LIMIT ${limit}`
+          (SELECT m.id FROM messages m
+           WHERE m."threadId" = ${run.threadId} AND ${routineReadableSql(run.userId, run.botId)}
+           ORDER BY m.seq DESC LIMIT ${limit})
+          ${
+            ownerLimit
+              ? Prisma.sql`UNION
+              (SELECT m.id FROM messages m
+               WHERE m."threadId" = ${run.threadId} AND m.role = 'user'
+                 AND ${routineReadableSql(run.userId, run.botId)}
+               ORDER BY m.seq DESC LIMIT ${ownerLimit})`
+              : Prisma.empty
+          }`
       ).map(({ id }) => id)
     : undefined;
   const recent = await prisma.message.findMany({
     where: {
       threadId: run.threadId,
+      ...(run.spaceId ? { thread: { spaceId: run.spaceId } } : {}),
       ...(readableIds ? { id: { in: readableIds } } : {}),
       ...(groupTurn
         ? {
@@ -103,7 +113,7 @@ export async function loadRunHistoryMessages(
         : {}),
     },
     orderBy: { seq: "desc" },
-    take: limit,
+    take: limit + ownerLimit,
     select: HISTORY_MESSAGE_SELECT(run.botId),
   });
   const earlier = routine?.earlierResults
@@ -128,7 +138,7 @@ export async function loadRunHistoryMessages(
  */
 async function earlierRoutineResults(
   prisma: PrismaClient,
-  run: { id: string; threadId: string; botId: string; userId: string },
+  run: { id: string; threadId: string; botId: string; userId: string; spaceId?: string },
   earlier: { routineId: string; limit: number },
 ) {
   const latest = await prisma.$queryRaw<Array<{ id: string }>>`
@@ -157,20 +167,36 @@ async function earlierRoutineResults(
  * tools read (an owner's inbox, say).
  */
 async function withOwnToolHistory<
-  M extends { runId: string | null; botId: string | null; toolHistory: string | null },
->(prisma: PrismaClient, run: { botId: string; userId: string }, messages: M[]): Promise<M[]> {
+  M extends {
+    role: string;
+    runId: string | null;
+    botId: string | null;
+    toolHistory: string | null;
+  },
+>(
+  prisma: PrismaClient,
+  run: { botId: string; userId: string; threadId: string; spaceId?: string },
+  messages: M[],
+): Promise<M[]> {
   const runIds = [...new Set(messages.flatMap((m) => (m.toolHistory && m.runId ? [m.runId] : [])))];
-  if (!runIds.length) return messages;
-  const owners = new Map(
-    (
-      await prisma.run.findMany({
-        where: { id: { in: runIds } },
-        select: { id: true, userId: true },
-      })
-    ).map((row) => [row.id, row.userId]),
+  const ownRuns = new Set(
+    runIds.length
+      ? (
+          await prisma.run.findMany({
+            where: {
+              id: { in: runIds },
+              userId: run.userId,
+              botId: run.botId,
+              threadId: run.threadId,
+              ...(run.spaceId ? { spaceId: run.spaceId } : {}),
+            },
+            select: { id: true },
+          })
+        ).map((row) => row.id)
+      : [],
   );
   return messages.map((m) =>
-    m.toolHistory && !(m.botId === run.botId && m.runId && owners.get(m.runId) === run.userId)
+    m.toolHistory && !(m.role === "bot" && m.botId === run.botId && m.runId && ownRuns.has(m.runId))
       ? { ...m, toolHistory: null }
       : m,
   );
@@ -223,14 +249,24 @@ export async function createThreadMessageInTransaction(
   const thread = await tx.thread.update({
     where: { id: input.threadId },
     data: { nextMessageSeq: { increment: 1 } },
-    select: { nextMessageSeq: true, spaceId: true },
+    select: { nextMessageSeq: true, spaceId: true, helperBotId: true },
   });
-  await assertRunCanWriteHistory(tx, input.runId, {
+  const run = await assertRunCanWriteHistory(tx, input.runId, {
     allowCancelled: input.allowCancelledRun,
     lease: input.lease,
   });
-  // A bot's message is new to everyone in the Space; a person's is new to everyone else.
-  if (input.markUnread ?? (input.role === "bot" || input.authorUserId !== undefined)) {
+  const visibleReply =
+    input.role === "bot" &&
+    !thread.helperBotId &&
+    !isBackgroundRunTrigger(run?.trigger) &&
+    input.blocks.some((block) => block.kind !== "steps") &&
+    (run?.trigger !== "bot_message" || input.markUnread === true);
+  if (
+    input.markUnread !== false &&
+    (visibleReply ||
+      (input.role === "system" && input.markUnread === true) ||
+      (input.role === "user" && (input.authorUserId !== undefined || input.markUnread === true)))
+  ) {
     await markThreadUnreadForMembers(tx, {
       threadId: input.threadId,
       spaceId: thread.spaceId,
@@ -240,7 +276,10 @@ export async function createThreadMessageInTransaction(
   }
   // Kept calls never stay in the blocks clients read; they go in their own encrypted column.
   const split = splitToolHistory(input.blocks);
-  const toolHistory = input.toolHistory ?? split.toolHistory;
+  const toolHistory =
+    input.role === "bot" && input.runId && input.botId
+      ? (input.toolHistory ?? split.toolHistory)
+      : undefined;
   return tx.message.create({
     data: {
       threadId: input.threadId,
@@ -305,6 +344,7 @@ export async function assertRunCanWriteHistory(
 ): Promise<
   | {
       status: string;
+      trigger: string;
       startedAt: Date | null;
       firstResponseAt: Date | null;
       userId: string;
@@ -319,6 +359,7 @@ export async function assertRunCanWriteHistory(
     where: { id: runId },
     select: {
       status: true,
+      trigger: true,
       startedAt: true,
       firstResponseAt: true,
       userId: true,

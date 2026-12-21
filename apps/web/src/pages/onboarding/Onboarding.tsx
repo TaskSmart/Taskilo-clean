@@ -1,15 +1,25 @@
 import { useLingui } from "@lingui/react/macro";
 import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+
 import { AccountMenu } from "../../components/account/AccountMenu";
+
 import { SignupSurvey } from "../../components/account/SignupSurvey";
+
 import { PageLoading } from "../../components/PageLoading";
+
 import { useSignOut } from "../../lib/auth/sign-out";
+
 import type { ModelCatalogEntry } from "../../lib/models/model-auth";
+
 import { rpc } from "../../lib/query/rpc";
+
 import { errorText } from "../../lib/query/user-error";
+
 import { FirstBotRetry } from "./first-bot";
+
 import { ModelStep } from "./model-step";
+
 import { useOnboardingModel } from "./use-onboarding-model";
 
 export function OnboardingPage() {
@@ -32,7 +42,6 @@ export function OnboardingPage() {
   const { error, modelProbe, setError } = model;
   const createStartedRef = useRef(false);
   const { signingOut, logOut } = useSignOut("/sign-in", setError);
-
   useEffect(() => {
     const leaving = new AbortController();
     const { signal } = leaving;
@@ -58,24 +67,21 @@ export function OnboardingPage() {
       modelProbe.invalidate();
     };
   }, []);
-
   useEffect(() => {
     if (!surveyDone || !afterSurvey) return;
     setSurveyDone(false);
     goTo(afterSurvey);
   }, [surveyDone, afterSurvey]);
-
   function goTo(next: "survey" | "model" | "bot") {
     if (next === "bot") setCreatingBot(true);
     navigate(next === "bot" ? "/onboarding" : `/onboarding/${next}`, { replace: true });
   }
-
   async function createFirstBot() {
     if (createStartedRef.current) return;
     createStartedRef.current = true;
     setError(null);
     try {
-      // The server creates and greets Chief only in a Space that never held a chat; otherwise
+      // The server creates and greets the first bot only in a Space that never held a chat; otherwise
       // the app shows the Space as it is.
       const { botId } = await rpc.onboarding.firstBot();
       navigate(botId ? `/app/${botId}` : "/app");
@@ -84,14 +90,11 @@ export function OnboardingPage() {
       setError(errorText(err, t`Could not create your bot`));
     }
   }
-
   useEffect(() => {
     if (step !== "bot") return;
     void createFirstBot();
   }, [step]);
-
   if (step === "loading" || (step === "bot" && !error)) return <PageLoading />;
-
   return (
     <div className="min-h-full bg-background px-6 py-12" data-rakazo-surface="onboarding">
       <AccountMenu signingOut={signingOut} onLogOut={() => void logOut()} />

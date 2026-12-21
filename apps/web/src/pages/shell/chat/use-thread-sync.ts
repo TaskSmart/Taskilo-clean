@@ -1,3 +1,4 @@
+import { publishLocalAgentEvent } from "@rakazo/chat-ui/local-agent";
 import type {
   AppBootstrap,
   Bot,
@@ -431,6 +432,7 @@ export function useThreadSync({
       applyEvent: (event) =>
         applyThreadEvent(event, commitSnapshot, commitComputer, snapshotRef, computerRef),
       onEvent: (event, initial) => {
+        publishLocalAgentEvent(event);
         const currentBot = botsRef.current.find((bot) => bot.id === active.id);
         notifyBrowserForEvent(
           event,
@@ -533,6 +535,7 @@ export function useThreadSync({
           computerRef,
         ),
       onEvent: (event, initial) => {
+        publishLocalAgentEvent(event);
         const eventBot = botsRef.current.find((bot) => bot.id === event.botId);
         notifyBrowserForEvent(
           event,

@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
 import { reportMobileError } from "../platform/monitoring";
+
 import type { SpeechRecognizer } from "./dictation";
+
 import {
   END_OF_SPEECH_GRACE_MS,
   ENDPOINT_SILENCE_MS,
@@ -12,12 +15,13 @@ import {
 } from "./dictation";
 
 vi.mock("../platform/monitoring", () => ({ reportMobileError: vi.fn() }));
+
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 
 type Listener = (payload: never) => void;
 
 /** Longest restart delay the module backs off to. */
-const RESTART_CAP_MS = 2_000;
+const RESTART_CAP_MS = 2000;
 
 const CALL_SESSION = {
   category: "playAndRecord",
@@ -101,10 +105,23 @@ describe("mobile dictation", () => {
     expect(fake.start).toHaveBeenCalledWith(expect.objectContaining({ lang: "es-CL" }));
   });
 
+  it("retries fetching supported locales after a failure", async () => {
+    const locales = vi
+      .fn<SpeechRecognizer["getSupportedLocales"]>()
+      .mockRejectedValueOnce(new Error("Unavailable"))
+      .mockResolvedValueOnce({ locales: ["es-ES", "es-MX"] });
+    fake.recognizer.getSupportedLocales = locales;
+    await listen({ lang: "es-AR", onFinal: vi.fn() });
+    expect(fake.start).toHaveBeenLastCalledWith(expect.objectContaining({ lang: "es-AR" }));
+    await listen({ lang: "es-AR", onFinal: vi.fn() });
+    expect(locales).toHaveBeenCalledTimes(2);
+    expect(fake.start).toHaveBeenLastCalledWith(expect.objectContaining({ lang: "es-MX" }));
+  });
+
   it("closes a mic that hears nothing within its own endpoint", async () => {
     const onGiveUp = vi.fn();
-    await listen({ onFinal: vi.fn(), onGiveUp, endpointMs: 30_000 });
-    vi.advanceTimersByTime(29_999);
+    await listen({ onFinal: vi.fn(), onGiveUp, endpointMs: 30000 });
+    vi.advanceTimersByTime(29999);
     expect(onGiveUp).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(onGiveUp).toHaveBeenCalledWith("idle");
@@ -112,10 +129,10 @@ describe("mobile dictation", () => {
 
   it("does not count a repeated result as new words against its own endpoint", async () => {
     const onFinal = vi.fn();
-    await listen({ onFinal, endpointMs: 30_000 });
+    await listen({ onFinal, endpointMs: 30000 });
     fake.hear("buy milk");
     for (let repeat = 0; repeat < 3; repeat += 1) {
-      vi.advanceTimersByTime(10_000);
+      vi.advanceTimersByTime(10000);
       fake.hear("buy milk");
     }
     expect(onFinal).toHaveBeenCalledWith("buy milk");
@@ -123,7 +140,7 @@ describe("mobile dictation", () => {
 
   it("restarts through a quiet pause until its own endpoint ends it", async () => {
     const onFinal = vi.fn();
-    await listen({ onFinal, endpointMs: 30_000 });
+    await listen({ onFinal, endpointMs: 30000 });
     fake.hear("buy milk", true);
     // The recognizer ends on its own again and again while nothing is said.
     for (let ended = 0; ended < 8; ended += 1) {
@@ -131,13 +148,13 @@ describe("mobile dictation", () => {
       vi.advanceTimersByTime(RESTART_CAP_MS);
     }
     expect(onFinal).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(30_000);
+    vi.advanceTimersByTime(30000);
     expect(onFinal).toHaveBeenCalledWith("buy milk");
   });
 
   it("keeps listening through pauses shorter than its endpoint until finished", async () => {
     const onFinal = vi.fn();
-    await listen({ onFinal, endpointMs: 30_000 });
+    await listen({ onFinal, endpointMs: 30000 });
     fake.hear("buy milk", true);
     vi.advanceTimersByTime(ENDPOINT_SILENCE_MS * 5);
     fake.hear("and eggs");
@@ -177,17 +194,14 @@ describe("mobile dictation", () => {
       interimResults: true,
       continuous: true,
     });
-
     fake.hear("how is the");
     fake.hear("how is the", true);
     vi.advanceTimersByTime(ENDPOINT_SILENCE_MS - 400);
     expect(onFinal).not.toHaveBeenCalled();
-
     fake.hear("deploy going");
     vi.advanceTimersByTime(ENDPOINT_SILENCE_MS - 1);
     expect(onFinal).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
-
     expect(onFinal).toHaveBeenCalledTimes(1);
     expect(onFinal).toHaveBeenCalledWith("how is the deploy going");
     expect(interims).toEqual(["how is the", "how is the", "how is the deploy going"]);
@@ -309,7 +323,7 @@ describe("mobile dictation", () => {
 
   it("never shortens a pause limit the caller chose", async () => {
     const onFinal = vi.fn();
-    await listen({ onFinal, endpointMs: 30_000 });
+    await listen({ onFinal, endpointMs: 30000 });
     fake.hear("buy");
     fake.speechEnd();
     fake.hear("buy milk", true);
@@ -324,7 +338,6 @@ describe("mobile dictation", () => {
     expect(fake.abort).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(fake.abort).toHaveBeenCalledOnce();
-
     fake.end();
     vi.advanceTimersByTime(250);
     expect(fake.start).toHaveBeenCalledTimes(2);
@@ -333,8 +346,8 @@ describe("mobile dictation", () => {
 
   it("restarts a quiet session that keeps reporting empty results", async () => {
     await listen({ onFinal: vi.fn() });
-    for (let elapsed = 0; elapsed < QUIET_RESTART_MS; elapsed += 5_000) {
-      vi.advanceTimersByTime(5_000);
+    for (let elapsed = 0; elapsed < QUIET_RESTART_MS; elapsed += 5000) {
+      vi.advanceTimersByTime(5000);
       fake.hear("");
     }
     expect(fake.abort).toHaveBeenCalledOnce();
@@ -352,12 +365,10 @@ describe("mobile dictation", () => {
     const onFinal = vi.fn();
     await listen({ onFinal });
     fake.hear("hello there");
-
     fake.end();
     expect(onFinal).not.toHaveBeenCalled();
     vi.advanceTimersByTime(250);
     expect(fake.start).toHaveBeenCalledTimes(2);
-
     fake.hear("friend");
     vi.advanceTimersByTime(ENDPOINT_SILENCE_MS);
     expect(onFinal).toHaveBeenCalledWith("hello there friend");
@@ -506,7 +517,6 @@ describe("mobile dictation", () => {
     const listening = listen({ onFinal, signal: controller.signal });
     controller.abort();
     await listening;
-
     expect(fake.start).not.toHaveBeenCalled();
     expect(onFinal).not.toHaveBeenCalled();
   });
@@ -516,13 +526,11 @@ describe("mobile dictation", () => {
     const controller = new AbortController();
     await listen({ onFinal, signal: controller.signal });
     fake.hear("cancel this");
-
     controller.abort();
     expect(fake.abort).toHaveBeenCalled();
     fake.hear("and this", true);
     fake.end();
-    vi.advanceTimersByTime(10_000);
-
+    vi.advanceTimersByTime(10000);
     expect(onFinal).not.toHaveBeenCalled();
   });
 
@@ -531,12 +539,10 @@ describe("mobile dictation", () => {
     await listen({ onFinal, signal: new AbortController().signal });
     const cancelled = new AbortController();
     cancelled.abort();
-
     await listen({ onFinal: vi.fn(), signal: cancelled.signal });
     expect(fake.abort).not.toHaveBeenCalled();
     fake.hear("still here");
     vi.advanceTimersByTime(ENDPOINT_SILENCE_MS);
-
     expect(fake.start).toHaveBeenCalledOnce();
     expect(onFinal).toHaveBeenCalledWith("still here");
   });
@@ -552,5 +558,33 @@ describe("mobile dictation", () => {
       "voice.microphone",
       { source: "dictation" },
     );
+  });
+});
+
+describe("composer endpoints", () => {
+  it("stops an empty composer microphone after its own endpoint", async () => {
+    const onGiveUp = vi.fn();
+    await listen({ onFinal: vi.fn(), onGiveUp, endpointMs: 30000 });
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(onGiveUp).toHaveBeenCalledWith("idle");
+    expect(fake.abort).toHaveBeenCalled();
+  });
+  it("commits accumulated words on a stop tap", async () => {
+    const onFinal = vi.fn();
+    await listen({ onFinal, endpointMs: 30000 });
+    fake.hear("drafted words");
+    finishListening();
+    expect(onFinal).toHaveBeenCalledWith("drafted words");
+    fake.hear("late words");
+    expect(onFinal).toHaveBeenCalledTimes(1);
+  });
+  it("does not extend an explicit endpoint on repeated transcripts", async () => {
+    const onFinal = vi.fn();
+    await listen({ onFinal, endpointMs: 30000 });
+    fake.hear("words");
+    await vi.advanceTimersByTimeAsync(29000);
+    fake.hear("words");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(onFinal).toHaveBeenCalledWith("words");
   });
 });

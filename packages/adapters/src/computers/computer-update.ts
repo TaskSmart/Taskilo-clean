@@ -632,7 +632,7 @@ export async function performComputerUpdate(deps: Deps, updateId: string) {
             "tell the computer's bots it is too large to save",
             announceUnsavedHome(deps, update.computer, keptUnsaved),
           );
-      } else if (expected && failedProviderOperation) {
+      } else if (failedProviderOperation) {
         // Provider causes may contain arbitrary response text that redaction cannot recognize.
         const reason =
           error instanceof SandboxUnavailableError

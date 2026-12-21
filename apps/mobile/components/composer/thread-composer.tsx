@@ -12,6 +12,7 @@ import type {
   ComposerMentionRange,
   SlashActionId,
 } from "@rakazo/core";
+
 import {
   bindComposerMention,
   clampMentionHighlightIndex,
@@ -29,10 +30,15 @@ import {
   serializeComposerPrompt,
   truncateSlashDescription,
 } from "@rakazo/core";
+
 import { MAX_FONT_SCALE } from "@rakazo/ui-tokens";
+
 import type { Ref } from "react";
+
 import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+
 import type { ScrollViewInstance, TextInputInstance, ViewStyle } from "react-native";
+
 import {
   AppState,
   Pressable,
@@ -42,18 +48,31 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+
 import { useComposerDictation } from "../../lib/composer/composer-dictation";
+
 import type { ComposerDraftScope } from "../../lib/composer/composer-draft";
+
 import { readComposerDraft, writeComposerDraft } from "../../lib/composer/composer-draft";
+
 import { useComposerHardwareEnterPreference } from "../../lib/composer/composer-enter-to-send-preference";
+
 import type { ComposerModel } from "../../lib/composer/composer-model";
+
 import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
+
 import type { ComposerSnapshot } from "../../lib/thread/send/thread-feedback";
+
 import { GlassSurface } from "../native/glass-surface";
+
 import { NativeSymbol } from "../native/native-symbol";
+
 import { ComposerKeyboard } from "./composer-keyboard";
+
 import { ComposerMentionPicker } from "./composer-mention-picker";
+
 import { ModelChip, TrailingControls } from "./composer-model-chip";
+
 import { DictationBar } from "./dictation-bar";
 
 type NativeEdit = {
@@ -74,6 +93,7 @@ export type ThreadComposerHandle = {
 };
 
 const DRAFT_SAVE_DELAY_MS = 500;
+
 const MENTION_PICKER_MAX_ROWS = 5;
 
 function samePickerQuery(first: ComposerMentionQuery | null, second: ComposerMentionQuery | null) {
@@ -96,7 +116,9 @@ type ThreadComposerProps = {
   botId?: string;
   onCall: boolean;
   sending: boolean;
-  styles: { composerFill: ViewStyle };
+  styles: {
+    composerFill: ViewStyle;
+  };
   attachActions: MenuAction[];
   attachFrom: (source: string) => void;
   send: () => Promise<void>;
@@ -150,7 +172,10 @@ export function ThreadComposer({
   const draftRef = useRef(saved.text);
   const nativeSelection = useRef({ start: saved.text.length, end: saved.text.length });
   const completedSelection = useRef<number | null>(null);
-  const [selection, setSelection] = useState<{ start: number; end: number }>();
+  const [selection, setSelection] = useState<{
+    start: number;
+    end: number;
+  }>();
   const [mentionQuery, setMentionQuery] = useState<ComposerMentionQuery | null>(null);
   const [slashQuery, setSlashQuery] = useState<ComposerMentionQuery | null>(null);
   const [mentionBindings, setMentionBindings] = useState(saved.bindings);
@@ -250,6 +275,9 @@ export function ThreadComposer({
       attachmentIds,
     }),
     reset: () => {
+      dictatedBase.current = null;
+      dictated.current = "";
+      setSendAfterDictation(false);
       dictation.cancel();
       // Empty the native field as well. It measures its height from the text it last reported,
       // so clearing only the draft would leave it as tall as the message just sent.
@@ -319,7 +347,6 @@ export function ThreadComposer({
   const optionCount = mentionOptions.length || slashSkillOptions.length + slashActionOptions.length;
   const activePickerIndex =
     pickerIndex === null ? null : clampMentionHighlightIndex(pickerIndex, optionCount);
-
   function updatePickerQueries(value: string, start: number, end = start) {
     // One skill per message: a chosen skill keeps the slash menu closed.
     const nextSlash = selectedSkill
@@ -343,7 +370,6 @@ export function ThreadComposer({
     setSlashQuery(nextSlash);
     setMentionQuery(nextMention);
   }
-
   function updateDraft(nativeValue: string) {
     // Native text changes can arrive before their selection event. Infer the end
     // of the changed span so the picker never reads the previous caret position.
@@ -382,7 +408,6 @@ export function ThreadComposer({
     setSelection(widenedCaret === null ? undefined : nativeSelection.current);
     updatePickerQueries(value, caret);
   }
-
   function applyNativeEdit(edit: NativeEdit, after: ComposerMentionRange) {
     const hints = { before: edit.beforeSelections, after };
     const resolved = resolveComposerMentionBackspace(
@@ -404,7 +429,6 @@ export function ThreadComposer({
     completedSelection.current = null;
     return resolved;
   }
-
   function insertMention(mention: ComposerMention) {
     if (!mentionQuery) return;
     const next = bindComposerMention(draftRef.current, mentionQuery, mention, bindingsRef.current);
@@ -420,7 +444,6 @@ export function ThreadComposer({
     setMentionQuery(null);
     inputRef.current?.focus();
   }
-
   /** Takes the `/query` out of the draft, keeping the words and mentions around it. */
   function removeSlashQuery(): boolean {
     if (!slashQuery) return false;
@@ -437,15 +460,12 @@ export function ThreadComposer({
     setSlashQuery(null);
     return true;
   }
-
   function insertSkill(skill: AgentSkillCatalogEntry) {
     if (removeSlashQuery()) setSelectedSkill(skill);
   }
-
   function runSlashAction(action: SlashActionId) {
     if (removeSlashQuery()) onSlashAction(action);
   }
-
   const composerPillStyle = {
     width: 32,
     height: 32,
@@ -455,7 +475,6 @@ export function ThreadComposer({
   } as const;
   // Each control keeps the 44-point tap target iOS asks for around its 32-point circle.
   const pillHitSlop = (44 - composerPillStyle.width) / 2;
-
   // One line of text with its padding, as measured while the box is empty. The pills and attach
   // button centre on it: the bar can grow past 44 (font scale, Android text metrics), and a fixed
   // bottom margin would leave them high.
@@ -464,7 +483,6 @@ export function ThreadComposer({
   const stacked = recording || (Boolean(model) && wrapped);
   // Lines the controls up with a single line of text; under the text they center on each other.
   const pillInset = stacked ? 0 : (lineHeight - composerPillStyle.height) / 2;
-
   const canSend = Boolean(draft.trim()) || selectedSkill !== null || attachmentIds.length > 0;
   useEffect(() => {
     if (!sendAfterDictation || recording) return;
@@ -478,7 +496,6 @@ export function ThreadComposer({
     sendAfterDictation ||
     dictation.status === "transcribing" ||
     (!canSend && dictation.status === "idle");
-
   const enterToSend = useComposerHardwareEnterPreference();
   function onHardwareKey(key: string) {
     const action = resolveMentionPickerKey({
@@ -512,7 +529,6 @@ export function ThreadComposer({
         break;
     }
   }
-
   const sendButton = (
     <Pressable
       accessibilityRole="button"
@@ -536,7 +552,6 @@ export function ThreadComposer({
       </GlassSurface>
     </Pressable>
   );
-
   return (
     <>
       {mentionOptions.length ? (

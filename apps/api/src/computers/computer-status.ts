@@ -4,8 +4,11 @@ import {
   holdsUserControl,
   sandboxKindCapabilities,
 } from "@rakazo/adapters";
+
 import type { ComputerStatus } from "@rakazo/contracts";
+
 import { ACTIVE_RUN_STATUSES } from "@rakazo/core";
+
 import type { PrismaClient } from "@rakazo/db";
 
 /** What this bot is doing with its computer: which run holds it, and whether one waits for a person. */
@@ -87,7 +90,7 @@ export function toComputerStatus(
     holdsUserControl(computer, viewerId)
       ? computer.controlLeaseId
       : undefined;
-  const kind = computer?.kind ?? "fake";
+  const kind = computer ? computer.kind.trim() || "none" : "fake";
   const state =
     kind === "none"
       ? "stopped"

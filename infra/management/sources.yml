@@ -1,0 +1,28 @@
+apiVersion: 1
+datasources:
+  - name: Taskilo reports
+    uid: taskilo-reports
+    type: postgres
+    access: proxy
+    url: postgres:5432
+    user: $REPORT_USER
+    editable: false
+    jsonData:
+      database: $REPORT_DB
+      sslmode: disable
+      postgresVersion: 1600
+      maxOpenConns: 4
+    secureJsonData:
+      password: $REPORT_PASSWORD
+  - name: Availability
+    uid: taskilo-metrics
+    type: prometheus
+    access: proxy
+    url: http://metrics:9090
+    editable: false
+  - name: Operations logs
+    uid: taskilo-logs
+    type: loki
+    access: proxy
+    url: http://logs:3100
+    editable: false

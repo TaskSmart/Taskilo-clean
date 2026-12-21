@@ -1,123 +1,110 @@
 import { expect, test } from "@playwright/test";
-import type { PluginSubmission } from "@rakazo/contracts";
-import { captureScreenshot, completeOnboarding, makeAdmin, signup } from "../helpers/helpers";
+import type { PluginSubmission, PluginSubmissionReview } from "@rakazo/contracts";
+import { chooseOption } from "../helpers/helpers";
 
-const LOGO = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#888"/></svg>`;
-
-function submission(overrides: Partial<PluginSubmission>): PluginSubmission {
-  return {
-    id: "submission-notes",
-    email: "maker@example.test",
-    name: "Planning Notes",
-    website: "https://notes.example.test",
-    logo: "https://plugins.example.test/notes.svg",
-    source: "https://github.com/example/planning-notes",
-    description: "Plans your day from your calendar and notes.",
-    testing: "Connect the plugin, then ask a bot to plan tomorrow.\nIt should list three blocks.",
-    claim: null,
-    status: "pending",
-    reason: null,
-    createdAt: "2026-10-01T09:00:00.000Z",
-    reviewedAt: null,
-    ...overrides,
-  };
-}
-
-test("an admin reviews plugin submissions from the emailed admin link", async ({
-  page,
-}, testInfo) => {
-  const stamp = Date.now();
-  await signup(page, `plugin-admin-${stamp}@rakazo.test`, "password12", `Plugin Admin ${stamp}`);
-  await completeOnboarding(page);
-
-  let submissions = [
-    submission({}),
-    submission({
-      id: "submission-tasks",
-      name: "Task Board",
+for (const viewport of [
+  { width: 1440, height: 1000, theme: "light" },
+  { width: 390, height: 844, theme: "dark" },
+]) {
+  test(`owner reviews a pinned revision with a reason (${viewport.width})`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize(viewport);
+    const row: PluginSubmission = {
+      id: "fixture-submission",
+      revision: 4,
+      name: "Planning notes",
+      email: "author@example.test",
+      source: "https://github.com/example/planning-notes",
+      logo: "https://tracker.example.test/logo.svg",
       website: null,
-      source: "https://github.com/example/task-board",
-      description: "Tracks tasks across projects.",
-    }),
-    submission({
-      id: "submission-claim",
-      name: "Acme Tickets",
-      email: "owner@acme.example.test",
-      website: "https://acme.example.test",
-      logo: null,
-      source: null,
-      testing: null,
-      claim: "acme-tickets",
-      description: "",
-    }),
-  ];
-  const reviews: unknown[] = [];
-  await page.route("**/rpc/me", (route) => makeAdmin(route, "me"));
-  await page.route("**/rpc/bootstrap", (route) => makeAdmin(route, "bootstrap"));
-  await page.route("https://plugins.example.test/**", (route) =>
-    route.fulfill({ contentType: "image/svg+xml", body: LOGO }),
-  );
-  await page.route("**/rpc/marketplace/submissions", async (route) => {
-    const { status } = route.request().postDataJSON().json as { status: string };
-    await route.fulfill({
-      json: { json: submissions.filter((row) => row.status === status) },
+      claim: null,
+      description: "<script>Literal submission description</script>",
+      testing: "Use fixture data without credentials.",
+      status: "pending",
+      reason: null,
+      createdAt: "2026-11-15T00:00:00Z",
+      reviewedAt: null,
+    };
+    const mutations: PluginSubmissionReview[] = [],
+      external: string[] = [];
+    page.on("request", (request) => {
+      if (/^https?:/.test(request.url()) && !request.url().startsWith("http://127.0.0.1:"))
+        external.push(request.url());
+    });
+    await page.route("**/api/auth/get-session*", (route) =>
+      route.fulfill({
+        json: {
+          user: {
+            id: "fixture-user",
+            email: "owner@example.test",
+            name: "Owner",
+            emailVerified: true,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+          session: {
+            id: "fixture-session",
+            userId: "fixture-user",
+            token: "fixture-token",
+            expiresAt: "2099-01-01T00:00:00Z",
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+        },
+      }),
+    );
+    await page.route("/rpc/**", async (route) => {
+      expect(route.request().headers()["x-rakazo-space-id"]).toBe("fixture-space");
+      const path = new URL(route.request().url()).pathname.slice(5),
+        input = route.request().postDataJSON()?.json;
+      let result: unknown;
+      if (path === "me") result = { isDeploymentOwner: true };
+      else if (path === "marketplace/submissions")
+        result = input.status === row.status ? [row] : [];
+      else if (path === "marketplace/review") {
+        expect(input.revision).toBe(row.revision);
+        mutations.push(input);
+        row.revision++;
+        row.status = input.decision === "approve" ? "approved" : "rejected";
+        row.reason = input.reason ?? null;
+        result = row;
+      } else throw new Error(`Unexpected RPC ${path}`);
+      await route.fulfill({ json: { json: result } });
+    });
+    await page.goto(`/e2e/fixtures/plugin-submissions.html?theme=${viewport.theme}`);
+    await expect(page.getByText(row.description, { exact: true })).toBeVisible();
+    await page.getByText("Testing", { exact: true }).click();
+    await expect(page.getByText(row.testing!, { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Reject", exact: true }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(
+      page.getByRole("dialog").getByRole("button", { name: "Reject", exact: true }),
+    ).toBeDisabled();
+    await page
+      .getByRole("textbox", { name: "Reason", exact: true })
+      .fill("Please document the requested permissions.");
+    await page.getByRole("dialog").getByRole("button", { name: "Reject", exact: true }).click();
+    await expect(page.getByText("No submissions", { exact: true })).toBeVisible();
+    await expect(page.locator('[data-slot="dialog-content"]')).toHaveCount(0);
+    expect(mutations).toEqual([
+      {
+        id: row.id,
+        revision: 4,
+        decision: "reject",
+        reason: "Please document the requested permissions.",
+      },
+    ]);
+    await chooseOption(page.getByRole("combobox", { name: "Plugin submissions" }), "Rejected");
+    await expect(page.getByText(row.reason!, { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    expect(external).toEqual([]);
+    await page.screenshot({
+      path: testInfo.outputPath(`review-${viewport.width}.png`),
+      fullPage: true,
     });
   });
-  await page.route("**/rpc/marketplace/review", async (route) => {
-    const input = route.request().postDataJSON().json as {
-      id: string;
-      decision: "approve" | "reject";
-      reason?: string;
-    };
-    reviews.push(input);
-    submissions = submissions.map((row) =>
-      row.id === input.id
-        ? {
-            ...row,
-            status: input.decision === "approve" ? "approved" : "rejected",
-            reason: input.reason ?? null,
-            reviewedAt: "2026-10-02T09:00:00.000Z",
-          }
-        : row,
-    );
-    await route.fulfill({ json: { json: submissions.find((row) => row.id === input.id) } });
-  });
-
-  await page.goto("/admin/plugins");
-  const panel = page.getByTestId("plugin-submissions");
-  const rows = panel.getByTestId("plugin-submission");
-  await expect(rows).toHaveCount(3);
-  await expect(rows.first()).toContainText("github.com/example/planning-notes");
-  const claim = panel.getByRole("listitem", { name: "Acme Tickets" });
-  await expect(claim).toContainText("rakazo.com/integrations/acme-tickets");
-  await expect(claim.getByRole("button", { name: "Testing" })).toHaveCount(0);
-  await expect(rows.first()).toContainText("maker@example.test");
-  await rows.first().getByRole("button", { name: "Testing" }).click();
-  await expect(rows.first()).toContainText("It should list three blocks.");
-  await captureScreenshot(page, testInfo, "admin-plugin-submissions");
-
-  const tasks = panel.getByRole("listitem", { name: "Task Board" });
-  await tasks.getByRole("button", { name: "Reject", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Reject Task Board" });
-  const reject = dialog.getByRole("button", { name: "Reject", exact: true });
-  await expect(reject).toBeDisabled();
-  await dialog.getByRole("textbox", { name: "Reason" }).fill("The repository has no manifest.");
-  await captureScreenshot(page, testInfo, "admin-plugin-submission-reject");
-  await reject.click();
-  await expect(dialog).toHaveCount(0);
-  await expect(rows).toHaveCount(2);
-
-  await rows.first().getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(rows).toHaveCount(1);
-  await claim.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(panel.getByText("No submissions", { exact: true })).toBeVisible();
-  expect(reviews).toEqual([
-    { id: "submission-tasks", decision: "reject", reason: "The repository has no manifest." },
-    { id: "submission-notes", decision: "approve" },
-    { id: "submission-claim", decision: "approve" },
-  ]);
-
-  await panel.getByRole("tab", { name: "Rejected" }).click();
-  await expect(rows).toHaveCount(1);
-  await expect(rows.first()).toContainText("The repository has no manifest.");
-});
+}

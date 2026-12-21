@@ -354,9 +354,7 @@ describePostgres("team-chat conversation previews (PostgreSQL)", () => {
             create: {
               spaceId: input.spaceId,
               userId,
-              ...(input.unread
-                ? { reads: { create: { spaceId: input.spaceId, userId, unread: true } } }
-                : {}),
+              ...(input.unread ? { reads: { create: { userId, unread: true } } } : {}),
             },
           },
         },
@@ -466,7 +464,7 @@ describePostgres("team-chat conversation previews (PostgreSQL)", () => {
       "listForSpaces",
       () =>
         runAsSystem("space navigation across the member's Spaces", () =>
-          createExternalConversationRepos(prisma).listForSpaces([spaceA, spaceB], userId),
+          createExternalConversationRepos(prisma).listForSpaces(actorA, [spaceA, spaceB]),
         ),
     );
     const perConversation = new Map<string, number>();
@@ -510,7 +508,7 @@ describePostgres("team-chat conversation previews (PostgreSQL)", () => {
     const { result, messageRowCount, messageStatements, externalRowCount, external } =
       await measured("listForSpaces empty", () =>
         runAsSystem("space navigation across the member's Spaces", () =>
-          createExternalConversationRepos(prisma).listForSpaces([], userId),
+          createExternalConversationRepos(prisma).listForSpaces(actorA, []),
         ),
       );
     expect(result).toEqual([]);

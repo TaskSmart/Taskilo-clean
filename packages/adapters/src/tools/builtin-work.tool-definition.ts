@@ -1,5 +1,6 @@
 import type { ConnectorTool } from "@rakazo/adapter-kit";
 import {
+  ROUTINE_WATCH_MIN_MINUTES,
   TICKET_COMMENT_MAX_LENGTH,
   TICKET_DESCRIPTION_MAX_LENGTH,
   TICKET_PRIORITIES,
@@ -17,7 +18,7 @@ const scheduleCreateProperties = {
   prompt: {
     type: "string",
     description:
-      'Concrete steps for when the schedule fires: what to use, what to extract, and how to report. Name the connected plugin tools to call when one covers the data (e.g. GITHUB_LIST_RELEASES for owner/repo), preferring them over the computer browser or web search; for a website without one, describe the pages and actions to take in the computer\'s browser. Write the prompt so it makes sense without this chat. It runs in new circumstances: write the user\'s lasting request in full, keeping every standing item and preference, including their swap and skip rules. A decision that only fit this time, such as an item swapped or skipped because it was out of stock or anything the user said "this week" or "this time" about, becomes a condition, never a permanent change ("skip sourdough if it is out of stock", not "skip sourdough").',
+      'Give concrete steps, data to extract, and how to report. Prefer plugin tools over computer browser or web search. Name the connected tool (e.g. GITHUB_LIST_RELEASES for owner/repo). For other websites, specify pages and browser actions. Make the prompt self-contained. Keep every standing request, preference, swap and skip rule. A decision that only fit this time, such as an item swapped or skipped because it was out of stock or anything the user said "this week" or "this time" about, becomes a condition, never a permanent change ("skip sourdough if it is out of stock", not "skip sourdough").',
   },
   timezone: { type: "string", description: "IANA timezone (default: the user's timezone)." },
   inChat: {
@@ -34,6 +35,16 @@ const scheduleTimingNames = [...SCHEDULE_TIMING_FIELDS, "watch"] as const;
  */
 const blankScheduleTiming = {
   anyOf: [{ type: "null" }, { type: "string", pattern: "^\\s*$" }],
+};
+
+const mcpEventSpec = {
+  type: "object",
+  properties: {
+    serverId: { type: "string" },
+    name: { type: "string" },
+    arguments: { type: "object" },
+  },
+  required: ["serverId", "name"],
 };
 
 const scheduleTimingSpecs = {
@@ -59,38 +70,44 @@ const scheduleTimingSpecs = {
   watch: {
     type: "object",
     description:
-      'Run when something changes; quiet checks use no model. everyMinutes: 5–1440 (default 15). Do not combine watch with cron/every/startAt. files: computer paths. command: shell command in your folder, repeated without per-run approval; compare its output. tool: read-only connected tool + args; an arg {{today}} or {{today+2d}} is that date. http: public HTTPS url, GET only; no headers, auth, body or redirects. Prefer tool/http for network checks: no computer; files/command wake it. Watch one named resource, not a whole account. For JSON lists, track names the identity then changed fields: mail search ["id"], Drive folder ["id","modifiedTime"], ClickUp list ["id","date_updated"].',
+      'Run when something changes; quiet checks use no model. everyMinutes: 5–1440 (default 15). Do not combine watch with cron/every/startAt. files: computer paths. command: shell command in your folder, repeated without per-run approval; compare its output. tool: read-only connected tool + args; an arg {{today}} or {{today+2d}} is that date. http: public HTTPS url, GET only; no headers, auth, body or redirects. mcp: use find_tool for schedule_events to discover and select a connected event. Prefer tool/http/mcp for network checks: no computer; files/command wake it. Watch one named resource, not a whole account. For JSON lists, track names the identity then changed fields: mail search ["id"], Drive folder ["id","modifiedTime"], ClickUp list ["id","date_updated"]. Use contains or where to match a changed item.',
     properties: {
-      kind: { type: "string", enum: ["files", "command", "tool", "http"] },
+      kind: { type: "string", enum: ["files", "command", "tool", "http", "mcp"] },
       paths: { type: "array", items: { type: "string" } },
       command: { type: "string" },
       url: { type: "string" },
       tool: { type: "string" },
       args: { type: "object" },
+      mcpEvent: mcpEventSpec,
       track: {
         type: "array",
         items: { type: "string" },
         description:
           "For JSON: identity field, then fields whose changes count. Other fields are ignored. HTTP watches detect changes only; other kinds can name changed items.",
       },
-      everyMinutes: { type: "number" },
+      everyMinutes: { type: "integer", minimum: ROUTINE_WATCH_MIN_MINUTES, maximum: 1440 },
       loud: {
         type: "boolean",
         description: "Also post 'No changes' in chat on quiet checks.",
       },
+      contains: { type: "array", items: { type: "string" } },
+      where: { type: "object" },
     },
     required: ["kind"],
   },
 };
 
-/** Events that start the routine besides its timing, or instead of it. */
+/**
+ * Events that start the routine besides its timing, or instead of it. Each is a bare value or an
+ * object adding what narrows it, which the description states once instead of a schema per form.
+ */
 const routineEventsSpec = {
   type: "object",
   properties: {
-    webhook: { type: "boolean" },
-    git: { type: "boolean" },
-    chat: { type: "string" },
-    email: { type: "string", enum: ["owner", "domain"] },
+    webhook: {},
+    git: {},
+    chat: {},
+    email: { anyOf: [{ type: "string", enum: ["owner", "domain"] }, { type: "object" }] },
   },
   additionalProperties: false,
 };
@@ -341,8 +358,18 @@ export const workTools: ConnectorTool[] = [
   {
     name: "schedule_create",
     description:
-      'Create a reminder or recurring job for this bot. Use for "remind me in 10 minutes" or "every morning send a joke". Repeats: cron or every/unit (min 1 minute), optionally from startAt and until endAt, when it is deleted; for a limited stretch, one routine with endAt, not one per run. One-shot: runAt, delayMinutes, or delaySeconds. A repeating job carries out the user\'s lasting request each time, not a copy of what was decided today. inChat true only when each run continues work this chat is doing, such as updating a draft or plan written here or fixing something started here; it then waits for work under way here. Otherwise false: it runs on time, seeing this chat\'s latest messages and its own earlier results. on: run on events too, or only (no timing); each run receives the event: webhook, git (a GitHub repo webhook the user adds with the routine URL and key; needs no connected app), chat (your connected chat app, by name), email (to your address from the owner or their domain).',
+      'Create a reminder or recurring job for this bot. Use for "remind me in 10 minutes" or "every morning send a joke". Repeats: cron or every/unit (min 1 minute), optionally from startAt and until endAt, when it is deleted; for a limited stretch, one routine with endAt, not one per run. One-shot: runAt, delayMinutes, or delaySeconds. A repeating job carries out the user\'s lasting request each time, not a copy of what was decided today. inChat true only when each run continues work this chat is doing, such as updating a draft or plan written here or fixing something started here; it then waits for work under way here. Otherwise false: it runs on time, seeing this chat\'s latest messages and its own earlier results. on: run on events too, or only (no timing); each run receives the event: webhook, git (a GitHub repo webhook the user adds with the routine URL and key; needs no connected app), chat (your connected chat app, by name), email (to your address from the owner or their domain). Narrow each trigger with contains (phrases) or where (named fields).',
     inputSchema: scheduleCreateInputSchema,
+  },
+  {
+    name: "schedule_events",
+    description:
+      "Discover connected MCP events for a routine. Omit serverId to list sources. Pass serverId to list events, or serverId and event to get the event's argument schema. Use the source id and event name in watch.mcpEvent.",
+    readOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: { serverId: { type: "string" }, event: { type: "string" } },
+    },
   },
   {
     name: "schedule_list",
@@ -352,7 +379,7 @@ export const workTools: ConnectorTool[] = [
   {
     name: "schedule_update",
     description:
-      "Edit one of this bot's schedules, or another bot's by bot_id or exact bot_name, by routineId instead of cancelling and recreating it. Send only what changes. Timing fields replace the current timing; startAt alone moves the next run of the current repeat. active false pauses it. The result's changes lists each field that changed with its before and after; the prompt is returned only there. A watch has no timing fields; everyMinutes changes how often it checks. on replaces the routine's events; {} removes them.",
+      "Edit one of this bot's schedules, or another bot's by bot_id or exact bot_name, by routineId instead of cancelling and recreating it. Send only what changes. Timing fields replace the current timing; startAt alone moves the next run of the current repeat. active false pauses it. The result's changes lists each field that changed with its before and after; the prompt is returned only there. A watch has no timing fields; everyMinutes changes how often it checks. mcpEvent replaces the source, event, and arguments of an existing MCP watch. on replaces the routine's events; {} removes them.",
     inputSchema: {
       type: "object",
       properties: {
@@ -369,10 +396,11 @@ export const workTools: ConnectorTool[] = [
         delaySeconds: scheduleTimingSpecs.delaySeconds,
         everyMinutes: {
           type: "integer",
-          minimum: 5,
+          minimum: ROUTINE_WATCH_MIN_MINUTES,
           maximum: 1440,
           description: "A watch's check interval in minutes.",
         },
+        mcpEvent: mcpEventSpec,
         on: optionalRoutineEvents,
         ...otherBotRoutineProperties,
       },

@@ -1,5 +1,6 @@
 import { ph } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
+import { useBotAvatarPreview } from "@rakazo/chat-ui/hooks";
 import type { Bot, BotAvatarSet, ComputerMode, ThinkingLevel } from "@rakazo/contracts";
 import {
   BOT_DESCRIPTION_MAX_LENGTH,
@@ -9,6 +10,7 @@ import {
 } from "@rakazo/contracts";
 import {
   botLookState,
+  botLookWithTaskiloType,
   botModelState,
   DEFAULT_BOT_AVATAR_COLOR,
   MODEL_SEARCH_THRESHOLD,
@@ -38,28 +40,48 @@ import {
   SettingsRow,
   SettingsSwitch,
 } from "../components/settings/settings-group";
+
 import { GrowingTextInput } from "../components/ui/growing-text-input";
+
 import type { MenuPickerChoice } from "../components/ui/menu-picker";
+
 import { MenuPicker, MenuPickerMenu } from "../components/ui/menu-picker";
+
 import { Chevron } from "../components/ui/row-accessories";
+
 import type { MobileModel, MobileModelCredential } from "../lib/api/mobile-types";
+
 import { errorText } from "../lib/api/user-error";
+
 import { botReadsIn, useBotSetting, useNotifyOnFinish } from "../lib/bots/bot-setting";
+
 import { CallKeyboardContext } from "../lib/calls/call-keyboard-context";
+
 import { COMPUTER_LIFECYCLE_TIMEOUT_MS } from "../lib/computers/computer";
+
 import { useDateLocale } from "../lib/i18n/i18n";
+
 import { useSideInsets } from "../lib/layout/side-insets";
+
 import { native, useMobileTokens } from "../lib/native/native";
+
 import { formRead, rpcQuery, useSave } from "../lib/query/query";
+
 import { useScreenQuery } from "../lib/query/screen-query";
+
 import { notifyConversationCleared } from "../lib/thread/conversation-cleared";
+
 import { deviceVoices, setVoiceForBot, voiceForBot, voiceLabel } from "../lib/voice/bot-voices";
+
 import { loadDeviceVoiceEnabled } from "../lib/voice/device-voice";
+
 import { stopVoicePlayback } from "../lib/voice/voice";
 
 /** Keyed by the bot, so nothing edited or saving for one bot reaches another opened in place. */
 export default function BotSettingsScreen() {
-  const { botId } = useLocalSearchParams<{ botId: string }>();
+  const { botId } = useLocalSearchParams<{
+    botId: string;
+  }>();
   return <BotSettings key={botId} />;
 }
 
@@ -74,7 +96,11 @@ function BotSettings() {
     botId,
     model: pickedModel,
     focus,
-  } = useLocalSearchParams<{ botId: string; model?: string; focus?: string }>();
+  } = useLocalSearchParams<{
+    botId: string;
+    model?: string;
+    focus?: string;
+  }>();
   const scrollRef = useRef<ScrollViewInstance>(null);
   const modelY = useRef(0);
   const botQuery = useScreenQuery(formRead(rpcQuery("bots/get", { botId })), {
@@ -88,6 +114,7 @@ function BotSettings() {
   const [computerMode, setComputerMode] = useState<ComputerMode>("team");
   const [avatarSet, setAvatarSet] = useState<BotAvatarSet>("organic");
   const [avatarOpen, setAvatarOpen] = useState(false);
+  const avatarPreview = useBotAvatarPreview();
   const [advancedOpen, setAdvancedOpen] = useState(focus === "model" || pickedModel !== undefined);
   const [modelKey, setModelKey] = useState("");
   const [thinkingLevel, setThinkingLevel] = useState("");
@@ -124,7 +151,6 @@ function BotSettings() {
   const savedVoiceId = useRef<string | undefined>(undefined);
   const voiceChoice = useRef(0);
   const [voiceError, setVoiceError] = useState<string | null>(null);
-
   const saveFailed = (failure: Error) => setError(errorText(failure, t`Could not save bot`));
   const nameSetting = useBotSetting(botId, "name", bot?.name ?? "", {
     onFailed: (failure) => setError(errorText(failure)),
@@ -151,7 +177,6 @@ function BotSettings() {
     dailyCheckIns.pending ||
     crossSpace.pending ||
     fleet.pending;
-
   // The form starts from the bot as read; a later read moves only the fields not edited since.
   const baseline = useRef<Bot | null>(null);
   useEffect(() => {
@@ -168,7 +193,9 @@ function BotSettings() {
     follow(setAvatarSet, (from) => resolveBotAvatarSet(from.avatarSet));
     follow(setComputerMode, (from) => from.computerMode);
     follow(setModelKey, (from) =>
-      from.modelProvider && from.modelId ? modelOptionKey(from.modelProvider, from.modelId) : "",
+      from.modelProvider && from.modelId
+        ? modelOptionKey(from.modelProvider, from.modelId, from.modelCredentialId)
+        : "",
     );
     follow<string>(setThinkingLevel, (from) => from.thinkingLevel ?? "");
     follow(setAutoSpeak, (from) => from.autoSpeak);
@@ -177,13 +204,12 @@ function BotSettings() {
         (current?.botId === next.id ? current : null) ?? {
           botId: next.id,
           readAloud: next.autoSpeak,
-          dailyCheckIns: next.dailyCheckIns === false,
+          dailyCheckIns: typeof next.dailyCheckIns === "boolean",
           crossSpaceCommunication: next.crossSpaceCommunication === false,
           fleetManagement: !next.fleetManagement,
         },
     );
   }, [botQuery.data]);
-
   // Read each render, so model names follow a change of language.
   const modelState = botModelState({
     credentials,
@@ -201,23 +227,19 @@ function BotSettings() {
     savedModelKey,
     savedThinkingLevel,
   } = modelState;
-
   const thinkingChoices: MenuPickerChoice[] = thinkingOptions.map((level) => ({
     key: level,
     label: thinkingLevelLabel(level),
   }));
-
   useEffect(() => {
     if (focus === "model") setAdvancedOpen(true);
   }, [focus]);
-
   function selectModel(key: string) {
     const saved = savedModelKey(key);
     if (saved === selectedModelKey) return;
     setModelKey(saved);
     setThinkingLevel("");
   }
-
   // The searchable model list hands its pick back as a one-shot route param.
   useEffect(() => {
     if (pickedModel === undefined) return;
@@ -225,19 +247,16 @@ function BotSettings() {
     setAdvancedOpen(true);
     selectModel(pickedModel);
   }, [pickedModel]);
-
   function applyVoices(available: Voice[], assigned: string | undefined) {
     setVoices(available);
     savedVoiceId.current = assigned;
     setVoiceId(assigned);
     setVoiceError(null);
   }
-
   function failVoices() {
     setVoices([]);
     setVoiceError(t`Could not load voices`);
   }
-
   useFocusEffect(
     useCallback(() => {
       let current = true;
@@ -253,7 +272,6 @@ function BotSettings() {
       };
     }, []),
   );
-
   useEffect(() => {
     if (!botId || !deviceVoiceEnabled) return;
     let current = true;
@@ -270,7 +288,6 @@ function BotSettings() {
       current = false;
     };
   }, [botId, deviceVoiceEnabled, t]);
-
   async function chooseVoice(voice: Voice) {
     if (!botId) return;
     // Picking a voice cuts off a reply in progress before the sample starts.
@@ -303,10 +320,8 @@ function BotSettings() {
       // The choice is already saved. A sample that cannot play is not a failed save.
     }
   }
-
   const currentVoice = voices.find((voice) => voice.identifier === voiceId);
   const currentVoiceLabel = currentVoice ? voiceLabel(currentVoice) : t`Default`;
-
   async function retryDeviceVoices() {
     if (!botId) return;
     try {
@@ -316,9 +331,14 @@ function BotSettings() {
       failVoices();
     }
   }
-
   const restoring = useSave({
-    save: async (input: { versionId: string; expectedInstructions: string }, send) => {
+    save: async (
+      input: {
+        versionId: string;
+        expectedInstructions: string;
+      },
+      send,
+    ) => {
       const reads = botReadsIn(botId);
       reads.patch(await send("bots/restoreInstructions", { botId, ...input }));
     },
@@ -337,6 +357,7 @@ function BotSettings() {
         color?: string;
         avatarSet?: BotAvatarSet;
         modelProvider?: string | null;
+        modelCredentialId?: string | null;
         modelId?: string | null;
         thinkingLevel?: ThinkingLevel | null;
         autoSpeak?: boolean;
@@ -349,11 +370,13 @@ function BotSettings() {
       if (color !== bot.color) update.color = color;
       if (avatarSet !== resolveBotAvatarSet(bot.avatarSet)) update.avatarSet = avatarSet;
       const modelChanged =
+        (selected?.credentialId ?? null) !== (bot.modelCredentialId ?? null) ||
         (selected?.provider ?? null) !== (bot.modelProvider ?? null) ||
         (selected?.modelId ?? null) !== (bot.modelId ?? null);
       const thinkingChanged = (thinkingLevel || null) !== (bot.thinkingLevel ?? null);
       if (modelChanged) {
         update.modelProvider = selected?.provider ?? null;
+        update.modelCredentialId = selected?.credentialId ?? null;
         update.modelId = selected?.modelId ?? null;
       }
       if (modelMetaReady && (modelChanged || thinkingChanged)) {
@@ -384,7 +407,7 @@ function BotSettings() {
   });
   const pending = saving.pending || restoring.pending;
   function save() {
-    if (!botId || !bot || pending || settingsSaving) return;
+    if (!botId || !bot || pending || settingsSaving || restoring.isRunning()) return;
     setError(null);
     saving.run();
   }
@@ -404,7 +427,6 @@ function BotSettings() {
     onFailed: (failure) => setError(errorText(failure)),
     closesScreen: true,
   });
-
   const dirty =
     bot &&
     (description.trim() !== (bot.description ?? "") ||
@@ -413,10 +435,10 @@ function BotSettings() {
       avatarSet !== resolveBotAvatarSet(bot.avatarSet) ||
       computerMode !== bot.computerMode ||
       autoSpeak !== bot.autoSpeak ||
+      (selectedModel?.credentialId ?? null) !== (bot.modelCredentialId ?? null) ||
       (selectedModel?.provider ?? null) !== (bot.modelProvider ?? null) ||
       (selectedModel?.modelId ?? null) !== (bot.modelId ?? null) ||
       (thinkingLevel || null) !== (bot.thinkingLevel ?? null));
-
   const hasVoiceMenu = !voiceError && voices.length > 1;
   const voiceRowContent = (
     <SettingsRow
@@ -458,7 +480,6 @@ function BotSettings() {
   ) : (
     voiceRowContent
   );
-
   return (
     <>
       <Stack.Screen options={glassHeaderOptions(t`Chat settings`)} />
@@ -676,7 +697,7 @@ function BotSettings() {
                               text: t`Restore`,
                               onPress: () => {
                                 setError(null);
-                                if (saving.pending) return;
+                                if (saving.isRunning()) return;
                                 restoring.run({
                                   versionId,
                                   expectedInstructions: bot.instructions ?? "",
@@ -784,10 +805,27 @@ function BotSettings() {
             style={{ backgroundColor: tokens.background }}
           >
             <NativeActionButton label={t`Done`} onPress={() => setAvatarOpen(false)} />
+            {bot ? (
+              <View style={{ alignItems: "center" }}>
+                <BotAvatar
+                  color={color}
+                  identity={bot.id}
+                  avatarSet={avatarSet}
+                  size={96}
+                  activity="idle"
+                  previewReplyBeat={avatarPreview.beat}
+                />
+              </View>
+            ) : null}
             {bot && botLookState(color).photo ? (
               <Pressable
                 accessibilityRole="button"
-                onPress={() => setColor(botLookState(bot.color).color)}
+                onPress={() => {
+                  const next = botLookState(bot.color).color;
+                  const nextLook = avatarSet === "rakazo" ? botLookWithTaskiloType(next) : next;
+                  setColor(nextLook);
+                  avatarPreview.play(nextLook);
+                }}
                 style={{ marginTop: 12 }}
               >
                 <Text style={{ color: tokens.mutedForeground, fontSize: 15 }}>
@@ -795,25 +833,21 @@ function BotSettings() {
                 </Text>
               </Pressable>
             ) : null}
-            <MenuPicker
-              label={t`Icon set`}
-              choices={[
-                { key: "organic", label: t`Original` },
-                { key: "rakazo", label: t`Rakazo` },
-              ]}
-              value={avatarSet}
-              onChange={(next) => {
-                setAvatarSet(resolveBotAvatarSet(next));
-                setColor((current) => botLookState(current).color);
-              }}
-              plain
-            />
             {bot ? (
               <BotLookPicker
                 value={color}
-                identity={bot.id}
                 avatarSet={avatarSet}
-                onChange={(next) => setColor(next)}
+                onAvatarSetChange={(set) => {
+                  const nextColor = botLookState(color).color;
+                  const nextLook = set === "rakazo" ? botLookWithTaskiloType(nextColor) : nextColor;
+                  setAvatarSet(set);
+                  setColor(nextLook);
+                  avatarPreview.play(nextLook);
+                }}
+                onChange={(next) => {
+                  setColor(next);
+                  avatarPreview.play(next);
+                }}
               />
             ) : null}
           </ScrollView>
@@ -824,6 +858,7 @@ function BotSettings() {
 }
 
 const NO_MODELS: MobileModel[] = [];
+
 const NO_CREDENTIALS: MobileModelCredential[] = [];
 
 const styles = StyleSheet.create({

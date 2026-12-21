@@ -1,9 +1,15 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+
 import type * as FsPromises from "node:fs/promises";
+
 import { writeFile } from "node:fs/promises";
+
 import { tmpdir } from "node:os";
+
 import { delimiter, join } from "node:path";
+
 import { fileURLToPath } from "node:url";
+
 import type {
   Api,
   AssistantMessage,
@@ -12,40 +18,71 @@ import type {
   Model,
   MutableModels,
 } from "@earendil-works/pi-ai";
+
+import { normalizeContext } from "@earendil-works/pi-ai";
+
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
+
 import type { AgentRunRequest, AgentRuntime, AgentRuntimeEvent } from "@rakazo/adapter-kit";
+
 import { normalizeRunError } from "@rakazo/core";
+
 import type { PrismaClient } from "@rakazo/db";
+
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
 import {
   PERSONAL_CLI_BILLING_REFUSAL,
   PERSONAL_CLI_SHARED_REFUSAL,
   personalCliAccessCheck,
 } from "../../../cli-models/personal-access.js";
+
 import { cliModelRuntime } from "../../../cli-models/runtime.js";
+
 import { hostCredentialSource, resolveDeploymentModel } from "../../../models/deployment-model.js";
-import { knownModelImageInput, modelAcceptsImageInput } from "../../../models/model-vision.js";
+
+import { modelAcceptsImageInput } from "../../../models/model-vision.js";
+
 import { listPiCatalog } from "../../../runtime/pi/models/pi-models.js";
+
 import { resolveRuntimeModel } from "../../../runtime/pi/pi-runtime-models.js";
+
 import { scopedRuntimeModels } from "../../../runtime/pi/pi-runtime-scope.js";
+
 import { normalizePiUsage } from "../../../runtime/pi/usage/pi-usage.js";
+
 import {
   CLAUDE_CODE_NOT_INSTALLED_ERROR,
   CLAUDE_CODE_SIGNED_OUT_ERROR,
   claudeCodeEnv,
 } from "./cli.js";
+
 import {
   CLAUDE_CODE_PROVIDER_ID,
   claudeCodeProvider,
   registerClaudeCodeProvider,
 } from "./provider.js";
 
+import { claudeCodeFrames } from "./stream.js";
+
 vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof FsPromises>();
   return { ...original, writeFile: vi.fn(original.writeFile) };
 });
 
-const FAKE_CLI = fileURLToPath(new URL("./fake-cli.test-support.mjs", import.meta.url));
+const fixtureDirs: string[] = [];
+
+afterAll(() => {
+  for (const dir of fixtureDirs) rmSync(dir, { recursive: true, force: true });
+});
+
+const testFileUrl = import.meta.url;
+
+const FAKE_CLI = fileURLToPath(new URL("./fake-cli.test-support.mjs", testFileUrl));
+
+// Each test starts with no host CLI on PATH. Fixtures use an absolute Node executable.
+beforeEach(() => vi.stubEnv("PATH", ""));
+
 const MODEL_ID = "claude-sonnet-5";
 
 // Server secrets that must never reach the CLI. Fake values, checked for below.
@@ -70,6 +107,7 @@ const tools = [
     },
   },
 ];
+
 const hello: Context = {
   systemPrompt: "You are a helpful bot.",
   messages: [{ role: "user", content: "Hi", timestamp: 1 }],
@@ -77,6 +115,7 @@ const hello: Context = {
 };
 
 let models: MutableModels;
+
 let model: Model<Api>;
 
 function configureProvider(accessCheck: (() => Promise<string | undefined>) | undefined) {
@@ -86,7 +125,8 @@ function configureProvider(accessCheck: (() => Promise<string | undefined>) | un
 
 /** Puts a fake `claude` first on PATH; it records what it was started with. */
 function fakeClaude(scenario: string) {
-  const dir = mkdtempSync(join(tmpdir(), "rakazo-fake-claude-"));
+  const dir = mkdtempSync(join(tmpdir(), "taskilo-fake-claude-"));
+  fixtureDirs.push(dir);
   const record = join(dir, "record.json");
   writeFileSync(
     join(dir, "claude"),
@@ -101,26 +141,51 @@ function fakeClaude(scenario: string) {
     read: () =>
       JSON.parse(readFileSync(record, "utf8")) as {
         args: string[];
+        pid: number;
         env: Record<string, string>;
         cwd: string;
         cwdEntries: string[];
         cwdMode: number;
         system: string;
         frames: unknown[];
-        tools: { init?: { protocolVersion?: string }; tools: unknown[]; call?: unknown };
+        tools: {
+          init?: {
+            protocolVersion?: string;
+          };
+          tools: unknown[];
+          call?: unknown;
+        };
       },
-    /** Whether the fake was still running well after the reply ended. */
+    /** Poll actual process exit, rather than assuming token delivery precedes a timer. */
     survived: async () => {
-      await new Promise((resolve) => setTimeout(resolve, 1_200));
-      return existsSync(`${record}.survived`);
+      const { pid } = JSON.parse(readFileSync(record, "utf8")) as {
+        pid: number;
+      };
+      const alive = () => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+          throw error;
+        }
+      };
+      await vi.waitUntil(() => !alive(), { timeout: 3000, interval: 20 });
+      return alive();
     },
   };
 }
 
 async function run(
   context: Context,
-  options: { signal?: AbortSignal; onEvent?: (event: AssistantMessageEvent) => void } = {},
-): Promise<{ events: AssistantMessageEvent[]; message: AssistantMessage }> {
+  options: {
+    signal?: AbortSignal;
+    onEvent?: (event: AssistantMessageEvent) => void;
+  } = {},
+): Promise<{
+  events: AssistantMessageEvent[];
+  message: AssistantMessage;
+}> {
   const stream = models.streamSimple(model, context, { signal: options.signal, reasoning: "high" });
   const events: AssistantMessageEvent[] = [];
   for await (const event of stream) {
@@ -138,15 +203,18 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
     vi.stubEnv("PI_DEFAULT_MODEL", MODEL_ID);
     vi.stubEnv("PI_DEFAULT_CREDENTIALS", "host");
   };
+
   beforeAll(() => {
     stubServerEnv();
     models = registerClaudeCodeProvider(builtinModels(), { modelId: MODEL_ID });
     model = models.getModel(CLAUDE_CODE_PROVIDER_ID, MODEL_ID)!;
   });
+
   beforeEach(() => {
     stubServerEnv();
     configureProvider(async () => undefined);
   });
+
   afterAll(() => {
     configureProvider(undefined);
     vi.unstubAllEnvs();
@@ -166,7 +234,6 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
   it("streams a reply from the signed-in CLI", async () => {
     const cli = fakeClaude("reply");
     const { events, message } = await run(hello);
-
     expect(message.stopReason).toBe("stop");
     expect(message.content).toEqual([
       { type: "thinking", thinking: "Let me think.", thinkingSignature: "sig-1" },
@@ -194,13 +261,12 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
       "text_end",
       "done",
     ]);
-
     const record = cli.read();
     expect(record.system).toBe("You are a helpful bot.");
     expect(record.frames).toEqual([
       { type: "user", message: { role: "user", content: [{ type: "text", text: "Hi" }] } },
     ]);
-    // The inventory server lists Rakazo's tools and never runs one.
+    // The inventory server lists Taskilo's tools and never runs one.
     expect(record.tools.init?.protocolVersion).toBe("2025-06-18");
     expect(record.tools.tools).toEqual([
       { name: "lookup", description: tools[0]!.description, inputSchema: tools[0]!.parameters },
@@ -211,7 +277,6 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
   it("admits and forwards image input outside a runtime scope", async () => {
     vi.stubEnv("PI_DEFAULT_PROVIDER", "openrouter");
     expect(scopedRuntimeModels()).toBeUndefined();
-    expect(knownModelImageInput(CLAUDE_CODE_PROVIDER_ID, MODEL_ID)).toBe(true);
     expect(modelAcceptsImageInput(CLAUDE_CODE_PROVIDER_ID, MODEL_ID)).toBe(true);
     const cli = fakeClaude("reply");
     const image = { type: "image" as const, mimeType: "image/png", data: "aW1hZ2U=" };
@@ -241,7 +306,6 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
     await run(hello);
     const { args, cwdEntries, cwdMode } = cli.read();
     const value = (flag: string) => args[args.indexOf(flag) + 1];
-
     expect(args.slice(0, 5)).toEqual([
       "-p",
       "--input-format",
@@ -305,7 +369,6 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
       await run({ ...hello, messages: [...hello.messages, reply, result] });
       const { args, frames } = second.read();
       const value = (flag: string) => args[args.indexOf(flag) + 1];
-
       expect(value("--resume")).toBe(firstSession);
       // The reply is sent again, so the CLI's refusals to run its tool calls stay out.
       expect(value("--resume-session-at")).toBe("before-reply-2");
@@ -360,7 +423,6 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
         ...hello,
         messages: [...hello.messages, reply, { role: "user", content: "Thanks", timestamp: 3 }],
       });
-
       expect(message.stopReason).toBe("stop");
       expect(cli.resumed()).toBe(true);
       expect(cli.read().args).not.toContain("--resume");
@@ -385,7 +447,6 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
     const cli = fakeClaude("reply");
     await run(hello);
     const { env } = cli.read();
-
     for (const name of Object.keys(SERVER_SECRETS)) expect(env).not.toHaveProperty(name);
     const values = Object.values(env).join("\n");
     for (const secret of Object.values(SERVER_SECRETS)) expect(values).not.toContain(secret);
@@ -405,7 +466,6 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
       const cli = fakeClaude("reply");
       await run(hello);
       const { env } = cli.read();
-
       expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe(SERVER_SECRETS.CLAUDE_CODE_OAUTH_TOKEN);
       expect(env).not.toHaveProperty("RAKAZO_CLAUDE_CODE_SETUP_TOKEN");
       const { CLAUDE_CODE_OAUTH_TOKEN: _token, ...others } = SERVER_SECRETS;
@@ -423,7 +483,6 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
       const cli = fakeClaude("reply");
       await run(hello);
       expect(cli.read().env.CLAUDE_CONFIG_DIR).toBe("/operator/claude");
-
       vi.stubEnv("RAKAZO_CLAUDE_CODE_SETUP_TOKEN", "1");
       await run(hello);
       const { env } = cli.read();
@@ -443,10 +502,20 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
     expect(events.at(-1)?.type).toBe("error");
   });
 
+  it("hands a tool call back to Taskilo and stops the CLI before it goes on", async () => {
+    const cli = fakeClaude("tool");
+    const { events, message } = await run(hello);
+    expect(message.stopReason).toBe("toolUse");
+    expect(message.content).toEqual([
+      { type: "toolCall", id: "toolu_1", name: "lookup", arguments: { city: "Taipei" } },
+    ]);
+    expect(events.at(-1)?.type).toBe("done");
+    expect(await cli.survived()).toBe(false);
+  });
+
   it("hands a tool call back to Rakazo and stops the CLI before it goes on", async () => {
     const cli = fakeClaude("tool");
     const { events, message } = await run(hello);
-
     expect(message.stopReason).toBe("toolUse");
     expect(message.content).toEqual([
       { type: "toolCall", id: "toolu_1", name: "lookup", arguments: { city: "Taipei" } },
@@ -493,7 +562,6 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
         { role: "user", content: "Thanks", timestamp: 4 },
       ],
     });
-
     expect(cli.read().frames).toEqual([
       {
         type: "user",
@@ -562,6 +630,79 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
     },
   );
 
+  it.each(["malformed-tool", "array-tool"])(
+    "refuses %s arguments before a tool call ends",
+    async (scenario) => {
+      fakeClaude(scenario);
+      const { events, message } = await run(hello);
+      expect(message.stopReason).toBe("error");
+      expect(events.some((event) => event.type === "toolcall_end")).toBe(false);
+      expect(message.errorMessage).not.toContain("private-test-value");
+    },
+  );
+
+  it("moves failed-tool images after all adjacent results and preserves their order", () => {
+    const image = { type: "image" as const, mimeType: "image/png", data: "aW1hZ2U=" };
+    const previous: AssistantMessage = {
+      role: "assistant",
+      api: model.api,
+      provider: model.provider,
+      model: model.id,
+      content: ["first", "second"].map((id) => ({
+        type: "toolCall",
+        id,
+        name: "lookup",
+        arguments: {},
+      })),
+      stopReason: "toolUse",
+      timestamp: 2,
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+    };
+    const frames = claudeCodeFrames(
+      normalizeContext({
+        messages: [
+          { role: "user", content: "Look up both", timestamp: 1 },
+          previous,
+          {
+            role: "toolResult",
+            toolCallId: "first",
+            toolName: "lookup",
+            content: [{ type: "text", text: "Failed" }, image],
+            isError: true,
+            timestamp: 3,
+          },
+          {
+            role: "toolResult",
+            toolCallId: "second",
+            toolName: "lookup",
+            content: [{ type: "text", text: "Done" }],
+            isError: false,
+            timestamp: 4,
+          },
+        ],
+      }),
+      model,
+    );
+    expect(frames.at(-1)?.message.content).toEqual([
+      {
+        type: "tool_result",
+        tool_use_id: "first",
+        content: [{ type: "text", text: "Failed" }],
+        is_error: true,
+      },
+      { type: "tool_result", tool_use_id: "second", content: [{ type: "text", text: "Done" }] },
+      { type: "text", text: "Images from the failed lookup tool call:" },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: image.data } },
+    ]);
+  });
+
   it("keeps distinct historical tool calls paired with their results", async () => {
     const cli = fakeClaude("reply");
     const ids = ["call/a", "call_a", `${"x".repeat(70)}a`, `${"x".repeat(70)}b`];
@@ -592,7 +733,12 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
       ],
     });
     const frames = cli.read().frames as {
-      message: { content: { id?: string; tool_use_id?: string }[] };
+      message: {
+        content: {
+          id?: string;
+          tool_use_id?: string;
+        }[];
+      };
     }[];
     const calls = frames[1]!.message.content.map((block) => block.id);
     const results = frames[2]!.message.content.map((block) => block.tool_use_id);
@@ -635,10 +781,9 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
   it("asks the operator to sign in instead of starting a signed-out CLI", async () => {
     const cli = fakeClaude("signed-out");
     const { events, message } = await run(hello);
-
     expect(events.map((event) => event.type)).toEqual(["error"]);
     expect(message.errorMessage).toBe(CLAUDE_CODE_SIGNED_OUT_ERROR);
-    expect(normalizeRunError(message.errorMessage!)).toMatchObject({ kind: "auth" });
+    expect(normalizeRunError(message.errorMessage!).summary).toMatch(/rejected the API key/);
     expect(cli.started()).toBe(false);
   });
 
@@ -649,10 +794,11 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
   ])("reports the CLI's %s error with its status", async (scenario, status, kind) => {
     fakeClaude(scenario);
     const { message } = await run(hello);
-
     expect(message.stopReason).toBe("error");
     expect(message.errorMessage).toMatch(new RegExp(`^Claude Code API error \\(${status}\\): `));
-    expect(normalizeRunError(message.errorMessage!)).toMatchObject({ status, kind });
+    expect(normalizeRunError(message.errorMessage!).summary).toMatch(
+      kind === "rate" ? /rate limiting/ : /credit limit/,
+    );
   });
 
   it("treats a rejected sign-in during a request as signed out", async () => {
@@ -663,12 +809,18 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
 
   it.each(["hang-version", "hang-auth"])("cancels a stalled %s probe", async (scenario) => {
     const cli = fakeClaude(scenario);
+
     const controller = new AbortController();
+
     const running = run(hello, { signal: controller.signal });
+
     // hang-auth records on the second launch, after the version probe: two process starts.
-    await vi.waitFor(() => expect(cli.started()).toBe(true), { timeout: 10_000 });
+    await vi.waitFor(() => expect(cli.started()).toBe(true), { timeout: 10000 });
+
     controller.abort();
+
     expect((await running).message.stopReason).toBe("aborted");
+
     expect(await cli.survived()).toBe(false);
   });
 
@@ -681,7 +833,6 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
         if (event.type === "text_delta") controller.abort();
       },
     });
-
     expect(message.stopReason).toBe("aborted");
     expect(await cli.survived()).toBe(false);
   });
@@ -691,7 +842,7 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
     ["crash", /exit code 3/],
     ["old-version", /older than \d+\.\d+\.\d+\. Run `claude update`/],
     ["built-in-tools", /its own tools enabled: Bash, Read/],
-    ["no-tool-server", /could not load Rakazo's tools/],
+    ["no-tool-server", /could not load Taskilo's tools/],
     ["incomplete-tool", /incomplete content blocks/],
   ])("fails clearly on %s", async (scenario, error) => {
     fakeClaude(scenario);
@@ -716,6 +867,21 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
       vi.stubEnv("MODEL_STREAM_IDLE_TIMEOUT_MS", previousIdle);
     }
   });
+
+  it.each(["0", "2000"])(
+    "uses the CLI idle setting (%s), independent of HTTP timeout",
+    async (idle) => {
+      const previousIdle = process.env.MODEL_STREAM_IDLE_TIMEOUT_MS;
+      vi.stubEnv("MODEL_STREAM_IDLE_TIMEOUT_MS", idle);
+      fakeClaude("slow-reply");
+      try {
+        const message = await models.streamSimple(model, hello, { timeoutMs: 1 }).result();
+        expect(message.stopReason).toBe("stop");
+      } finally {
+        vi.stubEnv("MODEL_STREAM_IDLE_TIMEOUT_MS", previousIdle);
+      }
+    },
+  );
 
   it.each(["0", "2000"])(
     "uses the shared idle setting (%s), independent of HTTP timeout",
@@ -747,6 +913,7 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
       expect(hello.tools?.some((tool) => tool.name === expected)).toBe(false);
     },
   );
+
   it("never renames an unoffered call onto an offered tool", async () => {
     fakeClaude("unoffered-tool");
     const decoy = {
@@ -767,7 +934,9 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
   });
 
   it("says when the CLI is not installed", async () => {
-    vi.stubEnv("PATH", mkdtempSync(join(tmpdir(), "rakazo-no-claude-")));
+    const dir = mkdtempSync(join(tmpdir(), "taskilo-no-claude-"));
+    fixtureDirs.push(dir);
+    vi.stubEnv("PATH", dir);
     const { message } = await run(hello);
     expect(message.errorMessage).toBe(CLAUDE_CODE_NOT_INSTALLED_ERROR);
   });
@@ -776,7 +945,7 @@ describe.skipIf(process.platform === "win32")("Claude Code CLI provider", () => 
     const cli = fakeClaude("reply");
     configureProvider(undefined);
     expect((await run(hello)).message.errorMessage).toMatch(
-      /only inside the Rakazo API and worker/,
+      /only inside the Taskilo API and worker/,
     );
     configureProvider(async () => PERSONAL_CLI_SHARED_REFUSAL);
     expect((await run(hello)).message.errorMessage).toBe(PERSONAL_CLI_SHARED_REFUSAL);
@@ -793,7 +962,6 @@ describe("Claude Code deployment", () => {
     PI_DEFAULT_MODEL: MODEL_ID,
     PI_DEFAULT_CREDENTIALS: "host",
   };
-
   it("runs the deployment model on the host's own sign-in only when asked to", () => {
     expect(resolveDeploymentModel(env)).toEqual({
       provider: CLAUDE_CODE_PROVIDER_ID,
@@ -807,7 +975,6 @@ describe("Claude Code deployment", () => {
     );
     expect(hostCredentialSource(CLAUDE_CODE_PROVIDER_ID)).toBe("CLI");
   });
-
   it("registers the explicitly supplied model without rereading process settings", () => {
     vi.stubEnv("PI_DEFAULT_PROVIDER", "openrouter");
     expect(
@@ -816,7 +983,6 @@ describe("Claude Code deployment", () => {
         .map((card) => card.id),
     ).toEqual([MODEL_ID]);
   });
-
   it("is never offered in the model catalog", () => {
     for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
     expect(listPiCatalog().some((entry) => entry.provider === CLAUDE_CODE_PROVIDER_ID)).toBe(false);
@@ -827,45 +993,20 @@ describe("personalCliAccessCheck", () => {
   afterAll(() => {
     vi.unstubAllEnvs();
   });
-  function prisma(people: number, modelCreditsEnabled = false) {
+  function prisma(people: number) {
     const count = vi.fn(async () => people);
-    return {
-      count,
-      client: {
-        user: { count },
-        deploymentSettings: { findUnique: async () => ({ modelCreditsEnabled }) },
-      } as unknown as PrismaClient,
-    };
+    return { count, client: { user: { count } } as unknown as PrismaClient };
   }
-
-  it("allows a single-account server and counts only people with accounts", async () => {
+  it("allows exactly one account and includes all signups", async () => {
     const db = prisma(1);
     expect(await personalCliAccessCheck({ prisma: db.client })()).toBeUndefined();
-    expect(db.count).toHaveBeenCalledWith({
-      where: {
-        deactivatedAt: null,
-        NOT: { email: { endsWith: "@messaging.invalid" } },
-        members: { some: { spaceMemberships: { some: {} } } },
-      },
-    });
+    expect(db.count).toHaveBeenCalledWith();
   });
-
-  it("does not count an abandoned signup without workspace membership", async () => {
-    const users = [{ admitted: true }, { admitted: false }];
-    const db = prisma(2);
-    db.client.user.count = vi.fn(
-      async ({ where }: { where?: { members?: unknown } }) =>
-        users.filter((user) => !where?.members || user.admitted).length,
-    ) as typeof db.client.user.count;
-    expect(await personalCliAccessCheck({ prisma: db.client })()).toBeUndefined();
-  });
-
-  it("refuses a server shared by more than one account", async () => {
-    expect(await personalCliAccessCheck({ prisma: prisma(2).client })()).toBe(
+  it.each([0, 2, 10])("refuses a server with %i accounts", async (people) => {
+    expect(await personalCliAccessCheck({ prisma: prisma(people).client })()).toBe(
       PERSONAL_CLI_SHARED_REFUSAL,
     );
   });
-
   it("refuses at once when a second account appears", async () => {
     const db = prisma(1);
     const check = personalCliAccessCheck({ prisma: db.client });
@@ -873,31 +1014,33 @@ describe("personalCliAccessCheck", () => {
     db.count.mockResolvedValue(2);
     expect(await check()).toBe(PERSONAL_CLI_SHARED_REFUSAL);
   });
-
-  it("refuses a server that sells model usage", async () => {
-    expect(await personalCliAccessCheck({ prisma: prisma(1, true).client })()).toBe(
+  it("refuses a billed server before querying accounts", async () => {
+    const db = prisma(1);
+    expect(await personalCliAccessCheck({ prisma: db.client, billingEnabled: true })()).toBe(
       PERSONAL_CLI_BILLING_REFUSAL,
     );
-    expect(await personalCliAccessCheck({ prisma: prisma(1).client, billingEnabled: true })()).toBe(
-      PERSONAL_CLI_BILLING_REFUSAL,
+    expect(db.count).not.toHaveBeenCalled();
+  });
+  it("fails closed when the account lookup fails", async () => {
+    const db = prisma(1);
+    db.count.mockRejectedValue(new Error("database unavailable"));
+    await expect(personalCliAccessCheck({ prisma: db.client })()).rejects.toThrow(
+      "database unavailable",
     );
   });
 });
 
 describe("claudeCodeEnv", () => {
   const server = { PATH: "/usr/bin", HOME: "/home/operator", ...SERVER_SECRETS };
-
   it("adds exactly the CLI's own token, and only for RAKAZO_CLAUDE_CODE_SETUP_TOKEN=1", () => {
     const off = claudeCodeEnv(server);
     expect(off).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
     for (const value of ["", "0", "true", "yes"]) {
       expect(claudeCodeEnv({ ...server, RAKAZO_CLAUDE_CODE_SETUP_TOKEN: value })).toEqual(off);
     }
-
     const on = claudeCodeEnv({ ...server, RAKAZO_CLAUDE_CODE_SETUP_TOKEN: "1" });
     expect(on).toEqual({ ...off, CLAUDE_CODE_OAUTH_TOKEN: SERVER_SECRETS.CLAUDE_CODE_OAUTH_TOKEN });
   });
-
   it("adds nothing when the operator opts in without a token", () => {
     const { CLAUDE_CODE_OAUTH_TOKEN: _token, ...noToken } = server;
     expect(claudeCodeEnv({ ...noToken, RAKAZO_CLAUDE_CODE_SETUP_TOKEN: "1" })).toEqual(
@@ -936,7 +1079,6 @@ describe("Claude Code bridge sources", () => {
 
 describe.skipIf(process.platform === "win32")("runtime-scoped CLI models", () => {
   afterAll(() => vi.unstubAllEnvs());
-
   it("uses supplied deployment settings and keeps concurrent access policies independent", async () => {
     fakeClaude("reply");
     vi.stubEnv("PI_DEFAULT_PROVIDER", "openrouter");
@@ -970,7 +1112,6 @@ describe.skipIf(process.platform === "win32")("runtime-scoped CLI models", () =>
       cliModelRuntime(env, base, {
         prisma: {
           user: { count: async () => accounts },
-          deploymentSettings: { findUnique: async () => ({ modelCreditsEnabled: false }) },
         } as unknown as PrismaClient,
       });
     const allowed = runtime(1);

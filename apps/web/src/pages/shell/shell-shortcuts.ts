@@ -1,22 +1,42 @@
 import type { DesktopMenuCommand } from "@rakazo/contracts";
+
 import { isDesktopMenuCommand } from "@rakazo/contracts";
+
 import { useEffect, useEffectEvent } from "react";
+
 import { desktopBridge } from "../../lib/platform/desktop";
+
 import { useEventListener } from "../../lib/use-event-listener";
 
 export type ShellShortcut =
-  | { type: DesktopMenuCommand }
-  | { type: "focus-composer" }
-  | { type: "quote-selection" }
-  | { type: "model-picker" }
-  | { type: "thinking-level" }
-  | { type: "bot"; index: number };
+  | {
+      type: DesktopMenuCommand;
+    }
+  | {
+      type: "focus-composer";
+    }
+  | {
+      type: "quote-selection";
+    }
+  | {
+      type: "model-picker";
+    }
+  | {
+      type: "thinking-level";
+    }
+  | {
+      type: "bot";
+      index: number;
+    };
 
 /**
  * Browsers keep Cmd+F (their own find already covers the chat), Cmd+1–9 and their history chords, so those only reach the desktop app.
  * Apple keyboards use Cmd alone for the newer chords, since Ctrl+B and Ctrl+F move the caret there.
  */
-export type ShortcutHost = { desktop: boolean; apple: boolean };
+export type ShortcutHost = {
+  desktop: boolean;
+  apple: boolean;
+};
 
 export function isApplePlatform() {
   if (typeof navigator === "undefined") return false;
@@ -171,7 +191,9 @@ export function startsTyping(event: KeyboardEvent) {
 
 /** The next id in roster order, wrapping at both ends. */
 export function cycleBotId(
-  bots: readonly { id: string }[],
+  bots: readonly {
+    id: string;
+  }[],
   activeId: string | undefined,
   step: 1 | -1,
 ) {

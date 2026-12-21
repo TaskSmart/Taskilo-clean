@@ -28,7 +28,7 @@ import {
 } from "@rakazo/core";
 import { localizeModelEntry } from "@rakazo/i18n/model-provider";
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -54,6 +54,7 @@ import {
 import { MenuPicker } from "../../components/ui/menu-picker";
 import type { MobileMe, MobileModel, MobileModelCredential } from "../../lib/api/mobile-types";
 import { errorText } from "../../lib/api/user-error";
+import { mobileRequestOwner, subscribeMobileRequestOwner } from "../../lib/api-request-owner";
 import { useSubscriptionSignIn } from "../../lib/auth/use-subscription-sign-in";
 import {
   MODEL_CONNECT_TIMEOUT_MS,
@@ -63,6 +64,7 @@ import { useConfirmModelDisconnect } from "../../lib/models/model-disconnect";
 import { analyticsClient } from "../../lib/native/analytics-surface";
 import { native, useThemedStyles } from "../../lib/native/native";
 import { useScreenHeader } from "../../lib/navigation/screen-header";
+import { useSave } from "../../lib/query/query";
 import { ACCOUNT_SETTINGS, settingsRpc } from "../../lib/query/settings-target";
 
 type ModelSelection = {
@@ -73,14 +75,37 @@ type FeedbackAnchor = "model" | "connection";
 
 /** Connects or manages one provider for the model list that opened it. */
 export default function ModelConnection() {
+  const owner = useSyncExternalStore(
+    subscribeMobileRequestOwner,
+    mobileRequestOwner,
+    mobileRequestOwner,
+  );
+  const { requestId = "" } = useLocalSearchParams<{ requestId?: string }>();
+  const styles = useThemedStyles(createModelsStyles);
+  const { t } = useLingui();
+  const router = useRouter();
+  const expired = !modelConnectionRequest(requestId);
+  useEffect(() => {
+    if (expired) router.back();
+  }, [expired, router]);
+  if (expired)
+    return (
+      <SafeAreaView edges={["bottom"]} style={[styles.screen, styles.centered]}>
+        <Text style={styles.error}>{t`Could not load model settings`}</Text>
+      </SafeAreaView>
+    );
+  return <ConnectionForm key={requestId} owner={owner} requestId={requestId} />;
+}
+
+function ConnectionForm({ owner, requestId }: { owner: string; requestId: string }) {
+  const current = () => request !== undefined && modelConnectionRequest(requestId) === request;
   const styles = useThemedStyles(createModelsStyles);
   const router = useRouter();
-  const { requestId = "" } = useLocalSearchParams<{ requestId?: string }>();
-  const [request] = useState(() => modelConnectionRequest(requestId));
+  const request = modelConnectionRequest(requestId);
   const makeDefault = request?.makeDefault ?? false;
   const target = request?.target ?? ACCOUNT_SETTINGS;
   // A Space's override connects through that Space, where makeDefault and sign-in apply.
-  const rpc = useMemo(() => settingsRpc(target), [target]);
+  const rpc = useMemo(() => settingsRpc(target, owner), [target, owner]);
   // A new connection is managed by its id once it is saved, so later saves update it.
   const [credentialId, setCredentialId] = useState(request?.credentialId ?? null);
   const credentialIdRef = useRef(credentialId);
@@ -109,7 +134,7 @@ export default function ModelConnection() {
   const [showModelPicker, setShowModelPicker] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [pending, setPending] = useState<"connect" | "disconnect" | null>(null);
+
   const [error, setError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
@@ -131,7 +156,7 @@ export default function ModelConnection() {
     probing,
     resetOpenAiCompatibleProbe,
   } = useCompatibleModelDiscovery(
-    focused && isOpenAiCompatible
+    focused && me && me.canManageModelCredentials !== false && isOpenAiCompatible
       ? { baseUrl, apiKey, apiProtocol, headerRows, preset: matchedEndpoint, credential }
       : null,
     {
@@ -142,14 +167,13 @@ export default function ModelConnection() {
     },
   );
 
-  const meRef = useRef<MobileMe | null>(null);
-  meRef.current = me;
   const [feedbackAnchor, setFeedbackAnchor] = useState<FeedbackAnchor>("connection");
 
   function publishFeedback(
     anchor: FeedbackAnchor,
     next: { error?: string | null; notice?: string | null },
   ) {
+    if (!current()) return;
     const nextError = next.error ?? null;
     setFeedbackAnchor(anchor);
     setError(nextError);
@@ -194,7 +218,7 @@ export default function ModelConnection() {
         credential: nextCredential,
         presetBaseUrl: request.baseUrl,
       });
-      meRef.current = nextMe;
+
       setMe(nextMe);
       setCatalog(nextCatalog);
       setCredentials(nextCredentials);
@@ -295,9 +319,11 @@ export default function ModelConnection() {
   );
 
   const selectedEntry = localizeModelEntry(selected ?? { provider, providerName: "" });
-  const selectedProviderLabel = credential
-    ? modelConnectionNames(selectedEntry, credential).connectionName
-    : (endpointPreset?.name ?? providerDisplayName(selectedEntry));
+  const selectedProviderLabel = !request
+    ? ""
+    : credential
+      ? modelConnectionNames(selectedEntry, credential).connectionName
+      : (endpointPreset?.name ?? providerDisplayName(selectedEntry));
   useScreenHeader({ title: selectedProviderLabel || undefined });
   const { needsRouting, needsGateway, needsProject, routingReady } = modelRoutingForm(
     selected?.routingFields,
@@ -321,6 +347,62 @@ export default function ModelConnection() {
   });
   const acceptsKey = selected?.auth !== "oauth";
   const subscriptionSignIn = selected?.signIn !== undefined;
+  const saveConnection = useSave({
+    target,
+    save: async (
+      connect: Extract<ReturnType<typeof modelConnectRequest>, { input: unknown }>,
+      send,
+    ) => {
+      const saved = await send(
+        "models/connect",
+        { ...connect.input, ...analyticsClient() },
+        { timeoutMs: MODEL_CONNECT_TIMEOUT_MS, skipSpaceAuthRecovery: true },
+      );
+      if (!current()) return;
+      adoptSavedCredential(saved);
+      credentialIdRef.current = saved.id;
+      setCredentialId(saved.id);
+      setHeaderRows(null);
+      setApiKey("");
+      let refreshGeneration = loadGeneration.current;
+      try {
+        if (!connect.savingWithoutKey && (await finishSaved(connect.activeModelId, saved.id)))
+          return;
+        if (!current()) return;
+        const refresh = load({ modelId });
+        refreshGeneration = loadGeneration.current;
+        await refresh;
+        if (refreshGeneration !== loadGeneration.current) return;
+        publishFeedback("connection", { notice: t`Saved.` });
+      } catch (err) {
+        if (refreshGeneration !== loadGeneration.current) return;
+        publishFeedback("connection", {
+          error: errorText(err, t`Could not load model settings`),
+        });
+      }
+    },
+    onFailed: (err) =>
+      publishFeedback("connection", {
+        error: connectionErrorText(err, t`Could not connect this provider`),
+      }),
+  });
+  const disconnect = useSave({
+    target,
+    save: (input: { provider: string; credentialId: string }, send) =>
+      send("models/disconnect", input, { skipSpaceAuthRecovery: true }),
+    onSaved: () => {
+      if (!current()) return;
+      publishFeedback("connection", {
+        notice: t`Disconnected ${ph({ provider: selectedProviderLabel })}.`,
+      });
+      router.back();
+    },
+    onFailed: (err) =>
+      publishFeedback("connection", {
+        error: errorText(err, t`Could not disconnect this provider`),
+      }),
+  });
+  const pending = saveConnection.pending ? "connect" : disconnect.pending ? "disconnect" : null;
   const busy = pending !== null || oauthPending;
   const openAiCompatibleReady = compatibleConnectionReady({
     apiKey,
@@ -374,28 +456,15 @@ export default function ModelConnection() {
     );
   }
 
-  async function disconnectCredential() {
-    if (!selected || !credential) return;
+  function disconnectCredential() {
+    if (!selected || !credential || !current() || saveConnection.isRunning()) return;
     cancelOAuth();
     clearFeedback();
-    setPending("disconnect");
-    try {
-      await rpc("models/disconnect", { provider: selected.provider, credentialId: credential.id });
-      publishFeedback("connection", {
-        notice: t`Disconnected ${ph({ provider: selectedProviderLabel })}.`,
-      });
-      router.back();
-    } catch (err) {
-      publishFeedback("connection", {
-        error: errorText(err, t`Could not disconnect this provider`),
-      });
-    } finally {
-      setPending(null);
-    }
+    disconnect.run({ provider: selected.provider, credentialId: credential.id });
   }
 
-  async function connectKey() {
-    if (!selected) return;
+  function connectKey() {
+    if (!selected || !current() || disconnect.isRunning()) return;
     const connect = modelConnectRequest({
       form: {
         apiKey,
@@ -419,40 +488,7 @@ export default function ModelConnection() {
     if (connect.status === "incomplete") return;
     Keyboard.dismiss();
     clearFeedback();
-    const { savingWithoutKey, activeModelId } = connect;
-    setPending("connect");
-    try {
-      const saved = await rpc(
-        "models/connect",
-        { ...connect.input, ...analyticsClient() },
-        { timeoutMs: MODEL_CONNECT_TIMEOUT_MS },
-      );
-      adoptSavedCredential(saved);
-      credentialIdRef.current = saved.id;
-      setCredentialId(saved.id);
-      setHeaderRows(null);
-      setApiKey("");
-      let refreshGeneration = loadGeneration.current;
-      try {
-        if (!savingWithoutKey && (await finishSaved(activeModelId, saved.id))) return;
-        const refresh = load({ modelId });
-        refreshGeneration = loadGeneration.current;
-        await refresh;
-        if (refreshGeneration !== loadGeneration.current) return;
-        publishFeedback("connection", { notice: t`Saved.` });
-      } catch (err) {
-        if (refreshGeneration !== loadGeneration.current) return;
-        publishFeedback("connection", {
-          error: errorText(err, t`Could not load model settings`),
-        });
-      }
-    } catch (err) {
-      publishFeedback("connection", {
-        error: connectionErrorText(err, t`Could not connect this provider`),
-      });
-    } finally {
-      setPending(null);
-    }
+    saveConnection.run(connect);
   }
 
   /** A connect started from a picker continues in that slot's picker for this connection. */
@@ -466,6 +502,7 @@ export default function ModelConnection() {
       modelId: connectedModelId,
       credentialId: connectedCredentialId,
     });
+    if (!current()) return true;
     if (next) router.replace(next);
     else router.back();
     return true;
@@ -476,8 +513,8 @@ export default function ModelConnection() {
     connectedModelId: string,
     connectedCredentialId: string,
   ): Promise<boolean> {
+    if (!current()) return true;
     if (!request?.onSaved) return finishConnecting(connectedModelId, connectedCredentialId);
-    if (modelConnectionRequest(requestId) !== request) return true;
     request.onSaved(connectedCredentialId);
     router.back();
     return true;
@@ -583,7 +620,7 @@ export default function ModelConnection() {
   ) : null;
 
   const signInHost = oauth?.mode === "auth-url" ? new URL(oauth.verificationUri).hostname : "";
-  const deviceCodeInstructions = t`In your browser, sign in and paste this code when asked. Then return to Rakazo.`;
+  const deviceCodeInstructions = t`In your browser, sign in and paste this code when asked. Then return to Taskilo.`;
   const catalogConnectionControls =
     !isOpenAiCompatible && selected ? (
       <>
@@ -801,7 +838,7 @@ export default function ModelConnection() {
         ) : null}
         {selected.auth === "oauth" && !subscriptionSignIn ? (
           <Text style={styles.secondary}>
-            {t`This subscription sign-in is not available in Rakazo yet. Use a deployment credential or choose another provider.`}
+            {t`This subscription sign-in is not available in Taskilo yet. Use a deployment credential or choose another provider.`}
           </Text>
         ) : null}
       </>
@@ -841,6 +878,14 @@ export default function ModelConnection() {
     />
   ) : null;
 
+  if (me?.canManageModelCredentials === false)
+    return (
+      <SafeAreaView edges={["bottom"]} style={[styles.screen, styles.centered]}>
+        <Text
+          style={styles.secondary}
+        >{t`Your administrator manages model access. No API key is required.`}</Text>
+      </SafeAreaView>
+    );
   if (loading && catalog.length === 0) {
     return (
       <SafeAreaView edges={["bottom"]} style={[styles.screen, styles.centered]}>

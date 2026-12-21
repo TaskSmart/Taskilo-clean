@@ -154,6 +154,7 @@ async function finishOrAbort(
     }),
   );
   if (!signal) return settled;
+  let onAbort: (() => void) | undefined;
   return Promise.race([
     settled,
     new Promise<undefined>((resolve) => {
@@ -161,9 +162,12 @@ async function finishOrAbort(
         resolve(undefined);
         return;
       }
-      signal.addEventListener("abort", () => resolve(undefined), { once: true });
+      onAbort = () => resolve(undefined);
+      signal.addEventListener("abort", onAbort, { once: true });
     }),
-  ]);
+  ]).finally(() => {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  });
 }
 
 /**
@@ -177,6 +181,7 @@ export async function observeShellCommand(
     secrets: string[];
     idleMs?: number;
     quietMs?: number;
+    uncertainError?: Error;
     onOutput?: (snapshot: ShellCommandSnapshot) => void;
   },
 ): Promise<{
@@ -232,6 +237,7 @@ export async function observeShellCommand(
         }
       }
     } catch (error) {
+      if (options.uncertainError && error === options.uncertainError) throw error;
       // Providers may include command environment values in errors. Never expose the raw
       // error or its cause to runtime tool handling or a background completion observer.
       throw new Error(

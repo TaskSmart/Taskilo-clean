@@ -29,6 +29,7 @@ export function SidebarHeader({
   navigate,
   setNewSpaceOpen,
   openAgentImport,
+  openBotTemplates,
   setCreateBotOpen,
 }: {
   mini?: boolean;
@@ -45,6 +46,7 @@ export function SidebarHeader({
   navigate: (path: string) => void;
   setNewSpaceOpen: (open: boolean) => void;
   openAgentImport: () => void;
+  openBotTemplates: () => void;
   setCreateBotOpen: (open: boolean) => void;
 }) {
   const { t } = useLingui();
@@ -156,6 +158,11 @@ export function SidebarHeader({
                   setCreateMenuOpen(false);
                   setMobileSidebarOpen(false);
                   openAgentImport();
+                }}
+                onOpenTemplates={() => {
+                  setCreateMenuOpen(false);
+                  setMobileSidebarOpen(false);
+                  openBotTemplates();
                 }}
                 onOpenBot={(id) => {
                   setCreateMenuOpen(false);

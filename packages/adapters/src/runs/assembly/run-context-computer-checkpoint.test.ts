@@ -33,8 +33,11 @@ const tool = (name: string): ConnectorTool => ({
 });
 const model = { provider: "fixture", id: "main" };
 function checkpoint(name: string, mode?: "main" | "computer") {
+  const main = { ...model, auth: "api-key", connectionId: "main-account" };
+  const computer = { ...model, id: "computer", auth: "api-key", connectionId: "computer-account" };
   return JSON.stringify({
     version: 1,
+    selection: mode === "computer" ? computer : mode === "main" ? main : undefined,
     provider: model.provider,
     model: model.id,
     systemPrompt: "Fixture",
@@ -44,8 +47,8 @@ function checkpoint(name: string, mode?: "main" | "computer") {
       ? {
           version: 1,
           mode,
-          main: { ...model, auth: "api-key", connectionId: "main-account" },
-          computer: { ...model, id: "computer", auth: "api-key", connectionId: "computer-account" },
+          main,
+          computer,
         }
       : undefined,
     messages: [
@@ -126,6 +129,7 @@ it("retires the intro transcript and gives an identical user tool call a fresh e
   ask.effectOccurrences = intro.state.effects.occurrences;
   const row: { request: unknown; result: unknown } = { request: {}, result: JSON.stringify(ask) };
   const prisma = {
+    run: { updateMany: vi.fn(async () => ({ count: 1 })) },
     externalEffect: {
       findMany: vi
         .fn()

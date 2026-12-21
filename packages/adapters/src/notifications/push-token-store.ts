@@ -1,3 +1,4 @@
+import type { PushCategory } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import { runAsSystem, withTransactionRetry } from "@rakazo/db";
 import { advisoryLock } from "../locks/advisory-lock.js";
@@ -8,6 +9,7 @@ export interface PushRecord {
   token: string;
   sessionId?: string;
   presentation?: "android_sender";
+  mutedCategories?: readonly string[];
 }
 
 export type CallPushRegistration = {
@@ -38,6 +40,7 @@ export interface PushTokenStore {
     token: string,
     sessionId: string,
     presentation?: "android_sender",
+    mutedCategories?: PushCategory[],
   ): Promise<void>;
   /** Import only when neither the account nor the device is registered already. */
   importLegacy(userId: string, token: string, sessionId: string): Promise<boolean>;
@@ -205,6 +208,7 @@ export class PrismaPushTokenStore implements PushTokenStore {
         rows.map(async (row) => ({
           token: await this.encryption.load(row.ciphertext, `push-token:${userId}`),
           sessionId: row.sessionId,
+          ...(row.mutedCategories.length ? { mutedCategories: row.mutedCategories } : {}),
           ...(row.presentation === "android_sender"
             ? { presentation: "android_sender" as const }
             : {}),
@@ -218,8 +222,9 @@ export class PrismaPushTokenStore implements PushTokenStore {
     token: string,
     sessionId: string,
     presentation?: "android_sender",
+    mutedCategories?: PushCategory[],
   ): Promise<void> {
-    await this.register(userId, token, sessionId, "register", presentation);
+    await this.register(userId, token, sessionId, "register", presentation, mutedCategories);
   }
 
   importLegacy(userId: string, token: string, sessionId: string): Promise<boolean> {
@@ -232,6 +237,7 @@ export class PrismaPushTokenStore implements PushTokenStore {
     sessionId: string,
     mode: "register" | "import",
     presentation?: "android_sender",
+    mutedCategories: PushCategory[] = [],
   ): Promise<boolean> {
     const value = token.trim();
     if (!value) throw new Error("Push token is empty");
@@ -274,6 +280,7 @@ export class PrismaPushTokenStore implements PushTokenStore {
             ciphertext: sealed.ciphertext,
             sessionId,
             presentation: presentation ?? null,
+            mutedCategories,
           };
           if (mode === "import")
             await tx.pushRegistration.create({ data: { userId, tokenDigest, ...data } });
@@ -320,7 +327,12 @@ export class PrismaPushTokenStore implements PushTokenStore {
           await advisoryLock(tx, "push-user", userId, "joined");
           const where = { userId, sessionId };
           // Password changes may retarget a live installation; sign-out revokes both transports.
-          if (!nextSessionId) await tx.callPushDevice.deleteMany({ where });
+          if (!nextSessionId) {
+            await tx.callPushDevice.deleteMany({ where });
+            // Opting out leaves the session valid, so remove both kinds of live card token too.
+            await tx.workActivityStartToken.deleteMany({ where });
+            await tx.workActivityToken.deleteMany({ where });
+          }
           if (nextSessionId) {
             const session = await tx.session.findFirst({
               where: { id: nextSessionId, userId, expiresAt: { gt: new Date() } },

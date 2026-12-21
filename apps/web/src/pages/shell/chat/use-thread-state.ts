@@ -1,5 +1,5 @@
 import type { Routine, TaughtSkill, ThreadMessage, ThreadSnapshot } from "@rakazo/contracts";
-import { withLiveStreamingProgress } from "@rakazo/core";
+import { liveComposingBotIds, withLiveStreamingProgress } from "@rakazo/core";
 import { useEffect, useRef, useState } from "react";
 
 export type PinnedAround = {
@@ -14,6 +14,7 @@ export type PinnedAround = {
 /** The open chat's snapshot, the bot data loaded with it, and where its loaded history stands. */
 export function useThreadState(streamResponses: boolean) {
   const [snapshot, setSnapshot] = useState<ThreadSnapshot | null>(null);
+  const [composingBots, setComposingBots] = useState("");
   const snapshotRef = useRef<ThreadSnapshot | null>(null);
   const streamResponsesRef = useRef(streamResponses);
   streamResponsesRef.current = streamResponses;
@@ -30,6 +31,7 @@ export function useThreadState(streamResponses: boolean) {
   function commitSnapshot(next: ThreadSnapshot | null) {
     snapshotRef.current = next;
     setSnapshot(withLiveStreamingProgress(next, streamResponsesRef.current));
+    setComposingBots([...liveComposingBotIds(next?.messages ?? [], next?.botId)].sort().join(","));
   }
 
   useEffect(() => {
@@ -57,6 +59,7 @@ export function useThreadState(streamResponses: boolean) {
 
   return {
     snapshot,
+    composingBots,
     snapshotRef,
     commitSnapshot,
     updateSnapshot,

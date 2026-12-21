@@ -31,7 +31,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { readAgentDocument } from "../../../lib/bots/agent-document";
 import { agentImportErrorText, grokBotErrorText } from "../../../lib/bots/agent-import-errors";
-import { rpc } from "../../../lib/query/rpc";
+import { rpc, selectedSpaceId } from "../../../lib/query/rpc";
 import { errorText } from "../../../lib/query/user-error";
 
 export type AgentImportSource = ReturnType<typeof useAgentImportSource>;
@@ -81,6 +81,7 @@ async function grokExportBots(file: File): Promise<GrokBot[]> {
  */
 export function useAgentImportSource() {
   const { t } = useLingui();
+  const ownerSpace = useRef(selectedSpaceId());
   const [files, setFiles] = useState<AgentImportFile[]>([]);
   const [source, setSource] = useState<AgentImportReader | null>(null);
   const [sourceFiles, setSourceFiles] = useState<{ path: string; home: string; content: string }[]>(
@@ -136,12 +137,15 @@ export function useAgentImportSource() {
     }
     setBusy(true);
     try {
-      const found = await rpc.bots.importPreview({
-        files: next,
-        includeSecrets: secrets,
-        skillFiles: siblings,
-      });
-      if (read !== latestRead.current) return;
+      const found = await rpc.bots.importPreview(
+        {
+          files: next,
+          includeSecrets: secrets,
+          skillFiles: siblings,
+        },
+        { context: { spaceId: ownerSpace.current } },
+      );
+      if (read !== latestRead.current || selectedSpaceId() !== ownerSpace.current) return;
       setFiles(next);
       setIncludeSecrets(secrets);
       const flagged = agentImportUncheckedByDefault(found);
@@ -434,6 +438,7 @@ export function useAgentImportSource() {
   const ready = Boolean(name.trim()) && !tooLong;
 
   return {
+    ownerSpace: ownerSpace.current,
     files,
     includeSecrets,
     skillFiles,

@@ -2,38 +2,70 @@ import { setImmediate } from "node:timers/promises";
 import type { JobPublisher, NotificationProvider } from "@rakazo/adapter-kit";
 import { routineWakeupJob, runContinueJob } from "@rakazo/adapter-kit";
 import { BACKGROUND_HELPER_TRIGGER, stuckWorkStatusMessages } from "@rakazo/core";
+
 import type { DatabaseOutage, Pool, PrismaClient, ThreadEvents } from "@rakazo/db";
-import { databaseOutage, reconcileComputerRuns, storedMessageBlocks } from "@rakazo/db";
+
+import {
+  databaseOutage,
+  isDatabaseUnavailable,
+  reconcileComputerRuns,
+  storedMessageBlocks,
+} from "@rakazo/db";
+
 import { getLogger } from "@rakazo/logging";
+
 import type { PoolClient } from "pg";
+
 import { reconcileCallRequests } from "../../calls/call-request.js";
+
 import { scheduleComputerControlExpiry } from "../../computers/screens/computer-control.js";
+
 import { returnBotMessageOutcome } from "../../messaging/bot-messages.js";
+
 import { returnHelperOutcome } from "../../tasks/background-helpers.js";
+
 import { messageBlocksText } from "../assembly/run-replies.prompt.js";
+
 import { findRunRecoveryBlockers } from "../lifecycle/run-recovery.js";
+
 import { reconcileStuckWork } from "../lifecycle/stuck-work.js";
+
 import { isUserProgressClientNonce } from "../lifecycle/user-progress.js";
+
 import { isLoopGuardStopText } from "../turn/tool-loop.js";
 
-const DEFAULT_INTERVAL_MS = 30_000;
+const DEFAULT_INTERVAL_MS = 30000;
+
 /** The longest a pass waits while the database is unavailable. */
-const MAX_OUTAGE_BACKOFF_MS = 2 * 60_000;
+const MAX_OUTAGE_BACKOFF_MS = 2 * 60000;
+
 const DEFAULT_BATCH_SIZE = 100;
-const ROUTINE_LOOKAHEAD_MS = 60_000;
-const CONTROL_LOOKAHEAD_MS = 60_000;
+
+const ROUTINE_LOOKAHEAD_MS = 60000;
+
+const CONTROL_LOOKAHEAD_MS = 60000;
+
 /**
  * A queued run's job lock older than a run lease is abandoned. A live worker
  * finishing a failed attempt holds it for seconds before Graphile unlocks it.
  */
-const ABANDONED_QUEUED_LOCK_MS = 5 * 60_000;
+const ABANDONED_QUEUED_LOCK_MS = 5 * 60000;
+
 // Two keys give Rakazo's lock a namespace without relying on a hash that might collide
 // with an application using the one-key advisory-lock API.
-const RECONCILIATION_LOCK_NAMESPACE = 1_380_019_075;
+const RECONCILIATION_LOCK_NAMESPACE = 1380019075;
+
 const RECONCILIATION_LOCK_ID = 1;
 
-type Cursor = { at: Date; id: string };
-type ControlCursor = { at: Date | null; id: string };
+type Cursor = {
+  at: Date;
+  id: string;
+};
+
+type ControlCursor = {
+  at: Date | null;
+  id: string;
+};
 
 export interface ReconciliationLeadership {
   tryAcquire(): Promise<boolean>;
@@ -47,34 +79,34 @@ export interface ReconciliationLeadership {
  */
 export function createPostgresReconciliationLeadership(
   pool: Pick<Pool, "connect">,
-  options: { lockId?: number } = {},
+  options: {
+    lockId?: number;
+  } = {},
 ): ReconciliationLeadership {
   const lockId = options.lockId ?? RECONCILIATION_LOCK_ID;
   let leaderClient: PoolClient | undefined;
   let leaderErrorListener: (() => void) | undefined;
-
   const loseClient = (client: PoolClient) => {
     if (leaderClient !== client) return;
     leaderClient = undefined;
     leaderErrorListener = undefined;
     client.release(true);
   };
-
   return {
     async tryAcquire() {
       if (leaderClient) return true;
-
       const candidate = await pool.connect();
       try {
-        const result = await candidate.query<{ acquired: boolean }>(
-          "SELECT pg_try_advisory_lock($1::integer, $2::integer) AS acquired",
-          [RECONCILIATION_LOCK_NAMESPACE, lockId],
-        );
+        const result = await candidate.query<{
+          acquired: boolean;
+        }>("SELECT pg_try_advisory_lock($1::integer, $2::integer) AS acquired", [
+          RECONCILIATION_LOCK_NAMESPACE,
+          lockId,
+        ]);
         if (!result.rows[0]?.acquired) {
           candidate.release();
           return false;
         }
-
         leaderClient = candidate;
         leaderErrorListener = () => loseClient(candidate);
         candidate.once("error", leaderErrorListener);
@@ -84,20 +116,20 @@ export function createPostgresReconciliationLeadership(
         throw error;
       }
     },
-
     async release() {
       const client = leaderClient;
       if (!client) return;
       leaderClient = undefined;
       if (leaderErrorListener) client.removeListener("error", leaderErrorListener);
       leaderErrorListener = undefined;
-
       let destroy = false;
       try {
-        const result = await client.query<{ released: boolean }>(
-          "SELECT pg_advisory_unlock($1::integer, $2::integer) AS released",
-          [RECONCILIATION_LOCK_NAMESPACE, lockId],
-        );
+        const result = await client.query<{
+          released: boolean;
+        }>("SELECT pg_advisory_unlock($1::integer, $2::integer) AS released", [
+          RECONCILIATION_LOCK_NAMESPACE,
+          lockId,
+        ]);
         destroy = result.rows[0]?.released !== true;
       } catch {
         // Never return a connection with an uncertain session lock to the pool.
@@ -123,7 +155,7 @@ export function createJobReconciler(
     reconcileModelCredits?: () => Promise<void>;
     reconcileRoutineRetryNotices?: () => Promise<void>;
     reconcileEndedRoutines?: () => Promise<void>;
-    reconcileStrategicInitiatives?: () => Promise<void>;
+    reconcileStrategicInitiatives?: { reconcile: () => Promise<void>; stop: () => Promise<void> };
     reconcileSecurityEventRetention?: () => Promise<void>;
     reconcileAuditLog?: () => Promise<void>;
     reconcileChatHistoryRetention?: () => Promise<void>;
@@ -136,7 +168,11 @@ export function createJobReconciler(
     /** The process's database outage streak; defaults to the shared one. */
     outage?: DatabaseOutage;
   },
-  options: { intervalMs?: number; batchSize?: number; maxPagesPerPass?: number } = {},
+  options: {
+    intervalMs?: number;
+    batchSize?: number;
+    maxPagesPerPass?: number;
+  } = {},
 ) {
   const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
   const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
@@ -147,10 +183,13 @@ export function createJobReconciler(
   }
   const outage = deps.outage ?? databaseOutage;
   let outageFailures = 0;
+  let lastOutage: unknown;
   /** One log per outage for the whole process, instead of one per failing step and tick. */
   const report = (message: string, error: unknown) => {
-    if (outage.failed(error, "job reconciliation")) outageFailures += 1;
-    else getLogger().error(message, error);
+    if (outage.failed(error, "job reconciliation")) {
+      outageFailures += 1;
+      lastOutage = error;
+    } else getLogger().error(message, error);
   };
   let stopping = false;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -171,7 +210,7 @@ export function createJobReconciler(
     deps.reconcileComputerUpdates,
     deps.reconcileRoutineRetryNotices,
     deps.reconcileEndedRoutines,
-    deps.reconcileStrategicInitiatives,
+    deps.reconcileStrategicInitiatives?.reconcile,
     deps.reconcileSecurityEventRetention,
     deps.reconcileAuditLog,
     deps.reconcileChatHistoryRetention,
@@ -191,23 +230,24 @@ export function createJobReconciler(
       housekeepingRunning.set(reconcile, pass);
     }
   };
-
   const reconcileOnce = async () => {
     if (reconciling) return reconciling;
     if (stopping) return;
     const failuresBefore = outageFailures;
     reconciling = (async () => {
       if (deps.leadership && !(await deps.leadership.tryAcquire())) return;
-
       startHousekeeping();
       const auxiliary = await Promise.allSettled([
         reconcileCallRequests(deps),
         reconcileComputerRuns(deps.prisma),
       ]);
       for (const result of auxiliary) {
-        if (result.status === "rejected") report("auxiliary reconciliation", result.reason);
+        if (result.status === "rejected") {
+          if (isDatabaseUnavailable(result.reason)) throw result.reason;
+          report("auxiliary reconciliation", result.reason);
+        }
       }
-
+      if (outageFailures !== failuresBefore) throw lastOutage;
       const now = new Date();
       try {
         stuckCursor = await reconcileStuckWork({
@@ -220,6 +260,7 @@ export function createJobReconciler(
           cursor: stuckCursor,
         });
       } catch (error) {
+        if (isDatabaseUnavailable(error)) throw error;
         report("stuck work reconciliation", error);
       }
       const runCursorFilter = runCursor
@@ -256,7 +297,6 @@ export function createJobReconciler(
           bot: { select: { computerId: true } },
         },
       });
-
       const events = deps.events;
       if (events) {
         const outcomes = await deps.prisma.run.findMany({
@@ -375,7 +415,6 @@ export function createJobReconciler(
           });
         }
       }
-
       // A queued run already has a job while it waits out failure backoff.
       // Default replace would zero that job's attempts and run it now. keepExisting
       // leaves the job while attempts remain, and still replaces one that is exhausted.
@@ -395,13 +434,11 @@ export function createJobReconciler(
             }),
           ),
       ]);
-
       const lastRun = runs.at(-1);
       runCursor =
         runs.length === batchSize && lastRun
           ? { at: lastRun.updatedAt, id: lastRun.id }
           : undefined;
-
       // Scheduled work drains several pages per tick, yielding between pages.
       let routinesDone = false;
       let controlsDone = false;
@@ -434,7 +471,10 @@ export function createJobReconciler(
           : undefined;
         // Annotated because the cursors carried across pages make inference circular.
         const [routines, controls]: [
-          Array<{ id: string; nextRunAt: Date | null }>,
+          Array<{
+            id: string;
+            nextRunAt: Date | null;
+          }>,
           Array<{
             id: string;
             controlBotId: string | null;
@@ -502,7 +542,6 @@ export function createJobReconciler(
               : [],
           ),
         ]);
-
         const lastRoutine = routines.at(-1);
         routineCursor =
           routines.length === batchSize && lastRoutine?.nextRunAt
@@ -518,22 +557,25 @@ export function createJobReconciler(
         controlsDone ||= !controlCursor;
         if (routinesDone && controlsDone) break;
       }
-    })()
-      .then(() => {
-        lastCompletedAt = Date.now();
-        if (outageFailures === failuresBefore) outage.succeeded();
-      })
-      .finally(() => {
-        reconciling = undefined;
-      });
+      lastCompletedAt = Date.now();
+      if (outageFailures === failuresBefore) {
+        outage.succeeded();
+        lastOutage = undefined;
+      }
+    })().finally(() => {
+      reconciling = undefined;
+    });
     return reconciling;
   };
   const reconcileSafely = () => {
     // While the database is unavailable each pass waits as long as the outage has lasted.
     if (!outage.ready(intervalMs, MAX_OUTAGE_BACKOFF_MS)) return;
-    void reconcileOnce().catch((error) => report("background job reconciliation", error));
+    const failuresBefore = outageFailures;
+    void reconcileOnce().catch((error) => {
+      if (failuresBefore === outageFailures || lastOutage !== error)
+        report("background job reconciliation", error);
+    });
   };
-
   return {
     reconcileOnce,
     lastCompletedAt: () => lastCompletedAt,
@@ -550,6 +592,7 @@ export function createJobReconciler(
       timer = undefined;
       await reconciling?.catch(() => undefined);
       // Read only after the pass settles: one waiting on leadership starts housekeeping late.
+      await deps.reconcileStrategicInitiatives?.stop();
       await Promise.all(housekeepingRunning.values());
       await deps.leadership?.release();
     },
@@ -569,14 +612,32 @@ async function botRunOutcomeText(
   prisma: {
     message: {
       findMany: (args: {
-        where: { runId: string; role: "bot" };
-        orderBy: { seq: "asc" };
-        select: { id: true; blocks: true; clientNonce: true };
-      }) => Promise<Array<{ id: string; blocks: unknown; clientNonce: string | null }>>;
+        where: {
+          runId: string;
+          role: "bot";
+        };
+        orderBy: {
+          seq: "asc";
+        };
+        select: {
+          id: true;
+          blocks: true;
+          clientNonce: true;
+        };
+      }) => Promise<
+        Array<{
+          id: string;
+          blocks: unknown;
+          clientNonce: string | null;
+        }>
+      >;
     };
   },
   runId: string,
-): Promise<{ text: string; progressOnly: boolean }> {
+): Promise<{
+  text: string;
+  progressOnly: boolean;
+}> {
   const messages = await prisma.message.findMany({
     where: { runId, role: "bot" },
     orderBy: { seq: "asc" },

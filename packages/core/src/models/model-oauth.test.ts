@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+
 import { waitForModelOAuthCompletion } from "./model-oauth.js";
 
 describe("waitForModelOAuthCompletion", () => {
@@ -10,7 +11,6 @@ describe("waitForModelOAuthCompletion", () => {
         .mockRejectedValueOnce(Object.assign(new Error("Temporary failure"), { status }))
         .mockResolvedValueOnce({ status: "pending" })
         .mockResolvedValueOnce({ status: "ready" });
-
       await expect(
         waitForModelOAuthCompletion(complete, {
           expiresInSeconds: 900,
@@ -53,7 +53,7 @@ describe("waitForModelOAuthCompletion", () => {
     const polling = waitForModelOAuthCompletion(complete, {
       expiresInSeconds: 900,
       signal: controller.signal,
-      pollIntervalMs: 60_000,
+      pollIntervalMs: 60000,
     });
     const rejected = expect(polling).rejects.toBeDefined();
     await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
@@ -82,19 +82,16 @@ describe("waitForModelOAuthCompletion", () => {
     const polling = waitForModelOAuthCompletion(complete, {
       expiresInSeconds: 900,
       signal: controller.signal,
-      pollIntervalMs: 60_000,
+      pollIntervalMs: 60000,
     });
-
     await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
     controller.abort();
-
     await expect(polling).rejects.toBeDefined();
     expect(complete).toHaveBeenCalledTimes(1);
   });
 
   it("returns readiness without another poll", async () => {
     const complete = vi.fn().mockResolvedValue({ status: "ready" as const });
-
     await expect(waitForModelOAuthCompletion(complete, { expiresInSeconds: 900 })).resolves.toEqual(
       {
         status: "ready",
@@ -105,7 +102,6 @@ describe("waitForModelOAuthCompletion", () => {
 
   it("fails with the provider's error instead of polling again", async () => {
     const complete = vi.fn().mockResolvedValue({ status: "error" as const, error: "Denied" });
-
     await expect(waitForModelOAuthCompletion(complete, { expiresInSeconds: 900 })).rejects.toThrow(
       "Denied",
     );
@@ -125,12 +121,12 @@ describe("waitForModelOAuthCompletion", () => {
       try {
         const polling = waitForModelOAuthCompletion(complete, {
           expiresInSeconds: 60,
-          pollIntervalMs: 5_000,
+          pollIntervalMs: 5000,
         });
         const rejected = expect(polling).rejects.toThrow("This code expired. Start again.");
-        await vi.advanceTimersByTimeAsync(115_000);
+        await vi.advanceTimersByTimeAsync(115000);
         expect(complete).toHaveBeenCalledTimes(24);
-        await vi.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(10000);
         await rejected;
       } finally {
         vi.useRealTimers();

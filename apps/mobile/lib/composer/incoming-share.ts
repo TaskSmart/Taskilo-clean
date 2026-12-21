@@ -4,21 +4,41 @@ import { File, Paths } from "expo-file-system";
 import type { SharePayload } from "expo-sharing";
 import { clearSharedPayloads, getSharedPayloads } from "expo-sharing";
 import { Platform } from "react-native";
+import { mobileRequestOwner } from "../api-request-owner";
+
+import { isLocalShareUri } from "../incoming-share-uri";
 
 export type IncomingShare = {
   text: string;
-  files: Array<{ uri: string; name: string; mimeType: string | null }>;
+  files: Array<{
+    uri: string;
+    name: string;
+    mimeType: string | null;
+  }>;
   arrivedAt: number;
   generation: number;
+  selection?: {
+    target: string;
+    owner: string;
+  };
 };
 
 const MAX_AGE_MS = 5 * 60 * 1000;
+
 let generation = 0;
+
 let copyId = 0;
+
 let pending: IncomingShare | null = null;
+
 // The chat the picker opened for a share. A newer share or a cancel changes the generation.
-let chosen: { generation: number; threadKey: string } | null = null;
+let chosen: {
+  generation: number;
+  threadKey: string;
+} | null = null;
+
 let expiry: ReturnType<typeof setTimeout> | undefined;
+
 const listeners = new Set<() => void>();
 
 const DEFAULT_IOS_SHARE_APP_GROUP = "group.com.rakazo.app";
@@ -54,13 +74,36 @@ export function releaseIncomingShareFiles(files: IncomingShare["files"]) {
   // A file a newer share still needs stays; the extension reuses a file's name for its copy.
   const kept = new Set(pending?.files.map((file) => file.uri));
   for (const { uri } of files) {
-    if (kept.has(uri) || !uri.startsWith(container.uri)) continue;
+    if (kept.has(uri) || !ownsShareCopy(container.uri, uri)) continue;
     try {
       const file = new File(uri);
       if (file.exists) file.delete();
     } catch {
       // Already gone; the next cold start sweeps anything left.
     }
+  }
+}
+
+/** Only direct children of the extension container are disposable copies. */
+function ownsShareCopy(container: string, uri: string): boolean {
+  try {
+    const root = new URL(container);
+    const file = new URL(uri);
+    if (root.protocol !== "file:" || file.protocol !== "file:" || file.host !== root.host)
+      return false;
+    const prefix = `${decodeURIComponent(root.pathname).replace(/\/+$/, "")}/`;
+    const path = decodeURIComponent(file.pathname);
+    if (!path.startsWith(prefix)) return false;
+    const relative = path.slice(prefix.length);
+    return (
+      Boolean(relative) &&
+      !relative.includes("/") &&
+      relative !== "." &&
+      relative !== ".." &&
+      !relative.startsWith(".")
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -152,10 +195,20 @@ export function receiveIncomingShare(isShare: boolean, initial: boolean) {
   if (initial) sweepIosShareContainer(share.files);
 }
 
+/** Claim synchronously: a second chat/effect cannot take the same share. */
+export function chooseIncomingShare(target: string, owner: string): IncomingShare | null {
+  if (!pending || Date.now() - pending.arrivedAt >= MAX_AGE_MS) return null;
+  const selected = { ...pending, selection: { target, owner } };
+  publish(selected);
+  return selected;
+}
+
 /** Binds the share to one chat and lets the picker undo that choice if opening it stalls. */
 export function chooseIncomingShareThread(threadKey: string): (() => void) | undefined {
   if (!pending) return undefined;
-  const choice = { generation: pending.generation, threadKey };
+  const selected = chooseIncomingShare(threadKey, mobileRequestOwner());
+  if (!selected) return undefined;
+  const choice = { generation: selected.generation, threadKey };
   chosen = choice;
   return () => {
     if (chosen === choice) chosen = null;
@@ -163,10 +216,19 @@ export function chooseIncomingShareThread(threadKey: string): (() => void) | und
 }
 
 /** Claim synchronously: a second chat/effect cannot take the same share. */
-export function takeIncomingShare(threadKey: string): IncomingShare | null {
+export function takeIncomingShare(
+  request: string | { target: string; owner: string; generation: number },
+): IncomingShare | null {
   if (!supported()) return null;
   const share = pending;
-  if (!share || chosen?.generation !== share.generation || chosen.threadKey !== threadKey)
+  const target = typeof request === "string" ? request : request.target;
+  const owner = typeof request === "string" ? mobileRequestOwner() : request.owner;
+  if (!share || share.selection?.target !== target || share.selection.owner !== owner) return null;
+  if (
+    typeof request === "string"
+      ? chosen?.generation !== share.generation || chosen.threadKey !== target
+      : request.generation !== share.generation
+  )
     return null;
   clearSharedPayloads();
   publish(null);
@@ -191,6 +253,7 @@ export async function readIncomingShareFile<T>(
   maxBytes: number,
   read: (file: File, name: string, mimeType: string) => Promise<T>,
 ): Promise<T | null> {
+  if (!isLocalShareUri(uri)) throw new Error("Shared file must be local");
   const source = new File(uri);
   const name = source.name || "file";
   const mimeType = source.type;

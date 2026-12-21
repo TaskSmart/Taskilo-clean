@@ -29,7 +29,7 @@ function requiresStringContent(model: Pick<Model<Api>, "id" | "baseUrl">): boole
   return (
     model.id.startsWith("@cf/") ||
     model.id.startsWith("workers-ai/") ||
-    model.baseUrl.includes("api.cloudflare.com")
+    (URL.canParse(model.baseUrl) && new URL(model.baseUrl).hostname === "api.cloudflare.com")
   );
 }
 

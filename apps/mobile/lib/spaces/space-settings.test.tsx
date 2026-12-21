@@ -41,6 +41,11 @@ const { element, toggle } = vi.hoisted(() => ({
     }),
 }));
 
+vi.mock("../../components/models/provider-logo", () => ({
+  ModelIdentityLogo: () => null,
+  ProviderLogo: () => null,
+  providerLogoSource: () => undefined,
+}));
 vi.mock("../layout/side-insets", () => ({ useSideInsets: () => ({}) }));
 vi.mock("../appearance/appearance", () => ({ mobileTokens: () => ({}) }));
 vi.mock("../native/native", () => ({
@@ -51,6 +56,7 @@ vi.mock("../native/native", () => ({
 vi.mock("../api/user-error", () => ({ errorText: (_: unknown, fallback: string) => fallback }));
 vi.mock("../native/announce", () => ({ announceToScreenReader: state.announce }));
 vi.mock("../api/api", () => ({
+  currentApiEndpointGeneration: () => 1,
   rpc: state.rpc,
   currentApiBase: () => "https://app.example.test",
   selectedSpaceId: () => state.selectedSpace,

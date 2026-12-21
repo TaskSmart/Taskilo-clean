@@ -21,12 +21,16 @@ import { Button, Checkbox, Field, FieldLabel, Spinner } from "@rakazo/ui-web";
 import { ArrowUpRight, Check, ChevronLeft, FileText, Plug } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { connectMcpOauth } from "../../lib/integrations/mcp-connect";
+import { pluginSourceLink } from "../../lib/integrations/plugin-source-link";
 import { rpc } from "../../lib/query/rpc";
 import type { ErrorDetails } from "../../lib/query/user-error";
+
 import { errorDetails } from "../../lib/query/user-error";
 import { useOrganizations } from "../../lib/spaces/organizations";
 import { ErrorNotice } from "../ErrorNotice";
+
 import { AvailabilityControl, reachesOtherSpaces, useOwnSpaces } from "./space-availability";
+
 import { useCatalogIconVisibility } from "./use-catalog-icon-visibility";
 
 export type PluginSelection = {
@@ -51,17 +55,23 @@ export function pluginSelection(entry: PluginMarketplaceEntry): PluginSelection 
   };
 }
 
+const logoSizes = {
+  menu: { box: "size-5 rounded-sm text-label", padding: "p-0.5" },
+  row: { box: "h-10 w-10 rounded-xl text-body", padding: "p-1.5" },
+  detail: { box: "h-14 w-14 rounded-2xl text-heading2", padding: "p-1.5" },
+};
+
 export function PluginLogo({
   name,
   logo,
   site,
-  large = false,
+  size = "row",
   defer = false,
 }: {
   name: string;
   logo?: string | null;
   site?: string | null;
-  large?: boolean;
+  size?: keyof typeof logoSizes;
   defer?: boolean;
 }) {
   const { ready, placeholderRef } = useCatalogIconVisibility(defer && Boolean(logo || site));
@@ -69,7 +79,7 @@ export function PluginLogo({
   const useLogo = Boolean(logo) && !logoFailed;
   const favicon = useLinkFavicon(ready && !useLogo ? (site ?? "") : "");
   const src = ready ? (useLogo ? logo : favicon.icon) : null;
-  const box = large ? "h-14 w-14 rounded-2xl text-heading2" : "h-10 w-10 rounded-xl text-body";
+  const { box, padding } = logoSizes[size];
   return src ? (
     <img
       src={src}
@@ -77,7 +87,7 @@ export function PluginLogo({
       loading={defer ? "eager" : "lazy"}
       decoding="async"
       onError={() => (useLogo ? setLogoFailed(true) : favicon.unusable())}
-      className={`${box} shrink-0 border border-border/60 bg-favicon-plate object-contain p-1.5`}
+      className={`${box} ${padding} shrink-0 border border-border/60 bg-favicon-plate object-contain`}
     />
   ) : (
     <div
@@ -140,11 +150,6 @@ export function PluginRow({
   );
 }
 
-function sourceHref(source: string, sha: string | undefined) {
-  const [repo, subdir] = source.split("#");
-  return subdir ? `${repo}/tree/${sha ?? "HEAD"}/${subdir}` : repo;
-}
-
 const SKILLS_SHOWN = 5;
 
 /** The managed app a plugin page connects instead of the plugin's own connector. */
@@ -190,7 +195,10 @@ export function PluginDetail({
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<ErrorDetails | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const [recipe, setRecipe] = useState<{ name: string; content: string | null } | null>(null);
+  const [recipe, setRecipe] = useState<{
+    name: string;
+    content: string | null;
+  } | null>(null);
   const [allSkills, setAllSkills] = useState(false);
   const [noAuth, setNoAuth] = useState(new Set<string>());
   const [attempt, setAttempt] = useState(0);
@@ -202,7 +210,6 @@ export function PluginDetail({
       live.current = false;
     };
   }, []);
-
   // A pasted URL can differ from the normalized source the install is saved under.
   const install = selectPluginInstall(
     installs,
@@ -219,7 +226,6 @@ export function PluginDetail({
   const parsed = install ? PluginPreviewSchema.safeParse(install.config) : null;
   const detail = parsed?.success ? parsed.data : preview;
   const installed = Boolean(install);
-
   useEffect(() => {
     if (installed) return;
     let cancelled = false;
@@ -241,7 +247,6 @@ export function PluginDetail({
       cancelled = true;
     };
   }, [selection.source, installed, attempt]);
-
   async function run(key: string, action: () => Promise<unknown>, failure: string) {
     setPending(key);
     setError(null);
@@ -253,7 +258,6 @@ export function PluginDetail({
       if (live.current) setPending(null);
     }
   }
-
   /** The first part installs the plugin; later changes keep its pinned version. */
   const setParts = (key: string, next: PluginPart[], failure: string) =>
     run(
@@ -279,7 +283,6 @@ export function PluginDetail({
     on
       ? [...parts.filter((value) => value !== part), part]
       : parts.filter((value) => value !== part);
-
   const signIn = (server: McpServer) =>
     run(
       server.id,
@@ -293,7 +296,6 @@ export function PluginDetail({
       },
       t`Could not sign in`,
     );
-
   const enable = (server: McpServer) =>
     activeBotId &&
     run(
@@ -304,7 +306,6 @@ export function PluginDetail({
       },
       t`Could not enable tools`,
     );
-
   // A plugin connector already installed stays manageable here until it is removed.
   const managed = parts.includes("connector") ? undefined : managedApp;
   // Installed plugin skills are read-only, so their saved instructions open in place.
@@ -329,7 +330,6 @@ export function PluginDetail({
       }
     }
   }
-
   // An ignored manifest field loses nothing, so it isn't reported. A skill left out for repeating
   // a built-in one says why, since the user still has that skill.
   const notAdded = [
@@ -351,7 +351,6 @@ export function PluginDetail({
   const everywhere =
     Boolean(install?.organization) || reachesOtherSpaces(install?.availability, spaceCount);
   const ready = Boolean(detail) && (Boolean(install) || Boolean(preview));
-
   function headerAction() {
     if (readOnly) return null;
     if (managed)
@@ -419,7 +418,6 @@ export function PluginDetail({
       </Button>
     );
   }
-
   return (
     <div data-testid="plugin-detail" className="space-y-7">
       <div className="flex items-start gap-4">
@@ -438,14 +436,14 @@ export function PluginDetail({
           name={selection.name}
           logo={managed?.logo ?? selection.logo}
           site={selection.site}
-          large
+          size="detail"
         />
         <div className="min-w-0 flex-1 pt-1">
           <h2 className="truncate text-heading2 font-semibold text-foreground">
             {managed?.name ?? selection.name}
           </h2>
           <a
-            href={sourceHref(selection.installedSource, detail?.resolvedSha)}
+            href={pluginSourceLink(selection.installedSource, detail?.resolvedSha)}
             target="_blank"
             rel="noreferrer"
             title={detail ? `${selection.installedSource}@${detail.resolvedSha}` : undefined}

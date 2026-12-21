@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import type {
   AgentHomeStore,
   ArtifactStore,
+  BillingProvider,
   JobPublisher,
   MemoryStore,
   NotificationProvider,
@@ -12,6 +13,7 @@ import type {
   TransactionalEmailProvider,
 } from "@rakazo/adapter-kit";
 import type {
+  BillingSandbox,
   CloudAgentConnection,
   CodexLiveCatalog,
   ConnectorRegistry,
@@ -20,6 +22,7 @@ import type {
   FaviconResolver,
   IntegrationProviderSettings,
   McpConnector,
+  McpEventClient,
   McpOAuthBroker,
   MeetingCalendarService,
   MeetingService,
@@ -42,25 +45,31 @@ import type {
 } from "@rakazo/adapters";
 import type { Auth } from "@rakazo/auth";
 import type { LabFeature, ModelCredential, NavLink } from "@rakazo/contracts";
+import { taskiloWebsiteOrigin } from "@rakazo/contracts";
 import type { BoardEvents, PrismaClient, ThreadEvents } from "@rakazo/db";
 import type { BillingService } from "./billing/billing.js";
 import type { CreditCode } from "./billing/credit-codes.js";
 import { apiKeysRoutes } from "./bot-access/api-key-routes.js";
 import type { VoiceDeps } from "./calls/voice.js";
+import type { CoachModel } from "./coach/coach-model.js";
+import type { CoachMealEstimate } from "./coach/meal-estimate.js";
 import type { AppEnv } from "./env.js";
 import { meetingCalendarRoutes } from "./meetings/calendar/calendar-routes.js";
 import type { createMeetingAnswers } from "./meetings/meeting-answers.js";
 import { meetingRoutes } from "./meetings/meeting-routes.js";
 import { accountRoutes } from "./routes/account.js";
+import { adminDashboardRoutes } from "./routes/admin-dashboard.js";
 import { availabilityRoutes } from "./routes/availability.js";
 import { boardsRoutes } from "./routes/boards.js";
 import { botsRoutes } from "./routes/bots.js";
 import { capabilitiesRoutes } from "./routes/capabilities.js";
+import { coachRoutes } from "./routes/coach.js";
 import { computerRoutes } from "./routes/computer.js";
 import { computerProviderRoutes } from "./routes/computer-provider.js";
 import { connectionsRoutes } from "./routes/connections.js";
 import { contentRoutes } from "./routes/content.js";
 import { createRouterContext } from "./routes/context.js";
+import { deploymentRoutes } from "./routes/deployment.js";
 import { mcpRoutes } from "./routes/mcp.js";
 import { memoryRoutes } from "./routes/memory.js";
 import { messagingRoutes } from "./routes/messaging.js";
@@ -81,6 +90,14 @@ export { HEARTBEAT_MS, SESSION_RECHECK_MS } from "./routes/shared.js";
 export { callMarkerClientNonce } from "./routes/threads.js";
 
 export interface RouterDeps {
+  dashboardPayments?: BillingProvider["listPlanPayments"];
+  dashboardAccountStatus?: (
+    userId: string,
+    active: boolean,
+  ) => Promise<"changed" | "unchanged" | "directory">;
+  dashboardReset?: (email: string) => Promise<void>;
+  coachMealEstimate?: CoachMealEstimate;
+  coachModel?: CoachModel;
   meetings?: MeetingService;
   meetingCalendar?: MeetingCalendarService;
   meetingAnswers?: ReturnType<typeof createMeetingAnswers>;
@@ -134,6 +151,7 @@ export interface RouterDeps {
   mcpOAuth?: McpOAuthBroker;
   /** Probes MCP server health; without it servers are never probed from here. */
   mcp?: Pick<McpConnector, "probe">;
+  mcpEvents?: Pick<McpEventClient, "servers" | "types" | "validate">;
   connectors: ConnectorRegistry;
   remoteConnectors?: RemoteConnectorDependencies;
   pluginRepoFetcher?: PluginRepoFetcher;
@@ -152,17 +170,24 @@ export interface RouterDeps {
   };
   /** Present only when the deployment bills; self-hosted installs leave it unset. */
   billing?: BillingService;
+  billingSandbox?: BillingSandbox;
   email?: TransactionalEmailProvider;
   onEmailError?: (error: unknown) => void;
   speechSummary?: VoiceDeps["speechSummary"];
   env: {
+    userModelCredentialsEnabled?: boolean;
+    updaterUrl?: string;
+    updaterToken?: string;
+    imageTag?: string;
     deploymentVoice?: NonNullable<VoiceDeps["env"]>["deploymentVoice"];
+    deploymentLiveVoice?: AppEnv["deploymentLiveVoice"];
     /** Domain of bots' email addresses; unset when this server receives no email. */
     inboundEmailDomain?: string;
     /** The public origin webhooks reach, when an ingress provider publishes one. */
     publishedInboundOrigin?: string;
     navLinks?: NavLink[];
     adminEmails?: string[];
+    adminDashboardEmail?: string;
     creditCodes?: Map<string, CreditCode>;
     /** Labs features this deployment turns on for every account. */
     deploymentLabs?: LabFeature[];
@@ -198,6 +223,8 @@ export function createRouter(deps: RouterDeps) {
   const { os } = ctx;
 
   return os.router({
+    ...adminDashboardRoutes(ctx),
+    ...deploymentRoutes(ctx),
     ...accountRoutes(ctx),
     ...apiKeysRoutes(ctx),
     ...meetingRoutes(ctx),
@@ -206,6 +233,7 @@ export function createRouter(deps: RouterDeps) {
     ...organizationsRoutes(ctx),
     ...modelsRoutes(ctx),
     ...botsRoutes(ctx),
+    ...coachRoutes(ctx),
     ...threadsRoutes(ctx),
     ...computerRoutes(ctx),
     ...computerProviderRoutes(ctx),
@@ -228,14 +256,20 @@ export function createRouter(deps: RouterDeps) {
 /** What the procedures read from the deployment's settings. */
 export function routerEnv(env: AppEnv): RouterDeps["env"] {
   return {
+    userModelCredentialsEnabled: env.userModelCredentialsEnabled,
+    updaterUrl: env.updaterUrl,
+    updaterToken: env.updaterToken,
+    imageTag: env.imageTag,
     inboundEmailDomain: env.inboundEmail?.domain,
     publishedInboundOrigin: env.publishedInboundOrigin,
     deploymentLabs: env.deploymentLabs,
     deploymentVoice: env.deploymentVoice,
+    deploymentLiveVoice: env.deploymentLiveVoice,
     phoneCallsEnabled: env.phoneCallsEnabled,
     phoneCallRingSeconds: env.phoneCallRingSeconds,
     navLinks: env.navLinks,
     adminEmails: env.adminEmails,
+    adminDashboardEmail: env.adminDashboardEmail,
     creditCodes: env.creditCodes,
     maxUploadSizeBytes: env.maxUploadSizeBytes,
     maxAttachmentsPerMessage: env.maxAttachmentsPerMessage,
@@ -247,7 +281,8 @@ export function routerEnv(env: AppEnv): RouterDeps["env"] {
     deploymentModelConfigured: env.deploymentModelConfigured,
     deploymentModelHostCredentials: env.deploymentModelHostCredentials,
     webOrigin: env.webOrigin,
-    privacyPolicyUrl: env.privacyPolicyUrl,
+    privacyPolicyUrl:
+      env.privacyPolicyUrl ?? new URL("/privacy/", taskiloWebsiteOrigin(env.webOrigin)).href,
     screenProxySecret: env.screenProxySecret,
     invitationRecipientKey: createHmac("sha256", env.authSecret)
       .update("organization-invitation-recipient")

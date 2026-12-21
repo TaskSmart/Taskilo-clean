@@ -20,7 +20,8 @@ import {
 } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import { lockOwner, recordSecurityEvent, runAsSystem } from "@rakazo/db";
-import type { Hono } from "hono";
+import { Hono } from "hono";
+
 import { readBoundedBody } from "../http/http-body.js";
 
 const FORWARD_BODY_MAX_BYTES = 13 * 1024 * 1024;
@@ -31,11 +32,17 @@ export interface UserDeviceRouteDeps {
   devices: UserDevices;
   forwardSecret: string;
   pairingSecret: string;
-  session: (request: Request) => Promise<{ userId: string; sessionId: string } | null>;
+  session: (request: Request) => Promise<{
+    userId: string;
+    sessionId: string;
+  } | null>;
   trustedOrigin: (origin: string) => boolean;
 }
 
-export type DeviceStore = { prisma: PrismaClient; devices: UserDevices };
+export type DeviceStore = {
+  prisma: PrismaClient;
+  devices: UserDevices;
+};
 
 async function revokeDevice(
   { prisma, devices }: DeviceStore,
@@ -67,8 +74,13 @@ async function revokeDevice(
  */
 export async function endUserDeviceSession(
   store: DeviceStore,
-  ended: { id: string; userId: string },
-  next?: { id: string },
+  ended: {
+    id: string;
+    userId: string;
+  },
+  next?: {
+    id: string;
+  },
 ) {
   const { prisma } = store;
   const { userId } = ended;
@@ -121,13 +133,18 @@ export async function revokeUserDevices(store: DeviceStore, userId: string) {
 }
 
 /** The device socket itself is upgraded by the hub before Hono sees it. */
+export function userDeviceRoutes(deps: UserDeviceRouteDeps) {
+  const app = new Hono();
+  mountUserDeviceRoutes(app, deps);
+  return app;
+}
+
 export function mountUserDeviceRoutes(app: Hono, deps: UserDeviceRouteDeps) {
   const { prisma } = deps;
   app.use(`${USER_DEVICE_PATH}/*`, async (c, next) => {
     await next();
     c.header("cache-control", "no-store");
   });
-
   app.post(USER_DEVICE_PAIR_PATH, async (c) => {
     // The desktop main process sends no Origin. A JSON content type forces a CORS preflight,
     // so a cross-site page cannot pair with the user's cookie either way.
@@ -190,7 +207,6 @@ export function mountUserDeviceRoutes(app: Hono, deps: UserDeviceRouteDeps) {
       });
     return c.json({ deviceId: device.id, userId, token } satisfies UserDevicePairResponse, 201);
   });
-
   app.get(USER_DEVICE_PATH, async (c) => {
     const session = await deps.session(c.req.raw);
     if (!session) return c.json({ error: "Unauthorized" }, 401);
@@ -199,9 +215,7 @@ export function mountUserDeviceRoutes(app: Hono, deps: UserDeviceRouteDeps) {
       devices: await deps.devices.list(session.userId),
     } satisfies UserDeviceList);
   });
-
   app.get(USER_DEVICE_CONNECT_PATH, (c) => c.json({ error: "Upgrade required" }, 426));
-
   app.post(USER_DEVICE_SESSION_PATH, async (c) => {
     const device = await deps.hub.authenticate(c.req.header("authorization"));
     const session = await deps.session(c.req.raw);
@@ -232,7 +246,6 @@ export function mountUserDeviceRoutes(app: Hono, deps: UserDeviceRouteDeps) {
     });
     return c.body(null, 204);
   });
-
   // Registered before `:deviceId` so "self" is never read as an id.
   app.delete(`${USER_DEVICE_PATH}/self`, async (c) => {
     const device = await deps.hub.authenticate(c.req.header("authorization"));
@@ -240,14 +253,12 @@ export function mountUserDeviceRoutes(app: Hono, deps: UserDeviceRouteDeps) {
     await revokeDevice(deps, device.id, device.userId, "device");
     return c.body(null, 204);
   });
-
   app.delete(`${USER_DEVICE_PATH}/:deviceId`, async (c) => {
     const session = await deps.session(c.req.raw);
     if (!session) return c.json({ error: "Unauthorized" }, 401);
     const revoked = await revokeDevice(deps, c.req.param("deviceId"), session.userId, "owner");
     return revoked ? c.body(null, 204) : c.json({ error: "Not found" }, 404);
   });
-
   app.post(USER_DEVICE_FORWARD_PATH, async (c) => {
     if (!validUserDeviceForwardSecret(deps.forwardSecret, c.req.header("authorization")))
       return c.json({ error: "Unauthorized" }, 401);
@@ -258,7 +269,6 @@ export function mountUserDeviceRoutes(app: Hono, deps: UserDeviceRouteDeps) {
     const { request, ...route } = input.data;
     return deps.hub.stream(route, request, c.req.raw.signal);
   });
-
   app.post(USER_DEVICE_DISCONNECT_PATH, async (c) => {
     if (!validUserDeviceForwardSecret(deps.forwardSecret, c.req.header("authorization")))
       return c.json({ error: "Unauthorized" }, 401);

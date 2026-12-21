@@ -144,7 +144,11 @@
       "types": "./src/node/sandbox-command.ts",
       "development": "./src/node/sandbox-command.ts",
       "default": "./src/node/sandbox-command.ts"
-    }
+    },
+    "./mcp-editor": "./src/integrations/mcp-editor.ts",
+    "./oauth-callback": "./src/integrations/oauth-callback.ts",
+    "./node/browser-auth": "./src/node/browser-auth.ts",
+    "./companions": "./src/avatars/companions.ts"
   },
   "scripts": {
     "check": "tsrs --noEmit -p tsconfig.json",

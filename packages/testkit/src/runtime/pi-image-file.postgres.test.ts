@@ -39,7 +39,7 @@ describe.skipIf(!databaseAvailable)("offline Pi product journey", () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), "rakazo-offline-product-"));
     let stop: (() => Promise<void>) | undefined;
     try {
-      const { createApp } = await import("../../../../apps/api/src/app.ts");
+      const { createApp } = await import("@rakazo/api/app");
       const handles = await createApp({
         databaseUrl: process.env.DATABASE_URL!,
         realtimeDatabaseUrl: process.env.DATABASE_URL!,
@@ -65,6 +65,11 @@ describe.skipIf(!databaseAvailable)("offline Pi product journey", () => {
       });
       expect(signup.status).toBeLessThan(400);
       const cookie = sessionCookieHeader(signup);
+      await rpc(handles.app, cookie, "approvalRules/set", {
+        effect: "always_allow",
+        matchKind: "tool",
+        matchValue: "shell",
+      });
       await rpc(handles.app, cookie, "models/connect", {
         provider: model.model.provider,
         modelId: model.model.id,

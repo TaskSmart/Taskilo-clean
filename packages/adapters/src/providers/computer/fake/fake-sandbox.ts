@@ -236,7 +236,7 @@ export class FakeSandboxProvider implements SandboxProvider {
     options?: { maxBytes?: number },
   ) {
     const file = this.requiredBox(computer).files.get(normalizeWorkspacePath(filePath));
-    if (!file) throw new Error("computer file not found");
+    if (!file) throw Object.assign(new Error("computer file not found"), { code: "ENOENT" });
     if (options?.maxBytes !== undefined && file.content.byteLength > options.maxBytes) {
       throw new SandboxFileTooLargeError(options.maxBytes);
     }

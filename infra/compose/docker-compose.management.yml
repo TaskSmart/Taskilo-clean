@@ -1,0 +1,113 @@
+# Optional overlay for docker-compose.images.yml. Only the three UIs bind host loopback.
+x-service: &service
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: local
+    options:
+      max-size: 10m
+      max-file: "3"
+services:
+  api:
+    networks:
+      - monitoring
+  probe:
+    <<: *service
+    image: ${PROBE_IMAGE:?Set a pinned blackbox exporter image}
+    networks: [monitoring]
+  host-metrics:
+    <<: *service
+    image: ${HOST_METRICS_IMAGE:?Set a pinned Linux node exporter image}
+    command:
+      [
+        "--collector.disable-defaults",
+        "--collector.cpu",
+        "--collector.meminfo",
+        "--web.disable-exporter-metrics",
+      ]
+    read_only: true
+    cap_drop: [ALL]
+    networks: [monitoring]
+  metrics:
+    <<: *service
+    image: ${METRICS_IMAGE:?Set a pinned Prometheus image}
+    command:
+      [
+        "--config.file=/etc/prometheus/prometheus.yml",
+        "--storage.tsdb.path=/prometheus",
+        "--storage.tsdb.retention.time=14d",
+        "--storage.tsdb.retention.size=1GB",
+      ]
+    volumes:
+      - ../management/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../management/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - taskilo_metrics:/prometheus
+    networks: [monitoring]
+  logs:
+    <<: *service
+    image: ${LOGS_IMAGE:?Set a pinned Loki image}
+    command: ["-config.file=/etc/loki/taskilo.yaml"]
+    volumes:
+      - ../management/loki.yml:/etc/loki/taskilo.yaml:ro
+      - taskilo_logs:/tmp/loki
+    networks: [monitoring]
+  dashboards:
+    <<: *service
+    image: ${DASHBOARDS_IMAGE:?Set a pinned Grafana image}
+    ports: ["127.0.0.1:5300:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${DASHBOARDS_PASSWORD:?Set a unique dashboard password}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      REPORT_DB: ${POSTGRES_DB:-rakazo}
+      REPORT_USER: ${REPORT_USER:?Set the dedicated reporting login}
+      REPORT_PASSWORD: ${REPORT_PASSWORD:?Set the reporting login password}
+    volumes:
+      - taskilo_dashboards:/var/lib/grafana
+      - ../management/sources.yml:/etc/grafana/provisioning/datasources/taskilo.yml:ro
+      - ../management/panels.yml:/etc/grafana/provisioning/dashboards/taskilo.yml:ro
+      - ../management/operations.json:/etc/taskilo/operations.json:ro
+    networks: [monitoring, data, operator_ui]
+  analytics-db:
+    <<: *service
+    image: postgres:16@sha256:e17e86066e5ef83e0952a9347f5c792b7ece00972e2aa787a6986f471b3dd3d5
+    environment:
+      POSTGRES_USER: analytics
+      POSTGRES_DB: analytics
+      POSTGRES_PASSWORD: ${ANALYTICS_DB_PASSWORD:?Set the separate analytics store password}
+    volumes: ["taskilo_analytics:/var/lib/postgresql/data"]
+    networks: [analytics_store]
+  analytics:
+    <<: *service
+    image: ${ANALYTICS_IMAGE:?Set a pinned Metabase image}
+    ports: ["127.0.0.1:5301:3000"]
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_HOST: analytics-db
+      MB_DB_PORT: "5432"
+      MB_DB_DBNAME: analytics
+      MB_DB_USER: analytics
+      MB_DB_PASS: ${ANALYTICS_DB_PASSWORD}
+      MB_ENCRYPTION_SECRET_KEY: ${ANALYTICS_KEY:?Set a separate random encryption key}
+      MB_ANON_TRACKING_ENABLED: "false"
+    depends_on: [analytics-db]
+    networks: [analytics_store, data, operator_ui]
+  uptime:
+    <<: *service
+    image: ${UPTIME_IMAGE:?Set a pinned Uptime Kuma image}
+    volumes: ["taskilo_uptime:/app/data"]
+    ports: ["127.0.0.1:5302:3001"]
+    networks: [monitoring, operator_ui]
+networks:
+  monitoring:
+    internal: true
+  analytics_store:
+    internal: true
+  operator_ui:
+volumes:
+  taskilo_metrics:
+  taskilo_logs:
+  taskilo_dashboards:
+  taskilo_analytics:
+  taskilo_uptime:

@@ -1,11 +1,11 @@
-const REDACTED = "[Redacted]";
+export const REDACTED = "[Redacted]";
 const USER = "[user]";
+
 const REDACT_KEYS = new Set([
   "email",
   "prompt",
   "message",
   "messages",
-  "body",
   "content",
   "text",
   "blocks",
@@ -19,10 +19,12 @@ const REDACT_KEYS = new Set([
   "completion",
   "html",
   "markdown",
+  "body",
   "query",
   "rawheaders",
   "headers",
 ]);
+
 // One list for structured keys, quoted fields and free-text assignments.
 const SECRET_NAMES = [
   "passw(?:or)?d",
@@ -33,8 +35,11 @@ const SECRET_NAMES = [
   "credential",
   "api[_-]?key",
 ].join("|");
+
 const SECRET_KEY = new RegExp(SECRET_NAMES);
+
 const SECRET_WORD = new RegExp(`${SECRET_NAMES}|email`, "i");
+
 const TOKEN_BUDGET_KEYS = new Set(["requestedmaxtokens", "effectivemaxtokens"]);
 
 function redactValue(value: unknown, seen = new WeakSet<object>()): unknown {
@@ -78,11 +83,16 @@ export function redactBindings(bindings: Record<string, unknown>): Record<string
 // noncharacter, which valid text never holds. To a rule it is one more character of the text
 // around it, so a marker never ends a match early and what follows one is still read.
 const REDACTED_MARK = "\uFDD0";
+
 const USER_MARK = "\uFDD1";
+
 const MARKS = REDACTED_MARK + USER_MARK;
+
 // The same two characters in the input are not markers, and become the replacement character.
 const STRAY_MARK = "\uFFFD";
+
 const WRITTEN_MARKER = new RegExp(String.raw`\[Redacted\]|\[user\]|[${MARKS}]`, "g");
+
 const MARK = new RegExp(`[${MARKS}]`, "g");
 
 // An unfinished quoted value consumes the rest of the text as well. The rule's own finished
@@ -94,55 +104,78 @@ const INVALID_HEADER_VALUE = new RegExp(
 
 // Letters beyond ASCII in scripts that put spaces between words, so a match ends where a word does.
 const WORLD = String.raw`\u00C0-\u1FFF`;
+
 // Profile paths leak the account name; leave later drive prefixes available for independent
 // redaction. A name may hold earlier redactions, but one that is only a redaction is already gone.
 const WINDOWS_NAME = String.raw`(?![A-Z]:[\\/])[^\\/\r\n`;
+
 const WINDOWS_PROFILE = String.raw`[A-Z]:[\\/]Users[\\/][${MARKS}]*(?:${WINDOWS_NAME}${MARKS}])(?:${WINDOWS_NAME}])*`;
+
 // A name may hold a few more words when the path continues straight after them.
 const MORE_WORDS = String.raw`(?: [\w.${WORLD}${MARKS}-]+){1,3}(?=\/)`;
+
 const POSIX_PROFILE = String.raw`(?:\/Users\/|\/home\/)(?:[${MARKS}]*[^/\s${MARKS}][^/\s]*(?:${MORE_WORDS})?|[${MARKS}]+${MORE_WORDS})`;
 
 // A quote, plain or escaped. JSON nested in strings four deep puts fifteen backslashes before it.
 const MAX_QUOTE_ESCAPES = 16;
+
 const QUOTE = String.raw`\\{0,${MAX_QUOTE_ESCAPES}}["']`;
+
 const SEPARATOR = String.raw`\s*(?::|=>?)\s*`;
+
 // The text so far ends in a secret-named key, and in its separator. The start of the word is
 // checked before the names in it, so a long word is read once.
 const NAMED = String.raw`(?=[\w.-]*?(?:${SECRET_NAMES}|email))(?<![\w.-])[\w.-]+(?:${QUOTE})?`;
+
 const AFTER_KEY = String.raw`${NAMED}\s*(?::|=>?)`;
+
 // A run that ends before the next space would cut short the value of a secret-named key it meets,
 // so it stops once it has taken that key and the key's value is read as a value: quoted, in
 // brackets, or after a scheme.
 const upToNextKey = (char: string) => `(?:(?<!${AFTER_KEY})${char})*`;
+
 const REST = upToNextKey(String.raw`\S`);
+
 // A quote straight after a secret-named key or flag opens that one's value rather than closing a
 // string: the quotes are then not paired the way they read.
 const NOT_OPENING = String.raw`(?<!(?=[\w.-]*?(?:${SECRET_NAMES}|email))(?<![\w.-])(?:--[\w-]+[ \t]+|[\w.-]+(?:${QUOTE})?${SEPARATOR})${QUOTE})`;
+
 // A string stays on its line, so one that never closes is not read again from every line after.
 const STRING = String.raw`"(?:\\[^\n]|[^"\\\n])*"|'(?:\\[^\n]|[^'\\\n])*'`;
+
 // Quoted at any escaping depth; an escaped quote inside an escaped value has a backslash before it.
 // An escaped quote closes on its own line and within this many characters. Without a bound,
 // each key before an unclosed escaped quote would be read to the end of the text, which is
 // quadratic in the number of such keys; a longer value is taken as unclosed, to its line's end.
 const ESCAPED_VALUE_MAX = 1024;
+
 const quoted = (name: string) =>
   String.raw`(?=(?<${name}>${QUOTE}))(?:["'](?:\\[\s\S]|(?!\k<${name}>)[^\\])*|\\{1,${MAX_QUOTE_ESCAPES}}["'][^\n]{0,${ESCAPED_VALUE_MAX}}?(?<!\\))\k<${name}>${NOT_OPENING}`;
+
 // In a list or object a secret-named key stands in a string with its value after it, as JSON
 // writes it. A bare one means the value is not taken as closed.
 const ITEM = String.raw`(?:(?:${STRING})${NOT_OPENING}|(?!(?<![\w-])(?=[\w-]*?(?:${SECRET_NAMES})))[^\][{}"'])`;
+
 // A list or object on one level.
 const BRACKETED = String.raw`\[${ITEM}*\]|\{${ITEM}*\}`;
+
 // A quote that never closes, or a nested list or object, takes the rest of its line.
 const UNCLOSED = String.raw`${QUOTE}[^\n]*|[[{][^\n]*`;
+
 const SCHEME = String.raw`(?:basic|bearer|digest|token)\s+`;
+
 const CREDENTIAL = String.raw`(?:${SCHEME})?\S${REST}`;
+
 // A header goes on after a comma or semicolon for as long as `name=value` parameters follow. A
 // secret-named one may hold a scheme and its credential, and one that opens a quote it does not
 // close, or a bracket, ends the header there and is read as a key of its own.
 const PARAMETER_VALUE = String.raw`(?:"[^"\n]*")?(?:(?<=authorization[\w-]*=>?)[a-z][\w-]*[ \t]+|(?<=${AFTER_KEY})${SCHEME})?(?:(?!(?<=${AFTER_KEY})(?:${QUOTE}|[[{]))\S${REST})?`;
+
 const PARAMETERS = String.raw`(?:(?<=[,;])[ \t]+[\w.-]+=>?${PARAMETER_VALUE})*`;
+
 // After a quoted key the value ends where its field does, so the fields beside it stay.
 const FIELD_REST = upToNextKey(String.raw`[^\s,}\]]`);
+
 const value = (name: string) =>
   [
     `(?:(?<=["']${SEPARATOR})(?:${quoted(`${name}Field`)}`,
@@ -155,25 +188,33 @@ const value = (name: string) =>
     String.raw`|(?<=cookie[\w-]*${SEPARATOR})${CREDENTIAL})${PARAMETERS}`,
     `|${CREDENTIAL})`,
   ].join("");
+
 // A value that stopped at the next secret-named key, with its separator taken or still to come,
 // takes the value that key names too, so no key goes without one.
 const NEXT_VALUE = String.raw`(?:(?<=${AFTER_KEY})>?\s*|(?<=${NAMED})${SEPARATOR})(?=\S)`;
+
 // Each further value runs on the way the first key's value does, so the whole run of values is
 // read at once and ends where reading it again would end.
 const values = (name: string, rest: string) =>
   `${value(name)}(?:${NEXT_VALUE}${value(`${name}Next`)}${rest})*`;
+
 const KEY_START = String.raw`(?<![\w-])`;
+
 // A quoted key may be dotted and follows the structured rule for addresses.
 const QUOTED_KEY = String.raw`(?<=["'])(?=[\w.-]*?(?:${SECRET_NAMES}|email))[\w.-]+(?=${QUOTE})`;
+
 // A bare key goes on through dotted parts only before `=`: `name.ext:` is a file and a line.
 // Before a colon, a word that ends as an error's name does, or the last part of a file path, is
 // not a key: `CredentialsProviderError: …` and `/etc/passwd: permission denied` are messages.
 // Only a forward slash marks a path here: a backslash also starts an escape, and the `n` of an
 // escaped line break sits right before a header's name (`\nAuthorization: …`).
 const NOT_A_MESSAGE = String.raw`(?![\w-]*(?:Error|Exception|Warning)\s*:)(?!(?<=\/)[\w-]+\s*:)`;
+
 const BARE_KEY = String.raw`${NOT_A_MESSAGE}(?=[\w-]*?(?:${SECRET_NAMES}))[\w-]+(?:(?:\.[\w-]+){1,4}(?=\s*=))?`;
+
 // A flag starts its word.
 const FLAG = String.raw`--(?=[\w-]*?(?:${SECRET_NAMES}))[\w-]+[ \t]+`;
+
 // A value after a secret-named key: `key=value`, `"key": value`, `key => value` or `--key value`.
 // Each key starts once, at the start of its word, and only a word that contains a secret name is
 // tried as a key at all, so a long word is scanned once rather than once per name inside it or
@@ -192,8 +233,10 @@ const KEYED_SECRET = new RegExp(
   ].join(""),
   "gi",
 );
+
 /** Exported for the test that keeps the pattern under the size at which the engine slows. */
 export const KEYED_SECRET_PATTERN_LENGTH = KEYED_SECRET.source.length;
+
 type KeyedGroups = Partial<
   Record<"key" | "keyQuote" | "separator" | "bareKey" | "flag" | "quotedField", string>
 >;
@@ -201,10 +244,13 @@ type KeyedGroups = Partial<
 const BEARER = /\bBearer\s+[^\s"',;&]+/gi;
 
 const URL_END = String.raw`\s"'<>,;)\]}\\&/?#\x60`;
+
 // What ends a URL in text whatever the URL holds; the other characters may be part of a password.
 const URL_STOP = String.raw`\s"'<>\\\x60`;
+
 // A password never runs into the next URL, so each one is scanned once however many share a line.
 const urlRun = (stops: string) => String.raw`(?:(?!:\/\/)[^${stops}])`;
+
 // The password in `scheme://user:password@host`, whatever characters it holds: up to the last `@`
 // before the URL stops, even when that takes a path with an `@` in it. A password that holds a
 // quote runs past it to the first `@`, for a short way only so the text after a URL without
@@ -221,17 +267,24 @@ const URL_CREDENTIALS = new RegExp(
 
 const sharePath = (slash: string) =>
   `${slash}(?:api${slash}v1${slash}pages${slash}shared|p)${slash}`;
+
 const SLASH = String.raw`\/`;
+
 const ENCODED_SLASH = "%(?:25)*2F";
+
 // A token may hold percent-encoded characters; only an encoded `/`, `?`, `#` or `&` ends it, as
 // the plain one does.
 const SHARE_TOKEN = String.raw`(?:[^/?#&%\s"'<>()[\]{},;:\x60]|%(?!(?:25)*(?:2F|3F|23|26))[0-9A-F]{2})+`;
+
 // Where a share path starts: after an origin, a locale, any character a path segment cannot hold,
 // or the token of the link before it, so links in a row all go at once.
 const shareLink = (slash: string, origin: string) =>
   String.raw`(?:^|[^\w.~%/-]|${origin}|(?:${sharePath(SLASH)}|${sharePath(ENCODED_SLASH)})${SHARE_TOKEN})(?:${slash}[a-z]{2}(?:-[a-z]{2,4})?)?${sharePath(slash)}`;
+
 const ORIGIN = String.raw`:\/\/[^/\s?#]*`;
+
 const ENCODED_ORIGIN = String.raw`%(?:25)*3A(?:${ENCODED_SLASH}){2}[^/\s?#%]*(?:%(?:25)*3A\d+)?`;
+
 // A shared page's link is its only credential, in the API path and in the web page path, plain or
 // percent-encoded. The lookbehind runs only after a link path matched and stops at the previous
 // slash, plain or encoded like the path itself, so the scan stays linear.
@@ -243,7 +296,9 @@ const PAGE_SHARE_LINK = new RegExp(
 );
 
 const EMAIL_LOCAL = `[A-Z0-9._%+${WORLD}-]`;
+
 const EMAIL = new RegExp(String.raw`${EMAIL_LOCAL}+@[A-Z0-9.${WORLD}-]+\.[A-Z${WORLD}]{2,}`, "gi");
+
 // A local part starts where its run of characters does, or straight after the address before it,
 // so a run that is no address is read once instead of again from every dot or hyphen in it.
 const EMAILS = new RegExp(`(?<!${EMAIL_LOCAL})(?:${EMAIL.source})+`, "gi");
@@ -252,8 +307,11 @@ const EMAILS = new RegExp(`(?<!${EMAIL_LOCAL})(?:${EMAIL.source})+`, "gi");
 // `task-1234` is a word. Each candidate is taken whole, in one step, and `redactBareKey` decides
 // what in it is a key, so a long run of prefixes is read once.
 const BARE_SECRET = /(?:(?:(?<![A-Za-z0-9])sk-|\bsk_)[A-Za-z0-9_-]{8,}|\b[ac]k_[A-Za-z0-9_-]+)\b/g;
+
 const SHORT_PREFIX = /^[acs]k_/;
+
 const SHORT_KEY = /^[acs]k_[A-Za-z0-9]+$/;
+
 /**
  * After a two-letter prefix, underscores and hyphens belong to a key only when a digit or a
  * capital shows it is random: `ck_orders_amount_positive` and `sk_customer_id` are names. Without one, each
@@ -268,6 +326,7 @@ function redactBareKey(candidate: string): string {
     .map((part) => (SHORT_KEY.test(part) ? REDACTED_MARK : part))
     .join("-");
 }
+
 // Consume failed JWT headers once; keys within a failed header still need redaction.
 const BARE_SECRET_CANDIDATE = new RegExp(
   String.raw`${BARE_SECRET.source}|(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)?\b`,
@@ -275,9 +334,11 @@ const BARE_SECRET_CANDIDATE = new RegExp(
 );
 
 const WINDOWS_PROFILE_PATH = new RegExp(WINDOWS_PROFILE, "gi");
+
 const POSIX_PROFILE_PATH = new RegExp(POSIX_PROFILE, "g");
 
 type Rule = (text: string) => string;
+
 // The order is part of the contract. A value named by its key goes before anything matches its
 // contents, credentials in a URL go before the address they would otherwise look like, and a
 // shared link goes before the rules that would break up its origin.
@@ -326,6 +387,7 @@ const RULES: Rule[] = [
   (text) => text.replace(WINDOWS_PROFILE_PATH, USER_MARK),
   (text) => text.replace(POSIX_PROFILE_PATH, `/${USER_MARK}`),
 ];
+
 // A redaction can complete a shape an earlier rule looks for, so the rules repeat until a whole
 // round changes nothing: the result is then what redacting it again would give. A line with
 // nothing to redact takes one round. Text that is still changing after this many rounds is
@@ -345,7 +407,7 @@ export function redactSensitiveText(text: string): string {
   return redacted.replace(MARK, (mark) => (mark === REDACTED_MARK ? REDACTED : USER));
 }
 
-function shouldRedactKey(key: string, value: unknown): boolean {
+export function shouldRedactKey(key: string, value: unknown): boolean {
   const normalized = key.toLowerCase().replace(/[^a-z0-9_]/g, "");
   // Only known numeric counters bypass token redaction; strings and containers may be secrets.
   if (

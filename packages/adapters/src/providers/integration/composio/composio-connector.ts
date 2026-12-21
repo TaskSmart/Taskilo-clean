@@ -13,6 +13,7 @@ import type {
   ManagedConnectorProvider,
 } from "@rakazo/adapter-kit";
 import { ConnectorAuthUnavailableError } from "@rakazo/adapter-kit";
+import type { DashboardConnectorField } from "@rakazo/contracts";
 import { isVitestRuntime } from "@rakazo/core/node/test-runtime";
 import { getLogger } from "@rakazo/logging";
 import { collectPages, filterCatalog } from "../../../integrations/connector-catalog.js";
@@ -265,6 +266,10 @@ function nonEmptyPath(value: unknown): string | undefined {
 }
 
 export class ComposioConnector implements ComposioProvider {
+  static readonly displayName = "Composio";
+  static readonly setupFields = [
+    { id: "apiKey", label: "API key", type: "password" },
+  ] satisfies DashboardConnectorField[];
   private client: ComposioClient | undefined;
   private readonly apiKey: string | undefined;
   /** Only the keyless default connector shares the process-wide directory cache. */

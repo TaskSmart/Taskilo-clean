@@ -7,9 +7,10 @@ import {
   createThreadMessageInTransaction,
   THREAD_LOCK_TRANSACTION_OPTIONS,
 } from "@rakazo/db";
-import { getLogger } from "@rakazo/logging";
+import { bestEffort, getLogger } from "@rakazo/logging";
 import { runLeaseFor } from "../runs/assembly/run-messages.js";
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
+
 import type {
   CloudAgentActor,
   CloudAgentConnection,
@@ -34,8 +35,8 @@ export async function cloudAgentForActor(
   deps: Connections,
   actor: CloudAgentActor & { botIds?: string[] },
 ) {
-  const own = await deps.userCloudAgents?.forActor(actor).catch((error: unknown) => {
-    getLogger().warn("cloud_agent.user_connections_unavailable", { error });
+  const own = await deps.userCloudAgents?.forActor(actor).catch(() => {
+    getLogger().warn("cloud_agent.user_connections_unavailable");
     return null;
   });
   return own ?? (cloudAgentsEnabled(deps.cloudAgent, actor.spaceId) ? deps.cloudAgent! : null);
@@ -44,8 +45,8 @@ export async function cloudAgentForActor(
 /** Everywhere the actor's agents may send work: each environment they connected, and the deployment's. */
 export async function cloudAgentsForActor(deps: Connections, actor: CloudAgentActor) {
   const own =
-    (await deps.userCloudAgents?.listForActor(actor).catch((error: unknown) => {
-      getLogger().warn("cloud_agent.user_connections_unavailable", { error });
+    (await deps.userCloudAgents?.listForActor(actor).catch(() => {
+      getLogger().warn("cloud_agent.user_connections_unavailable");
       return null;
     })) ?? [];
   return cloudAgentsEnabled(deps.cloudAgent, actor.spaceId) ? [...own, deps.cloudAgent!] : own;
@@ -68,7 +69,6 @@ export function cloudAgentBlock(agent: CloudAgent) {
 
 /** Queue an intent only after scope and owner checks. The worker owns remote I/O. */
 export async function executeCloudAgentTool(
-  /** `deployment`: the deployment's connection when the run's own is the user's environment. */
   deps: CloudAgentDeps & { deployment?: CloudAgentConnection | null },
   context: AdapterContext & { botId: string },
   run: { id: string; threadId: string },
@@ -85,19 +85,23 @@ export async function executeCloudAgentTool(
     const request = cloudAgentLaunchSchema.parse(args);
     const result = await deps.prisma.$transaction(async (tx) => {
       // Serialize with clearThread before creating either the intent or its card.
-      await tx.thread.update({
-        where: { id: run.threadId, spaceId: context.spaceId },
-        data: { nextMessageSeq: { increment: 0 } },
-      });
+      const [thread] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM threads
+        WHERE id = ${run.threadId} AND "userId" = ${context.userId} AND "spaceId" = ${context.spaceId}
+        FOR UPDATE`;
+      if (!thread) throw new Error("Cloud agent thread not found");
       const existing = await tx.cloudAgent.findUnique({
         where: { operationKey: context.operationId },
       });
       if (existing) {
-        if (existing.spaceId !== context.spaceId || existing.userId !== context.userId) {
+        if (
+          existing.spaceId !== context.spaceId ||
+          existing.userId !== context.userId ||
+          existing.botId !== context.botId ||
+          existing.threadId !== run.threadId
+        ) {
           throw new Error("Cloud agent operation scope changed");
         }
-        // A retry returns the agent it started even when new agents now go elsewhere, as after a
-        // T3 Code grant lapsed; the agent's poll reaches it through its own provider key.
         return { agent: existing };
       }
       const created = await tx.cloudAgent.create({
@@ -114,23 +118,23 @@ export async function executeCloudAgentTool(
       });
       const blocks = [cloudAgentBlock(created)];
       const message = await createThreadMessageInTransaction(tx, {
+        lease: runLeaseFor(deps, run.id),
         threadId: run.threadId,
         botId: context.botId,
         runId: run.id,
         role: "bot",
         blocks,
-        lease: runLeaseFor(deps, run.id),
       });
       const saved = await tx.cloudAgent.update({
         where: { id: created.id },
         data: { messageId: message.id },
       });
       const event = await appendEventInTransaction(tx, {
+        lease: runLeaseFor(deps, run.id),
         spaceId: context.spaceId,
         threadId: run.threadId,
         botId: context.botId,
         runId: run.id,
-        lease: runLeaseFor(deps, run.id),
         type: "thread.message.created",
         payload: { messageId: message.id, role: "bot", blocks },
       });
@@ -142,14 +146,14 @@ export async function executeCloudAgentTool(
     }, THREAD_LOCK_TRANSACTION_OPTIONS);
     agent = result.agent;
     if (result.seq !== undefined)
-      await deps.events
-        .notify(run.threadId, result.seq, result.firstResponseRunId)
-        .catch(() => undefined);
+      await bestEffort(
+        "notify cloud agent creation",
+        deps.events.notify(run.threadId, result.seq, result.firstResponseRunId),
+      );
   } else {
     const owned = await deps.prisma.cloudAgent.findFirst({
       where: {
         id: String(args.id).trim(),
-        // The actor's agents wherever they run, not only where new agents go.
         OR: [
           ...(connection ? [{ providerKey: connection.key }] : []),
           { providerKey: { startsWith: USER_CLOUD_AGENT_KEY_PREFIX } },
@@ -233,20 +237,24 @@ export async function enqueueCloudAgent(
 export async function reconcileCloudAgents(
   deps: Pick<CloudAgentDeps, "prisma" | "jobs" | "cloudAgent" | "userCloudAgents">,
 ) {
-  const keys = [
-    ...(deps.cloudAgent
-      ? [
-          {
-            providerKey: deps.cloudAgent.key,
-            ...(deps.cloudAgent.spaceId ? { spaceId: deps.cloudAgent.spaceId } : {}),
-          },
-        ]
-      : []),
-    ...(deps.userCloudAgents ? [{ providerKey: { startsWith: USER_CLOUD_AGENT_KEY_PREFIX } }] : []),
-  ];
-  if (!keys.length) return;
+  if (!deps.cloudAgent && !deps.userCloudAgents) return;
   const due = await deps.prisma.cloudAgent.findMany({
-    where: { OR: keys, nextPollAt: { lte: new Date() } },
+    where: {
+      OR: [
+        ...(deps.cloudAgent
+          ? [
+              {
+                providerKey: deps.cloudAgent.key,
+                ...(deps.cloudAgent.spaceId ? { spaceId: deps.cloudAgent.spaceId } : {}),
+              },
+            ]
+          : []),
+        ...(deps.userCloudAgents
+          ? [{ providerKey: { startsWith: USER_CLOUD_AGENT_KEY_PREFIX } }]
+          : []),
+      ],
+      nextPollAt: { lte: new Date() },
+    },
     orderBy: [{ nextPollAt: "asc" }, { id: "asc" }],
     take: 100,
     select: { id: true },

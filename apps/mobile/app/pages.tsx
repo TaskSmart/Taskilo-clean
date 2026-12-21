@@ -1,26 +1,47 @@
 import { ph } from "@lingui/core/macro";
+
 import { useLingui } from "@lingui/react/macro";
+
 import { PageIcon } from "@rakazo/chat-ui/native";
+
 import type { PageSummary } from "@rakazo/contracts";
+
 import { PAGE_TITLE_MAX_LENGTH } from "@rakazo/contracts";
+
 import { pageSharingLabel } from "@rakazo/i18n/page-review";
+
 import * as Clipboard from "expo-clipboard";
+
 import { useLocalSearchParams, useRouter } from "expo-router";
+
 import { useState } from "react";
+
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from "react-native";
+
 import { useTextEditDialog } from "../components/bots/profile-edit-dialog";
+
 import { SettingsGroup, SettingsRow } from "../components/settings/settings-group";
+
 import { LongPressMenu } from "../components/ui/long-press-menu";
+
 import { rpc } from "../lib/api/api";
+
 import { formatActivityRelativeTime } from "../lib/inbox/activity";
+
 import { useMobileTokens, useResolvedAppearance } from "../lib/native/native";
+
 import { PageLoadFailure } from "../lib/pages/page-load-failure";
+
 import { getLatestPage, removePage, renamePage } from "../lib/pages/pages";
+
 import { usePagedPages } from "../lib/pages/use-paged-pages";
 
 /** The bot's pages, pinned first and then most recently updated. */
 export default function PagesScreen() {
-  const { botId, groupId } = useLocalSearchParams<{ botId?: string; groupId?: string }>();
+  const { botId, groupId } = useLocalSearchParams<{
+    botId?: string;
+    groupId?: string;
+  }>();
   const router = useRouter();
   const { t } = useLingui();
   const tokens = useMobileTokens();
@@ -28,7 +49,6 @@ export default function PagesScreen() {
   const { listed, showMore, refresh } = usePagedPages({ botId, groupId });
   const [problem, setProblem] = useState<string | null>(null);
   const rename = useTextEditDialog(t`Rename`, PAGE_TITLE_MAX_LENGTH);
-
   if (listed.status !== "ready") {
     return (
       <View style={styles.center}>
@@ -113,8 +133,10 @@ export default function PagesScreen() {
         actions={[
           { id: "open", title: t`Open` },
           { id: "rename", title: t`Rename` },
-          { id: "share", title: t`Share` },
-          ...(page.visibility === "link" ? [{ id: "copy", title: t`Copy link` }] : []),
+          ...(page.ownerOnly ? [] : [{ id: "share", title: t`Share` }]),
+          ...(page.visibility === "link" && !page.ownerOnly
+            ? [{ id: "copy", title: t`Copy link` }]
+            : []),
           { id: "pin", title: page.pinned ? t`Unpin` : t`Pin` },
           { id: "delete", title: t`Delete`, attributes: { destructive: true } },
         ]}

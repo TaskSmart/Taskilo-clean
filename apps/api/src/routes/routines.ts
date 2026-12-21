@@ -2,10 +2,13 @@ import { ORPCError } from "@orpc/server";
 import { routineJobKey, routineWakeupJob } from "@rakazo/adapter-kit";
 import {
   botEventRoutines,
+  eventFiltersAfterUpdate,
   firstWatchCheck,
   hasRoutineEvents,
+  isMcpEventRetryable,
   listAgentSkillRecords,
   lockOwnerComputerApproval,
+  McpEventRequestError,
   ownerComputerRefusal,
   parseRoutineWatch,
   postRoutineNotice,
@@ -22,7 +25,13 @@ import {
   wakeRun,
 } from "@rakazo/adapters";
 import type { Actor, RoutineWatch } from "@rakazo/contracts";
-import { canonicalPiProviderId, ROUTINE_TRIGGER_REQUIRED } from "@rakazo/contracts";
+import {
+  canonicalPiProviderId,
+  ROUTINE_TRIGGER_REQUIRED,
+  RoutineEventFiltersSchema,
+  routineEventFiltersIssue,
+  WATCH_EVENT_CONFLICT,
+} from "@rakazo/contracts";
 import {
   ClientError,
   expandSkillReferencesInPrompt,
@@ -30,7 +39,8 @@ import {
   isOneShotRoutineCrons,
 } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { IsolationError, isRecordNotFound, Prisma } from "@rakazo/db";
+import { IsolationError, isRecordNotFound, Prisma, routineOpenTo } from "@rakazo/db";
+import { bestEffort } from "@rakazo/logging";
 import { assertRoutineModel } from "../bots/model-pins.js";
 import { assertEmailTrigger } from "../email/bot-email-address.js";
 import { listRoutineRuns } from "../routines/routine-runs.js";
@@ -63,8 +73,31 @@ async function assertRoutineWatch(
   );
 }
 
+async function readMcpEvents<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (isMcpEventRetryable(error))
+      throw new ClientError("SERVICE_UNAVAILABLE", "Could not read MCP events. Try again.");
+    if (error instanceof McpEventRequestError) throw new ClientError("BAD_REQUEST", error.message);
+    throw error;
+  }
+}
+
 export function routinesRoutes(ctx: RouterContext) {
   const { deps, repos, announceRoutine, codexCatalog, agentSkills, authed } = ctx;
+
+  async function validateWatch(
+    watch: RoutineWatch,
+    actor: Actor,
+    bot: { id: string; computer?: { scope: string } | null },
+  ) {
+    if (watch.kind !== "mcp") return assertRoutineWatch(watch, actor, bot);
+    const { mcpEvents } = deps;
+    const event = watch.mcpEvent;
+    if (!event || !mcpEvents) throw new ClientError("BAD_REQUEST", "MCP events are unavailable.");
+    return readMcpEvents(() => mcpEvents.validate({ ...actor, botId: bot.id }, event));
+  }
 
   /**
    * "Use my computer" on: the fingerprint of the prompt the owner's editor showed, which this same
@@ -127,6 +160,18 @@ export function routinesRoutes(ctx: RouterContext) {
 
   return {
     routines: {
+      mcpEventServers: authed.routines.mcpEventServers.handler(async ({ context, input }) => {
+        await repos.getBot(context.actor, input.botId);
+        return deps.mcpEvents?.servers({ ...context.actor, botId: input.botId }) ?? [];
+      }),
+      mcpEventTypes: authed.routines.mcpEventTypes.handler(async ({ context, input }) => {
+        await repos.getBot(context.actor, input.botId);
+        const { mcpEvents } = deps;
+        if (!mcpEvents) return [];
+        return readMcpEvents(() =>
+          mcpEvents.types({ ...context.actor, botId: input.botId }, input.serverId),
+        );
+      }),
       listForMentions: authed.routines.listForMentions.handler(async ({ context, input }) => {
         const { actor } = context;
         // Same ownership predicates as getBot, so a batch never widens what routines/list allows.
@@ -142,10 +187,12 @@ export function routinesRoutes(ctx: RouterContext) {
           where: { botId: { in: bots.map((bot) => bot.id) }, spaceId: actor.spaceId },
         });
         const views = await routineViews(deps, actor, rows);
-        return bots.map((bot) => ({
-          botId: bot.id,
-          routines: views.filter((routine) => routine.botId === bot.id),
-        }));
+        const byBot = new Map(bots.map(({ id }) => [id, [] as typeof views]));
+        for (const routine of views) byBot.get(routine.botId)?.push(routine);
+        return [...new Set(input.botIds)].flatMap((botId) => {
+          const routines = byBot.get(botId);
+          return routines ? [{ botId, routines }] : [];
+        });
       }),
       history: authed.routines.history.handler(async ({ context, input }) =>
         listRoutineRuns(deps.prisma, context.actor, input.routineId, input.before, input.limit),
@@ -157,7 +204,7 @@ export function routinesRoutes(ctx: RouterContext) {
       create: authed.routines.create.handler(async ({ context, input }) => {
         assertRoutineSchedule(input);
         const bot = await repos.getBot(context.actor, input.botId);
-        if (input.watch) await assertRoutineWatch(input.watch, context.actor, bot);
+        if (input.watch) await validateWatch(input.watch, context.actor, bot);
         if (input.emailSenders) {
           await assertEmailTrigger(deps.prisma, deps.env.inboundEmailDomain, bot.id);
         }
@@ -184,16 +231,27 @@ export function routinesRoutes(ctx: RouterContext) {
         });
         return await routineView(deps, context.actor, row);
       }),
-      update: authed.routines.update.handler(async ({ context, input }) => {
+      update: authed.routines.update.handler(async ({ context, input: requested }) => {
         // Archived bots keep their routines paused, so resolve an active parent before any write.
         const existing = await deps.prisma.routine.findFirst({
           where: {
-            id: input.routineId,
+            id: requested.routineId,
             spaceId: context.actor.spaceId,
             bot: { archivedAt: null },
           },
         });
-        if (!existing) throw new ORPCError("NOT_FOUND");
+        if (!existing || !(await routineOpenTo(deps.prisma, context.actor, existing)))
+          throw new ORPCError("NOT_FOUND");
+        // A built-in check keeps its own instruction and triggers; anything else sent is ignored.
+        const input = existing.handler
+          ? {
+              routineId: requested.routineId,
+              name: requested.name,
+              active: requested.active,
+              crons: requested.crons,
+              timezone: requested.timezone,
+            }
+          : requested;
         // A routine runs with its owner's accounts, so only they change what it does. Anyone in
         // the Space may still turn it on or off, which keeps it theirs.
         if (existing.userId !== context.actor.userId) {
@@ -215,6 +273,24 @@ export function routinesRoutes(ctx: RouterContext) {
         if (input.emailSenders && input.emailSenders !== existing.emailSenders) {
           await assertEmailTrigger(deps.prisma, deps.env.inboundEmailDomain, bot.id);
         }
+        const previousWatch = parseRoutineWatch(existing.watch);
+        const watch = input.watch === undefined ? previousWatch : input.watch;
+        const triggers = {
+          webhookEnabled,
+          githubEnabled,
+          messageProvider,
+          emailSenders,
+          watch,
+        };
+        const filterIssue =
+          input.eventFilters && routineEventFiltersIssue(input.eventFilters, triggers);
+        if (filterIssue) throw new ClientError("BAD_REQUEST", filterIssue.message);
+        const eventFilters = eventFiltersAfterUpdate(
+          existing,
+          input.eventFilters,
+          triggers,
+          input.watch !== undefined,
+        );
         const modelProvider =
           input.modelProvider === undefined ? existing.modelProvider : input.modelProvider;
         const modelId = input.modelId === undefined ? existing.modelId : input.modelId;
@@ -222,9 +298,18 @@ export function routinesRoutes(ctx: RouterContext) {
         const modelChanged =
           canonicalPiProviderId(modelProvider ?? "") !==
             canonicalPiProviderId(existing.modelProvider ?? "") || modelId !== existing.modelId;
+        const modelCredentialId = !hasModel
+          ? null
+          : input.modelCredentialId !== undefined
+            ? input.modelCredentialId
+            : modelChanged
+              ? null
+              : existing.modelCredentialId;
+        const credentialChanged = modelCredentialId !== existing.modelCredentialId;
         const touchesModel =
           input.modelProvider !== undefined ||
           input.modelId !== undefined ||
+          input.modelCredentialId !== undefined ||
           input.thinkingLevel !== undefined;
         if (Boolean(modelProvider) !== Boolean(modelId)) {
           throw new ORPCError("BAD_REQUEST", {
@@ -242,25 +327,54 @@ export function routinesRoutes(ctx: RouterContext) {
               ? null
               : existing.thinkingLevel
             : input.thinkingLevel;
-        if (modelChanged) {
-          await assertRoutineModel(deps, context.actor, { modelProvider, modelId }, codexCatalog);
+        if (!hasModel && input.modelCredentialId) {
+          throw new ORPCError("BAD_REQUEST", { message: "Pick a model for this routine first" });
         }
-        const watch = input.watch === undefined ? parseRoutineWatch(existing.watch) : input.watch;
-        if (input.watch) await assertRoutineWatch(input.watch, context.actor, bot);
+        if (modelChanged || credentialChanged) {
+          await assertRoutineModel(
+            deps,
+            context.actor,
+            { modelProvider, modelId, modelCredentialId },
+            codexCatalog,
+          );
+        }
+        // A stored watch that no longer reads is still the routine's trigger until it is replaced.
+        const keepsUnreadableWatch = input.watch === undefined && existing.watch != null && !watch;
         const watchChanged =
           input.watch !== undefined &&
-          stableStringify(input.watch) !== stableStringify(parseRoutineWatch(existing.watch));
+          stableStringify(input.watch) !== stableStringify(previousWatch);
+        const watchFilterChanged =
+          eventFilters !== undefined &&
+          stableStringify(eventFilters.watch) !==
+            stableStringify(RoutineEventFiltersSchema.safeParse(existing.eventFilters).data?.watch);
+        const sameMcpEvent =
+          watch?.kind === "mcp" &&
+          previousWatch?.kind === "mcp" &&
+          stableStringify(watch.mcpEvent) === stableStringify(previousWatch.mcpEvent);
+        if (input.watch && !sameMcpEvent) await validateWatch(input.watch, context.actor, bot);
         if (
           crons.length === 0 &&
           !webhookEnabled &&
           !githubEnabled &&
           !messageProvider &&
           !emailSenders &&
-          !watch
+          !watch &&
+          !keepsUnreadableWatch
         ) {
           throw new ORPCError("BAD_REQUEST", { message: ROUTINE_TRIGGER_REQUIRED });
         }
-        if (watch && crons.length > 0) {
+        if (
+          watch &&
+          hasRoutineEvents({ webhookEnabled, githubEnabled, messageProvider, emailSenders }) &&
+          (watchChanged ||
+            webhookEnabled !== existing.webhookEnabled ||
+            githubEnabled !== existing.githubEnabled ||
+            messageProvider !== existing.messageProvider ||
+            emailSenders !== existing.emailSenders)
+        ) {
+          throw new ORPCError("BAD_REQUEST", { message: WATCH_EVENT_CONFLICT });
+        }
+        if ((watch || keepsUnreadableWatch) && crons.length > 0) {
           throw new ORPCError("BAD_REQUEST", {
             message: "A change trigger checks on its own interval; remove the schedule",
           });
@@ -325,9 +439,9 @@ export function routinesRoutes(ctx: RouterContext) {
         }
         const nextRunAt = !active
           ? null
-          : watch
+          : watch || keepsUnreadableWatch
             ? // Turning a watch on, or changing it, checks right away; otherwise keep its rhythm.
-              !existing.active || watchChanged || resumes
+              !existing.active || watchChanged || watchFilterChanged || resumes
               ? firstWatchCheck()
               : existing.nextRunAt
             : crons.length === 0
@@ -339,7 +453,7 @@ export function routinesRoutes(ctx: RouterContext) {
           {
             endsAt,
             crons,
-            watch,
+            watch: keepsUnreadableWatch ? existing.watch : watch,
             nextRunAt,
             events: hasRoutineEvents({
               webhookEnabled,
@@ -375,7 +489,8 @@ export function routinesRoutes(ctx: RouterContext) {
         const writesSchedule = nextRunAt?.getTime() !== existing.nextRunAt?.getTime();
         // An explicit on/off must not undo an enable, a disable or a finished one-shot that landed
         // after the read; neither may a schedule change computed from the old on/off state.
-        const writesActive = input.active !== undefined || scheduleChanged || watchChanged;
+        const writesActive =
+          input.active !== undefined || scheduleChanged || watchChanged || watchFilterChanged;
         // Re-check the parent in the write itself so an archive that lands after the read wins.
         // Model and schedule patches must also match the snapshot they were computed from, so a
         // tick that fired after the read is not rewound onto an occurrence that already ran.
@@ -392,6 +507,7 @@ export function routinesRoutes(ctx: RouterContext) {
                 ? {
                     modelProvider: existing.modelProvider,
                     modelId: existing.modelId,
+                    modelCredentialId: existing.modelCredentialId,
                     thinkingLevel: existing.thinkingLevel,
                   }
                 : {}),
@@ -414,12 +530,16 @@ export function routinesRoutes(ctx: RouterContext) {
               githubEnabled: input.githubEnabled,
               messageProvider: input.messageProvider,
               emailSenders: input.emailSenders,
-              ...(touchesModel ? { modelProvider, modelId, thinkingLevel } : {}),
-              // A changed watch starts from a fresh baseline.
+              eventFilters: eventFilters as Prisma.InputJsonValue | undefined,
+              ...(touchesModel ? { modelProvider, modelId, modelCredentialId, thinkingLevel } : {}),
+              // Changing an MCP watch's interval preserves its subscription cursor.
               ...(input.watch === undefined
                 ? {}
                 : { watch: (input.watch as Prisma.InputJsonValue | null) ?? Prisma.DbNull }),
-              ...(watchChanged ? { watchState: Prisma.DbNull } : {}),
+              ...((watchChanged && !sameMcpEvent) ||
+              (watch && watch.kind !== "mcp" && active && !existing.active)
+                ? { watchState: Prisma.DbNull }
+                : {}),
               ...(writesSchedule ? { nextRunAt } : {}),
               ...(endChanged ? { endsAt } : {}),
             },
@@ -496,9 +616,23 @@ export function routinesRoutes(ctx: RouterContext) {
         const existing = await deps.prisma.routine.findFirst({
           where: { id: input.routineId, spaceId: context.actor.spaceId },
         });
-        if (!existing) throw new IsolationError();
-        await deps.prisma.routine.delete({ where: { id: existing.id } });
-        await deps.jobs.cancel(routineJobKey(existing.id));
+        if (!existing || !(await routineOpenTo(deps.prisma, context.actor, existing)))
+          throw new IsolationError();
+        const removed = await deps.prisma.routine.deleteMany({
+          where: {
+            id: existing.id,
+            spaceId: context.actor.spaceId,
+            botId: existing.botId,
+            userId: existing.userId,
+            handler: existing.handler,
+            bot: { archivedAt: null },
+          },
+        });
+        if (!removed.count) throw new IsolationError();
+        await bestEffort(
+          "cancel deleted routine wakeup",
+          deps.jobs.cancel(routineJobKey(existing.id)),
+        );
         await postRoutineNotice(deps, {
           spaceId: context.actor.spaceId,
           threadId: existing.threadId,

@@ -1,16 +1,27 @@
 export * from "./account/account-export.js";
+
 export * from "./account/ai-consent.js";
+
 export * from "./account/analytics.js";
+
 export * from "./account/audit-events.js";
+
 export * from "./account/auth.js";
+
 export * from "./account/me.js";
+
 export * from "./account/preferences.js";
+
 export * from "./account/security-events.js";
+
 export * from "./account/signup-attribution.js";
+
 export * from "./account/space-availability.js";
+
 export * from "./account/user-devices.js";
 export * from "./artifacts/artifacts.js";
 export * from "./artifacts/board.js";
+export * from "./artifacts/page-apps.js";
 export * from "./artifacts/page-collaboration.js";
 export * from "./artifacts/page-reader-state.js";
 export * from "./artifacts/pages.js";
@@ -32,23 +43,67 @@ export * from "./bots/builtin-tools.js";
 export * from "./bots/scratchpad.js";
 export * from "./clients/app-icons.js";
 export * from "./clients/client-build.js";
+export * from "./clients/deployment-dashboard.js";
 export * from "./clients/desktop.js";
+export * from "./clients/desktop-sign-in.js";
 export * from "./clients/local-settings.js";
+export * from "./clients/management.js";
 export * from "./clients/nav-links.js";
-export * from "./clients/network-host.js";
+export {
+  ipVersion,
+  isCloudMetadataAddress,
+  isCloudMetadataHost,
+  isInternalHostname,
+  isLinkLocalAddress,
+  isLocalhostOrLoopbackIp,
+  isLoopbackAddress,
+  isLoopbackHost,
+  isNonPublicAddress,
+  isPrivateNetworkAddress,
+  isPrivateNetworkHost,
+  normalizeHost,
+  secureHttpOrigin,
+} from "./clients/network-host.js";
+export * from "./clients/phone-pairing.js";
 export * from "./clients/server-headers.js";
 export * from "./clients/server-updates.js";
+export * from "./clients/taskilo-site.js";
+export * from "./coach/coach-activity.js";
+export * from "./coach/coach-import.js";
+export * from "./coach/coach-location.js";
+export * from "./coach/coach-log.js";
+export * from "./coach/coach-nutrition.js";
+export * from "./coach/coach-plan.js";
+export * from "./coach/coach-reminder.js";
+export * from "./coach/coach-report.js";
+export * from "./coach/coach-route.js";
+export * from "./coach/coach-rpc.js";
+export * from "./coach/coach-summary.js";
+export * from "./coach/coach-training.js";
+export * from "./coach/coach-wellness.js";
+
 export * from "./computers/computer.js";
+
 export * from "./computers/computer-command.js";
+export * from "./computers/runtime-state.js";
 export * from "./computers/terminal.js";
+
 export * from "./experiments.js";
+
 export * from "./ids.js";
+
 export * from "./integrations/agent-import.js";
+
 export * from "./integrations/agent-import-setup.js";
+
 export * from "./integrations/approvals.js";
+
 export * from "./integrations/connection-setup-error.js";
+
 export * from "./integrations/connections.js";
+
 export * from "./integrations/connector-errors.js";
+
 export * from "./integrations/integration-settings.js";
 export * from "./integrations/mcp.js";
 export * from "./integrations/mcp-app.js";
@@ -60,41 +115,83 @@ export * from "./integrations/tool-question.js";
 export * from "./integrations/vault-import.js";
 export * from "./integrations/vault-items.js";
 export * from "./labs.js";
+export * from "./local-agent.js";
+
 export * from "./meetings/calendar.js";
+
 export * from "./meetings/meetings.js";
+
 export * from "./models/deployment-model.js";
+
 export * from "./models/media-models.js";
+
 export * from "./models/model-backups.js";
+
 export * from "./models/model-connections.js";
+
 export * from "./models/model-headers.js";
+
 export * from "./models/model-provider.js";
+
 export * from "./models/model-roles.js";
+
 export * from "./models/openai-compatible-ui.js";
+
 export * from "./models/provider-settings.js";
+
 export * from "./models/voice.js";
+
 export * from "./models/voice-connection-ui.js";
+
 export * from "./models/voice-errors.js";
+
 export * from "./personal-calendar/personal-calendar.js";
+
 export * from "./routines/routine.js";
+export * from "./routines/routine-handler.js";
+
 export * from "./routines/routine-watch.js";
+
 export * from "./rpc/app-contract.js";
+
 export * from "./runs/runs.js";
+
 export * from "./settings-scope.js";
+
 export * from "./skills/agent-skills.js";
+
 export * from "./skills/taught-skills.js";
+
 export * from "./spaces/groups.js";
+
 export * from "./spaces/organization.js";
+
 export * from "./spaces/space.js";
+
 export * from "./text/link-label.js";
+
 export * from "./text/markdown-text.js";
+
 export * from "./text/trim-chars.js";
+
 export * from "./threads/attachments.js";
+
 export * from "./threads/events.js";
+
 export * from "./threads/external-conversations.js";
+
 export * from "./threads/history.js";
+
 export * from "./threads/message-blocks.js";
+
 export * from "./threads/reactions.js";
+
 export * from "./threads/search.js";
+
 export * from "./threads/thread.js";
+
 export * from "./threads/thread-message.js";
+
 export { threadSendInput } from "./threads/thread-send.js";
+export * from "./timezones.js";
+export * from "./user-computer-tools.js";

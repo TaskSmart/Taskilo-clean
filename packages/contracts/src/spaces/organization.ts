@@ -58,3 +58,13 @@ export const OrganizationListSchema = z.object({
   ),
 });
 export type OrganizationList = z.infer<typeof OrganizationListSchema>;
+
+export const OrganizationNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(60)
+  .refine(
+    (value) => !/\p{Cc}/u.test(value) && /[\p{L}\p{N}]/u.test(value),
+    "Organization name must be readable",
+  );

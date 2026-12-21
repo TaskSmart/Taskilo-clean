@@ -10,6 +10,7 @@ import {
   isSandboxProviderOutage,
   runJobKey,
   SandboxDiskTooLargeError,
+  SandboxProviderAccountError,
   SandboxRateLimitError,
   SandboxUnavailableError,
   SandboxUnresponsiveError,
@@ -42,9 +43,11 @@ import {
   expireComputerControl,
   hasActiveComputerControl,
 } from "./screens/computer-control.js";
+
 import { BrowserStillRunningError } from "./screens/computer-screens.js";
 
 export const DEFAULT_SANDBOX_IDLE_MS = 10 * 60 * 1000;
+
 /**
  * Default uptime cap for providers that bill while running. Background work and viewers
  * do not extend it; executing runs, active user control leases, and a working coding agent
@@ -52,21 +55,27 @@ export const DEFAULT_SANDBOX_IDLE_MS = 10 * 60 * 1000;
  * COMPUTER_MAX_ACTIVE_MS configures the limit; 0 disables it.
  */
 export const DEFAULT_COMPUTER_MAX_ACTIVE_MS = 2 * 60 * 60 * 1000;
+
 /**
  * How long a run waiting for takeover keeps a computer that does not bill while running awake
  * after asking, so the user can answer the push and finish a login, Duo, or CAPTCHA step on the
  * same open page. Billed computers get no grace: an ignored request would keep them running.
  */
 export const TAKEOVER_IDLE_GRACE_MS = 30 * 60 * 1000;
+
 /**
  * A suspend claim this old belongs to a sleep job that died mid-checkpoint, usually with its
  * worker in a deploy. The computer is still up on its provider, so the next idle check takes the
  * claim over instead of leaving it running until its next use.
  */
 export const ABANDONED_SUSPEND_CLAIM_MS = 60 * 60 * 1000;
+
 const IDLE_SWEEP_INTERVAL_MS = 10 * 60 * 1000;
-const STATUS_CHECK_TIMEOUT_MS = 15_000;
+
+const STATUS_CHECK_TIMEOUT_MS = 15000;
+
 const EXECUTING_RUN_STATUSES = ["leased", "running"] as const;
+
 type SleepHold =
   | "computer_run"
   | "takeover"
@@ -75,7 +84,9 @@ type SleepHold =
   | "coding_agent"
   | "suspension_claim_unavailable"
   | "suspension_claim_changed";
+
 const BACKGROUND_WORK_MARKER_PREFIX = "/tmp/rakazo-background-";
+
 const BACKGROUND_WORK_IDLE_SENTINEL = "rakazo-background-idle";
 
 export const BACKGROUND_WORK_LAUNCH = [
@@ -149,6 +160,7 @@ const LINUX_BACKGROUND_HOLDERS = [
   "}",
 ].join("\n");
 
+/** Terminate background shell wrappers for one cancelled run. Browser teardown stays screen-scoped. */
 /** Terminate background shell wrappers for one cancelled run. Browser teardown stays screen-scoped. */
 export const CANCEL_COMPUTER_RUN_WORK = [
   'computerId="$1"',
@@ -253,10 +265,9 @@ export async function cancelComputerRunWork(
       return;
     }
     if (sandboxKindCapabilities(computer.kind).runsOnUserMachine) return;
-
     for await (const _event of sandbox.execute(
       computer,
-      { argv: cancelComputerRunWorkArgv(computerId, runId), timeoutMs: 15_000 },
+      { argv: cancelComputerRunWorkArgv(computerId, runId), timeoutMs: 15000 },
       context,
     )) {
       // Drain so providers can finish the exec session.
@@ -274,7 +285,10 @@ export async function stopCancelledGroupRuns(
     sandbox: Pick<SandboxProvider, "execute" | "cancelRunWork" | "releaseScreen">;
     events?: Pick<ThreadEvents, "publishSpaceChange">;
   },
-  actor: { spaceId: string; userId: string },
+  actor: {
+    spaceId: string;
+    userId: string;
+  },
   cancelled: {
     cancelledRunIds: string[];
     computers: Array<
@@ -347,14 +361,12 @@ export const BACKGROUND_WORK_PROBE = [
 
 export function sandboxIdleMs(): number {
   const raw = Number(process.env.SANDBOX_IDLE_MS ?? DEFAULT_SANDBOX_IDLE_MS);
-  return Number.isFinite(raw) && raw >= 30_000 ? raw : DEFAULT_SANDBOX_IDLE_MS;
+  return Number.isFinite(raw) && raw >= 30000 ? raw : DEFAULT_SANDBOX_IDLE_MS;
 }
 
 export function computerMaxActiveMs(): number {
   const raw = Number(process.env.COMPUTER_MAX_ACTIVE_MS?.trim() || DEFAULT_COMPUTER_MAX_ACTIVE_MS);
-  return Number.isFinite(raw) && (raw === 0 || raw >= 60_000)
-    ? raw
-    : DEFAULT_COMPUTER_MAX_ACTIVE_MS;
+  return Number.isFinite(raw) && (raw === 0 || raw >= 60000) ? raw : DEFAULT_COMPUTER_MAX_ACTIVE_MS;
 }
 
 /**
@@ -364,7 +376,7 @@ export function computerMaxActiveMs(): number {
  */
 export function unbilledComputerMaxActiveMs(): number {
   const raw = Number(process.env.COMPUTER_MAX_ACTIVE_UNBILLED_MS?.trim() || 0);
-  return Number.isFinite(raw) && raw >= 60_000 ? raw : 0;
+  return Number.isFinite(raw) && raw >= 60000 ? raw : 0;
 }
 
 export function computerIdleSleepEnabled(): boolean {
@@ -411,7 +423,10 @@ function activeLimitReached(
 }
 
 export async function touchRunningComputer(
-  deps: { sandbox: SandboxProvider; jobs: JobPublisher },
+  deps: {
+    sandbox: SandboxProvider;
+    jobs: JobPublisher;
+  },
   computer: {
     id: string;
     homeKey: string;
@@ -447,7 +462,6 @@ export async function sleepComputerIfIdle(
   if (!computer?.providerRef || !mayNeedSleep(computer)) return;
   // Native computers have no provisioned runtime to suspend; Electron owns their lifetime.
   if (sandboxKindCapabilities(computer.kind).runsOnUserMachine) return;
-
   if (computer.controlBotId && computer.controlLeaseId && !hasActiveComputerControl(computer)) {
     try {
       await expireComputerControl(deps, computer.id, computer.controlLeaseId);
@@ -459,7 +473,6 @@ export async function sleepComputerIfIdle(
     computer = await loadComputer(deps.prisma, computerId);
     if (!computer?.providerRef || !mayNeedSleep(computer)) return;
   }
-
   const ref = toComputerRef(computer);
   const ctx: AdapterContext = {
     operationId: "computer.sleep",
@@ -531,7 +544,6 @@ export async function sleepComputerIfIdle(
     await sendHeldHeartbeat(deps.sandbox, ref);
     return;
   }
-
   const checkpointedAt = new Date();
   const recorded = await deps.prisma.computer.updateMany({
     where: {
@@ -555,7 +567,6 @@ export async function sleepComputerIfIdle(
     providerRef: computer.providerRef,
     updatedAt: checkpointedAt,
   };
-
   // Read beside the save so the warning and the next run's note show what the last run left,
   // including when the save fails because build output outgrew it.
   const disk = measureComputerDisk(deps.sandbox, ref, ctx).then((measured) =>
@@ -653,7 +664,6 @@ export async function sleepComputerIfIdle(
       throw error;
     }
   }
-
   const [current, activeAfterCheckpoint, takeoverAfterCheckpoint, backgroundAfterCheckpoint] =
     await Promise.all([
       deps.prisma.computer.findUnique({
@@ -693,7 +703,6 @@ export async function sleepComputerIfIdle(
     scheduleComputerSleep(deps.jobs, computerId);
     return;
   }
-
   try {
     // Nothing on a damaged computer can be read, so a provider that cannot save it either stops
     // it anyway, keeping its last good copy, rather than leave it running.
@@ -806,7 +815,11 @@ async function suspendStoppedComputer(
  */
 async function changedSinceSave(
   prisma: PrismaClient,
-  computer: { id: string; spaceId: string; controlHolder: string },
+  computer: {
+    id: string;
+    spaceId: string;
+    controlHolder: string;
+  },
   savedAt: Date,
 ): Promise<boolean> {
   if (computer.controlHolder === "user") return true;
@@ -834,8 +847,14 @@ async function changedSinceSave(
 }
 
 async function announceSuspended(
-  deps: { prisma: PrismaClient; events: ThreadEvents },
-  computer: { id: string; spaceId: string },
+  deps: {
+    prisma: PrismaClient;
+    events: ThreadEvents;
+  },
+  computer: {
+    id: string;
+    spaceId: string;
+  },
 ): Promise<void> {
   const bots = await deps.prisma.bot.findMany({
     where: { computerId: computer.id },
@@ -855,8 +874,16 @@ async function announceSuspended(
 
 /** System notes reach users and the bot through the existing thread history. */
 export async function announceUnsavedHome(
-  deps: { prisma: PrismaClient; events: ThreadEvents },
-  computer: { id: string; spaceId: string; homeRevisionAt: Date | null; runningSince: Date | null },
+  deps: {
+    prisma: PrismaClient;
+    events: ThreadEvents;
+  },
+  computer: {
+    id: string;
+    spaceId: string;
+    homeRevisionAt: Date | null;
+    runningSince: Date | null;
+  },
   error: WorkspaceTooLargeError,
 ): Promise<void> {
   // A successful save or a new runtime starts a new episode. The unique message nonce also
@@ -871,8 +898,14 @@ export async function announceUnsavedHome(
 
 /** Posts a system note once per `clientNonce` to the thread of every bot on the computer. */
 async function postComputerNote(
-  deps: { prisma: PrismaClient; events: ThreadEvents },
-  computer: { id: string; spaceId: string },
+  deps: {
+    prisma: PrismaClient;
+    events: ThreadEvents;
+  },
+  computer: {
+    id: string;
+    spaceId: string;
+  },
   clientNonce: string,
   text: string,
 ): Promise<void> {
@@ -927,14 +960,12 @@ export function providerKeepsHome(
   );
 }
 
-/**
- * Keeps a held computer up. The next idle check is already scheduled: it sends the heartbeat a
- * provider outage missed, and it or the holding run recovers a gone sandbox.
- */
+/** The next idle check is already scheduled to retry a missed heartbeat. */
 async function sendHeldHeartbeat(sandbox: SandboxProvider, ref: ComputerRef): Promise<void> {
   try {
     await sandbox.keepAlive?.(ref);
   } catch (error) {
+    if (error instanceof SandboxProviderAccountError) throw error;
     if (!isSandboxGoneError(error) && !isSandboxProviderOutage(error)) throw error;
   }
 }
@@ -954,7 +985,13 @@ function mayNeedSleep(computer: { state: string; updatedAt: Date }): boolean {
  * limits cannot be saved where the provider keeps no disk, so stopping it would lose its files.
  * The caller has already scheduled the next idle check, so the job succeeds instead of spending its retries on the same answer.
  */
-function deferSleep(error: unknown, computer: { id: string; kind: string }): boolean {
+function deferSleep(
+  error: unknown,
+  computer: {
+    id: string;
+    kind: string;
+  },
+): boolean {
   const reason = sleepDeferReason(error);
   if (!reason) return false;
   getLogger().warn("computer.sleep_deferred", {
@@ -994,8 +1031,13 @@ export function sleepDeferReason(error: unknown): string | undefined {
  * reconciler's tick and leaves a check that is already pending alone.
  */
 export function createIdleComputerSweeper(
-  deps: { prisma: PrismaClient; jobs: JobPublisher },
-  options: { intervalMs?: number } = {},
+  deps: {
+    prisma: PrismaClient;
+    jobs: JobPublisher;
+  },
+  options: {
+    intervalMs?: number;
+  } = {},
 ): () => Promise<void> {
   const intervalMs = options.intervalMs ?? IDLE_SWEEP_INTERVAL_MS;
   let lastRun: number | undefined;
@@ -1164,7 +1206,7 @@ export async function probeBackgroundWork(
     computer,
     {
       argv: ["bash", "-c", BACKGROUND_WORK_PROBE, "rakazo-background-probe", computerId],
-      timeoutMs: 10_000,
+      timeoutMs: 10000,
     },
     context,
   )) {

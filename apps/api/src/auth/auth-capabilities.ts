@@ -1,6 +1,6 @@
 import type { TransactionalEmailProvider } from "@rakazo/adapter-kit";
 import type { Auth } from "@rakazo/auth";
-import { publicSignInProviders } from "@rakazo/auth";
+import { MOBILE_PASSKEY_SIGN_IN_PATH, publicSignInProviders } from "@rakazo/auth";
 import type { AuthCapabilities } from "@rakazo/contracts";
 import type { Hono } from "hono";
 import type { BillingService } from "../billing/billing.js";
@@ -22,10 +22,11 @@ export function mountAuthCapabilities(
     billing: BillingService | undefined;
   },
 ) {
-  app.get("/api/auth/capabilities", (c) => {
+  app.get("/api/auth/capabilities", async (c) => {
     const registrationOpen = env.desktopStackToken
-      ? auth.registrationOpen(c.req.raw.headers)
+      ? await auth.registrationOpen(c.req.raw.headers)
       : undefined;
+    const phonePairing = env.desktopPhonePairing === true && env.passwordAuth !== false;
     return c.json({
       sso: env.oidc
         ? { name: env.oidc.name, availability: auth.ssoAvailability() ?? "checking" }
@@ -40,6 +41,11 @@ export function mountAuthCapabilities(
       billing: Boolean(billing),
       passkeyRpId: auth.passkeyRpId,
       nativePasskeys: nativePasskeys(env, auth.passkeyRpId),
+      phonePairing,
+      ...(phonePairing && env.phonePairingOrigin && { phonePairingOrigin: env.phonePairingOrigin }),
+      passkeySignInUrl: auth.passkeyRpId
+        ? new URL(MOBILE_PASSKEY_SIGN_IN_PATH, env.webOrigin).href
+        : null,
       crispWebsiteId: billing ? (env.crispWebsiteId ?? null) : null,
       demoAccount: env.demoAccount ?? null,
     } satisfies AuthCapabilities);

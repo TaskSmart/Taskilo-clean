@@ -1,8 +1,13 @@
 import { createServer } from "node:http";
+
 import type { AddressInfo } from "node:net";
+
 import { Socket } from "node:net";
+
 import { fetch as undiciFetch } from "undici";
+
 import { describe, expect, it, vi } from "vitest";
+
 import {
   assertSafeWebUrl,
   fetchSafeWebBytes,
@@ -13,6 +18,21 @@ import {
 const publicResolver = async () => [{ address: "203.0.113.10", family: 4 as const }];
 
 describe("web SSRF policy", () => {
+  it.each([
+    "http://localhost/x",
+    "https://127.0.0.1/x",
+    "http://10.0.0.1/x",
+    "https://192.168.1.1/x",
+    "http://169.254.169.254/latest/meta-data",
+    "https://[::1]/",
+    "http://[::]/",
+    "file:///etc/passwd",
+    "gopher://example.test/1",
+    "ftp://example.test/file",
+  ])("rejects unsafe URL %s", async (url) => {
+    await expect(assertSafeWebUrl(url, publicResolver)).rejects.toThrow();
+  });
+
   it.each([
     "http://localhost/x",
     "https://127.0.0.1/x",
@@ -64,7 +84,6 @@ describe("web SSRF policy", () => {
       }
       throw new Error(`unexpected fetch ${href}`);
     };
-
     await expect(
       fetchSafeWebText("https://example.test/start", {
         fetch: fetchMock,
@@ -90,7 +109,6 @@ describe("web SSRF policy", () => {
       }
       throw new Error(`unexpected fetch ${href}`);
     };
-
     const result = await fetchSafeWebText("https://example.test/start", {
       fetch: fetchMock,
       resolveHostname: publicResolver,
@@ -182,7 +200,6 @@ describe("web SSRF policy", () => {
     await expect(
       assertSafeWebUrl("https://example.test/", publicResolver, undefined, [80, 443]),
     ).resolves.toBeInstanceOf(URL);
-
     const fetched: string[] = [];
     const fetchMock: typeof fetch = async (input) => {
       fetched.push(String(input));
@@ -204,7 +221,6 @@ describe("web SSRF policy", () => {
   it("keeps the first maxBytes of a longer body when truncating", async () => {
     const fetchMock: typeof fetch = async () =>
       new Response("a".repeat(5000), { status: 200, headers: { "content-length": "5000" } });
-
     const result = await fetchSafeWebBytes("https://example.test/", {
       fetch: fetchMock,
       resolveHostname: publicResolver,
@@ -259,7 +275,6 @@ describe("web SSRF policy", () => {
       finalHeaders = new Headers(init?.headers);
       return new Response("ok", { status: 200 });
     };
-
     await fetchSafeWebText("https://example.test/start", {
       fetch: fetchMock,
       resolveHostname: publicResolver,
@@ -269,7 +284,6 @@ describe("web SSRF policy", () => {
         "X-Trace-Id": "trace-1",
       },
     });
-
     expect(finalHeaders.get("authorization")).toBeNull();
     expect(finalHeaders.get("x-api-key")).toBeNull();
     expect(finalHeaders.get("x-trace-id")).toBeNull();
@@ -355,7 +369,6 @@ describe("web SSRF policy", () => {
         status: 200,
         headers: { "content-type": "text/plain" },
       });
-
     await expect(
       fetchSafeWebText("https://example.test/stream", {
         fetch: fetchMock,
@@ -400,7 +413,6 @@ describe("web SSRF policy", () => {
         cancel,
       }),
     );
-
     await expect(readBodyCapped(response, 500)).rejects.toThrow(/too large/i);
     expect(cancel).toHaveBeenCalledOnce();
   });
@@ -457,7 +469,6 @@ describe("web SSRF policy", () => {
       }
       return new Response("done", { status: 200 });
     };
-
     await expect(
       fetchSafeWebText("https://example.test/a", {
         fetch: fetchMock,
@@ -489,7 +500,6 @@ describe("web SSRF policy", () => {
       }
       return new Response("ok", { status: 200 });
     };
-
     const result = await fetchSafeWebText("https://example.test/start", {
       fetch: fetchMock,
       resolveHostname: publicResolver,
@@ -509,7 +519,6 @@ describe("web SSRF policy", () => {
         status: 200,
         headers: { "content-type": "text/plain" },
       });
-
     let destroyed = false;
     const started = Date.now();
     await expect(
@@ -531,7 +540,6 @@ describe("web SSRF policy", () => {
       new Promise(() => {
         // never settles — ignores init.signal
       });
-
     let destroyed = false;
     const started = Date.now();
     await expect(
@@ -567,7 +575,6 @@ describe("web SSRF policy", () => {
         status: 302,
         headers: { location: "https://example.test/next" },
       });
-
     let destroyed = false;
     const started = Date.now();
     await expect(
@@ -603,7 +610,6 @@ describe("web SSRF policy", () => {
         status: 200,
         headers: { "content-type": "text/plain" },
       });
-
     let destroyCalled = false;
     const started = Date.now();
     await expect(
@@ -624,11 +630,15 @@ describe("web SSRF policy", () => {
   it("aborts stalled DNS under the shared deadline", async () => {
     let resolveCalls = 0;
     const stalledResolver = () =>
-      new Promise<Array<{ address: string; family: number }>>((resolve) => {
+      new Promise<
+        Array<{
+          address: string;
+          family: number;
+        }>
+      >((resolve) => {
         resolveCalls += 1;
         setTimeout(() => resolve([{ address: "203.0.113.10", family: 4 }]), 500);
       });
-
     await expect(
       fetchSafeWebText("https://example.test/slow-dns", {
         fetch: async () => new Response("nope", { status: 200 }),
@@ -667,7 +677,9 @@ function connectTargetPort(args: unknown[]): number | undefined {
   if (Array.isArray(first)) [first] = first; // node's normalized [options, listener] pair
   if (typeof first === "number") return first;
   if (first && typeof first === "object" && "port" in first) {
-    const { port } = first as { port?: number | string };
+    const { port } = first as {
+      port?: number | string;
+    };
     if (typeof port === "number") return port;
     if (typeof port === "string") return Number.parseInt(port, 10);
   }
@@ -729,34 +741,29 @@ describe("outbound proxy", () => {
       await Promise.all([target, proxy].map((server) => new Promise((done) => server.close(done))));
     }
   }
-
   it("tunnels to the checked address and keeps the original host", async () => {
     await withConnectProxy(async ({ proxied, hosts, connectHosts }) => {
       const response = await fetchSafeWebText("http://example.test/page", {
         resolveHostname: publicResolver,
       });
-
       expect(response.body).toBe("ok");
       expect(proxied).toEqual(["203.0.113.10:80"]);
       expect(connectHosts).toEqual(["203.0.113.10:80"]);
       expect(hosts).toEqual(["example.test"]);
     });
   });
-
   it("refuses a host that rebinds to a private address before the proxy is asked", async () => {
     await withConnectProxy(async ({ proxied }) => {
       let calls = 0;
       const rebinding = async () => [
         { address: calls++ === 0 ? "203.0.113.10" : "127.0.0.1", family: 4 as const },
       ];
-
       await expect(
         fetchSafeWebText("http://rebind.example.test/page", { resolveHostname: rebinding }),
       ).rejects.toThrow();
       expect(proxied).toEqual([]);
     });
   });
-
   it("keeps the checked-address tunnel for HTTPS when no hostname list is set", async () => {
     await withConnectProxy(async ({ proxied, connectHosts, hosts }) => {
       await expect(
@@ -767,7 +774,6 @@ describe("outbound proxy", () => {
       expect(hosts).toEqual([]);
     });
   });
-
   it("keeps the checked-address tunnel for an empty hostname list", async () => {
     vi.stubEnv("RAKAZO_PROXY_CONNECT_BY_HOSTNAME_HOSTS", "");
     await withConnectProxy(async ({ proxied }) => {
@@ -777,17 +783,14 @@ describe("outbound proxy", () => {
       expect(proxied).toEqual(["203.0.113.10:443"]);
     });
   });
-
   it("tunnels a listed HTTPS host by name and leaves an unlisted host pinned", async () => {
     vi.stubEnv("RAKAZO_PROXY_CONNECT_BY_HOSTNAME_HOSTS", "example.test, *.cdn.example.org");
     await withConnectProxy(async ({ proxied, connectHosts }) => {
       const fetchOne = (url: string) =>
         fetchSafeWebText(url, { resolveHostname: publicResolver }).catch(() => undefined);
-
       await fetchOne("https://example.test/page");
       await fetchOne("https://files.cdn.example.org/page");
       await fetchOne("https://other.example.org/page");
-
       expect(proxied).toEqual([
         "example.test:443",
         "files.cdn.example.org:443",
@@ -796,21 +799,18 @@ describe("outbound proxy", () => {
       expect(connectHosts).toEqual(proxied);
     });
   });
-
   it("keeps a listed host pinned for plain HTTP", async () => {
     vi.stubEnv("RAKAZO_PROXY_CONNECT_BY_HOSTNAME_HOSTS", "example.test");
     await withConnectProxy(async ({ proxied, connectHosts, hosts }) => {
       const response = await fetchSafeWebText("http://example.test/page", {
         resolveHostname: publicResolver,
       });
-
       expect(response.body).toBe("ok");
       expect(proxied).toEqual(["203.0.113.10:80"]);
       expect(connectHosts).toEqual(["203.0.113.10:80"]);
       expect(hosts).toEqual(["example.test"]);
     });
   });
-
   it("keeps a listed host pinned while certificate verification is off", async () => {
     vi.stubEnv("RAKAZO_PROXY_CONNECT_BY_HOSTNAME_HOSTS", "example.test");
     vi.stubEnv("NODE_TLS_REJECT_UNAUTHORIZED", "0");
@@ -821,7 +821,6 @@ describe("outbound proxy", () => {
       expect(proxied).toEqual(["203.0.113.10:443"]);
     });
   });
-
   it("does not tunnel a listed host that matches NO_PROXY", async () => {
     vi.stubEnv("RAKAZO_PROXY_CONNECT_BY_HOSTNAME_HOSTS", "example.test");
     await withConnectProxy(async ({ proxied }) => {
@@ -836,7 +835,6 @@ describe("outbound proxy", () => {
       expect(proxied).toEqual([]);
     });
   });
-
   it("refuses a listed host that resolves to a private address before the proxy is asked", async () => {
     vi.stubEnv("RAKAZO_PROXY_CONNECT_BY_HOSTNAME_HOSTS", "example.test");
     await withConnectProxy(async ({ proxied }) => {
@@ -848,21 +846,18 @@ describe("outbound proxy", () => {
       expect(proxied).toEqual([]);
     });
   });
-
   it("refuses a hostname list that is a public suffix", async () => {
     vi.stubEnv("RAKAZO_PROXY_CONNECT_BY_HOSTNAME_HOSTS", "*.com");
     await expect(
       fetchSafeWebText("https://example.test/page", { resolveHostname: publicResolver }),
     ).rejects.toThrow(/public suffix/);
   });
-
   it("refuses a bare wildcard in the hostname list", async () => {
     vi.stubEnv("RAKAZO_PROXY_CONNECT_BY_HOSTNAME_HOSTS", "*");
     await expect(
       fetchSafeWebText("https://example.test/page", { resolveHostname: publicResolver }),
     ).rejects.toThrow(/rejects "\*"/);
   });
-
   it("refuses a SOCKS proxy, which would resolve the hostname itself", async () => {
     vi.stubEnv("HTTPS_PROXY", "socks5://127.0.0.1:1080");
     vi.stubEnv("https_proxy", "socks5://127.0.0.1:1080");

@@ -1,5 +1,7 @@
 import type { AiConsentStatus, MessageBlock } from "@rakazo/contracts";
+
 import { AI_CONSENT_REQUIRED } from "@rakazo/contracts";
+
 import {
   AiConsentBlocked,
   CALL_FAREWELL_TIMEOUT_MS,
@@ -7,17 +9,25 @@ import {
   ensureAiDataConsent,
   INTERIM_BARGE_IN_MS,
 } from "@rakazo/core";
+
 import type { Deferred } from "@rakazo/core/test-async";
+
 import { deferred, flush } from "@rakazo/core/test-async";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
 import { hapticImpact, hapticSuccess } from "../native/haptics";
 
 vi.mock("../native/haptics", () => ({ hapticImpact: vi.fn(), hapticSuccess: vi.fn() }));
 
 import { rpc } from "../api/api";
+
 import { subscribeThread } from "../api/api-live";
+
 import type { MobileMessage, MobileSnapshot } from "../api/mobile-types";
+
 import { saveServerHeaders } from "../api/server-headers";
+
 import {
   clearSessionToken,
   currentSessionGeneration,
@@ -26,18 +36,25 @@ import {
   rotateSessionTokenIfCurrent,
   saveSessionToken,
 } from "../api/session";
+
 import { activateUiLocale, getActiveUiLocale } from "../i18n/i18n";
+
 import type { UiLocale } from "../i18n/ui-locale";
+
 import { reportMobileError } from "../platform/monitoring";
+
 import type { SpeechRecognizer } from "../voice/dictation";
+
 import {
   ENDPOINT_SILENCE_MS,
   setSpeechRecognizer,
   stop as stopDictation,
 } from "../voice/dictation";
+
 import { ensureVoiceConsent, setDictationAudio, speakText } from "../voice/voice";
+
 import type { VoiceClip } from "../voice/voice-clip";
-import { ExpectedTurnFailure, recordClip } from "../voice/voice-clip";
+import { ExpectedTurnFailure, recordClip, transcribeClip } from "../voice/voice-clip";
 import type { CallDeps, CallEnded, DictationHandlers } from "./call-session";
 import {
   ECHO_GUARD_MS,
@@ -45,6 +62,7 @@ import {
   endCallBeforeSessionEnd,
   getSnapshot,
   hangUp,
+  SESSION_END_HANG_UP_MS,
   SIGN_OUT_HANG_UP_MS,
   setCallProviderTranscribe,
   startCall,
@@ -55,7 +73,9 @@ import {
 const device = vi.hoisted(() => ({ languageTag: "en-US", os: "ios" }));
 
 vi.mock("../platform/monitoring", () => ({ reportMobileError: vi.fn() }));
+
 vi.mock("expo-localization", () => ({ getLocales: () => [{ languageTag: device.languageTag }] }));
+
 vi.mock("react-native", () => ({
   Platform: {
     get OS() {
@@ -63,16 +83,19 @@ vi.mock("react-native", () => ({
     },
   },
 }));
-const files = vi.hoisted(() => ({ base64: async () => "" }));
+
+const files = vi.hoisted(() => ({ base64: async () => "soft-voice" }));
+
 vi.mock("expo-file-system", () => ({
   File: class {
     async base64() {
       return files.base64();
     }
-    delete() {}
+    delete = audio.deleted;
   },
   Paths: {},
 }));
+
 vi.mock("../voice/voice", () => ({
   createSpeechOwner: () => Symbol("SpeechOwner"),
   ensureVoiceConsent: vi.fn(async () => undefined),
@@ -81,28 +104,39 @@ vi.mock("../voice/voice", () => ({
   speakText: vi.fn(),
   stopSpeaking: vi.fn(),
 }));
+
 vi.mock("./call-sounds", () => ({ playCallCue: vi.fn() }));
+
 vi.mock("expo-secure-store", () => ({
   getItemAsync: vi.fn(async () => null),
   setItemAsync: vi.fn(async () => undefined),
   deleteItemAsync: vi.fn(async () => undefined),
 }));
+
 vi.mock("../notifications/live-notifications", () => ({
   stopLiveNotifications: vi.fn(async () => undefined),
 }));
+
 vi.mock("../thread/send/thread-feedback", () => ({ clearFailedSends: vi.fn() }));
+
 vi.mock("../api/network-cache", () => ({ clearNetworkCache: vi.fn() }));
+
 // The production recorder, with each step it awaits held by the test.
 const audio = vi.hoisted(() => ({
+  deleted: vi.fn(),
   permission: Promise.resolve({ granted: true }),
   prepared: Promise.resolve(),
   record: vi.fn(),
+  stopped: vi.fn(async () => undefined),
   options: vi.fn(),
   release: vi.fn(),
   setAudioMode: vi.fn(),
-  status: {} as { metering?: number },
+  status: {} as {
+    metering?: number;
+  },
   uri: null as string | null,
 }));
+
 const expoAudioMock = vi.hoisted(() => () => ({
   AudioModule: {
     getRecordingPermissionsAsync: () => audio.permission,
@@ -114,7 +148,7 @@ const expoAudioMock = vi.hoisted(() => () => ({
       uri = audio.uri;
       prepareToRecordAsync = () => audio.prepared;
       record = audio.record;
-      stop = async () => undefined;
+      stop = audio.stopped;
       release = audio.release;
       getStatus = () => audio.status;
     },
@@ -122,17 +156,19 @@ const expoAudioMock = vi.hoisted(() => () => ({
   RecordingPresets: {
     HIGH_QUALITY: {
       extension: ".m4a",
-      sampleRate: 44_100,
+      sampleRate: 44100,
       numberOfChannels: 2,
-      bitRate: 128_000,
+      bitRate: 128000,
       android: { outputFormat: "mpeg4", audioEncoder: "aac" },
       ios: { outputFormat: "aac ", audioQuality: 127 },
-      web: { mimeType: "audio/webm", bitsPerSecond: 128_000 },
+      web: { mimeType: "audio/webm", bitsPerSecond: 128000 },
     },
   },
   setAudioModeAsync: async (mode: unknown) => audio.setAudioMode(mode),
 }));
+
 vi.mock("expo-audio", () => expoAudioMock());
+
 vi.mock("../api/api", () => ({
   applyMobileThreadEvent: vi.fn(),
   // The live session's context, so the production recorder's voice consent check can run.
@@ -143,9 +179,11 @@ vi.mock("../api/api", () => ({
   })),
   rpc: vi.fn(),
 }));
+
 vi.mock("../api/api-server", () => ({
   configureSessionEndHangUp: vi.fn(),
 }));
+
 vi.mock("../api/api-live", () => ({
   subscribeThread: vi.fn(),
 }));
@@ -171,12 +209,16 @@ function fakes(opts: { onDevice?: boolean; loadThread?: boolean } = {}) {
   const answer = vi.fn(
     async (
       _botId: string,
-      _ask: { runId: string; messageId: string; answer: string },
+      _ask: {
+        runId: string;
+        messageId: string;
+        answer: string;
+      },
       _clientNonce: string,
     ) => undefined,
   );
   const followUp = vi.fn(async (_botId: string, _text: string, _clientNonce: string) => undefined);
-  const closeCall = vi.fn(async (_botId: string, _callId: string) => undefined);
+  const closeCall = vi.fn(async (_botId: string, _callId: string): Promise<void> => undefined);
   const unwatch = vi.fn();
   let threadUpdate: (thread: MobileSnapshot, nextReply?: MobileMessage) => void = () => undefined;
   let reply: (messageId: string, text: string, runId?: string) => void = () => undefined;
@@ -473,7 +515,6 @@ describe("mobile call session", () => {
       run: { id: "run-1", status },
       messages: [{ id: "ask-1", runId: "run-1", role: "bot", blocks }],
     });
-
     it("answers the open question instead of sending a new message", async () => {
       const fake = fakes();
       startCall({ botId: "bot-1", botName: "Ada" }, fake.deps);
@@ -492,7 +533,6 @@ describe("mobile call session", () => {
       fake.replyWith("reply", "Shipped.", "run-1");
       expect(fake.spoken).toEqual(["Shipped."]);
     });
-
     it("speaks the answered run's reply even before the answer request returns", async () => {
       const fake = fakes();
       startCall({ botId: "bot-1", botName: "Ada" }, fake.deps);
@@ -513,7 +553,6 @@ describe("mobile call session", () => {
       expect(fake.spoken).toEqual(["Started.", "Shipped."]);
       answered.resolve(undefined);
     });
-
     it("speaks a follow-up's reply even before the follow-up request returns", async () => {
       const fake = fakes();
       startCall({ botId: "bot-1", botName: "Ada" }, fake.deps);
@@ -533,7 +572,6 @@ describe("mobile call session", () => {
       expect(fake.spoken).toEqual(["On it.", "Tests pass."]);
       followed.resolve(undefined);
     });
-
     it("steers a run that is still working", async () => {
       const fake = fakes();
       startCall({ botId: "bot-1", botName: "Ada" }, fake.deps);
@@ -548,7 +586,6 @@ describe("mobile call session", () => {
         expect.stringMatching(/^call:/),
       );
     });
-
     it("sends an approval to the screen and keeps listening", async () => {
       const fake = fakes();
       startCall({ botId: "bot-1", botName: "Ada" }, fake.deps);
@@ -577,7 +614,6 @@ describe("mobile call session", () => {
       });
       expect(fake.recordings).toHaveLength(2);
     });
-
     it("ignores a snapshot from an ended call's watcher", async () => {
       const fake = fakes();
       const threadCallbacks: Array<(thread: MobileSnapshot) => void> = [];
@@ -601,7 +637,6 @@ describe("mobile call session", () => {
       expect(fake.send).toHaveBeenCalledWith("bot-1", "hello", expect.stringMatching(/^call:/));
       expect(fake.recordings.length).toBeGreaterThanOrEqual(listening);
     });
-
     it("tells the caller to enter a code when the thread loads with one pending", async () => {
       const fake = fakes({ loadThread: false });
       startCall({ botId: "bot-1", botName: "Ada" }, fake.deps);
@@ -610,7 +645,6 @@ describe("mobile call session", () => {
       expect(fake.recordings).toHaveLength(0);
       expect(getSnapshot()?.caption).toBe("Hang up, then enter the code on screen.");
     });
-
     it("keeps the microphone shut until it knows whether the bot waits on a code", async () => {
       const fake = fakes({ loadThread: false });
       startCall({ botId: "bot-1", botName: "Ada" }, fake.deps);
@@ -620,7 +654,6 @@ describe("mobile call session", () => {
       await flush();
       expect(fake.recordings).toHaveLength(1);
     });
-
     it("keeps the microphone shut for a code another waiting run asks for", async () => {
       const fake = fakes();
       startCall({ botId: "bot-1", botName: "Ada" }, fake.deps);
@@ -652,7 +685,6 @@ describe("mobile call session", () => {
       expect(fake.send).not.toHaveBeenCalled();
       expect(fake.followUp).not.toHaveBeenCalled();
     });
-
     it("keeps the microphone shut while the bot waits on a code typed on screen", async () => {
       const fake = fakes();
       startCall({ botId: "bot-1", botName: "Ada" }, fake.deps);
@@ -669,7 +701,6 @@ describe("mobile call session", () => {
       await flush();
       expect(fake.send).not.toHaveBeenCalled();
       expect(fake.recordings).toHaveLength(1);
-
       fake.thread({ ...secret, run: { id: "run-1", status: "running" }, messages: [] });
       await flush();
       expect(fake.recordings).toHaveLength(2);
@@ -692,7 +723,6 @@ describe("mobile call session", () => {
     await flush();
     expect(fake.deps.transcribe).toHaveBeenCalledTimes(1);
     expect(reportMobileError).not.toHaveBeenCalled();
-
     fake.say("hello again");
     await flush();
     expect(reportMobileError).toHaveBeenCalledWith(unexpected, "voice.turn");
@@ -768,7 +798,6 @@ describe("mobile call session", () => {
       async (_input: RequestInfo | URL, _init?: RequestInit) =>
         new Response(JSON.stringify({ text: "transcribed words" })),
     );
-
     beforeEach(() => {
       allowed = false;
       prompt.mockReset();
@@ -790,12 +819,10 @@ describe("mobile call session", () => {
         }),
       );
     });
-
     afterEach(() => {
       vi.unstubAllGlobals();
       vi.mocked(ensureVoiceConsent).mockReset();
     });
-
     function ungreetedCall(autoLanguage = false) {
       const fake = fakes({ onDevice: autoLanguage });
       const { transcribe: _transcribe, ...deps } = fake.deps;
@@ -815,7 +842,6 @@ describe("mobile call session", () => {
       );
       return fake;
     }
-
     it("holds automatic transcription until the caller allows the recipient", async () => {
       const answer = deferred<boolean>();
       prompt.mockReturnValueOnce(answer.promise);
@@ -823,10 +849,8 @@ describe("mobile call session", () => {
       await flush();
       fake.say("spoken words");
       await flush();
-
       expect(prompt).toHaveBeenCalledOnce();
       expect(fetchImpl).not.toHaveBeenCalled();
-
       answer.resolve(true);
       await flush();
       await flush();
@@ -834,7 +858,6 @@ describe("mobile call session", () => {
       expect(fetchImpl).toHaveBeenCalledOnce();
       expect(fake.send).toHaveBeenCalledWith("bot-1", "transcribed words", expect.any(String));
     });
-
     it("mutes without uploading when the caller refuses, as for speech", async () => {
       prompt.mockResolvedValueOnce(false);
       const fake = ungreetedCall();
@@ -842,7 +865,6 @@ describe("mobile call session", () => {
       fake.say("spoken words");
       await flush();
       await flush();
-
       expect(fetchImpl).not.toHaveBeenCalled();
       expect(fake.send).not.toHaveBeenCalled();
       expect(fake.recordings).toHaveLength(1);
@@ -853,7 +875,6 @@ describe("mobile call session", () => {
         caption: AI_CONSENT_REQUIRED,
       });
     });
-
     it("uploads without asking again once the recipient is allowed", async () => {
       allowed = true;
       const fake = ungreetedCall();
@@ -861,7 +882,6 @@ describe("mobile call session", () => {
       fake.say("spoken words");
       await flush();
       await flush();
-
       expect(prompt).not.toHaveBeenCalled();
       expect(fetchImpl).toHaveBeenCalledOnce();
       expect(fake.send).toHaveBeenCalledWith("bot-1", "transcribed words", expect.any(String));
@@ -873,10 +893,8 @@ describe("mobile call session", () => {
     fake.send.mockRejectedValueOnce(new AiConsentBlocked("consent denied"));
     startCall({ botId: "bot-1", botName: "Ada", transcribe: false }, fake.deps);
     await flush();
-
     fake.hear("status please");
     await flush();
-
     expect(fake.send).toHaveBeenCalledOnce();
     expect(fake.signals).toHaveLength(1);
     expect(fake.recordings).toHaveLength(0);
@@ -898,7 +916,6 @@ describe("mobile call session", () => {
     await waitForListening();
     fake.say("and the tests");
     await flush();
-
     const nonces = fake.send.mock.calls.map((call) => call[2]);
     expect(nonces).toHaveLength(2);
     expect(callIdFromClientNonce(nonces[0])).toBe(callIdFromClientNonce(nonces[1]));
@@ -930,7 +947,6 @@ describe("mobile call session", () => {
     expect(fake.spoken).toEqual(["Hello Riley, Ada here."]);
     expect(getSnapshot()?.phase).toBe("speaking");
     expect(fake.recordings).toHaveLength(0);
-
     fake.speeches[0]?.resolve();
     await waitForListening();
     expect(fake.recordings).toHaveLength(1);
@@ -952,7 +968,6 @@ describe("mobile call session", () => {
     expect(fake.cues).toEqual(["start", "end"]);
     expect(fake.spoken).toEqual(["OK, switching to Max."]);
     expect(ring).not.toHaveBeenCalled();
-
     fake.speeches[0]?.resolve();
     await flush();
     expect(ring).toHaveBeenCalledOnce();
@@ -985,7 +1000,6 @@ describe("mobile call session", () => {
     await flush();
     expect(ring).toHaveBeenCalledOnce();
     expect(getSnapshot()).toBeNull();
-
     startCall({ botId: "bot-2", botName: "Max" }, fake.deps);
     await flush();
     fake.replyWith("new-1", "Hello from Max.");
@@ -1116,21 +1130,17 @@ describe("mobile call session", () => {
     fake.hear("status please");
     await flush();
     expect(fake.waits).toEqual(["preload"]);
-
     fake.replyWith("message-1", "It is green.");
     expect(fake.waits).toEqual(["preload", "stop"]);
     fake.speeches[0]?.resolve();
     await waitForListening();
-
     fake.hear("and the tests");
     await flush();
     expect(getSnapshot()?.phase).toBe("thinking");
     expect(endCues).toHaveLength(2);
-
     endCues[0]?.resolve();
     await flush();
     expect(fake.waits).toEqual(["preload", "stop"]);
-
     endCues[1]?.resolve();
     await flush();
     expect(fake.waits).toEqual(["preload", "stop", "start"]);
@@ -1156,7 +1166,6 @@ describe("mobile call session", () => {
     fake.replyWith("message-1", "It is green.");
     fake.speeches[0]?.reject(new AiConsentBlocked("voice consent denied"));
     await flush();
-
     expect(fake.recordings).toHaveLength(1);
     expect(getSnapshot()).toMatchObject({
       phase: "listening",
@@ -1174,7 +1183,6 @@ describe("mobile call session", () => {
     fake.replyWith("message-1", "It is green.");
     fake.speeches[0]?.reject(new Error("voice offline"));
     await waitForListening();
-
     expect(fake.recordings).toHaveLength(2);
     expect(getSnapshot()).toMatchObject({ phase: "listening", muted: false });
   });
@@ -1189,7 +1197,6 @@ describe("mobile call session", () => {
     fake.replyWith("message-1", "It is green.");
     fake.speeches[0]?.resolve();
     await waitForListening();
-
     expect(fake.recordings).toHaveLength(2);
     expect(dictate).toHaveBeenCalledOnce();
   });
@@ -1235,7 +1242,6 @@ describe("mobile call session", () => {
     expect(fake.spoken).toEqual(["Talk soon."]);
     fake.speeches[0]?.resolve();
     await flush();
-
     expect(getSnapshot()).toBeNull();
   });
 
@@ -1247,7 +1253,6 @@ describe("mobile call session", () => {
     await flush();
     fake.endedCall(callIdFromClientNonce(fake.send.mock.calls[0]?.[2]), "Talk soon.");
     fake.replyWith("message-1", "Here is the list.");
-
     expect(fake.spoken).toEqual(["Talk soon."]);
   });
 
@@ -1307,11 +1312,9 @@ describe("mobile call session", () => {
     await flush();
     fake.replyWith("message-1", "It is green.");
     expect(getSnapshot()?.phase).toBe("speaking");
-
     endCall();
     expect(fake.stopSpeaking).toHaveBeenCalledOnce();
     expect(getSnapshot()).toBeNull();
-
     // Hanging up again with no call active must not stop speech a second time.
     endCall();
     expect(fake.stopSpeaking).toHaveBeenCalledOnce();
@@ -1326,10 +1329,8 @@ describe("mobile call session", () => {
     fake.say("status please");
     await flush();
     const callId = callIdFromClientNonce(fake.send.mock.calls[0]?.[2]);
-
     endCall();
     expect(fake.closeCall).not.toHaveBeenCalled();
-
     pendingSend.resolve("run-1");
     await pendingSend.promise;
     await flush();
@@ -1344,13 +1345,11 @@ describe("mobile call session", () => {
     await flush();
     fake.say("status please");
     await flush();
-
     endCall();
     startCall({ botId: "bot-1", botName: "Ada" }, fake.deps);
     await flush();
     pending.resolve("run-1");
     await flush();
-
     // The new call registered no run of its own, so nothing is filtered against the old one.
     fake.replyWith("message-1", "All good.", "run-2");
     expect(fake.spoken).toEqual(["All good."]);
@@ -1366,7 +1365,6 @@ describe("mobile call session", () => {
     fake.replyWith("message-1", "Talk soon.");
     fake.speeches[0]?.resolve();
     await flush();
-
     expect(getSnapshot()).toBeNull();
     expect(fake.closeCall).toHaveBeenCalledTimes(1);
     expect(fake.closeCall).toHaveBeenCalledWith("bot-1", callId);
@@ -1381,7 +1379,6 @@ describe("mobile call session", () => {
     fake.endedCall(callIdFromClientNonce(fake.send.mock.calls[0]?.[2]), "Talk soon.");
     fake.speeches[0]?.resolve();
     await flush();
-
     expect(getSnapshot()).toBeNull();
     expect(fake.closeCall).not.toHaveBeenCalled();
   });
@@ -1395,10 +1392,8 @@ describe("mobile call session", () => {
     fake.replyWith("message-1", "The deploy is green and the tests pass.");
     fake.speeches[0]?.resolve();
     await waitForListening();
-
     fake.hear("the deploy is green and the tests pass");
     await flush();
-
     expect(fake.send).toHaveBeenCalledTimes(1);
     expect(getSnapshot()?.exchanges).toEqual([
       { role: "user", text: "how is the deploy going" },
@@ -1412,12 +1407,10 @@ describe("mobile call session", () => {
     await flush();
     fake.say("status please");
     await flush();
-
     // A message typed into the thread mid-call is answered on its own run.
     fake.replyWith("message-typed", "Here is that list.", "run-typed");
     expect(fake.spoken).toEqual([]);
     expect(getSnapshot()).toMatchObject({ phase: "thinking" });
-
     fake.replyWith("message-1", "It is green.", "run-1");
     expect(fake.spoken).toEqual(["It is green."]);
     expect(getSnapshot()?.exchanges).toEqual([
@@ -1449,7 +1442,6 @@ describe("mobile call session", () => {
     );
     await flush();
     expect(fake.recordings).toHaveLength(0);
-
     setCallProviderTranscribe(true, startedCallId);
     gate.resolve();
     await flush();
@@ -1464,14 +1456,12 @@ describe("mobile call session", () => {
       { ...fake.deps, cue: () => cue.promise },
     );
     await flush();
-
     setCallProviderTranscribe(true, startedCallId);
     toggleMute();
     toggleMute();
     await flush();
     expect(fake.recordings).toHaveLength(0);
     expect(fake.spoken).toEqual([]);
-
     cue.resolve();
     await flush();
     expect(fake.spoken).toEqual(["Hello, Ada here."]);
@@ -1485,14 +1475,12 @@ describe("mobile call session", () => {
     );
     await flush();
     expect(fake.recordings).toHaveLength(0);
-
     setCallProviderTranscribe(true, "other-call");
     // Unmute listens again, so a probe that flipped this call would record.
     toggleMute();
     toggleMute();
     await flush();
     expect(fake.recordings).toHaveLength(0);
-
     setCallProviderTranscribe(true, startedCallId);
     await flush();
     expect(fake.recordings).toHaveLength(1);
@@ -1509,14 +1497,12 @@ describe("mobile call session", () => {
     await flush();
     expect(secondCallId).not.toBe(firstCallId);
     expect(fake.recordings).toHaveLength(0);
-
     setCallProviderTranscribe(true, firstCallId);
     // Unmute listens again, so a probe that flipped this call would record.
     toggleMute();
     toggleMute();
     await flush();
     expect(fake.recordings).toHaveLength(0);
-
     setCallProviderTranscribe(true, secondCallId);
     await flush();
     expect(fake.recordings).toHaveLength(1);
@@ -1530,7 +1516,6 @@ describe("mobile call session", () => {
     await flush();
     fake.replyWith("message-1", "It is green.");
     fake.replyWith("message-1", "It is green.");
-
     expect(fake.spoken).toEqual(["It is green."]);
   });
 
@@ -1541,7 +1526,6 @@ describe("mobile call session", () => {
     fake.hear("status please");
     await flush();
     fake.replyWith("message-1", "It is green.");
-
     // The replacement startCall hangs the old call up, which stops its speech. Keep that
     // one Stop from settling the reply, so the refusal below reaches the stale catch.
     fake.stopSpeaking.mockImplementationOnce(() => undefined);
@@ -1552,7 +1536,6 @@ describe("mobile call session", () => {
     await flush();
     fake.speeches[0]?.reject(new AiConsentBlocked("stale consent denied"));
     await flush();
-
     expect(secondCallId).not.toBe(firstCallId);
     expect(getSnapshot()).toMatchObject({ botId: "bot-1", muted: false });
   });
@@ -1577,12 +1560,10 @@ describe("mobile call speech locales", () => {
     "zh-TW",
   ];
   let previousLocale: UiLocale;
-
   beforeEach(() => {
     previousLocale = getActiveUiLocale();
     vi.useFakeTimers();
   });
-
   afterEach(() => {
     endCall();
     stopDictation();
@@ -1592,7 +1573,6 @@ describe("mobile call speech locales", () => {
     device.os = "ios";
     vi.useRealTimers();
   });
-
   it.each([
     ["en", "ios", "en-US", "en-US"],
     ["en", "ios", "pt-BR", "pt-BR"],
@@ -1630,7 +1610,6 @@ describe("mobile call speech locales", () => {
       const { dictate: _dictate, ...deps } = fake.deps;
       startCall({ botId: "bot-1", botName: "Ada", transcribe: false }, deps);
       await vi.advanceTimersByTimeAsync(0);
-
       expect(start).toHaveBeenCalledOnce();
       expect
         .soft(start)
@@ -1643,9 +1622,7 @@ describe("mobile call speech locales", () => {
       } as never);
       expect(getSnapshot()).toMatchObject({ phase: "listening", heard: spoken });
       expect(fake.send).not.toHaveBeenCalled();
-
       await vi.advanceTimersByTimeAsync(ENDPOINT_SILENCE_MS);
-
       expect(fake.send).toHaveBeenCalledOnce();
       expect(fake.send).toHaveBeenCalledWith("bot-1", spoken, expect.stringMatching(/^call:/));
       expect(getSnapshot()).toMatchObject({ phase: "thinking", heard: spoken });
@@ -1662,7 +1639,6 @@ describe("mobile call recognition recovery", () => {
     setSpeechRecognizer(null);
     vi.useRealTimers();
   });
-
   async function greetedCall(transcribe = false, startThrows = false) {
     const listeners = new Map<string, (payload: never) => void>();
     const start = vi.fn();
@@ -1702,19 +1678,18 @@ describe("mobile call recognition recovery", () => {
       emit: (event: string, payload: unknown = null) => listeners.get(event)?.(payload as never),
     };
   }
-
   it("re-arms after empty sessions following the greeting, then sends speech", async () => {
     const fake = await greetedCall();
     for (let cycle = 0; cycle < 4; cycle += 1) {
       for (let attempt = 0; attempt < 6; attempt += 1) {
         fake.emit("end");
-        await vi.advanceTimersByTimeAsync(2_000);
+        await vi.advanceTimersByTimeAsync(2000);
       }
       expect(fake.start).toHaveBeenCalledTimes(1 + (cycle + 1) * 6);
       expect(getSnapshot()?.phase).toBe("listening");
     }
     const starts = fake.start.mock.calls.length;
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(60000);
     expect(fake.start).toHaveBeenCalledTimes(starts);
     fake.emit("result", { isFinal: false, results: [{ transcript: "status please" }] });
     await vi.advanceTimersByTimeAsync(ENDPOINT_SILENCE_MS);
@@ -1723,7 +1698,6 @@ describe("mobile call recognition recovery", () => {
       "status please",
       expect.stringMatching(/^call:/),
     );
-
     fake.replyWith("message-1", "The task is ready.");
     await vi.advanceTimersByTimeAsync(0);
     expect(fake.start).toHaveBeenCalledTimes(starts);
@@ -1737,7 +1711,6 @@ describe("mobile call recognition recovery", () => {
       expect.stringMatching(/^call:/),
     );
   });
-
   it("sends a turn after a client error following the greeting", async () => {
     const fake = await greetedCall();
     fake.emit("error", { error: "client" });
@@ -1753,14 +1726,13 @@ describe("mobile call recognition recovery", () => {
     );
     expect(fake.recordings).toHaveLength(0);
   });
-
   it("falls back to recording only after repeated empty network failures", async () => {
     const fake = await greetedCall(true);
     for (let attempt = 0; attempt < 6; attempt += 1) {
       fake.emit("error", { error: "network" });
       expect(fake.recordings).toHaveLength(0);
       fake.emit("end");
-      await vi.advanceTimersByTimeAsync(2_000);
+      await vi.advanceTimersByTimeAsync(2000);
     }
     expect(fake.start).toHaveBeenCalledTimes(6);
     expect(fake.recordings).toHaveLength(1);
@@ -1768,19 +1740,17 @@ describe("mobile call recognition recovery", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(fake.send).toHaveBeenCalledOnce();
   });
-
   it("backs off even when every native start immediately ends", async () => {
     const fake = await greetedCall();
     fake.start.mockImplementation(() => fake.emit("end"));
     fake.emit("end");
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(60000);
     expect(fake.start.mock.calls.length).toBeGreaterThan(6);
     // Each empty cycle still waits through the 250, 500, 1000, 2000, 2000 ms backoff.
-    expect(fake.start.mock.calls.length).toBeLessThanOrEqual(1 + 6 * Math.ceil(60_000 / 5_750));
+    expect(fake.start.mock.calls.length).toBeLessThanOrEqual(1 + 6 * Math.ceil(60000 / 5750));
     expect(getSnapshot()?.phase).toBe("listening");
     expect(fake.recordings).toHaveLength(0);
   });
-
   it("records one turn when the first start throws, then tries recognition again", async () => {
     const fake = await greetedCall(true, true);
     expect(fake.recordings).toHaveLength(1);
@@ -1796,7 +1766,6 @@ describe("mobile call recognition recovery", () => {
     expect(fake.recordings).toHaveLength(1);
     expect(fake.start).toHaveBeenCalledTimes(2);
   });
-
   it("keeps recording for the call once recognition fails twice in a row", async () => {
     const fake = await greetedCall(true, true);
     fake.say("status please");
@@ -1810,7 +1779,6 @@ describe("mobile call recognition recovery", () => {
     await vi.advanceTimersByTimeAsync(ECHO_GUARD_MS);
     expect(fake.start).toHaveBeenCalledTimes(2);
     expect(fake.recordings).toHaveLength(2);
-
     fake.say("and the deploy");
     await vi.advanceTimersByTimeAsync(0);
     fake.replyWith("message-2", "It shipped.");
@@ -1820,20 +1788,18 @@ describe("mobile call recognition recovery", () => {
     expect(fake.start).toHaveBeenCalledTimes(2);
     expect(fake.recordings).toHaveLength(3);
   });
-
   it("falls back when restarting throws and keeps the new microphone open", async () => {
     const fake = await greetedCall(true);
     fake.start.mockImplementationOnce(() => {
       throw new Error("recognizer unavailable");
     });
     fake.emit("end");
-    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(2000);
     expect(fake.recordings).toHaveLength(1);
     fake.say("status please");
     await vi.advanceTimersByTimeAsync(0);
     expect(fake.send).toHaveBeenCalledOnce();
   });
-
   it("falls back only when recognition starts again after playback", async () => {
     const fake = await greetedCall(true);
     fake.emit("result", { isFinal: true, results: [{ transcript: "status please" }] });
@@ -1857,18 +1823,16 @@ describe("mobile call recognition recovery", () => {
       expect.stringMatching(/^call:/),
     );
   });
-
   it.each(["mute", "hang-up"])("does not re-arm after %s", async (action) => {
     const fake = await greetedCall();
     fake.emit("end");
     if (action === "mute") toggleMute();
     else endCall();
     fake.emit("error", { error: "not-allowed" });
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(60000);
     expect(fake.start).toHaveBeenCalledOnce();
     expect(fake.recordings).toHaveLength(0);
   });
-
   it.each(["not-allowed", "language-not-supported"])(
     "falls back to recording after %s following the greeting",
     async (error) => {
@@ -1884,17 +1848,16 @@ describe("mobile call recognition recovery", () => {
         "status please",
         expect.stringMatching(/^call:/),
       );
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(60000);
       expect(fake.start).toHaveBeenCalledOnce();
     },
   );
-
   it.each(["not-allowed", "language-not-supported"])(
     "shows the existing settings caption after %s without transcription",
     async (error) => {
       const fake = await greetedCall();
       fake.emit("error", { error });
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(60000);
       expect(getSnapshot()).toMatchObject({
         phase: "listening",
         caption:
@@ -1908,12 +1871,88 @@ describe("mobile call recognition recovery", () => {
 
 describe("mobile call session on a timer", () => {
   beforeEach(() => vi.useFakeTimers());
+
   afterEach(() => {
     endCall();
     vi.useRealTimers();
   });
 
   const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+
+  it.each([false, true])("ends a permanently refused feed after snapshot=%s", async (loaded) => {
+    const { rpc } = await import("../api/api");
+    const { subscribeThread } = await import("../api/api-live");
+    const denied = Object.assign(new Error("denied"), { status: 403 });
+    if (loaded) {
+      vi.mocked(rpc).mockResolvedValue({ cursor: 7, messages: [], run: null } as never);
+      vi.mocked(subscribeThread).mockRejectedValue(denied);
+    } else vi.mocked(rpc).mockRejectedValue(denied);
+    const fake = fakes();
+    const { watch: _watch, ...deps } = fake.deps;
+    startCall({ botId: "bot-1", botName: "Ada" }, deps);
+    await tick();
+    expect(getSnapshot()).toBeNull();
+    expect(fake.closeCall).toHaveBeenCalledTimes(1);
+    const attempts = vi.mocked(rpc).mock.calls.length;
+    await tick(20000);
+    expect(vi.mocked(rpc)).toHaveBeenCalledTimes(attempts);
+    vi.mocked(rpc).mockReset();
+    vi.mocked(subscribeThread).mockReset();
+  });
+
+  it("ends the call after three failed first snapshot loads", async () => {
+    const { rpc } = await import("../api/api");
+    const { subscribeThread } = await import("../api/api-live");
+    vi.mocked(rpc).mockRejectedValue(new Error("offline"));
+    const fake = fakes();
+    const { watch: _watch, ...deps } = fake.deps;
+    startCall({ botId: "bot-1", botName: "Ada" }, deps);
+    await tick();
+    await tick(500);
+    await tick(1000);
+    expect(getSnapshot()).toBeNull();
+    expect(fake.closeCall).toHaveBeenCalledTimes(1);
+    expect(subscribeThread).not.toHaveBeenCalled();
+    vi.mocked(rpc).mockReset();
+    vi.mocked(subscribeThread).mockReset();
+  });
+
+  it("waits for server hang-up before replacing a password session", async () => {
+    const fake = fakes();
+    const pending = deferred<void>();
+    fake.closeCall.mockReturnValueOnce(pending.promise);
+    startCall({ botId: "bot-1", botName: "Ada" }, fake.deps);
+    await tick();
+    let done = false;
+    const closing = endCallBeforeSessionEnd().then(() => {
+      done = true;
+    });
+    await tick();
+    expect(done).toBe(false);
+    expect(getSnapshot()).toBeNull();
+    pending.resolve();
+    await closing;
+    expect(done).toBe(true);
+  });
+
+  it("bounds the session-end wait when the server never completes hang-up", async () => {
+    const fake = fakes();
+    const pending = deferred<void>();
+    fake.closeCall.mockReturnValueOnce(pending.promise);
+    startCall({ botId: "bot-1", botName: "Ada" }, fake.deps);
+    await tick();
+    let done = false;
+    const closing = endCallBeforeSessionEnd().then(() => {
+      done = true;
+    });
+    await tick(SESSION_END_HANG_UP_MS - 1);
+    expect(done).toBe(false);
+    await tick(1);
+    await closing;
+    expect(done).toBe(true);
+    pending.resolve();
+    await tick();
+  });
 
   it("keeps the bot's farewell when the reply it replaced settles late", async () => {
     const fake = fakes({ onDevice: true });
@@ -1924,17 +1963,14 @@ describe("mobile call session on a timer", () => {
     fake.replyWith("message-1", "It is green.");
     await tick();
     expect(fake.speeches).toHaveLength(1);
-
     fake.endedCall(id, "Talk soon.");
     await tick();
     expect(fake.spoken).toEqual(["It is green.", "Talk soon."]);
-
     // The superseded reply settles after the farewell starts: it must not hang up.
     fake.speeches[0]?.resolve();
     await tick();
     expect(getSnapshot()?.phase).toBe("speaking");
     expect(fake.stopSpeaking).not.toHaveBeenCalled();
-
     fake.speeches[1]?.resolve();
     await tick();
     expect(getSnapshot()).toBeNull();
@@ -1957,7 +1993,6 @@ describe("mobile call session on a timer", () => {
     await tick();
     expect(fake.send).not.toHaveBeenCalled();
     expect(fake.recordings).toHaveLength(1);
-
     await tick(1);
     expect(fake.send).toHaveBeenCalledExactlyOnceWith(
       "bot-1",
@@ -1986,7 +2021,6 @@ describe("mobile call session on a timer", () => {
     await tick();
     expect(getSnapshot()?.phase).toBe("speaking");
     expect(fake.recordings).toHaveLength(1);
-
     fake.speeches[0]?.resolve();
     await tick(ECHO_GUARD_MS);
     expect(getSnapshot()).toMatchObject({
@@ -2005,14 +2039,12 @@ describe("mobile call session on a timer", () => {
     afterEach(() => {
       device.os = "ios";
     });
-
     it("closes on-device dictation during playback and waits ECHO_GUARD_MS before reopening", async () => {
       const fake = fakes({ onDevice: true });
       startCall({ botId: "bot-1", botName: "Ada", transcribe: false }, fake.deps);
       await tick();
       expect(fake.signals).toHaveLength(1);
       expect(fake.signals[0]?.aborted).toBe(false);
-
       fake.hear("status please");
       await tick();
       fake.replyWith("message-1", "O deploy terminou e todos os testes passaram.");
@@ -2021,7 +2053,6 @@ describe("mobile call session on a timer", () => {
       // The listener is closed even if the native recognizer had an outstanding result.
       expect(fake.signals).toHaveLength(1);
       expect(fake.signals[0]?.aborted).toBe(true);
-
       // A misrecognized echo is not a caller's interruption or a new turn.
       fake.interim("the boy turned in all his papers");
       await tick(INTERIM_BARGE_IN_MS);
@@ -2030,12 +2061,10 @@ describe("mobile call session on a timer", () => {
       await tick();
       expect(fake.send).toHaveBeenCalledTimes(1);
       expect(fake.signals).toHaveLength(1);
-
       fake.speeches[0]?.resolve();
       await tick(ECHO_GUARD_MS - 1);
       expect(getSnapshot()?.phase).toBe("speaking");
       expect(fake.signals).toHaveLength(1);
-
       await tick(1);
       expect(getSnapshot()?.phase).toBe("listening");
       expect(fake.signals).toHaveLength(2);
@@ -2048,29 +2077,24 @@ describe("mobile call session on a timer", () => {
         expect.stringMatching(/^call:/),
       );
     });
-
     it("waits ECHO_GUARD_MS after playback before opening recording fallback", async () => {
       const fake = fakes();
       startCall({ botId: "bot-1", botName: "Ada" }, fake.deps);
       await tick();
       expect(fake.recordings).toHaveLength(1);
-
       fake.say("hello");
       await tick();
       fake.replyWith("message-1", "Hello there.");
       await tick();
       expect(fake.recordings).toHaveLength(1);
-
       fake.speeches[0]?.resolve();
       await tick(ECHO_GUARD_MS - 1);
       expect(fake.recordings).toHaveLength(1);
       expect(getSnapshot()?.phase).toBe("speaking");
-
       await tick(1);
       expect(fake.recordings).toHaveLength(2);
       expect(getSnapshot()?.phase).toBe("listening");
     });
-
     it.each([false, true])(
       "keeps the mic closed after a late send failure (guard: %s)",
       async (duringGuard) => {
@@ -2097,7 +2121,6 @@ describe("mobile call session on a timer", () => {
         expect(fake.signals).toHaveLength(2);
       },
     );
-
     it("handles mute and unmute cleanly across the echo guard window", async () => {
       const fake = fakes({ onDevice: true });
       startCall({ botId: "bot-1", botName: "Ada", transcribe: false }, fake.deps);
@@ -2106,7 +2129,6 @@ describe("mobile call session on a timer", () => {
       await tick();
       fake.replyWith("message-1", "Hi there.");
       await tick();
-
       fake.speeches[0]?.resolve();
       await tick(200);
       toggleMute();
@@ -2114,13 +2136,11 @@ describe("mobile call session on a timer", () => {
       // Guard transitions to listening while keeping the mic closed because muted is true.
       expect(getSnapshot()).toMatchObject({ phase: "listening", muted: true });
       expect(fake.signals).toHaveLength(1);
-
       toggleMute();
       await tick();
       expect(getSnapshot()).toMatchObject({ phase: "listening", muted: false });
       expect(fake.signals).toHaveLength(2);
     });
-
     it("cancels the pending echo guard on hang-up and on a follow-up reply", async () => {
       const fake = fakes({ onDevice: true });
       startCall({ botId: "bot-1", botName: "Ada", transcribe: false }, fake.deps);
@@ -2129,7 +2149,6 @@ describe("mobile call session on a timer", () => {
       await tick();
       fake.replyWith("message-1", "First part.");
       await tick();
-
       fake.speeches[0]?.resolve();
       await tick(200);
       // A second reply supersedes the pending guard immediately.
@@ -2137,7 +2156,6 @@ describe("mobile call session on a timer", () => {
       await tick(ECHO_GUARD_MS);
       expect(getSnapshot()?.phase).toBe("speaking");
       expect(fake.signals).toHaveLength(1);
-
       fake.speeches[1]?.resolve();
       await tick(200);
       endCall();
@@ -2145,14 +2163,12 @@ describe("mobile call session on a timer", () => {
       expect(getSnapshot()).toBeNull();
       expect(fake.signals).toHaveLength(1);
     });
-
     it("hangs up immediately after a farewell without waiting out the echo guard", async () => {
       const fake = fakes({ onDevice: true });
       const id = startCall({ botId: "bot-1", botName: "Ada", transcribe: false }, fake.deps);
       await tick();
       fake.endedCall(id, "Goodbye.");
       await tick();
-
       fake.speeches[0]?.resolve();
       await tick(0);
       expect(getSnapshot()).toBeNull();
@@ -2171,7 +2187,6 @@ describe("mobile call session on a timer", () => {
     startCall({ botId: "bot-1", botName: "Ada" }, deps);
     await tick();
     expect(subscribeThread).not.toHaveBeenCalled();
-
     await tick(500);
     expect(subscribeThread).toHaveBeenCalled();
     expect(vi.mocked(subscribeThread).mock.calls[0]?.[1]).toBe(3);
@@ -2193,12 +2208,11 @@ describe("mobile call session on a timer", () => {
     startCall({ botId: "bot-1", botName: "Ada" }, deps);
     await tick();
     expect(subscribeThread).toHaveBeenCalledTimes(1);
-
     await tick(500);
     expect(subscribeThread).toHaveBeenCalledTimes(2);
     // The feed already had a snapshot, and the refusal is permanent: the call ends.
     expect(getSnapshot()).toBeNull();
-    await tick(20_000);
+    await tick(20000);
     expect(subscribeThread).toHaveBeenCalledTimes(2);
     vi.mocked(rpc).mockReset();
     vi.mocked(subscribeThread).mockReset();
@@ -2209,7 +2223,6 @@ describe("mobile call session on a timer", () => {
     fake.send.mockRejectedValueOnce(new AiConsentBlocked("consent denied"));
     startCall({ botId: "bot-1", botName: "Ada", transcribe: false }, fake.deps);
     await tick();
-
     fake.hear("goodbye");
     await tick();
     expect(getSnapshot()).toMatchObject({
@@ -2217,11 +2230,9 @@ describe("mobile call session on a timer", () => {
       muted: true,
       caption: "consent denied",
     });
-
-    await tick(20_000);
+    await tick(20000);
     expect(fake.closeCall).not.toHaveBeenCalled();
     expect(getSnapshot()?.botId).toBe("bot-1");
-
     toggleMute();
     await tick();
     expect(fake.closeCall).not.toHaveBeenCalled();
@@ -2236,7 +2247,6 @@ describe("mobile call session on a timer", () => {
     await tick();
     fake.speeches[0]?.reject(new AiConsentBlocked("voice consent denied"));
     await tick();
-
     expect(getSnapshot()).toBeNull();
     // Bot already closed server-side; local endCall must not re-hit threads/endCall.
     expect(fake.closeCall).not.toHaveBeenCalled();
@@ -2252,7 +2262,6 @@ describe("mobile call session on a timer", () => {
     await tick();
     fake.speeches[0]?.reject(new AiConsentBlocked("voice consent denied"));
     await tick();
-
     expect(getSnapshot()).toBeNull();
     expect(fake.closeCall).toHaveBeenCalledOnce();
   });
@@ -2265,7 +2274,6 @@ describe("mobile call session on a timer", () => {
       .mockImplementation(fake.deps.record);
     startCall({ botId: "bot-1", botName: "Ada" }, { ...fake.deps, record });
     await tick();
-
     expect(record).toHaveBeenCalledOnce();
     expect(fake.recordings).toEqual([]);
     expect(getSnapshot()).toMatchObject({
@@ -2273,9 +2281,8 @@ describe("mobile call session on a timer", () => {
       muted: true,
       caption: "voice consent denied",
     });
-    await tick(20_000);
+    await tick(20000);
     expect(record).toHaveBeenCalledOnce();
-
     toggleMute();
     await tick();
     expect(record).toHaveBeenCalledTimes(2);
@@ -2290,7 +2297,6 @@ describe("mobile call session on a timer", () => {
     fake.hear("status please");
     await tick();
     expect(getSnapshot()).toMatchObject({ muted: true });
-
     fake.replyWith("message-1", "It is green.");
     await tick();
     expect(fake.spoken).toEqual([]);
@@ -2305,14 +2311,12 @@ describe("mobile call session on a timer", () => {
     await tick();
     fake.replyWith("message-1", "Talk soon.");
     await tick();
-
     fake.hear("see you");
     await tick();
     endCall();
     startCall({ botId: "bot-1", botName: "Ada", transcribe: false }, fake.deps);
     await tick();
-    await tick(20_000);
-
+    await tick(20000);
     expect(getSnapshot()?.botId).toBe("bot-1");
   });
 
@@ -2326,7 +2330,6 @@ describe("mobile call session on a timer", () => {
     startCall({ botId: "bot-1", botName: "Ada" }, deps);
     await tick();
     expect(subscribeThread).toHaveBeenCalledTimes(1);
-
     await tick(250);
     expect(subscribeThread).toHaveBeenCalledTimes(2);
     expect(vi.mocked(subscribeThread).mock.calls[1]?.[1]).toBe(7);
@@ -2367,7 +2370,6 @@ describe("mobile call session on a timer", () => {
       fake.thread(update, update.messages[0]);
       fake.replyWith("message-1", text, "run-1");
     };
-
     async function callWaitingOnRun(fake: ReturnType<typeof fakes>) {
       startCall({ botId: "bot-1", botName: "Ada", transcribe: false }, fake.deps);
       await tick();
@@ -2375,11 +2377,9 @@ describe("mobile call session on a timer", () => {
       await tick();
       expect(getSnapshot()?.phase).toBe("thinking");
     }
-
     it("says finished sentences while the run writes, then the rest, then listens", async () => {
       const fake = fakes({ onDevice: true });
       await callWaitingOnRun(fake);
-
       fake.thread(writing("Booked for Friday. The ho"));
       await tick();
       expect(fake.spoken).toEqual(["Booked for Friday."]);
@@ -2388,19 +2388,16 @@ describe("mobile call session on a timer", () => {
       // Taking the same thread again says nothing new.
       fake.thread(writing("Booked for Friday. The ho"));
       expect(fake.spoken).toHaveLength(1);
-
       // Played out while the run still writes: wait for more, with the waiting sound.
       fake.waits.length = 0;
       fake.speeches[0]?.resolve();
       await tick(ECHO_GUARD_MS * 2);
       expect(getSnapshot()?.phase).toBe("thinking");
       expect(fake.waits).toEqual(["start"]);
-
       fake.thread(writing("Booked for Friday. The hotel is close. Any"));
       await tick();
       expect(fake.spoken).toEqual(["Booked for Friday.", "The hotel is close."]);
       expect(getSnapshot()?.phase).toBe("speaking");
-
       finish(fake, "Booked for Friday. The hotel is close. Anything else?");
       await tick();
       expect(fake.spoken).toEqual(["Booked for Friday.", "The hotel is close.", "Anything else?"]);
@@ -2409,7 +2406,6 @@ describe("mobile call session on a timer", () => {
         role: "bot",
         text: "Booked for Friday. The hotel is close. Anything else?",
       });
-
       // Only the newest speech hands the turn back, once it has played.
       fake.speeches[1]?.resolve();
       await tick();
@@ -2418,34 +2414,29 @@ describe("mobile call session on a timer", () => {
       await tick(ECHO_GUARD_MS);
       expect(getSnapshot()?.phase).toBe("listening");
     });
-
     it("waits for the whole reply when the server does not mark its text as shown", async () => {
       const fake = fakes({ onDevice: true });
       await callWaitingOnRun(fake);
       fake.thread(writing("Booked for Friday. The ho", false));
       await tick();
       expect(fake.spoken).toEqual([]);
-
       finish(fake, "Booked for Friday. The hotel is close.");
       await tick();
       expect(fake.spoken).toEqual(["Booked for Friday. The hotel is close."]);
       expect(fake.queued).toEqual([false]);
     });
-
     it("on Android keeps the mic shut through every sentence and waits out the echo guard once", async () => {
       device.os = "android";
       try {
         const fake = fakes({ onDevice: true });
         await callWaitingOnRun(fake);
         const sessions = fake.signals.length;
-
         fake.thread(writing("Booked for Friday. The ho"));
         await tick();
         fake.speeches[0]?.resolve();
         await tick(ECHO_GUARD_MS * 2);
         expect(getSnapshot()?.phase).toBe("thinking");
         expect(fake.signals).toHaveLength(sessions);
-
         fake.thread(writing("Booked for Friday. The hotel is close. Bye"));
         await tick();
         expect(getSnapshot()?.phase).toBe("speaking");
@@ -2453,7 +2444,6 @@ describe("mobile call session on a timer", () => {
         finish(fake, "Booked for Friday. The hotel is close.");
         await tick();
         expect(fake.spoken).toEqual(["Booked for Friday.", "The hotel is close."]);
-
         fake.speeches[1]?.resolve();
         await tick(ECHO_GUARD_MS - 1);
         expect(getSnapshot()?.phase).toBe("speaking");
@@ -2465,7 +2455,6 @@ describe("mobile call session on a timer", () => {
         device.os = "ios";
       }
     });
-
     it("listens once the finished reply adds nothing to what already played", async () => {
       const fake = fakes({ onDevice: true });
       await callWaitingOnRun(fake);
@@ -2474,13 +2463,11 @@ describe("mobile call session on a timer", () => {
       fake.speeches[0]?.resolve();
       await tick();
       expect(getSnapshot()?.phase).toBe("thinking");
-
       finish(fake, "Booked for Friday.");
       await tick(ECHO_GUARD_MS);
       expect(fake.spoken).toEqual(["Booked for Friday."]);
       expect(getSnapshot()?.phase).toBe("listening");
     });
-
     it("reopens the mic when the streamed run is cancelled without a final reply", async () => {
       const fake = fakes({ onDevice: true });
       await callWaitingOnRun(fake);
@@ -2489,7 +2476,6 @@ describe("mobile call session on a timer", () => {
       fake.speeches[0]?.resolve();
       await tick();
       expect(getSnapshot()?.phase).toBe("thinking");
-
       fake.thread({ ...finished("Earlier narration."), run: null });
       await tick(ECHO_GUARD_MS - 1);
       expect(fake.signals).toHaveLength(1);
@@ -2497,7 +2483,6 @@ describe("mobile call session on a timer", () => {
       expect(getSnapshot()?.phase).toBe("listening");
       expect(fake.signals).toHaveLength(2);
     });
-
     it("resumes listening when a cancelled stream leaves an already-handled approval", async () => {
       let push: Parameters<typeof subscribeThread>[2] = () => undefined;
       vi.mocked(rpc).mockResolvedValue({
@@ -2546,7 +2531,6 @@ describe("mobile call session on a timer", () => {
         fake.hear("yes");
         await tick();
         expect(getSnapshot()?.caption).toBe("Approve or deny it on screen.");
-
         push({ ...run, type: "run.started", seq: 3, payload: {} });
         push({
           ...run,
@@ -2569,7 +2553,6 @@ describe("mobile call session on a timer", () => {
         vi.mocked(subscribeThread).mockReset();
       }
     });
-
     it("keeps a backchannel between sentences from becoming a turn", async () => {
       const fake = fakes({ onDevice: true });
       await callWaitingOnRun(fake);
@@ -2578,13 +2561,11 @@ describe("mobile call session on a timer", () => {
       fake.speeches[0]?.resolve();
       await tick();
       expect(getSnapshot()?.phase).toBe("thinking");
-
       fake.hear("yeah");
       await tick();
       expect(fake.send).toHaveBeenCalledTimes(1);
       expect(fake.followUp).not.toHaveBeenCalled();
     });
-
     it("keeps queued sentences when the closed recognizer reports a late cut-in", async () => {
       const fake = fakes({ onDevice: true });
       await callWaitingOnRun(fake);
@@ -2595,12 +2576,10 @@ describe("mobile call session on a timer", () => {
       await tick();
       expect(fake.stopSpeaking).not.toHaveBeenCalled();
       expect(fake.followUp).not.toHaveBeenCalled();
-
       finish(fake, "Booked for Friday. The hotel is close. It shipped.");
       expect(fake.spoken).toEqual(["Booked for Friday.", "The hotel is close.", "It shipped."]);
       expect(fake.queued).toEqual([true, true, true]);
     });
-
     it("says the end of text the run posts as a message before a step", async () => {
       const fake = fakes({ onDevice: true });
       await callWaitingOnRun(fake);
@@ -2630,7 +2609,6 @@ describe("mobile call session on a timer", () => {
       await tick();
       expect(fake.spoken).toEqual(["Your flight leaves at nine.", "I will book the taxi now."]);
     });
-
     it("starts a run's reply over when it resumes after a question", async () => {
       const fake = fakes({ onDevice: true });
       await callWaitingOnRun(fake);
@@ -2641,7 +2619,6 @@ describe("mobile call session on a timer", () => {
       expect(fake.spoken).toEqual([`I need one thing. ${long}`]);
       fake.speeches[0]?.resolve();
       await tick();
-
       fake.thread({
         ...writing(""),
         run: { id: "run-1", status: "waiting_input" },
@@ -2658,12 +2635,10 @@ describe("mobile call session on a timer", () => {
       fake.hear("the work account please");
       await tick();
       expect(fake.answer).toHaveBeenCalledOnce();
-
       fake.thread(writing("Using the work account. Done. More"));
       await tick();
       expect(fake.spoken.at(-1)).toBe("Using the work account. Done.");
     });
-
     it("keeps the microphone closed if dictation reports an empty result between sentences", async () => {
       const fake = fakes({ onDevice: true });
       await callWaitingOnRun(fake);
@@ -2672,13 +2647,11 @@ describe("mobile call session on a timer", () => {
       fake.speeches[0]?.resolve();
       await tick();
       const sessions = fake.signals.length;
-
       fake.hear("");
       await tick();
       expect(getSnapshot()?.phase).toBe("thinking");
       expect(fake.signals).toHaveLength(sessions);
     });
-
     it("on Android stops the waiting sound before the echo guard after a pause", async () => {
       device.os = "android";
       try {
@@ -2690,7 +2663,6 @@ describe("mobile call session on a timer", () => {
         await tick();
         expect(getSnapshot()?.phase).toBe("thinking");
         fake.waits.length = 0;
-
         finish(fake, "Booked for Friday.");
         await tick();
         expect(fake.waits).toEqual(["stop"]);
@@ -2700,7 +2672,6 @@ describe("mobile call session on a timer", () => {
         device.os = "ios";
       }
     });
-
     it("says the bot's goodbye after the sentences already queued, then hangs up", async () => {
       const fake = fakes({ onDevice: true });
       startCall({ botId: "bot-1", botName: "Ada", transcribe: false }, fake.deps);
@@ -2710,7 +2681,6 @@ describe("mobile call session on a timer", () => {
       const id = callIdFromClientNonce(String(fake.send.mock.calls[0]?.[2]));
       fake.thread(writing("Booked for Friday. The ho"));
       await tick();
-
       fake.endedCall(id, "Talk soon.");
       await tick();
       expect(fake.spoken).toEqual(["Booked for Friday.", "Talk soon."]);
@@ -2718,12 +2688,10 @@ describe("mobile call session on a timer", () => {
       fake.thread(writing("Booked for Friday. The hotel is close. Bye"));
       await tick();
       expect(fake.spoken).toHaveLength(2);
-
       fake.speeches[1]?.resolve();
       await tick();
       expect(getSnapshot()).toBeNull();
     });
-
     it("says the bot's goodbye after the end of the reply still playing", async () => {
       const fake = fakes({ onDevice: true });
       startCall({ botId: "bot-1", botName: "Ada", transcribe: false }, fake.deps);
@@ -2736,13 +2704,11 @@ describe("mobile call session on a timer", () => {
       finish(fake, "Booked for Friday. The hotel is close.");
       await tick();
       expect(fake.spoken).toEqual(["Booked for Friday.", "The hotel is close."]);
-
       fake.endedCall(id, "Talk soon.");
       await tick();
       expect(fake.spoken).toEqual(["Booked for Friday.", "The hotel is close.", "Talk soon."]);
       expect(fake.queued).toEqual([true, true, true]);
     });
-
     it("says the whole reply once it lands when saying part of it failed", async () => {
       const fake = fakes({ onDevice: true });
       await callWaitingOnRun(fake);
@@ -2753,7 +2719,6 @@ describe("mobile call session on a timer", () => {
       fake.thread(writing("Booked for Friday. The hotel is close. Any"));
       await tick();
       expect(fake.spoken).toEqual(["Booked for Friday."]);
-
       finish(fake, "Booked for Friday. The hotel is close. Anything else?");
       await tick();
       expect(fake.spoken).toEqual([
@@ -2794,7 +2759,6 @@ describe("mobile call session on a timer", () => {
         payload: { messageId, role, blocks, ...(role === "user" ? { callId: id } : {}) },
       });
     const shell: MessageBlock = { kind: "steps", steps: [{ label: "Shell", count: 1 }] };
-
     fake.hear("Clean the build folder.");
     await tick();
     expect(getSnapshot()?.phase).toBe("thinking");
@@ -2806,7 +2770,6 @@ describe("mobile call session on a timer", () => {
     await tick();
     expect(fake.spoken).toEqual([]);
     expect(getSnapshot()?.phase).toBe("listening");
-
     fake.send.mockResolvedValueOnce("run-2");
     fake.hear("Is the build green?");
     await tick();
@@ -2821,6 +2784,52 @@ describe("mobile call session on a timer", () => {
     expect(fake.spoken).toEqual(["The build is green.\nShould I deploy it?"]);
     vi.mocked(rpc).mockReset();
     vi.mocked(subscribeThread).mockReset();
+  });
+});
+
+describe("composer recorder reuse", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    audio.uri = "file://dictation.m4a";
+    files.base64 = async () => "soft-voice";
+  });
+  afterEach(() => vi.useRealTimers());
+  const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+  it("keeps a softly spoken dictated clip until the stop tap", async () => {
+    const cancel = new AbortController();
+    const until = new AbortController();
+    const clip = recordClip(cancel.signal, until.signal);
+    await tick();
+    expect(audio.record).toHaveBeenCalled();
+    until.abort();
+    await tick(200);
+    expect(await clip).toEqual({ base64: "soft-voice", mimeType: "audio/m4a" });
+    expect(audio.stopped).toHaveBeenCalled();
+    expect(audio.release).toHaveBeenCalled();
+  });
+  it("does not open the microphone for a cancelled setup", async () => {
+    audio.record.mockClear();
+    const cancel = new AbortController();
+    cancel.abort();
+    expect(await recordClip(cancel.signal, new AbortController().signal)).toBeNull();
+    expect(audio.record).not.toHaveBeenCalled();
+  });
+  it("never transcribes with a stale account context", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    expect(
+      await transcribeClip(
+        { base64: "clip", mimeType: "audio/m4a" },
+        new AbortController().signal,
+        {
+          apiBase: "https://api.test",
+          headers: {},
+          sessionGeneration: currentSessionGeneration() - 1,
+        },
+      ),
+    ).toBe("");
+    expect(fetch).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 });
 
@@ -2848,7 +2857,6 @@ describe("mobile call recording without metering", () => {
     audio.uri = null;
     files.base64 = async () => "";
   });
-
   it.each([
     { os: "ios", dictating: false },
     { os: "android", dictating: true },
@@ -2862,20 +2870,20 @@ describe("mobile call recording without metering", () => {
     // Stop first, so a failed assertion leaves no recorder running.
     audio.status = { metering: -60 };
     stopped.abort();
-    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(2000);
     const result = await clip;
     expect(audio.options).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         extension: ".m4a",
-        sampleRate: 16_000,
+        sampleRate: 16000,
         numberOfChannels: 1,
-        bitRate: 48_000,
+        bitRate: 48000,
         isMeteringEnabled: true,
         ...(os === "ios"
           ? { outputFormat: "aac ", audioQuality: 127, bitRateStrategy: "constant" }
           : os === "android"
             ? { outputFormat: "mpeg4", audioEncoder: "aac" }
-            : { mimeType: "audio/webm", bitsPerSecond: 48_000 }),
+            : { mimeType: "audio/webm", bitsPerSecond: 48000 }),
       }),
     );
     expect(result).toEqual({
@@ -2884,7 +2892,6 @@ describe("mobile call recording without metering", () => {
     });
     expect(audio.release).toHaveBeenCalledOnce();
   });
-
   it("switches recording on only for a dictated clip, never for a call turn", async () => {
     vi.mocked(setDictationAudio).mockClear();
     const { record: _record, ...deps } = fakes().deps;
@@ -2892,10 +2899,9 @@ describe("mobile call recording without metering", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(audio.record).toHaveBeenCalledOnce();
     endCall();
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(setDictationAudio).not.toHaveBeenCalled();
     expect(audio.setAudioMode).not.toHaveBeenCalled();
-
     const stopped = new AbortController();
     const clip = recordClip(new AbortController().signal, stopped.signal);
     await vi.advanceTimersByTimeAsync(0);
@@ -2905,7 +2911,6 @@ describe("mobile call recording without metering", () => {
     await clip;
     expect(setDictationAudio).toHaveBeenLastCalledWith(false);
   });
-
   it("ends the clip before the cap and sends nothing for silence", async () => {
     const fake = fakes();
     const transcribe = vi.fn(async (clip: VoiceClip) => clip.base64);
@@ -2913,14 +2918,12 @@ describe("mobile call recording without metering", () => {
     startCall({ botId: "bot-1", botName: "Ada" }, { ...deps, transcribe });
     await vi.advanceTimersByTimeAsync(0);
     // The clip ends about a second in, well before the 30 s cap, and the next one starts.
-    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(2000);
     expect(audio.record.mock.calls.length).toBeGreaterThan(1);
-
-    await vi.advanceTimersByTimeAsync(29_000);
+    await vi.advanceTimersByTimeAsync(29000);
     expect(transcribe).not.toHaveBeenCalled();
     expect(fake.send).not.toHaveBeenCalled();
   });
-
   it("keeps speech from a recorder that reports its first level late", async () => {
     const fake = fakes();
     const transcribe = vi.fn(async () => "hello");
@@ -2934,8 +2937,7 @@ describe("mobile call recording without metering", () => {
     // Still the first recording: the late start did not end it.
     expect(audio.record).toHaveBeenCalledTimes(1);
     audio.status = { metering: -60 };
-    await vi.advanceTimersByTimeAsync(1_600);
-
+    await vi.advanceTimersByTimeAsync(1600);
     expect(transcribe).toHaveBeenCalledTimes(1);
     // The recorder sends audio to the voice provider, so it asks before it opens.
     expect(ensureVoiceConsent).toHaveBeenCalled();
@@ -2953,9 +2955,12 @@ describe("mobile call microphone after hang-up", () => {
     audio.release.mockClear();
     audio.setAudioMode.mockClear();
   });
-
   it("keeps the next call's recognition when a hung-up call's permission resolves late", async () => {
-    const permissions: Array<Deferred<{ granted: boolean }>> = [];
+    const permissions: Array<
+      Deferred<{
+        granted: boolean;
+      }>
+    > = [];
     const start = vi.fn();
     const abort = vi.fn();
     setSpeechRecognizer({
@@ -2964,7 +2969,9 @@ describe("mobile call microphone after hang-up", () => {
       abort,
       isRecognitionAvailable: () => true,
       requestPermissionsAsync: () => {
-        const next = deferred<{ granted: boolean }>();
+        const next = deferred<{
+          granted: boolean;
+        }>();
         permissions.push(next);
         return next.promise;
       },
@@ -2977,21 +2984,17 @@ describe("mobile call microphone after hang-up", () => {
     await flush();
     expect(permissions).toHaveLength(1);
     endCall();
-
     const { dictate: _second, ...secondDeps } = fakes().deps;
     startCall({ botId: "bot-1", botName: "Ada", transcribe: false }, secondDeps);
     await flush();
     permissions[1]?.resolve({ granted: true });
     await flush();
     expect(start).toHaveBeenCalledOnce();
-
     permissions[0]?.resolve({ granted: true });
     await flush();
-
     expect(abort).not.toHaveBeenCalled();
     expect(start).toHaveBeenCalledOnce();
   });
-
   it.each(["permission", "prepared"] as const)(
     "never starts recording after the call ends while %s is pending",
     async (step) => {
@@ -3000,16 +3003,13 @@ describe("mobile call microphone after hang-up", () => {
       const { record: _record, ...deps } = fakes().deps;
       startCall({ botId: "bot-1", botName: "Ada" }, deps);
       await flush();
-
       endCall();
       pending.resolve((step === "permission" ? { granted: true } : undefined) as never);
       await flush();
-
       expect(audio.record).not.toHaveBeenCalled();
       if (step === "prepared") expect(audio.release).toHaveBeenCalledOnce();
     },
   );
-
   it("leaves the next call's recording on when a hung-up call's recorder finishes preparing", async () => {
     const preparing = deferred<void>();
     audio.prepared = preparing.promise;
@@ -3017,23 +3017,19 @@ describe("mobile call microphone after hang-up", () => {
     startCall({ botId: "bot-1", botName: "Ada" }, firstDeps);
     await flush();
     endCall();
-
     audio.prepared = Promise.resolve();
     const { record: _second, ...secondDeps } = fakes().deps;
     startCall({ botId: "bot-1", botName: "Ada" }, secondDeps);
     await flush();
     expect(audio.record).toHaveBeenCalledOnce();
     audio.setAudioMode.mockClear();
-
     preparing.resolve();
     await flush();
-
     expect(audio.release).toHaveBeenCalledOnce();
     expect(audio.setAudioMode).not.toHaveBeenCalledWith(
       expect.objectContaining({ allowsRecording: false }),
     );
   });
-
   it("does not ask for the microphone when the call ends during the audio import", async () => {
     vi.resetModules();
     const requestPermission = vi.fn(async () => ({ granted: true }));
@@ -3078,14 +3074,12 @@ describe("mobile call on a session change", () => {
     }));
     vi.mocked(rpc).mockResolvedValue({ runId: "run-1" } as never);
   });
-
   afterEach(async () => {
     endCall();
     const { captureApiRequestContext, rpc } = await import("../api/api");
     vi.mocked(captureApiRequestContext).mockReset();
     vi.mocked(rpc).mockReset();
   });
-
   it.each([
     ["sign-out", () => clearSessionToken()],
     ["sign-in to another account", () => saveSessionToken("fake-token-b")],
@@ -3106,7 +3100,6 @@ describe("mobile call on a session change", () => {
     expect(fake.signals).toHaveLength(1);
     vi.mocked(hapticImpact).mockClear();
     vi.mocked(hapticSuccess).mockClear();
-
     const changing = change();
     // Before the new session is stored, so nothing of the call can reach it.
     expect(getSnapshot()).toBeNull();
@@ -3118,7 +3111,6 @@ describe("mobile call on a session change", () => {
     expect(hapticImpact).not.toHaveBeenCalled();
     expect(hapticSuccess).not.toHaveBeenCalled();
   });
-
   it("does not start a call whose setup began before the session changed", async () => {
     const fake = fakes({ onDevice: true });
     // The caller captures the session, then awaits its voice checks while the account changes.
@@ -3133,14 +3125,12 @@ describe("mobile call on a session change", () => {
     expect(getSnapshot()).toBeNull();
     expect(fake.signals).toHaveLength(0);
   });
-
   it("never sends the old call's turn or hang-up with the next account's session", async () => {
     const { rpc } = await import("../api/api");
     const fake = fakes();
     const { send: _send, endCall: _endCall, ...deps } = fake.deps;
     startCall({ botId: "bot-1", botName: "Ada" }, deps);
     await flush();
-
     await clearSessionToken();
     await saveSessionToken("fake-token-b");
     // The caller finishes speaking into the old call, then hangs up.
@@ -3148,10 +3138,8 @@ describe("mobile call on a session change", () => {
     await flush();
     endCall();
     await flush();
-
     expect(rpc).not.toHaveBeenCalled();
   });
-
   it("ends the call when the server rejects its session for a turn", async () => {
     const { rpc } = await import("../api/api");
     vi.mocked(rpc).mockRejectedValueOnce(Object.assign(new Error("Unauthorized"), { status: 401 }));
@@ -3163,17 +3151,17 @@ describe("mobile call on a session change", () => {
     vi.mocked(hapticSuccess).mockClear();
     fake.say("hello");
     await flush();
-
     // A rejected session must not leave the microphone listening for the next turn.
     expect(getSnapshot()).toBeNull();
     expect(fake.signals.at(-1)?.aborted).toBe(true);
     expect(hapticImpact).not.toHaveBeenCalled();
     expect(hapticSuccess).not.toHaveBeenCalled();
   });
-
   it("keeps a hang-up queued behind a send in flight on the call's own session", async () => {
     const { rpc } = await import("../api/api");
-    const sending = deferred<{ runId: string }>();
+    const sending = deferred<{
+      runId: string;
+    }>();
     vi.mocked(rpc).mockReturnValueOnce(sending.promise as never);
     const fake = fakes();
     const { send: _send, endCall: _endCall, ...deps } = fake.deps;
@@ -3182,13 +3170,11 @@ describe("mobile call on a session change", () => {
     await flush();
     fake.say("hello");
     await flush();
-
     await saveSessionToken("fake-token-b");
     sending.resolve({ runId: "run-1" });
     await flush();
     endCall();
     await flush();
-
     // Only the send, pinned to the call's session; the hang-up never goes out with the new one.
     expect(vi.mocked(rpc).mock.calls).toEqual([
       [
@@ -3198,7 +3184,6 @@ describe("mobile call on a session change", () => {
       ],
     ]);
   });
-
   it("sends the hang-up while the session lasts when signing out during a call", async () => {
     const { rpc } = await import("../api/api");
     const fake = fakes();
@@ -3206,17 +3191,14 @@ describe("mobile call on a session change", () => {
     const callGeneration = currentSessionGeneration();
     startCall({ botId: "bot-1", botName: "Ada" }, deps);
     await flush();
-
     await endCallBeforeSessionEnd();
     await clearSessionToken();
-
     expect(rpc).toHaveBeenCalledWith(
       "threads/endCall",
       { botId: "bot-1", callId: expect.any(String) },
       { requestContext: expect.objectContaining({ sessionGeneration: callGeneration }) },
     );
   });
-
   it("keeps a call's turns and hang-up on the Space it started in", async () => {
     const { captureApiRequestContext, rpc } = await import("../api/api");
     // The caller pins the Space at call start; the selection then moves to another
@@ -3252,7 +3234,6 @@ describe("mobile call on a session change", () => {
     );
     endCall();
     await flush();
-
     const sent = vi
       .mocked(rpc)
       .mock.calls.map(([path, , options]) => [

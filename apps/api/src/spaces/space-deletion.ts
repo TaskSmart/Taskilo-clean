@@ -13,9 +13,13 @@ import {
   removeAgentHome,
   toComputerRef,
 } from "@rakazo/adapters";
+
 import type { Actor } from "@rakazo/contracts";
+
 import { ClientError } from "@rakazo/core";
+
 import type { HeldLease, PrismaClient } from "@rakazo/db";
+
 import {
   assertLeaseHeld,
   assertSpaceDeletable,
@@ -25,6 +29,7 @@ import {
   LeaseLostError,
   listClaimedSpaceBots,
   listClaimedSpaceComputers,
+  listStalledSpaceContentDeletions,
   recordComputerRunEnd,
   releaseSpaceDeletionClaim,
   renewSpaceDeletionClaim,
@@ -33,13 +38,16 @@ import {
   SpaceDeletionInProgressError,
   withLease,
 } from "@rakazo/db";
+
 import { getLogger } from "@rakazo/logging";
+
 import { rehomeItemsLeaving } from "./name-claims.js";
+
 import type { afterSpaceDeparture } from "./space-departure.js";
 
 /** Bound for one bot or sandbox teardown. Providers may ignore the abort signal, so without a
  * deadline a hung destroy would keep the lease renewed forever and block recovery. */
-const SPACE_TEARDOWN_TIMEOUT_MS = 120_000;
+const SPACE_TEARDOWN_TIMEOUT_MS = 120000;
 
 function spaceTeardownTimeoutMs(): number {
   const override = Number(process.env.SPACE_TEARDOWN_TIMEOUT_MS ?? "");
@@ -65,10 +73,20 @@ export type SpaceDeletionDeps = {
   secrets?: Pick<SecretStore, "delete">;
 };
 
+const TIMEOUT_MS = 15 * 60000;
+
+const RENEW_MS = SPACE_DELETION_CLAIM_TIMEOUT_MS / 5;
+
 /** Keep provider handles available until the disconnect has been confirmed. */
 export async function disconnectMeetingCalendarsForDeletion(
   { prisma, meetingCalendar }: Pick<SpaceDeletionDeps, "prisma" | "meetingCalendar">,
-  scope: { spaceId: string } | { userId: string },
+  scope:
+    | {
+        spaceId: string;
+      }
+    | {
+        userId: string;
+      },
 ) {
   const requireDisconnected = async (cause?: unknown) => {
     const remaining = await runAsSystem("check meeting calendar teardown before deletion", () =>
@@ -104,7 +122,9 @@ export async function deleteSpaceWithContent(
   actor: Pick<Actor, "spaceId" | "userId">,
   spaceId: string,
   signal?: AbortSignal,
-): Promise<{ activeSpaceId: string }> {
+): Promise<{
+  activeSpaceId: string;
+}> {
   const deleteInput = { currentSpaceId: actor.spaceId, userId: actor.userId, spaceId };
   // A caller who may not delete it takes no lease on it, and never learns whether one is held.
   await assertSpaceDeletable(deps.prisma, deleteInput);
@@ -147,6 +167,9 @@ export async function deleteSpaceWithContent(
     // teardown timed out starts nothing new.
     const teardown = async (destroy: () => Promise<unknown>, timeoutMessage: string) => {
       lease.signal.throwIfAborted();
+      if (!(await renewSpaceDeletionClaim(deps.prisma, claimedInput)))
+        throw new SpaceDeletionInProgressError();
+      lease.signal.throwIfAborted();
       releasable = false;
       const timer = setTimeout(
         () => timedOut.abort(new Error(timeoutMessage)),
@@ -159,10 +182,67 @@ export async function deleteSpaceWithContent(
       }
       lease.signal.throwIfAborted();
     };
-
     // A pending calendar disconnect is safe to retry before structural teardown begins.
     await disconnectMeetingCalendarsForDeletion(deps, { spaceId });
     lease.signal.throwIfAborted();
+    const scope = { spaceId, space: { deletionClaimId: claim.claimId } };
+    const booting = await deps.prisma.computer.findFirst({
+      where: { ...scope, state: "booting" },
+      select: { id: true },
+    });
+    if (booting) throw new Error("Space provider operations are still stopping");
+    // Keep the rows until the remote operations succeed so recovery has all
+    // outstanding handles even after a partial cleanup.
+    for (const computer of await listClaimedSpaceComputers(deps.prisma, claimedInput)) {
+      await teardown(
+        () => deps.sandbox.destroy(toComputerRef(computer), context(computer.homeKey)),
+        "Space bot teardown timed out",
+      );
+      // Never clear a provider handle after this worker loses its lease or claim.
+      await deps.prisma.$transaction(async (tx) => {
+        await assertLeaseHeld(tx, lease);
+        await assertSpaceDeletable(tx, deleteInput);
+        const cleared = await tx.computer.updateMany({
+          where: {
+            spaceId,
+            homeKey: computer.homeKey,
+            providerRef: computer.providerRef,
+            space: { deletionClaimId: claim.claimId },
+          },
+          data: { state: "stopped", providerRef: null },
+        });
+        if (cleared.count !== 1) throw new SpaceDeletionInProgressError();
+      });
+      await recordComputerRunEnd(deps.prisma, computer, "deleted");
+    }
+    const cleaned = { artifacts: new Set<string>(), secrets: new Set<string>() };
+    const artifacts = await deps.prisma.artifact.findMany({
+      where: scope,
+      select: { storageKey: true },
+    });
+    for (const { storageKey } of artifacts) {
+      await teardown(
+        () => deps.artifacts.remove(storageKey, context()),
+        "Space file teardown timed out",
+      );
+      cleaned.artifacts.add(storageKey);
+    }
+    // Other credentials may move with an integration into a surviving Space.
+    const shares = await deps.prisma.secret.findMany({
+      where: { ...scope, kind: "page-share" },
+      select: { id: true, ciphertext: true },
+    });
+    const secrets = deps.secrets;
+    if (shares.length && !secrets)
+      throw new Error("Secret store unavailable during Space deletion");
+    if (secrets)
+      for (const share of shares) {
+        await teardown(
+          () => secrets.delete(share.ciphertext, { recordId: share.id, signal: lease.signal }),
+          "Space secret teardown timed out",
+        );
+        cleaned.secrets.add(share.id);
+      }
     for (const bot of await listClaimedSpaceBots(deps.prisma, claimedInput)) {
       try {
         await teardown(
@@ -170,6 +250,7 @@ export async function deleteSpaceWithContent(
             destroyBot({ ...deps, secretStore: deps.secrets }, bot, context(bot.id), {
               deleteMemories: true,
               strictTeardown: true,
+              cleaned,
             }),
           "Space bot teardown timed out",
         );
@@ -183,26 +264,6 @@ export async function deleteSpaceWithContent(
         if (remaining) throw error;
       }
     }
-    for (const computer of await listClaimedSpaceComputers(deps.prisma, claimedInput)) {
-      await teardown(
-        () => deps.sandbox.destroy(toComputerRef(computer), context(computer.homeKey)),
-        "Space sandbox teardown timed out",
-      );
-      // Never clear a provider handle after this worker loses its lease or claim.
-      await deps.prisma.$transaction(async (tx) => {
-        await assertLeaseHeld(tx, lease);
-        await tx.computer.updateMany({
-          where: {
-            spaceId,
-            homeKey: computer.homeKey,
-            providerRef: computer.providerRef,
-            space: { deletionClaimId: claim.claimId },
-          },
-          data: { state: "stopped", providerRef: null },
-        });
-      });
-      await recordComputerRunEnd(deps.prisma, computer, "deleted");
-    }
     lease.signal.throwIfAborted();
     await rehomeItemsLeaving(deps.prisma, spaceId);
     const deleted = await deleteClaimedSpaceForMember(deps.prisma, { ...claimedInput, lease });
@@ -210,16 +271,21 @@ export async function deleteSpaceWithContent(
     // is cut off still removes what it left behind. The rows are gone and leftover stored files are
     // unreachable, so cleanup failures only log.
     const cleanup = await Promise.allSettled([
-      ...deleted.artifactKeys.map((storageKey) => deps.artifacts.remove(storageKey, context())),
-      ...deleted.homeKeys.map((homeKey) => removeAgentHome(deps.home, homeKey, deps.dataDir)),
+      ...deleted.artifactKeys
+        .filter((key) => !cleaned.artifacts.has(key))
+        .map((storageKey) => deps.artifacts.remove(storageKey, context())),
+      ...deleted.homeKeys.map((homeKey) => removeAgentHome(deps.home, homeKey)),
     ]);
     for (const result of cleanup) {
       if (result.status === "rejected") getLogger().error("space file cleanup", result.reason);
     }
-    if (deps.secrets) await forgetPageShareSecrets(deps.secrets, deleted.pageShareSecrets);
+    if (deps.secrets)
+      await forgetPageShareSecrets(
+        deps.secrets,
+        deleted.pageShareSecrets.filter((secret) => !cleaned.secrets.has(secret.id)),
+      );
     return deleted.id;
   };
-
   let activeSpaceId: string;
   try {
     activeSpaceId = await withLease(
@@ -238,9 +304,33 @@ export async function deleteSpaceWithContent(
         },
       );
     }
+    if (claimId && !releasable && !leaseSignal?.aborted && !signal?.aborted) {
+      // A settled failure can be retried now. A timed-out operation may still be running.
+      await deps.prisma.space.updateMany({
+        where: { id: spaceId, deletionClaimId: claimId },
+        data: { deletingAt: new Date(0) },
+      });
+    }
     if (error instanceof LeaseHeldError || error instanceof LeaseLostError)
       throw new SpaceDeletionInProgressError();
     throw error;
   }
   return { activeSpaceId };
+}
+
+/** Multiple API instances may sweep; the database claim admits only one attempt. */
+export async function finishStalledSpaceDeletions(deps: SpaceDeletionDeps, signal: AbortSignal) {
+  const stalled = await listStalledSpaceContentDeletions(deps.prisma);
+  const remaining = stalled[Symbol.iterator]();
+  const finish = async () => {
+    for (let next = remaining.next(); !next.done && !signal.aborted; next = remaining.next()) {
+      const { spaceId, userId, currentSpaceId } = next.value;
+      try {
+        await deleteSpaceWithContent(deps, { spaceId: currentSpaceId, userId }, spaceId, signal);
+      } catch (error) {
+        if (!signal.aborted) getLogger().error("Space content deletion recovery failed", error);
+      }
+    }
+  };
+  await Promise.all([finish(), finish()]);
 }

@@ -5,6 +5,9 @@ import {
   LoginFieldLabels,
   OneTimeCodeTarget,
 } from "../bots/bot-secrets.js";
+import { CoachLogBlock } from "../coach/coach-log.js";
+import { CoachPlanBlock } from "../coach/coach-plan.js";
+import { CoachCheckInBlock, CoachSummaryBlock } from "../coach/coach-summary.js";
 import { Id, ThinkingLevelSchema } from "../ids.js";
 import { AgentImportSetupItemSchema } from "../integrations/agent-import-setup.js";
 import { McpTransportSchema } from "../integrations/mcp.js";
@@ -47,6 +50,24 @@ const ChartBlock = z
       message: `Chart data exceeds the ${MAX_CHART_DATA_ROWS.toLocaleString("en-US")}-row limit`,
     });
   });
+
+export const ProductItemSchema = z.strictObject({
+  title: z.string().trim().min(1).max(200),
+  href: z.string().max(2_048).optional(),
+  images: z.array(z.string().max(2_048)).min(1).max(5),
+  price: z.string().max(80).optional(),
+  badge: z.string().max(80).optional(),
+  store: z.string().max(120).optional(),
+  rating: z.number().min(0).max(5).optional(),
+  reviews: z.number().int().nonnegative().optional(),
+});
+
+const MAX_PRODUCTS = 10;
+export const ProductsInputSchema = z.strictObject({
+  items: z.array(ProductItemSchema).min(1).max(MAX_PRODUCTS),
+});
+export const ProductsBlock = ProductsInputSchema.extend({ kind: z.literal("products") });
+export type ProductItem = z.infer<typeof ProductItemSchema>;
 
 /** What a routine row in the chat says happened. */
 export const RoutineEventChange = z.enum([
@@ -120,7 +141,16 @@ const RoutineUpdateApproval = z.object({
 export type RoutineUpdateApproval = z.infer<typeof RoutineUpdateApproval>;
 
 export const MessageBlock = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("text"), text: z.string() }),
+  z.object({
+    kind: z.literal("text"),
+    text: z.string(),
+    /** Said for clients too old to show the message's card; current clients leave it out. */
+    fallback: z.literal(true).optional(),
+  }),
+  CoachSummaryBlock,
+  CoachCheckInBlock,
+  CoachPlanBlock,
+  CoachLogBlock,
   z.object({
     kind: z.literal("card"),
     lines: z.array(z.object({ k: z.string(), v: z.string() })),
@@ -145,6 +175,7 @@ export const MessageBlock = z.discriminatedUnion("kind", [
       .optional(),
     detail: z.string().optional(),
     detailFormat: z.enum(["text", "code"]).optional(),
+    approvalReviewUnavailable: z.literal(true).optional(),
     /** A proposed routine edit. The detail remains readable by clients using the plain card. */
     routineUpdate: RoutineUpdateApproval.optional(),
     /** On a payment card, the order as the page shows it, drawn as a receipt in place of `detail`. */
@@ -290,6 +321,7 @@ export const MessageBlock = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("subagent"),
+    background: z.boolean().optional(),
     agentId: z.string(),
     name: z.string(),
     task: z.string(),
@@ -331,6 +363,7 @@ export const MessageBlock = z.discriminatedUnion("kind", [
     status: z.enum(["draft", "saved"]),
   }),
   ChartBlock,
+  ProductsBlock,
   z.object({
     /** Approval card for an agent-created MCP server. The user completes the
         OAuth popup (or confirms no authorization is needed) in the UI. The
@@ -443,6 +476,13 @@ export const MessageBlock = z.discriminatedUnion("kind", [
   }),
 ]);
 export type MessageBlock = z.infer<typeof MessageBlock>;
+
+/** The blocks a current client shows: text kept only for older clients is left out. */
+export function shownMessageBlocks<Block extends MessageBlock>(blocks: Block[]): Block[] {
+  return blocks.some((block) => block.kind === "text" && block.fallback)
+    ? blocks.filter((block) => !(block.kind === "text" && block.fallback))
+    : blocks;
+}
 
 /** One call a reply kept for the bot's later turns: what it was sent and what came back. */
 export const ToolStepCallSchema = z.object({

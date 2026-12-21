@@ -46,6 +46,7 @@ export interface SocialAuthFields {
 
 export interface PublicSignInProvider {
   presentation?: SignInProvider["presentation"];
+  systemBrowser?: true;
   id: string;
   name: string;
 }
@@ -111,6 +112,7 @@ export function publicSignInProviders(
     providers.push({
       id: provider.id,
       name: provider.name,
+      systemBrowser: true,
       presentation: socialPresentation(provider.id),
     });
   }

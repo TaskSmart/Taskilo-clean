@@ -5,7 +5,9 @@ import type {
   BrowserSnapshotNode,
   BrowserSnapshotResult,
 } from "@rakazo/adapter-kit";
+
 import type { PurchaseCardField } from "@rakazo/contracts";
+
 import { JSDOM } from "jsdom";
 
 const INTERACTIVE_SELECTOR = [
@@ -26,9 +28,12 @@ const INTERACTIVE_SELECTOR = [
 ].join(",");
 
 const REOPEN_SAVED_SITE = "Open the saved site with browser_navigate, then fill again.";
+
 const REOPEN_MERCHANT_SITE = "Open the merchant's checkout with browser_navigate, then fill again.";
+
 const CARD_FIELD_MISSING =
   "No field for this card detail was found on the page. Pass its ref from browser_snapshot.";
+
 const CARD_FIELD_AMBIGUOUS =
   "More than one field on the page takes this card detail. Pass its ref from browser_snapshot.";
 
@@ -55,14 +60,18 @@ class FillRefused extends Error {}
 class SettledStep extends Error {}
 
 type DomWindow = JSDOM["window"];
+
 type DomElement = InstanceType<DomWindow["Element"]>;
 
 /** In-process page session used by fake/emulator browser adapters (offline). */
 export class PageBrowserSession {
   private dom: JSDOM;
+
   private refs = new Map<string, DomElement>();
+
   /** Fields holding a saved login or card detail; snapshots never report their values. */
   private loginFilled = new WeakSet<DomElement>();
+
   private nextRef = 1;
 
   constructor(
@@ -92,8 +101,8 @@ export class PageBrowserSession {
     return { url: this.url, title: this.title };
   }
 
-  snapshot(): BrowserSnapshotResult {
-    const { elements, tree } = this.buildSnapshot();
+  snapshot(query?: string): BrowserSnapshotResult {
+    const { elements, tree } = this.buildSnapshot(query?.trim().slice(0, 200));
     const account = payTokenAccount(this.dom.window);
     return {
       url: this.url,
@@ -154,7 +163,14 @@ export class PageBrowserSession {
     };
   }
 
-  private fillPayToken(action: Extract<BrowserActStep, { kind: "pay_token" }>): void {
+  private fillPayToken(
+    action: Extract<
+      BrowserActStep,
+      {
+        kind: "pay_token";
+      }
+    >,
+  ): void {
     this.checkFillOrigin({ ...action, field: "card" });
     const win = this.dom.window;
     if (payTokenAccount(win) !== action.merchantAccountId) throw new FillRefused(PAY_TOKEN_MISSING);
@@ -301,11 +317,20 @@ export class PageBrowserSession {
         const norm = (value: string) => value.replace(/\s+/g, " ").trim().toLowerCase();
         // A saved login matches and lists only options that can be chosen, so a refusal never
         // repeats its value.
+        if (action.kind === "type") throw new SettledStep("Use fill to choose a dropdown option.");
+        el.focus();
+        if (!el.isConnected || el.disabled)
+          throw new SettledStep("The dropdown is disabled or missing.");
         const options = [...el.options].filter((o) => !action.origin || !unavailable(win, o));
-        const match =
-          options.find((o) => o.value === text) ??
-          options.find((o) => optionLabel(o) === text) ??
-          options.find((o) => norm(optionLabel(o)) === norm(text) || norm(o.value) === norm(text));
+        const exact = options.filter((o) => o.value === text);
+        const labels = exact.length ? exact : options.filter((o) => optionLabel(o) === text);
+        const matches = labels.length
+          ? labels
+          : options.filter(
+              (o) => norm(optionLabel(o)) === norm(text) || norm(o.value) === norm(text),
+            );
+        if (matches.length > 1) throw new SettledStep("The dropdown choice is ambiguous.");
+        const match = matches[0];
         if (!match && action.origin) {
           throw new FillRefused(
             `This dropdown has no option for this saved field. Its options: ${describeChoices(options)}.`,
@@ -341,33 +366,108 @@ export class PageBrowserSession {
     throw new Error(`Unsupported browser action ${action.kind}`);
   }
 
-  private buildSnapshot(): { elements: BrowserSnapshotNode[]; tree: string } {
+  private buildSnapshot(query?: string): { elements: BrowserSnapshotNode[]; tree: string } {
     this.refs.clear();
     const win = this.dom.window;
+    const needle = normalizeQuery(query ?? "");
+    const controls = [...win.document.querySelectorAll(INTERACTIVE_SELECTOR)]
+      .filter((node) => !isIgnored(win, node))
+      .map((node) => {
+        const name = nameFor(win, node).slice(0, 200);
+        const hidden = this.loginFilled.has(node) || node.hasAttribute("data-rakazo-filled");
+        const value = hidden ? undefined : valueFor(win, node)?.slice(0, 2000);
+        const select = node instanceof win.HTMLSelectElement ? node : null;
+        const own =
+          needle &&
+          normalizeQuery(
+            [name, value, ...(select ? [...select.options].map(optionLabel) : [])].join(" "),
+          ).includes(needle);
+        const nearby =
+          needle &&
+          !own &&
+          normalizeQuery(safeContext(node.closest("section,fieldset,form"))).includes(needle);
+        return { node, name, value, select, hidden, matches: own || nearby };
+      });
+    const forms = new Set(
+      controls
+        .filter((c) => c.matches)
+        .map((c) => c.node.closest("form"))
+        .filter(Boolean),
+    );
+    let shown = query
+      ? controls.filter((c) => c.matches || forms.has(c.node.closest("form")))
+      : controls;
+    const total = shown.length;
+    if (!query && total > 80) {
+      const start = shown.findLastIndex((c) => c.node.getBoundingClientRect().bottom < 0) + 1;
+      shown = shown.slice(Math.min(start, total - 80));
+    }
     const elements: BrowserSnapshotNode[] = [];
     const lines: string[] = [];
-    const nodes = win.document.querySelectorAll(INTERACTIVE_SELECTOR);
-    for (const node of nodes) {
-      if (!(node instanceof win.Element)) continue;
-      if (isIgnored(win, node)) continue;
+    let room = query ? 8300 : 5500;
+    for (const { node, name, value, select, hidden } of shown) {
+      if (elements.length >= 80) break;
       const ref = `e${this.nextRef++}`;
-      this.refs.set(ref, node);
-      const role = roleFor(win, node);
-      const name = nameFor(win, node);
-      const value = this.loginFilled.has(node) ? undefined : valueFor(win, node);
-      const tag = node.tagName.toLowerCase();
-      const entry: BrowserSnapshotNode = { ref, role, name, tag };
+      const role = roleFor(win, node).slice(0, 80);
+      const entry: BrowserSnapshotNode = { ref, role, name, tag: node.tagName.toLowerCase() };
       if (value !== undefined) entry.value = value;
-      if (node instanceof win.HTMLSelectElement) {
-        entry.options = optionsOf(node, win, this.loginFilled.has(node));
+      let line = `- ${role} ${JSON.stringify(name.slice(0, 100))} [${ref}]`;
+      if (value !== undefined) line += ` value=${JSON.stringify(value.slice(0, 100))}`;
+      if (select) {
+        const options = optionsOf(select, win, hidden);
+        const listed = options.slice(0, 100);
+        const tail = options.slice(100).find((o) => o.selected);
+        if (tail) listed.push(tail);
+        entry.options = listed.map((o) => ({
+          ...o,
+          label: shortLabel(o.label),
+          value: shortLabel(o.value),
+        }));
+        if (options.length > listed.length) entry.optionsTotal = options.length;
+        const description = describeOptions(entry.options);
+        line +=
+          " options: " +
+          (description.length > 1500
+            ? `${description.slice(0, 800)}…${description.slice(-700)}`
+            : description);
+        if (entry.optionsTotal) line += ` and ${entry.optionsTotal - listed.length} more`;
       }
+      const cost = JSON.stringify(line).length;
+      if (cost > room) break;
+      room -= cost;
+      this.refs.set(ref, node);
       elements.push(entry);
-      const valuePart = value !== undefined ? ` value=${JSON.stringify(value)}` : "";
-      const optionsPart = entry.options ? ` options: ${describeOptions(entry.options)}` : "";
-      lines.push(`- ${role} ${JSON.stringify(name)} [${ref}]${valuePart}${optionsPart}`);
+      lines.push(line);
     }
-    return { elements, tree: lines.join("\n") || "(no interactive elements)" };
+    const label = JSON.stringify(query);
+    const title = query ? `controls matching ${label}` : "controls";
+    const note =
+      elements.length < total
+        ? `[${title}: showing ${elements.length} of ${total}]`
+        : !query
+          ? ""
+          : total
+            ? `[${title}]`
+            : `[no controls match ${label}]`;
+    if (!query) {
+      if (!lines.length) lines.push("(no interactive elements)");
+      const body = safeContext(win.document.body, false, 10001);
+      let end = body.length;
+      while (end && JSON.stringify(body.slice(0, end)).length > room + 4000)
+        end = Math.floor(end * 0.9);
+      if (end) lines.unshift(body.slice(0, end));
+      if (end < body.length) lines.unshift(`[page text: showing first ${end} characters]`);
+    }
+    if (note) lines.unshift(note);
+    return { elements, tree: lines.join("\n") };
   }
+}
+
+function normalizeQuery(value: string) {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+function shortLabel(value: string) {
+  return value.length > 80 ? `${value.slice(0, 50)}…${value.slice(-29)}` : value;
 }
 
 const PAY_TOKEN_INPUT = '.AiAgentPaymentSteering input[name="link_pay_token"]';
@@ -385,15 +485,15 @@ function payTokenAccount(win: DomWindow): string | null {
   return /^acct_[A-Za-z0-9]{1,64}$/.test(account) ? account : null;
 }
 
-function payTokenHint(account: string): string {
-  return `This checkout accepts a pay token: merchantAccountId "${account}".`;
-}
-
 function isIgnored(win: DomWindow, el: DomElement): boolean {
   if (el instanceof win.HTMLInputElement && el.type === "hidden") return true;
-  // Sites often aria-hide the real file input behind a styled button; it is still the upload target.
-  if (el.getAttribute("aria-hidden") === "true")
-    return !(el instanceof win.HTMLInputElement && el.type === "file");
+  if (el instanceof win.HTMLInputElement && el.type === "file") return false;
+  if (el.closest('[hidden], [aria-hidden="true"]')) return true;
+  for (let parent: DomElement | null = el; parent; parent = parent.parentElement) {
+    const style = win.getComputedStyle(parent);
+    if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0")
+      return true;
+  }
   return false;
 }
 
@@ -408,7 +508,9 @@ function unavailable(win: DomWindow, option: HTMLOptionElement): boolean {
 }
 
 function optionsOf(
-  select: { options: Iterable<HTMLOptionElement> },
+  select: {
+    options: Iterable<HTMLOptionElement>;
+  },
   win: DomWindow,
   hideChoice = false,
 ) {
@@ -439,9 +541,7 @@ function describeChoices(options: HTMLOptionElement[]): string {
   let size = 0;
   for (const option of options) {
     const text = optionLabel(option);
-    const part = JSON.stringify(
-      text.length > 80 ? `${text.slice(0, 50)}…${text.slice(-29)}` : text,
-    );
+    const part = JSON.stringify(shortLabel(text));
     if (size + part.length > 2000) {
       shown.push(`and ${options.length - shown.length} more`);
       break;
@@ -473,31 +573,69 @@ function roleFor(win: DomWindow, el: DomElement): string {
 }
 
 function nameFor(win: DomWindow, el: DomElement): string {
-  const root = el.getRootNode();
-  const labelledBy = (el.getAttribute("aria-labelledby") ?? "")
-    .trim()
-    .split(/\s+/)
+  const labelled = el
+    .getAttribute("aria-labelledby")
+    ?.split(/\s+/)
+    .map((id) => safeContext(el.ownerDocument.getElementById(id), true))
     .filter(Boolean)
-    .map((id) =>
-      root instanceof win.Document || root instanceof win.ShadowRoot
-        ? (root.getElementById(id)?.textContent ?? "")
-        : "",
-    )
     .join(" ")
-    .replace(/\s+/g, " ")
     .trim();
-  if (labelledBy) return labelledBy;
+  if (labelled) return labelled.slice(0, 200);
   const aria = el.getAttribute("aria-label")?.trim();
   if (aria) return aria;
+  if (el instanceof win.HTMLSelectElement) {
+    return safeContext(el.labels?.[0] ?? null).slice(0, 200) || el.name || "select";
+  }
   if (el instanceof win.HTMLInputElement || el instanceof win.HTMLTextAreaElement) {
-    const label = el.labels?.[0]?.textContent?.trim();
+    const label = safeContext(el.labels?.[0] ?? null);
     if (label) return label;
     if (el.placeholder?.trim()) return el.placeholder.trim();
     if (el.name?.trim()) return el.name.trim();
+    return el.tagName.toLowerCase();
   }
-  const text = el.textContent?.replace(/\s+/g, " ").trim();
+  const text = safeContext(el);
   if (text) return text.slice(0, 120);
   return el.tagName.toLowerCase();
+}
+
+function safeContext(el: DomElement | null, referencedLabel = false, limit = 300): string {
+  if (
+    !el ||
+    ["INPUT", "TEXTAREA", "HTML"].includes(el.tagName) ||
+    (el.tagName === "BODY" && limit === 300)
+  )
+    return "";
+  const win = el.ownerDocument.defaultView;
+  const walker = el.ownerDocument.createTreeWalker(el, 4);
+  let text = "";
+  let visited = 0;
+  while (text.length < limit && visited++ < 10000) {
+    const node = walker.nextNode();
+    if (!node) break;
+    let parent = node.parentElement;
+    let hidden = false;
+    while (parent) {
+      const style = win?.getComputedStyle(parent);
+      if (
+        ["INPUT", "TEXTAREA", "SCRIPT", "STYLE", "NOSCRIPT", "SELECT"].includes(parent.tagName) ||
+        // A directly referenced label may itself be hidden. Never read hidden
+        // descendants, form values, scripts or styles as part of that label.
+        (!(referencedLabel && parent === el) &&
+          (parent.hidden ||
+            parent.getAttribute("aria-hidden") === "true" ||
+            style?.display === "none" ||
+            style?.visibility === "hidden" ||
+            style?.opacity === "0"))
+      ) {
+        hidden = true;
+        break;
+      }
+      if (parent === el) break;
+      parent = parent.parentElement;
+    }
+    if (!hidden) text += ` ${node.textContent ?? ""}`;
+  }
+  return text.replace(/\s+/g, " ").trim().slice(0, limit);
 }
 
 function valueFor(win: DomWindow, el: DomElement): string | undefined {
@@ -518,7 +656,6 @@ function valueFor(win: DomWindow, el: DomElement): string | undefined {
  */
 export class PageBrowserSessionStore {
   private readonly sessions = new Map<string, PageBrowserSession>();
-
   get(sessionKey: string): PageBrowserSession {
     let session = this.sessions.get(sessionKey);
     if (!session) {
@@ -527,7 +664,6 @@ export class PageBrowserSessionStore {
     }
     return session;
   }
-
   clear(sessionKey?: string): void {
     if (sessionKey) {
       this.sessions.get(sessionKey)?.close();
@@ -547,9 +683,18 @@ export class PageBrowserSessionStore {
  * keep the in-process page and element refs across renewals and takeover resumes.
  */
 export function pageBrowserSessionKey(
-  computer: { id: string; botId: string },
-  context?: { botId?: string },
+  computer: {
+    id: string;
+    botId: string;
+  },
+  context?: {
+    botId?: string;
+  },
 ): string {
   const bot = context?.botId?.trim() || computer.botId;
   return `${computer.id}::${bot}`;
+}
+
+function payTokenHint(account: string): string {
+  return `This checkout accepts a pay token: merchantAccountId "${account}".`;
 }

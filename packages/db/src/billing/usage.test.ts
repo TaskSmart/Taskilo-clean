@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
+import type { Prisma, PrismaClient } from "../database/client.js";
 import { recordUsage } from "./usage.js";
 
 function client(createMany: ReturnType<typeof vi.fn>) {

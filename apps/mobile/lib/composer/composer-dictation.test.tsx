@@ -1,10 +1,22 @@
 // @vitest-environment jsdom
-
 import { deferred } from "@rakazo/core/test-async";
+
 import { act, useState } from "react";
+
 import type { Root } from "react-dom/client";
+
 import { createRoot } from "react-dom/client";
+
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const owner = vi.hoisted(() => ({
+  session: 1,
+  space: 0,
+  disabled: false,
+  sessionListeners: new Set<() => void>(),
+  spaceListeners: new Set<() => void>(),
+}));
+
 import { ensureVoiceConsent } from "../voice/voice";
 
 const app = vi.hoisted(() => ({
@@ -41,33 +53,55 @@ vi.mock("react-native", () => ({
 }));
 
 vi.mock("../api/api", () => ({
+  subscribeSpaceSelection: (listener: () => void) => {
+    owner.spaceListeners.add(listener);
+    return () => {
+      owner.spaceListeners.delete(listener);
+    };
+  },
   captureApiRequestContext: vi.fn(async () => ({
     apiBase: "https://api.test",
-    sessionGeneration: 1,
+    sessionGeneration: owner.session,
     headers: {},
   })),
   rpc: vi.fn(),
 }));
-vi.mock("../api/session", () => ({ currentSessionGeneration: () => 1 }));
+
+vi.mock("../api/session", () => ({
+  currentSessionGeneration: () => owner.session,
+  subscribeSessionGeneration: (listener: () => void) => {
+    owner.sessionListeners.add(listener);
+    return () => {
+      owner.sessionListeners.delete(listener);
+    };
+  },
+}));
+
 vi.mock("../voice/voice", () => ({ ensureVoiceConsent: vi.fn(async () => undefined) }));
+
 vi.mock("../voice/voice-clip", () => ({
   microphonePermission: voice.microphonePermission,
   recordClip: voice.recordClip,
   transcribeClip: voice.transcribeClip,
 }));
+
 vi.mock("../voice/device-voice", () => ({ loadDeviceVoiceEnabled: vi.fn(async () => false) }));
+
 vi.mock("../voice/dictation", () => ({
   available: vi.fn(async () => false),
   listen: vi.fn(),
   finishListening: vi.fn(),
 }));
+
 vi.mock("../i18n/i18n", () => ({
   deviceLanguage: vi.fn(async () => "en"),
   getActiveUiLocale: () => "en",
 }));
+
 vi.mock("../api/user-error", () => ({
   errorText: (_error: unknown, fallback: string) => fallback,
 }));
+
 vi.mock("../calls/voice-call-entry", () => ({
   resolveVoiceCallPlan: vi.fn(async () => ({ kind: "provider", transcribe: true })),
 }));
@@ -75,17 +109,26 @@ vi.mock("../calls/voice-call-entry", () => ({
 import { useComposerDictation } from "./composer-dictation";
 
 let root: Root;
+
 let container: HTMLDivElement;
-let words: Array<{ text: string; final?: boolean }>;
+
+let words: Array<{
+  text: string;
+  final?: boolean;
+}>;
+
 let toggle: () => void;
+
 let finish: (then: () => void) => void;
+
 let cancel: () => void;
+
 let mounted = false;
 
 function Harness() {
   const [, redraw] = useState(0);
   const dictation = useComposerDictation({
-    disabled: false,
+    disabled: owner.disabled,
     onWords: (text, final) => {
       words.push({ text, final });
       redraw((n) => n + 1);
@@ -104,6 +147,11 @@ function Harness() {
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.clearAllMocks();
+  owner.session = 1;
+  owner.space = 0;
+  owner.disabled = false;
+  owner.sessionListeners.clear();
+  owner.spaceListeners.clear();
   app.appState.clear();
   app.blur = undefined;
   words = [];
@@ -214,6 +262,47 @@ it("drops a transcription when the composer unmounts", async () => {
   act(() => root.unmount());
   mounted = false;
   await finishTranscription(pending, "the latest report");
+  expect(words).toEqual([]);
+});
+
+it.each(["account", "space"])("drops a late transcript after an ABA %s switch", async (kind) => {
+  const pending = await stopDuringTranscription();
+  act(() => {
+    if (kind === "account") {
+      owner.session += 2;
+      for (const listener of owner.sessionListeners) listener();
+    } else {
+      owner.space += 2;
+      for (const listener of owner.spaceListeners) listener();
+    }
+  });
+  await finishTranscription(pending, "belongs to the previous chat");
+  expect(words).toEqual([]);
+  expect(container.textContent).toBe("idle");
+});
+
+it("drops a transcript when a call takes the microphone", async () => {
+  const pending = await stopDuringTranscription();
+  act(() => {
+    owner.disabled = true;
+    root.render(<Harness />);
+  });
+  await finishTranscription(pending, "old dictated words");
+  expect(words).toEqual([]);
+});
+
+it("does not open the recorder after account changes during consent", async () => {
+  const { ensureVoiceConsent } = await import("../voice/voice");
+  const pending = deferred<void>();
+  vi.mocked(ensureVoiceConsent).mockReturnValueOnce(pending.promise);
+  await act(async () => toggle());
+  await act(async () => {
+    owner.session += 1;
+    for (const listener of owner.sessionListeners) listener();
+    pending.resolve();
+    await pending.promise;
+  });
+  expect(voice.recordClip).not.toHaveBeenCalled();
   expect(words).toEqual([]);
 });
 

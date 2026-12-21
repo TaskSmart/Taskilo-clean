@@ -1,18 +1,38 @@
+import type { PluginSourceRef } from "./plugin-source.js";
+import {
+  parsePluginSource,
+  pluginSourceHeaders,
+  safePath,
+  validatedRepository,
+} from "./plugin-source.js";
+
+export type { PluginSourceRef } from "./plugin-source.js";
+export { parsePluginSource, pluginSourceHeaders } from "./plugin-source.js";
+
 /** Portable plugin parsing plus a bounded, public-GitHub acquisition adapter.
  * No repository code is executed and no files are written to the host. */
 import { createHash } from "node:crypto";
+
 import { McpServerConfigInput, trimEndChars, trimStartChars } from "@rakazo/contracts";
+
 import {
   buildSkillMd,
   deadlineSignal,
   findSkillByName,
   isRecord,
+  isSkillReferencePath,
   parseSkillMd,
+  SKILL_REFERENCE_LIMITS,
 } from "@rakazo/core";
+
 import { z } from "zod";
+
 import { BUILTIN_AGENT_SKILLS } from "../tools/builtin-skills.prompt.js";
+
 import { fetchSafeWebText } from "../web/web-ssrf.js";
+
 import { assertNoSensitiveQuery } from "./connector-http.js";
+
 import {
   isAgentSkillResourcePath,
   isSkillDocumentPath,
@@ -22,12 +42,19 @@ import {
   skillFolder,
 } from "./plugin-skill-resources.js";
 
-export type PluginSourceRef = { gitUrl: string; ref?: string; subdir?: string };
-export type PluginRepoFile = { path: string; content: string };
+export type PluginRepoFile = {
+  path: string;
+  content: string;
+};
+
 export type PluginRepoFetcher = (
   ref: PluginSourceRef,
   signal?: AbortSignal,
-) => Promise<{ files: PluginRepoFile[]; resolvedSha: string }>;
+) => Promise<{
+  files: PluginRepoFile[];
+  resolvedSha: string;
+}>;
+
 export type PluginSkillEntry = {
   name: string;
   description: string;
@@ -35,12 +62,14 @@ export type PluginSkillEntry = {
   /** Text files beside SKILL.md, keyed by their path relative to the skill folder. */
   files?: Record<string, string>;
 };
+
 export type PluginMcpServerEntry = {
   name: string;
   transport: "streamable_http" | "sse";
   endpoint: string;
   headers: Record<string, string>;
 };
+
 export type PluginSkippedEntry = {
   kind:
     | "mcp_stdio"
@@ -52,8 +81,9 @@ export type PluginSkippedEntry = {
   name: string;
   reason: string;
 };
+
 export type ParsedPlugin = {
-  format: "agent-plugins" | "agent-skills" | "cursor" | "grok";
+  format: "agent-plugins" | "agent-skills" | "cursor" | "grok" | "claude" | "codex";
   name: string;
   version: string | null;
   description: string;
@@ -73,44 +103,77 @@ export type ParsedPlugin = {
 
 /** Fetched component files; other paths are only listed. */
 const MAX_FILES = 200;
+
 /** A larger bounded fetch budget for catalogs containing many independent skills. */
 const MAX_CATALOG_FILES = 4000;
+
 const MAX_CATALOG_SKILLS = 500;
+
 const MAX_TREE_ENTRIES = 5000;
+
 const FETCH_CONCURRENCY = 8;
+
 const MAX_CATALOG_FETCH_CONCURRENCY = 16;
-const CATALOG_FETCH_TIMEOUT_MS = 60_000;
-const MAX_BYTES = 4_000_000;
-const MAX_CATALOG_BYTES = 30_000_000;
-const MAX_FILE_BYTES = 100_000;
+
+const CATALOG_FETCH_TIMEOUT_MS = 60000;
+
+const MAX_BYTES = 4000000;
+
+const MAX_CATALOG_BYTES = 30000000;
+
+const MAX_FILE_BYTES = SKILL_REFERENCE_LIMITS.fileBytes;
+
 const HIDDEN_PLUGIN_MANIFEST = /^\.[^/]+-plugin\/plugin\.json$/;
+
 const FULL_SHA = /^[a-f0-9]{40}$/;
+
 const SCHEMAS = new Set([
   "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
 ]);
-const MANIFESTS = ["plugin.json", ".cursor-plugin/plugin.json", ".grok-plugin/plugin.json"];
+/** Legacy manifests by the app that defines them; the first one a plugin has is the one read. */
+const LEGACY_MANIFESTS = {
+  ".cursor-plugin/plugin.json": "cursor",
+  ".grok-plugin/plugin.json": "grok",
+  ".claude-plugin/plugin.json": "claude",
+  ".codex-plugin/plugin.json": "codex",
+} as const satisfies Record<string, ParsedPlugin["format"]>;
+const MANIFESTS = ["plugin.json", ...Object.keys(LEGACY_MANIFESTS)];
 /** Parts that only run inside an editor or execute the plugin's own code on the host. */
 const UNSUPPORTED_DIRS = new Set(["rules", "hooks", "automations"]);
+
 const UNSUPPORTED_FILES = new Set([".lsp.json"]);
+
 const AGENT_FILE = /^agents\/([^/]+)\.md$/;
+
 const SKILL_COMPANION = /^skills\/[^/]+\/(?!SKILL\.md$).+/;
+
 /** Plugin skill companions accept reference text, not scripts or binary assets. */
 const SKILL_TEXT_FILE = /\.(md|mdx|txt|json|ya?ml|csv)$/i;
+
 const MAX_AGENT_SKILL_FILES = 200;
-const MAX_AGENT_SKILL_FILES_BYTES = 2_000_000;
-export const MAX_SKILL_FILES = 40;
+
+const MAX_AGENT_SKILL_FILES_BYTES = 2000000;
+
+export const MAX_SKILL_FILES = SKILL_REFERENCE_LIMITS.files;
+
 const OVERSIZED_FILE = "\u0000";
+
 /** A link or submodule is never followed; a skill that contains one does not install. */
 const UNREADABLE_FILE = "\u0001";
+
 /** A listed Agent Skills file that was outside the bounded catalog preview. */
 const UNFETCHED_FILE = "\u0002";
+
 /** A whole component (skill folder, agent, command, MCP config or manifest) that is a link. */
 const UNREADABLE_COMPONENT =
   /^(skills\/[^/]+|agents\/[^/]+|commands\/[^/]+|\.?mcp\.json|plugin\.json|\.[a-z-]+-plugin(\/plugin\.json)?)$/;
-export const MAX_SKILL_FILES_BYTES = 400_000;
+
+export const MAX_SKILL_FILES_BYTES = SKILL_REFERENCE_LIMITS.totalBytes;
+
 // Underscore files beside commands are shared notes, not commands of their own.
 const COMMAND_FILE = /^commands\/([^/_][^/]*)\.md$/;
+
 const manifestSchema = z.object({
   name: z
     .string()
@@ -133,78 +196,6 @@ const manifestSchema = z.object({
   keywords: z.array(z.string()).optional(),
 });
 
-function hasControlCharacters(value: string): boolean {
-  return [...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
-}
-
-function safePath(path: string): string {
-  if (
-    !path ||
-    path.startsWith("/") ||
-    path.includes("\\") ||
-    path.includes("%") ||
-    /[#?]/.test(path) ||
-    path.split("/").some((p) => !p || p === "." || p === "..") ||
-    hasControlCharacters(path)
-  ) {
-    throw new Error("Plugin paths must stay inside the plugin directory");
-  }
-  return path;
-}
-
-/** URL syntax: https://host/owner/repo[.git][@ref][#subdir].
- * GitHub's /tree/ref/subdir form is accepted for single-segment refs. */
-export function parsePluginSource(source: string): PluginSourceRef {
-  const input = source.trim();
-  if (!input || input.length > 2048) throw new Error("Plugin source must be an HTTPS git URL");
-  let url: URL;
-  try {
-    url = new URL(input);
-  } catch {
-    throw new Error("Plugin source must be an HTTPS git URL");
-  }
-  if (url.protocol !== "https:") throw new Error("Plugin source must use HTTPS");
-  if (url.username || url.password) throw new Error("Plugin source must not contain credentials");
-  if (url.search || url.port)
-    throw new Error("Plugin source must not contain a query or custom port");
-  const subdirFromHash = url.hash.slice(1);
-  url.hash = "";
-  let path = url.pathname.replace(/\/$/, "");
-  let ref: string | undefined;
-  const at = path.indexOf("@");
-  if (at >= 0) {
-    ref = path.slice(at + 1);
-    path = path.slice(0, at);
-  }
-  let subdir = subdirFromHash || undefined;
-  const tree = /^\/([^/]+)\/([^/]+)\/tree\/([^/]+)(?:\/(.+))?$/.exec(path);
-  if (url.hostname === "github.com" && tree) {
-    path = `/${tree[1]}/${tree[2]}`;
-    ref ??= tree[3];
-    subdir ??= tree[4];
-  }
-  path = path.replace(/\.git$/, "");
-  if (
-    !/^\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(path) ||
-    path.split("/").some((p) => p === "." || p === "..")
-  ) {
-    throw new Error("Plugin source must identify an owner and repository");
-  }
-  if (
-    ref !== undefined &&
-    (!ref ||
-      ref.length > 200 ||
-      ref.includes("..") ||
-      /[%#?\\\s]/.test(ref) ||
-      hasControlCharacters(ref))
-  ) {
-    throw new Error("Plugin ref is invalid");
-  }
-  if (subdir) safePath(subdir);
-  url.pathname = url.hostname === "github.com" ? path.toLowerCase() : path;
-  return { gitUrl: url.toString().replace(/\/$/, ""), ref, subdir };
-}
-
 /** Provider seam for deterministic tests. The default always uses the DNS-pinned,
  * redirect-checked web fetch with per-response byte limits. */
 export type PluginTextReader = (
@@ -212,18 +203,6 @@ export type PluginTextReader = (
   maxBytes: number,
   signal?: AbortSignal,
 ) => Promise<string>;
-/**
- * Anonymous calls to the GitHub API share a small hourly quota per address, so an operator can
- * set a token for them. It goes to that API only, and the fetch drops it on a redirect elsewhere.
- */
-export function pluginSourceHeaders(
-  url: string,
-  token = process.env.PLUGIN_GITHUB_TOKEN?.trim(),
-): Record<string, string> | undefined {
-  return token && new URL(url).origin === "https://api.github.com"
-    ? { authorization: `Bearer ${token}` }
-    : undefined;
-}
 
 export const readPublicPluginText: PluginTextReader = async (url, maxBytes, signal) =>
   (await fetchSafeWebText(url, { maxBytes, signal, headers: pluginSourceHeaders(url) })).body;
@@ -233,18 +212,25 @@ export async function fetchGitHubRepo(
   signal?: AbortSignal,
   read: PluginTextReader = readPublicPluginText,
 ): ReturnType<PluginRepoFetcher> {
-  const url = new URL(ref.gitUrl);
+  const url = validatedRepository(ref);
   if (url.hostname !== "github.com")
     throw new Error("Only public github.com plugin sources are supported right now");
   const repo = url.pathname;
-  const deadline = deadlineSignal(30_000, signal);
+  const deadline = deadlineSignal(30000, signal);
   const commit = JSON.parse(
     await read(
       `https://api.github.com/repos${repo}/commits/${encodeURIComponent(ref.ref ?? "HEAD")}`,
-      512_000,
+      512000,
       deadline,
     ),
-  ) as { sha?: string; commit?: { tree?: { sha?: string } } };
+  ) as {
+    sha?: string;
+    commit?: {
+      tree?: {
+        sha?: string;
+      };
+    };
+  };
   const sha = commit.sha;
   if (!sha || !FULL_SHA.test(sha)) throw new Error("Could not resolve plugin commit SHA");
   if (ref.ref && FULL_SHA.test(ref.ref) && ref.ref !== sha)
@@ -259,7 +245,12 @@ export async function fetchGitHubRepo(
     ),
   ) as {
     truncated?: boolean;
-    tree?: Array<{ path: string; type: string; mode: string; size?: number }>;
+    tree?: Array<{
+      path: string;
+      type: string;
+      mode: string;
+      size?: number;
+    }>;
   };
   if (tree.truncated || !Array.isArray(tree.tree))
     throw new Error("Plugin repository tree is incomplete");
@@ -296,7 +287,6 @@ export async function fetchGitHubRepo(
   if (catalogMode && skillDocuments.length > MAX_CATALOG_SKILLS)
     throw new Error("Skill catalog has too many skills");
   const contentDeadline = catalogMode ? deadlineSignal(CATALOG_FETCH_TIMEOUT_MS, signal) : deadline;
-
   const contents = new Map<string, string>();
   const entryByPath = new Map(entries.map((entry) => [entry.path, entry]));
   for (const entry of selected) {
@@ -312,7 +302,6 @@ export async function fetchGitHubRepo(
     );
     contents.set(entry.path, !hasManifest && belongsToSkill ? UNFETCHED_FILE : "");
   }
-
   let total = 0;
   let fetched = 0;
   const wanted: string[] = [];
@@ -338,7 +327,6 @@ export async function fetchGitHubRepo(
     wanted.push(entry.absolutePath);
     return true;
   };
-
   for (const entry of entries) {
     const path = entry.path;
     if (singleSkillMode && isInsideNestedSkill(path)) continue;
@@ -372,9 +360,7 @@ export async function fetchGitHubRepo(
       }),
     );
   };
-
   await download(wanted);
-
   if (!hasManifest) {
     const resourceWanted: string[] = [];
     const scheduled = new Set<string>();
@@ -390,7 +376,6 @@ export async function fetchGitHubRepo(
       const referenced = referencedSkillResources(parsed.body, siblings);
       if (referenced.length) resources.set(skill.path, referenced);
     }
-
     let catalogBytes = total;
     for (const [skillPath, paths] of [...resources].sort(([left], [right]) =>
       left < right ? -1 : left > right ? 1 : 0,
@@ -426,7 +411,6 @@ export async function fetchGitHubRepo(
     }
     await download(resourceWanted);
   }
-
   // Parallel downloads finish in any order; parsing must not depend on it.
   const files = [...contents]
     .map(([path, content]) => ({ path, content }))
@@ -442,7 +426,7 @@ function companionRefusal(
   const maxBytes = agentSkillBundle ? MAX_AGENT_SKILL_FILES_BYTES : MAX_SKILL_FILES_BYTES;
   if (
     companions.some(([path]) =>
-      agentSkillBundle ? !isAgentSkillResourcePath(path) : !SKILL_TEXT_FILE.test(path),
+      agentSkillBundle ? !isAgentSkillResourcePath(path) : !isSkillReferencePath(path),
     )
   )
     return "Skills with scripts or other non-text files are not supported";
@@ -450,6 +434,7 @@ function companionRefusal(
   if (companions.some(([, text]) => text === UNREADABLE_FILE))
     return "Skills with links or submodules are not supported";
   if (companions.some(([, text]) => text === OVERSIZED_FILE)) return "Skill files are too large";
+  if (companions.some(([, text]) => text.includes("\0"))) return "Skill files must contain text";
   const bytes = companions.reduce((sum, [, text]) => sum + Buffer.byteLength(text), 0);
   if (bytes > maxBytes) return "Skill files are too large";
   return null;
@@ -551,7 +536,7 @@ function collectAgents(
 ): PluginSkillEntry[] {
   const out: PluginSkillEntry[] = [];
   for (const [path, content] of files) {
-    if (!AGENT_FILE.test(path)) continue;
+    if (!AGENT_FILE.test(path) || content === UNREADABLE_FILE) continue;
     const parsed = parseSkillMd(content);
     if ("error" in parsed) {
       skipped.push({ kind: "skill_invalid", name: path, reason: parsed.error });
@@ -582,7 +567,7 @@ function collectCommands(
   for (const [path, content] of files) {
     const name = COMMAND_FILE.exec(path)?.[1];
     // A command named like one of the plugin's skills repeats it.
-    if (!name || names.has(name.toLowerCase())) continue;
+    if (!name || content === UNREADABLE_FILE || names.has(name.toLowerCase())) continue;
     const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(content);
     const parsed = front
       ? parseSkillMd(`---\nname: ${name}\n${front[1]}\n---\n${content.slice(front[0].length)}`)
@@ -620,6 +605,7 @@ function collectCommands(
 /** Domains of the apps that publish plugin catalogs. Their relays authorize only their own
  * app's accounts and OAuth clients, as do headers named for them. */
 const CATALOG_VENDOR_DOMAINS = ["cursor.com", "cursor.sh", "grok.com", "x.ai"];
+
 const CATALOG_VENDOR_HEADER = /^x-(cursor|grok|xai)-/i;
 
 /** A server on a catalog vendor's domain, or one that sends that vendor's headers. An `auth`
@@ -739,15 +725,20 @@ export function parsePluginDirectory(input: {
     ? MAX_BYTES
     : MAX_CATALOG_BYTES;
   const files = new Map<string, string>();
+  const seenPaths = new Set<string>();
   let bytes = 0;
-  for (const file of input.files) {
+  for (const file of [...input.files].sort((a, b) =>
+    a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+  )) {
     const path = safePath(file.path);
     const marker = [OVERSIZED_FILE, UNREADABLE_FILE, UNFETCHED_FILE].includes(file.content);
     const fileBytes = marker ? 0 : Buffer.byteLength(file.content);
     bytes += fileBytes;
     if (fileBytes > MAX_FILE_BYTES || bytes > maxBytes)
       throw new Error("Plugin content is too large");
-    if (files.has(path)) throw new Error("Plugin contains duplicate file paths");
+    const key = path.normalize("NFC").toLowerCase();
+    if (seenPaths.has(key)) throw new Error("Plugin contains duplicate file paths");
+    seenPaths.add(key);
     files.set(path, file.content);
   }
   const manifestPath = MANIFESTS.find((path) => files.has(path));
@@ -766,9 +757,7 @@ export function parsePluginDirectory(input: {
     format =
       manifestPath === "plugin.json"
         ? "agent-plugins"
-        : manifestPath.startsWith(".cursor")
-          ? "cursor"
-          : "grok";
+        : LEGACY_MANIFESTS[manifestPath as keyof typeof LEGACY_MANIFESTS];
     const schemaValue = format === "agent-plugins" ? raw.$schema : undefined;
     if (
       format === "agent-plugins" &&
@@ -830,7 +819,7 @@ export function parsePluginDirectory(input: {
     else skills.push(skill);
   }
   skills.sort((a, b) => a.name.localeCompare(b.name));
-  const canonical = [...files.entries()].sort(([a], [b]) => a.localeCompare(b));
+  const canonical = [...files.entries()];
   return {
     format,
     name: manifest.name,
@@ -862,7 +851,10 @@ function unsupportedParts(paths: string[]): string[] {
   return [...parts].sort();
 }
 
-export type PluginCompleteness = { hasConnector: boolean; skillCount: number };
+export type PluginCompleteness = {
+  hasConnector: boolean;
+  skillCount: number;
+};
 
 /** Classify manifest-backed plugin directories and manifestless Agent Skills catalogs. */
 /** Null means a plugin's MCP config is needed before its servers can be classified. */
@@ -884,6 +876,21 @@ export function classifyPluginFiles(
   mcpConfig?: string,
   sizes?: ReadonlyMap<string, number>,
 ): PluginCompleteness | "incomplete" | null {
+  if (paths.length > MAX_TREE_ENTRIES) return "incomplete";
+  const seen = new Set<string>();
+  for (const path of paths) {
+    const key = path.normalize("NFC").toLowerCase();
+    if (seen.has(key)) return "incomplete";
+    seen.add(key);
+    const relative = /^skills\/[^/]+\/(.+)$/.exec(path)?.[1];
+    if (
+      relative &&
+      relative !== "SKILL.md" &&
+      SKILL_TEXT_FILE.test(relative) &&
+      !isSkillReferencePath(relative)
+    )
+      return "incomplete";
+  }
   const hasManifest = paths.some((path) => MANIFESTS.includes(path));
   if (!hasManifest && paths.some((path) => HIDDEN_PLUGIN_MANIFEST.test(path))) return "incomplete";
   const skillPaths = paths.filter(isSkillDocumentPath);
@@ -891,7 +898,6 @@ export function classifyPluginFiles(
     const selectedSkills = skillPaths.includes("SKILL.md") ? ["SKILL.md"] : skillPaths;
     const validSkills = selectedSkills.filter((path) => (sizes?.get(path) ?? 0) <= MAX_FILE_BYTES);
     if (
-      paths.length > MAX_TREE_ENTRIES ||
       selectedSkills.length > MAX_CATALOG_SKILLS ||
       !validSkills.length ||
       validSkills.reduce((sum, path) => sum + (sizes?.get(path) ?? 0), 0) > MAX_CATALOG_BYTES
@@ -903,7 +909,6 @@ export function classifyPluginFiles(
   // The same totals a preview enforces, so browse never offers a plugin it would refuse.
   const fetched = paths.filter(isFetchedComponent);
   if (
-    paths.length > MAX_TREE_ENTRIES ||
     fetched.length > MAX_FILES ||
     fetched.reduce((sum, path) => sum + (sizes?.get(path) ?? 0), 0) > MAX_BYTES
   )
@@ -944,7 +949,11 @@ export async function previewPluginInstall(options: {
   source: string;
   signal?: AbortSignal;
   fetcher?: PluginRepoFetcher;
-}): Promise<ParsedPlugin & { source: PluginSourceRef }> {
+}): Promise<
+  ParsedPlugin & {
+    source: PluginSourceRef;
+  }
+> {
   const source = parsePluginSource(options.source);
   const repo = await (options.fetcher ?? fetchGitHubRepo)(source, options.signal);
   if (source.ref && FULL_SHA.test(source.ref) && source.ref !== repo.resolvedSha) {

@@ -11,9 +11,12 @@ coverage
 test-results
 playwright-report
 *.tsbuildinfo
-.env
-.env.local
-.env.*.local
+# Deployment credentials. Keep only the checked-in templates and demo fixture.
+.env.*
+*.env
+!/.env.example
+!/infra/compose/.env.images.example
+!/infra/preview/demo-account.env
 data
 apps/**/data
 .tmp
@@ -21,9 +24,11 @@ apps/**/data
 apps/web/dist
 apps/desktop/dist
 apps/desktop/out
+apps/www/public/downloads
 apps/desktop/e2e/screenshots
 apps/mobile/.expo
 apps/mobile/dist
+apps/mobile/dist-taskilo
 apps/mobile/android
 apps/mobile/ios
 packages/db/src/generated
@@ -31,9 +36,8 @@ infra/sandboxes/supervisor/dist
 *.log
 .vercel
 .cache
-artifacts
-!apps/mobile/lib/artifacts
-!packages/contracts/src/artifacts
+/artifacts/
+apps/mobile/.signing/
 backups
 test-report
 verify-report

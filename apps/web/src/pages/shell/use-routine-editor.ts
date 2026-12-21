@@ -10,6 +10,7 @@ import {
   routineCopy,
   routineDraftEndsAt,
   routineEndUpdate,
+  zonedDateTime,
 } from "@rakazo/core";
 import type { ComponentProps, Dispatch, RefObject, SetStateAction } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
@@ -23,6 +24,7 @@ import type { RoutineDraftState } from "../../lib/routines/routine-draft";
 import {
   draftStateFromRoutine,
   emptyRoutineDraftState,
+  eventFiltersFromDraft,
   routineDraftEventTriggered,
   routineNeedsOneShotArm,
   watchFromDraft,
@@ -237,6 +239,11 @@ export function useRoutineEditor({
             return;
           }
           const watch = watchResult?.watch ?? null;
+          const conditions = eventFiltersFromDraft(routineDraft);
+          if ("error" in conditions) {
+            setRoutineError(conditions.error);
+            return;
+          }
           const saveRequest = ++routineSaveRequest.current;
           routineSavePending.current = true;
           setSavingRoutine(true);
@@ -274,8 +281,8 @@ export function useRoutineEditor({
                   setRoutineError(t`Add a run time for this one-shot.`);
                   return;
                 }
-                const parsed = new Date(routineDraft.runAtLocal);
-                if (!Number.isFinite(parsed.getTime()) || parsed.getTime() <= Date.now()) {
+                const parsed = zonedDateTime(routineDraft.runAtLocal, targetRoutine.timezone);
+                if (!parsed || parsed.getTime() <= Date.now()) {
                   setRoutineError(t`Run time must be in the future.`);
                   return;
                 }
@@ -297,6 +304,8 @@ export function useRoutineEditor({
                 githubEnabled: routineDraft.githubEnabled,
                 messageProvider: routineDraft.messageProvider,
                 emailSenders: routineDraft.emailSenders,
+                // Sent only when edited: the server drops a removed trigger's condition itself.
+                ...(conditions.edited ? { eventFilters: conditions.filters } : {}),
                 watch,
                 ...(routineDraft.inChat !== targetRoutine.inChat
                   ? { inChat: routineDraft.inChat }
@@ -330,6 +339,7 @@ export function useRoutineEditor({
                 githubEnabled: routineDraft.githubEnabled,
                 messageProvider: routineDraft.messageProvider,
                 emailSenders: routineDraft.emailSenders,
+                eventFilters: conditions.filters,
                 watch,
                 inChat: routineDraft.inChat,
                 endsAt: routineDraftEndsAt(routineDraft.endsOn, repeats, createTimezone),

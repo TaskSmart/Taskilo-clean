@@ -14,6 +14,8 @@ const group = { id: "group-1", name: "Launch" };
 function harness(options: { member?: boolean; existing?: { id: string } } = {}) {
   const messageCreate = vi.fn(async (_args: unknown) => ({ id: "message-1" }));
   const tx = {
+    $rowSecurityBypassKey: () => "fixture",
+
     $executeRaw: vi.fn(async () => 0),
     $queryRaw: vi.fn(async (..._args: unknown[]) => [{ id: "group-1" }]),
     chatGroup: {

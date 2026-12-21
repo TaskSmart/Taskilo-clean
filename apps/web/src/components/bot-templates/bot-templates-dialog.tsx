@@ -1,8 +1,8 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { ChatMarkdown } from "@rakazo/chat-ui/web";
 import type { Bot, BotTemplateListing, ConnectionCatalogItem } from "@rakazo/contracts";
-import { isBotTemplateChanged } from "@rakazo/contracts";
-import { botTemplateApps, formatCron } from "@rakazo/core";
+import { COACH_TEMPLATE_ID, isBotTemplateChanged } from "@rakazo/contracts";
+import { botTemplateApps, formatCron, matchesCoachTemplate } from "@rakazo/core";
 import { cronLabels } from "@rakazo/i18n/cron";
 import {
   Button,
@@ -11,6 +11,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  Input,
   SectionHeading,
   Spinner,
 } from "@rakazo/ui-web";
@@ -22,6 +23,7 @@ import {
   ChevronDown,
   ChevronLeft,
   Clock,
+  Dumbbell,
   GitPullRequest,
   Inbox,
   LayoutTemplate,
@@ -42,6 +44,7 @@ const ICONS: Record<string, LucideIcon> = {
   "inbox-triage": Inbox,
   "pr-reviewer": GitPullRequest,
   "topic-watch": Telescope,
+  [COACH_TEMPLATE_ID]: Dumbbell,
 };
 
 function TemplateIcon({ id, large = false }: { id: string; large?: boolean }) {
@@ -80,6 +83,7 @@ export function BotTemplatesDialog({
   const cardId = useId();
   // Read afresh each time it opens: a template's bot may have been made or deleted since.
   const templates = useQuery({ ...queries.bots.templates.queryOptions(), staleTime: 0 });
+  const [search, setSearch] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const open = templates.data?.find((template) => template.id === openId);
 
@@ -107,9 +111,41 @@ export function BotTemplatesDialog({
           onChanged={() => void templates.refetch()}
         />
       );
+    const query = search.toLocaleLowerCase().trim();
+    const keywords = t`fitness, training, exercise, workout, nutrition, meal, food, calories, running, cardio, steps, health`;
+    const matches = templates.data.filter((template) => {
+      const { name, summary } = copy(template);
+      return (
+        `${name} ${summary}`.toLocaleLowerCase().includes(query) ||
+        matchesCoachTemplate(template.id, query, keywords)
+      );
+    });
+    // Coach is listed only in a Space no one else can open, so say where it is.
+    const coachElsewhere =
+      !templates.data.some(({ id }) => id === COACH_TEMPLATE_ID) &&
+      matchesCoachTemplate(COACH_TEMPLATE_ID, query, keywords);
     return (
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {templates.data.map((template, index) => {
+      <div className="grid grid-cols-1 gap-3 @lg:grid-cols-2">
+        <Input
+          className="@lg:col-span-2"
+          value={search}
+          maxLength={120}
+          aria-label={t`Search templates`}
+          placeholder={t`Search templates`}
+          type="search"
+          onChange={(event) => setSearch(event.currentTarget.value)}
+        />
+        {matches.length === 0 && query ? (
+          <div className="flex items-center justify-between gap-2 @lg:col-span-2">
+            <p className="text-body-sm text-muted-foreground">
+              {coachElsewhere
+                ? t`Coach is available in a private space.`
+                : t`No templates match your search.`}
+            </p>
+            <Button variant="ghost" onClick={() => setSearch("")}>{t`Clear search`}</Button>
+          </div>
+        ) : null}
+        {matches.map((template, index) => {
           const { name, summary, sample } = copy(template);
           const titleId = `${cardId}-${index}-title`;
           const summaryId = `${cardId}-${index}-summary`;
@@ -123,27 +159,29 @@ export function BotTemplatesDialog({
               onClick={() => setOpenId(template.id)}
               className={`flex min-w-0 flex-col gap-3 rounded-2xl border border-border/70 p-4 text-start focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${ROW_HOVER}`}
             >
-              <span className="flex min-w-0 items-center gap-3">
+              <span className="flex min-w-0 items-start gap-3">
                 <TemplateIcon id={template.id} />
                 <span className="min-w-0 flex-1">
                   <span
                     id={titleId}
-                    className="block truncate text-body-lg font-medium text-foreground"
+                    className="block wrap-break-word text-body-lg font-medium text-foreground"
                   >
                     {name}
                   </span>
                   <span
                     id={summaryId}
-                    className="block truncate text-body-sm text-muted-foreground"
+                    className="block wrap-break-word text-body-sm text-muted-foreground"
                   >
                     {summary}
                   </span>
                 </span>
               </span>
               {/* A glimpse of the example; the template's page shows all of it. */}
-              <span className="block h-40 overflow-hidden rounded-xl border border-border/60 bg-background px-3.5 py-2.5 text-body-sm mask-b-from-60%">
-                <ChatMarkdown>{sample}</ChatMarkdown>
-              </span>
+              <div className="mt-auto w-full overflow-hidden rounded-xl border border-border/60 bg-background">
+                <div className="h-40 overflow-hidden px-3.5 py-2.5 text-body-sm mask-b-from-75%">
+                  <ChatMarkdown>{sample}</ChatMarkdown>
+                </div>
+              </div>
             </button>
           );
         })}
@@ -159,12 +197,12 @@ export function BotTemplatesDialog({
       }}
     >
       <DialogContent
+        size="lg"
         showCloseButton={false}
         data-testid="bot-templates-dialog"
-        size="lg"
-        className="bg-card"
+        className="h-auto bg-dialog"
       >
-        <DialogHeader className="flex-row items-start justify-between px-8 pt-7">
+        <DialogHeader className="shrink-0 flex-row items-center justify-between px-4 pt-4 sm:px-8 sm:pt-6">
           <DialogTitle className="text-heading2 text-foreground">
             <Trans>Bot templates</Trans>
           </DialogTitle>
@@ -174,7 +212,9 @@ export function BotTemplatesDialog({
             <X />
           </DialogClose>
         </DialogHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto px-8 pt-5 pb-8">{content()}</div>
+        <div className="@container min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-4 sm:px-8 sm:pb-6">
+          {content()}
+        </div>
       </DialogContent>
     </Dialog>
   );
@@ -272,7 +312,7 @@ function TemplateDetail({
         <TemplateIcon id={template.id} large />
         <div className="min-w-0 flex-1 pt-1">
           <h2 className="truncate text-heading2 font-semibold text-foreground">{name}</h2>
-          <p className="truncate text-body text-muted-foreground">{summary}</p>
+          <p className="text-body text-muted-foreground">{summary}</p>
         </div>
         <div className="shrink-0 pt-2">
           {template.botId ? (
@@ -281,7 +321,7 @@ function TemplateDetail({
               disabled={pending}
               onClick={() => open.run({ botId: template.botId! })}
             >
-              <Trans>Open</Trans>
+              {template.id === COACH_TEMPLATE_ID ? <Trans>Open Coach</Trans> : <Trans>Open</Trans>}
             </Button>
           ) : (
             <Button
@@ -290,7 +330,13 @@ function TemplateDetail({
               disabled={pending}
               onClick={() => open.run({ create: true })}
             >
-              {pending ? <Trans>Creating…</Trans> : <Trans>Create bot</Trans>}
+              {pending ? (
+                <Trans>Creating…</Trans>
+              ) : template.id === COACH_TEMPLATE_ID ? (
+                <Trans>Create Coach</Trans>
+              ) : (
+                <Trans>Create bot</Trans>
+              )}
             </Button>
           )}
         </div>
@@ -299,6 +345,9 @@ function TemplateDetail({
       {error ? <ErrorNotice error={error} /> : null}
 
       <Sample text={sample} />
+      {template.id === COACH_TEMPLATE_ID ? (
+        <p className="text-body-sm text-muted-foreground">{t`Only you can open Coach in this Space.`}</p>
+      ) : null}
 
       <section className="space-y-2">
         <SectionHeading className="px-1">

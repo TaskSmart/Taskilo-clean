@@ -1,12 +1,8 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+import { useNewBotLook } from "@rakazo/chat-ui/hooks";
 import type { BotAvatarSet } from "@rakazo/contracts";
 import { BOT_NAME_MAX_LENGTH } from "@rakazo/contracts";
-import {
-  newBotLook,
-  newBotLookInput,
-  newBotPreviewIdentity,
-  ORGANIC_PREVIEW_IDENTITIES,
-} from "@rakazo/core";
+import type { NewBotLook } from "@rakazo/core";
 import {
   BotAvatar,
   Button,
@@ -23,22 +19,18 @@ import type { RpcClient } from "../../../lib/query/rpc";
 import { errorText } from "../../../lib/query/user-error";
 import { BotLookPicker } from "./avatar-studio-popover";
 
-export interface CreateBotDialogInput {
+export interface CreateBotDialogInput extends NewBotLook {
   name: string;
-  color: string;
-  /** Reserve the logo preview's persistent seed through creation and retries. */
-  id?: string;
-  /** The organic family the preview drew; omitted when a studio shape is picked. */
-  avatarFamily?: number;
+  chosenAvatarSet?: BotAvatarSet;
 }
 
 /** Mounted only while open; the parent unmounts it from `onCancel` or after `onCreate`. */
 export function CreateBotDialog({
-  avatarSet,
+  avatarSet: accountSet,
   onCancel,
   onCreate,
 }: {
-  /** The account's set: the server gives it to the new bot, so the preview draws it too. */
+  /** The initial family until a look is chosen for this bot. */
   avatarSet: BotAvatarSet;
   onCancel: () => void;
   onCreate: (input: CreateBotDialogInput, client: RpcClient) => Promise<void>;
@@ -46,8 +38,7 @@ export function CreateBotDialog({
   const { t } = useLingui();
   const nameRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
-  const [look, setLook] = useState(newBotLook);
-  const identity = newBotPreviewIdentity(avatarSet, look);
+  const { input: look, avatarSet, beat, chooseSet, chooseColor } = useNewBotLook(accountSet);
   // Creating the bot closes this dialog, so a success keeps it held.
   const save = useSave({ save: onCreate, closesScreen: true });
   const submitting = save.pending;
@@ -56,7 +47,7 @@ export function CreateBotDialog({
 
   function create() {
     if (!trimmed || submitting) return;
-    save.run({ name: trimmed, ...newBotLookInput(avatarSet, look) });
+    save.run({ name: trimmed, ...look });
   }
 
   return (
@@ -86,7 +77,13 @@ export function CreateBotDialog({
             </DialogTitle>
           </DialogHeader>
           <div className="flex justify-center py-2">
-            <BotAvatar color={look.color} identity={identity} size={96} avatarSet={avatarSet} />
+            <BotAvatar
+              color={look.color}
+              identity={look.id}
+              size={96}
+              avatarSet={avatarSet}
+              previewReplyBeat={beat}
+            />
           </div>
           <Input
             ref={nameRef}
@@ -106,15 +103,14 @@ export function CreateBotDialog({
               {error}
             </p>
           ) : null}
-          <BotLookPicker
-            value={look.color}
-            identity={identity}
-            organicIdentities={ORGANIC_PREVIEW_IDENTITIES}
-            avatarSet={avatarSet}
-            onChange={(color, picked) => {
-              setLook((current) => ({ ...current, color, identity: picked ?? current.identity }));
-            }}
-          />
+          <fieldset disabled={submitting}>
+            <BotLookPicker
+              value={look.color}
+              avatarSet={avatarSet}
+              onAvatarSetChange={chooseSet}
+              onChange={chooseColor}
+            />
+          </fieldset>
           <DialogFooter>
             <Button type="button" variant="outline" disabled={submitting} onClick={onCancel}>
               <Trans>Cancel</Trans>

@@ -5,7 +5,11 @@
   "type": "module",
   "exports": {
     "./app": "./src/app.ts",
-    "./test-meeting-media": "./src/meetings/media/meeting-media.test-support.ts"
+    "./test-meeting-media": "./src/meetings/media/meeting-media.test-support.ts",
+    "./client-ip": "./src/http/client-ip.ts",
+    "./plugin-submissions": "./src/integrations/plugin-submissions.ts",
+    "./user-device-gateway": "./src/user-device-gateway.ts",
+    "./user-devices": "./src/auth/user-devices.ts"
   },
   "scripts": {
     "dev": "node ../../scripts/dev-watch.mjs src/index.ts",
@@ -19,10 +23,11 @@
     "content-encryption": "tsx src/cli/content-encryption.ts",
     "home-storage": "tsx src/cli/home-storage.ts",
     "shared-storage": "tsx src/cli/shared-storage.ts",
-    "wrap-env": "tsx src/cli/wrap-env.ts"
+    "wrap-env": "tsx src/cli/wrap-env.ts",
+    "content:encryption": "tsx src/cli/content-encryption.ts"
   },
   "dependencies": {
-    "@hono/node-server": "2.1.6",
+    "@hono/node-server": "2.1.11",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@orpc/server": "1.16.2",
     "@rakazo/adapter-kit": "workspace:*",
@@ -35,7 +40,7 @@
     "@rakazo/memory": "workspace:*",
     "@rakazo/page-kit": "workspace:*",
     "fflate": "0.8.3",
-    "hono": "4.13.17",
+    "hono": "4.13.24",
     "mermaid": "11.17.2",
     "tsx": "4.23.15",
     "zod": "4.6.7"

@@ -16,16 +16,24 @@ import type {
   PageBrowserResult,
   SandboxProvider,
 } from "@rakazo/adapter-kit";
+
 import { SandboxRequestRejectedError } from "@rakazo/adapter-kit";
+
 import { getLogger } from "@rakazo/logging";
+
 import type { FakeBrowserProviderOptions } from "../../browser/fake-browser.js";
+
 import { FakeBrowserProvider } from "../../browser/fake-browser.js";
+
 import { PAGE_BROWSER_TIMED_OUT } from "./computer-screens.js";
+
 import { logPageBrowserFailure } from "./page-browser-failure.js";
 
 const DETACHED_MESSAGE = "Page browser is not attached to this computer's Chrome.";
+
 /** What a routed sandbox answers when the computer's provider has no page browser. */
 const UNAVAILABLE_MESSAGE = "Page browser is unavailable on this computer.";
+
 /** What the helper reports, in place of a purchase, when it could not read the page at all. */
 const UNREADABLE_REASON = "unreadable";
 
@@ -68,7 +76,9 @@ export type LivePageBrowserDriver = (
  */
 export class ComputerBrowserProvider implements BrowserProvider {
   private readonly fake: FakeBrowserProvider;
+
   private readonly sandbox?: SandboxProvider;
+
   private readonly liveDriver?: LivePageBrowserDriver;
 
   constructor(
@@ -109,7 +119,11 @@ export class ComputerBrowserProvider implements BrowserProvider {
     }
     const live = await this.runLive(
       computer,
-      { command: "navigate", url: request.url, downloads: request.downloads },
+      {
+        command: "navigate",
+        url: request.url,
+        ...(request.downloads ? { downloads: request.downloads } : {}),
+      },
       context,
     );
     if (live?.ok !== true || live.fallback === "computer_act") {
@@ -118,21 +132,27 @@ export class ComputerBrowserProvider implements BrowserProvider {
         title: "",
         fallback: "computer_act",
         error: live?.error || DETACHED_MESSAGE,
-        ...pageNotice(live),
+        note: typeof live?.note === "string" ? live.note : undefined,
+        downloads: live?.downloads,
+        dialog: live?.dialog,
+        loading: live?.loading,
+        tree: typeof live?.tree === "string" ? live.tree : undefined,
+        elements: Array.isArray(live?.elements) ? live.elements : undefined,
       };
     }
-    // The page comes with the navigation when the helper could read it in time.
-    const page =
-      typeof live.tree === "string" && Array.isArray(live.elements)
-        ? { tree: live.tree, elements: live.elements }
-        : {};
     return {
       url: typeof live.url === "string" ? live.url : request.url,
       title: typeof live.title === "string" ? live.title : "",
-      ...page,
-      ...(page.tree !== undefined && live.loading === true ? { loading: true } : {}),
-      ...downloadsOf(live),
-      ...pageNotice(live),
+      note: typeof live.note === "string" ? live.note : undefined,
+      downloads: live.downloads,
+      dialog: live.dialog,
+      ...(typeof live.tree === "string" && Array.isArray(live.elements)
+        ? {
+            tree: live.tree,
+            elements: live.elements,
+            ...(live.loading === true ? { loading: true } : {}),
+          }
+        : {}),
     };
   }
 
@@ -149,7 +169,7 @@ export class ComputerBrowserProvider implements BrowserProvider {
       {
         command: "snapshot",
         ...(request.query ? { query: request.query } : {}),
-        downloads: request.downloads,
+        ...(request.downloads ? { downloads: request.downloads } : {}),
       },
       context,
     );
@@ -161,19 +181,22 @@ export class ComputerBrowserProvider implements BrowserProvider {
         elements: [],
         fallback: "computer_act",
         error: live?.error || DETACHED_MESSAGE,
-        ...downloadsOf(live),
-        ...pageNotice(live),
+        note: typeof live?.note === "string" ? live.note : undefined,
+        downloads: live?.downloads,
+        dialog: live?.dialog,
+        loading: live?.loading,
       };
     }
     const elements = Array.isArray(live.elements) ? live.elements : [];
     return {
       url: typeof live.url === "string" ? live.url : "",
       title: typeof live.title === "string" ? live.title : "",
+      note: typeof live.note === "string" ? live.note : undefined,
+      downloads: live.downloads,
+      dialog: live.dialog,
+      ...(live.loading === true ? { loading: true } : {}),
       tree: typeof live.tree === "string" ? live.tree : formatTree(elements),
       elements,
-      ...(live.loading === true ? { loading: true } : {}),
-      ...downloadsOf(live),
-      ...pageNotice(live),
     };
   }
 
@@ -185,25 +208,53 @@ export class ComputerBrowserProvider implements BrowserProvider {
     if (this.canUseInProcess(computer)) {
       return this.fake.act(computer, request, context);
     }
+    // Older helpers ignore field restrictions. Check before sending any part of the batch.
+    if (
+      request.actions.some(
+        (step) =>
+          (step.kind === "fill" || step.kind === "type") &&
+          (step.field === "password" || step.field === "code"),
+      )
+    ) {
+      const check = await this.runLive(computer, { command: "snapshot" }, context);
+      if (check.ok !== true || check.fallback || check.protectedLoginFields !== true) {
+        return {
+          ok: false,
+          completed: 0,
+          uncertain: false,
+          url: "",
+          title: "",
+          error:
+            "This computer cannot confirm protected login fields. Update the computer before filling a saved login.",
+        };
+      }
+    }
     const live = await this.runLive(
       computer,
-      { command: "act", actions: request.actions, downloads: request.downloads },
+      {
+        command: "act",
+        actions: request.actions,
+        ...(request.downloads ? { downloads: request.downloads } : {}),
+      },
       context,
     );
-    const elements = Array.isArray(live?.elements) ? live.elements : undefined;
-    // The helper refused a step before changing the page: settled, and fixable without desktop tools.
     if (live?.ok === false && live.uncertain === false && live.fallback === undefined) {
-      // A page snapshot sent with the refusal is kept, so the bot can pick the right field.
-      const tree =
-        typeof live.tree === "string" ? live.tree : elements ? formatTree(elements) : undefined;
+      const elements = Array.isArray(live.elements) ? live.elements : undefined;
       return {
         ok: false,
         completed: typeof live.completed === "number" ? live.completed : 0,
         uncertain: false,
         url: typeof live.url === "string" ? live.url : "",
         title: typeof live.title === "string" ? live.title : "",
-        ...(tree !== undefined ? { tree, elements } : {}),
-        ...downloadsOf(live),
+        ...(typeof live.tree === "string"
+          ? { tree: live.tree }
+          : elements
+            ? { tree: formatTree(elements) }
+            : {}),
+        ...(elements ? { elements } : {}),
+        downloads: live.downloads,
+        ...(typeof live.note === "string" ? { note: live.note } : {}),
+        ...(live.dialog ? { dialog: live.dialog } : {}),
         error: live.error || DETACHED_MESSAGE,
       };
     }
@@ -214,26 +265,28 @@ export class ComputerBrowserProvider implements BrowserProvider {
         uncertain: live?.uncertain ?? true,
         url: typeof live?.url === "string" ? live.url : "",
         title: typeof live?.title === "string" ? live.title : "",
-        // A step that stopped partway, such as typing, still shows the page as it was left.
-        ...(elements
-          ? { tree: typeof live?.tree === "string" ? live.tree : formatTree(elements), elements }
-          : {}),
-        ...downloadsOf(live),
+        note: typeof live?.note === "string" ? live.note : undefined,
+        tree: typeof live?.tree === "string" ? live.tree : undefined,
+        elements: Array.isArray(live?.elements) ? live.elements : undefined,
         fallback: "computer_act",
         error: live?.error || DETACHED_MESSAGE,
-        ...pageNotice(live),
+        downloads: live?.downloads,
+        dialog: live?.dialog,
+        loading: live?.loading,
       };
     }
+    const elements = Array.isArray(live.elements) ? live.elements : undefined;
     return {
       ok: true,
       completed: typeof live.completed === "number" ? live.completed : request.actions.length,
       url: typeof live.url === "string" ? live.url : "",
       title: typeof live.title === "string" ? live.title : "",
+      note: typeof live.note === "string" ? live.note : undefined,
+      downloads: live.downloads,
+      dialog: live.dialog,
+      ...(live.loading === true ? { loading: true } : {}),
       tree: typeof live.tree === "string" ? live.tree : elements ? formatTree(elements) : undefined,
       elements,
-      ...(live.loading === true ? { loading: true } : {}),
-      ...downloadsOf(live),
-      ...pageNotice(live),
     };
   }
 
@@ -371,19 +424,6 @@ export class ComputerBrowserProvider implements BrowserProvider {
 function unreadable(error: unknown): never {
   getLogger().warn("purchase check failed", { error });
   throw new Error("The purchase check could not read the page.");
-}
-
-/** Files the call's page downloaded, which the helper lists even when a later step failed. */
-function downloadsOf(live: LivePayload | undefined) {
-  return Array.isArray(live?.downloads) ? { downloads: live.downloads } : {};
-}
-
-/** What the helper reports about the page beyond its contents: a closed alert, or a dialog still open. */
-function pageNotice(live: LivePayload | undefined): { note?: string; dialog?: string } {
-  return {
-    ...(typeof live?.note === "string" ? { note: live.note } : {}),
-    ...(typeof live?.dialog === "string" ? { dialog: live.dialog } : {}),
-  };
 }
 
 function formatTree(elements: BrowserSnapshotNode[]): string {

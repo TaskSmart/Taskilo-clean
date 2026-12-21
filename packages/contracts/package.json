@@ -5,6 +5,7 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
+    "./local-agent": "./src/local-agent.ts",
     ".": {
       "types": "./src/index.ts",
       "development": "./src/index.ts",

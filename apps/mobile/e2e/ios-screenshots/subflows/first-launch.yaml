@@ -1,4 +1,4 @@
-appId: com.rakazo.app
+appId: ai.taskilo.app
 ---
 # A link left from building the app can leave iOS asking to open it.
 - tapOn:
@@ -9,10 +9,10 @@ appId: com.rakazo.app
     stopApp: true
 # The first bundle can take a few minutes to build.
 - extendedWaitUntil:
-    visible: "Sign up for Rakazo|Sign in to Rakazo|Account|Settings|.*How did you hear about us.*"
+    visible: "Sign in to Taskilo|Continue to Taskilo|Account|Settings|.*How did you hear about us.*"
     timeout: 300000
 # A fresh simulator asks before opening the app's first link; answer it once for every flow.
-- openLink: "rakazo:///"
+- openLink: "taskilo:///"
 - tapOn:
     text: "Open"
     optional: true

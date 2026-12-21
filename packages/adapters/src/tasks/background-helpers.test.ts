@@ -1,18 +1,29 @@
 import { runContinueJob } from "@rakazo/adapter-kit";
-import { settleRunSubagents } from "@rakazo/core";
+import { BACKGROUND_HELPER_TRIGGER } from "@rakazo/core";
 import type * as Db from "@rakazo/db";
-import { appendEventInTransaction, createThreadMessageInTransaction } from "@rakazo/db";
+import {
+  appendEventInTransaction,
+  createThreadMessageInTransaction,
+  THREAD_LOCK_TRANSACTION_OPTIONS,
+} from "@rakazo/db";
+
 import { describe, expect, it, vi } from "vitest";
+
 import type { RunContext } from "../runs/assembly/run-context.js";
+
 import type { ToolCall } from "../runs/tools/run-tool-gate.js";
+
 import { messagingTools } from "../runs/tools/run-tools-messaging.js";
+
 import { fleetTools } from "../tools/builtin-fleet.tool-definition.js";
+
 import { returnHelperOutcome, startBackgroundHelper } from "./background-helpers.js";
+
 import { startedNote } from "./background-helpers.prompt.js";
 
 vi.mock("@rakazo/db", async (original) => ({
   ...(await original<typeof Db>()),
-  assertRunCanWriteHistory: vi.fn(async () => undefined),
+
   createThreadMessageInTransaction: vi.fn(async () => ({ id: "card" })),
   appendEventInTransaction: vi.fn(async () => ({ seq: 7 })),
 }));
@@ -59,12 +70,22 @@ function harness(
   const tx = {
     $queryRaw: vi.fn(async () => []),
     message: {
-      findMany: vi.fn(async (_args: unknown): Promise<{ id: string; blocks: unknown[] }[]> => []),
+      findMany: vi.fn(
+        async (
+          _args: unknown,
+        ): Promise<
+          {
+            id: string;
+            blocks: unknown[];
+          }[]
+        > => [],
+      ),
     },
     thread: { create: vi.fn(async () => ({ id: "helper-thread" })) },
     task: { create: vi.fn(async () => ({ id: "helper-task" })) },
     run: {
-      findFirst: vi.fn(async () => null),
+      findUnique: vi.fn(async () => ({ status: "running", leaseOwner: "worker", leaseFence: 7 })),
+      findFirst: vi.fn(async (): Promise<{ id: string } | null> => null),
       count: vi.fn(async () => 0),
       create: createRun,
     },
@@ -72,16 +93,28 @@ function harness(
   const prisma = {
     $transaction: vi.fn(async (work: (client: typeof tx) => Promise<unknown>) => work(tx)),
     userModelCredential: {
-      findMany: vi.fn(async (args?: { where?: { provider?: unknown } }) => {
-        const ids = providerIds(args?.where?.provider);
-        if (!ids) return credentials;
-        return credentials.filter((row) => ids.includes(row.provider));
-      }),
-      findFirst: vi.fn(async (args?: { where?: { provider?: unknown } }) => {
-        const ids = providerIds(args?.where?.provider);
-        if (!ids) return credentials[0] ?? null;
-        return credentials.find((row) => ids.includes(row.provider)) ?? null;
-      }),
+      findMany: vi.fn(
+        async (args?: {
+          where?: {
+            provider?: unknown;
+          };
+        }) => {
+          const ids = providerIds(args?.where?.provider);
+          if (!ids) return credentials;
+          return credentials.filter((row) => ids.includes(row.provider));
+        },
+      ),
+      findFirst: vi.fn(
+        async (args?: {
+          where?: {
+            provider?: unknown;
+          };
+        }) => {
+          const ids = providerIds(args?.where?.provider);
+          if (!ids) return credentials[0] ?? null;
+          return credentials.find((row) => ids.includes(row.provider)) ?? null;
+        },
+      ),
     },
     userModelPreference: {
       findMany: vi.fn(async () => []),
@@ -89,14 +122,21 @@ function harness(
     },
     secret: {
       findMany: vi.fn(async () => secrets),
-      findFirst: vi.fn(async (args?: { where?: { id?: string } }) => {
-        return secrets.find((secret) => secret.id === args?.where?.id) ?? null;
-      }),
+      findFirst: vi.fn(
+        async (args?: {
+          where?: {
+            id?: string;
+          };
+        }) => {
+          return secrets.find((secret) => secret.id === args?.where?.id) ?? null;
+        },
+      ),
     },
   };
   const enqueue = vi.fn(async () => undefined);
   const ctx = {
     deps: {
+      runLease: { runId: "run-1", owner: "worker", fence: 7 },
       prisma,
       events: { notify: vi.fn(async () => undefined) },
       jobs: { enqueue },
@@ -122,7 +162,7 @@ describe("starting a background helper", () => {
     expect(h.createRun).toHaveBeenCalledWith({
       data: expect.objectContaining({
         threadId: "helper-thread",
-        trigger: "helper",
+        trigger: BACKGROUND_HELPER_TRIGGER,
         sourceMessageId: "card",
         status: "queued",
       }),
@@ -131,9 +171,10 @@ describe("starting a background helper", () => {
     expect(h.createRun.mock.calls[0]?.[0]).not.toHaveProperty("data.modelPinned");
     expect(h.enqueue).toHaveBeenCalledExactlyOnceWith(runContinueJob("helper-run"));
     // It takes the chat's lock, which a snapshot read can hold for a while.
-    expect(h.prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
-      timeout: 20_000,
-    });
+    expect(h.prisma.$transaction).toHaveBeenCalledWith(
+      expect.any(Function),
+      THREAD_LOCK_TRANSACTION_OPTIONS,
+    );
   });
 
   it("preserves the source user's attachments on the independent run", async () => {
@@ -181,7 +222,8 @@ describe("starting a background helper", () => {
     const [, event] = vi.mocked(appendEventInTransaction).mock.lastCall!;
     // The turn's run.completed settles that turn's helper cards on every live client.
     const card = { id: "card", runId: input.runId, blocks: input.blocks };
-    expect(settleRunSubagents([card], h.ctx.runId)).toEqual([card]);
+    expect(card.runId).toBeUndefined();
+    expect(card.blocks).toEqual([expect.objectContaining({ background: true, status: "running" })]);
     expect(event.runId).toBeUndefined();
   });
 
@@ -215,13 +257,19 @@ describe("starting a background helper", () => {
 
   it("inherits a model explicitly pinned on the parent run", async () => {
     const h = harness();
-    Object.assign(h.ctx.run, { modelPinned: true, modelProvider: "fixture", modelId: "pinned" });
+    Object.assign(h.ctx.run, {
+      modelPinned: true,
+      modelProvider: "fixture",
+      modelId: "pinned",
+      modelCredentialId: "parent-connection",
+    });
     await startBackgroundHelper(h.ctx, START);
     expect(h.createRun).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           modelProvider: "fixture",
           modelId: "pinned",
+          modelCredentialId: "parent-connection",
           modelPinned: true,
         }),
       }),
@@ -351,18 +399,26 @@ describe("returning a helper's outcome", () => {
       $queryRaw: vi.fn(async () => []),
       run: { updateMany: vi.fn(async () => ({ count: 0 })) },
     };
+
     const prisma = {
       message: { findUnique: vi.fn(async () => ({ threadId: "chat" })) },
       $transaction: vi.fn(async (work: (client: typeof tx) => Promise<unknown>) => work(tx)),
     };
+
     const run = { id: "helper-run", spaceId: "space", botId: "bot", userId: "user" };
+
     await returnHelperOutcome(
       { prisma, events: { notify: vi.fn() } } as never,
       { ...run, sourceMessageId: "card" },
       { status: "completed", text: "done" },
     );
+
     expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
-    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 20_000 });
+
+    expect(prisma.$transaction).toHaveBeenCalledWith(
+      expect.any(Function),
+      THREAD_LOCK_TRANSACTION_OPTIONS,
+    );
   });
 });
 
@@ -421,7 +477,6 @@ describe("passing a helper's result back in a shared space", () => {
     );
     return { returned, createRun, enqueue };
   }
-
   it("returns attached files to the conversation under the result run", async () => {
     const file = {
       kind: "file",
@@ -437,7 +492,6 @@ describe("passing a helper's result back in a shared space", () => {
       expect.objectContaining({ threadId: "chat", runId: "wake", blocks: [file] }),
     );
   });
-
   it("brings it back for a member who did not make the bot, as their own turn", async () => {
     const h = shared();
     await h.returned;
@@ -452,7 +506,6 @@ describe("passing a helper's result back in a shared space", () => {
     });
     expect(h.enqueue).toHaveBeenCalledExactlyOnceWith(runContinueJob("wake"));
   });
-
   it.each([
     ["the member has left the space", { member: false }],
     ["the bot is archived", { archived: true }],
@@ -461,5 +514,33 @@ describe("passing a helper's result back in a shared space", () => {
     await h.returned;
     expect(h.createRun).not.toHaveBeenCalled();
     expect(h.enqueue).not.toHaveBeenCalled();
+  });
+});
+
+describe("helper admission durability", () => {
+  it("refuses a fifth helper before creating a card", async () => {
+    const h = harness();
+    h.tx.run.count.mockResolvedValue(4);
+    expect(await startBackgroundHelper(h.ctx, START)).toMatchObject({
+      error: expect.stringContaining("already working"),
+    });
+    expect(h.createRun).not.toHaveBeenCalled();
+  });
+  it("replays the same effect without creating a second run", async () => {
+    const h = harness();
+    h.tx.run.findFirst.mockResolvedValue({ id: "helper-run" });
+    expect(await startBackgroundHelper(h.ctx, START)).toMatchObject({ ok: true });
+    expect(h.createRun).not.toHaveBeenCalled();
+    expect(h.enqueue).not.toHaveBeenCalled();
+  });
+  it("rejects a worker whose parent lease was lost", async () => {
+    const h = harness();
+    h.tx.run.findUnique.mockResolvedValue({
+      status: "running",
+      leaseOwner: "replacement",
+      leaseFence: 8,
+    });
+    await expect(startBackgroundHelper(h.ctx, START)).rejects.toThrow();
+    expect(h.createRun).not.toHaveBeenCalled();
   });
 });

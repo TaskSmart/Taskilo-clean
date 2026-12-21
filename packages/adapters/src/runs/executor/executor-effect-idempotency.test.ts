@@ -5,15 +5,22 @@ import type {
   MemoryReadRequest,
   MemorySnapshot,
 } from "@rakazo/adapter-kit";
+
 import { MemoryRevisionConflictError, TransientModelError } from "@rakazo/adapter-kit";
+
 import {
   legacyScopedToolEffectIdempotencyKey,
   toolEffectIdempotencyKey,
 } from "@rakazo/core/node/approval-effect-key";
+
 import { describe, expect, it, vi } from "vitest";
+
 import type * as AutoReviewModule from "../../approvals/auto-review.js";
+
 import type * as ComputerLifecycleModule from "../../computers/computer-lifecycle.js";
+
 import { FakeMediaGenerationProvider } from "../../media/media-generation-provider.js";
+
 import { createRunExecutor } from "./executor.js";
 
 vi.mock("../../computers/computer-lifecycle.js", async (importOriginal) => ({
@@ -22,7 +29,11 @@ vi.mock("../../computers/computer-lifecycle.js", async (importOriginal) => ({
   waitForRunComputerLease: async () => null,
   acquireDedicatedScreenLeaseFence: async (
     _prisma: unknown,
-    input: { computerId: string; botId: string; runId: string },
+    input: {
+      computerId: string;
+      botId: string;
+      runId: string;
+    },
   ) => ({ ...input, fence: 7 }),
   provisionComputer: async () => ({ id: "computer-1", kind: "desktop" }),
 }));
@@ -56,7 +67,12 @@ function fixture(runId = "run-1") {
   const effects: Effect[] = [];
   const results: unknown[] = [];
   const media = new FakeMediaGenerationProvider();
-  const artifactRows: Array<{ id: string; name: string; mimeType: string; size: number }> = [];
+  const artifactRows: Array<{
+    id: string;
+    name: string;
+    mimeType: string;
+    size: number;
+  }> = [];
   const artifactPut = vi.fn();
   const messageCreate = vi.fn(async ({ data }: { data: unknown }) => ({
     id: "message-1",
@@ -91,33 +107,56 @@ function fixture(runId = "run-1") {
       async ({
         where,
       }: {
-        where: { runId?: string; kind?: string; request?: { equals: string } };
+        where: {
+          runId?: string;
+          kind?: string;
+          request?: {
+            equals: string;
+          };
+        };
       }) =>
         effects.find(
           (effect) =>
             (!where.runId || effect.runId === where.runId) &&
             (!where.kind || effect.kind === where.kind) &&
             (!where.request ||
-              (effect.request as { executionId?: string }).executionId === where.request.equals),
+              (
+                effect.request as {
+                  executionId?: string;
+                }
+              ).executionId === where.request.equals),
         ) ?? null,
     ),
     findMany: vi.fn(
       async ({
         where,
       }: {
-        where?: { id?: string; spaceId?: string; runId?: string; status?: string; kind?: string };
+        where?: {
+          id?: { in: string[] };
+          spaceId?: string;
+          runId?: string;
+          status?: string;
+          kind?: string;
+        };
       } = {}) =>
         effects.filter((effect) => {
           if (where?.status && effect.status !== where.status) return false;
           if (where?.kind && effect.kind !== where.kind) return false;
           if (where?.spaceId && effect.spaceId !== where.spaceId) return false;
           if (where?.runId && effect.runId && effect.runId !== where.runId) return false;
-          if (where?.id && effect.id !== where.id) return false;
+          if (where?.id && !where.id.in.includes(effect.id)) return false;
           return true;
         }),
     ),
     findUnique: vi.fn(
-      async ({ where }: { where: { id?: string; idempotencyKey?: string } }) =>
+      async ({
+        where,
+      }: {
+        where: {
+          id?: string;
+          idempotencyKey?: string;
+        };
+      }) =>
         effects.find((effect) =>
           where.id ? effect.id === where.id : effect.idempotencyKey === where.idempotencyKey,
         ) ?? null,
@@ -127,15 +166,32 @@ function fixture(runId = "run-1") {
       effects.push(effect);
       return { ...effect };
     }),
-    update: vi.fn(async ({ where, data }: { where: { id: string }; data: Partial<Effect> }) => {
-      Object.assign(effects.find((effect) => effect.id === where.id)!, data);
-    }),
+    update: vi.fn(
+      async ({
+        where,
+        data,
+      }: {
+        where: {
+          id: string;
+        };
+        data: Partial<Effect>;
+      }) => {
+        Object.assign(effects.find((effect) => effect.id === where.id)!, data);
+      },
+    ),
     updateMany: vi.fn(
       async ({
         where,
         data,
       }: {
-        where: { id: string; status?: string | { not: string } };
+        where: {
+          id: string;
+          status?:
+            | string
+            | {
+                not: string;
+              };
+        };
         data: Partial<Effect>;
       }) => {
         const effect = effects.find(
@@ -153,12 +209,23 @@ function fixture(runId = "run-1") {
     ),
   };
   const prisma = {
-    space: { findUnique: vi.fn(async () => null) },
-    spaceMember: { findUnique: vi.fn(async () => ({ id: "member-1" })) },
+    computer: { findUnique: vi.fn(async () => ({ controlHolder: "none", controlRunId: null })) },
+    space: {
+      findUnique: vi.fn(async () => null),
+      findMany: vi.fn(async () => [{ id: run.spaceId, deletingAt: null, deletionClaimId: null }]),
+    },
+    spaceMember: {
+      findFirst: vi.fn(async () => ({ id: "member-1", organizationId: "org-1" })),
+      findUnique: vi.fn(async () => ({ id: "member-1" })),
+    },
     $transaction: vi.fn(async (write: (tx: unknown) => unknown) => write(prisma)),
     $executeRaw: vi.fn(async () => 0),
+    $rowSecurityBypassKey: () => "test-only",
     $queryRaw: vi.fn(async () => []),
-    user: { findUnique: vi.fn(async () => null) },
+    user: {
+      findFirst: vi.fn(async () => ({ id: run.userId })),
+      findUnique: vi.fn(async () => null),
+    },
     run: {
       findUnique: vi.fn(async () => run),
       findUniqueOrThrow: vi.fn(async () => run),
@@ -169,6 +236,7 @@ function fixture(runId = "run-1") {
     },
     chatGroup: { findMany: vi.fn(async () => []) },
     bot: {
+      findFirst: vi.fn(async () => ({ id: run.botId })),
       findUniqueOrThrow: vi.fn(async () => ({
         id: run.botId,
         name: "Assistant",
@@ -180,6 +248,7 @@ function fixture(runId = "run-1") {
       findMany: vi.fn(async () => []),
     },
     attempt: {
+      findMany: vi.fn(async () => []),
       create: vi.fn(async () => ({ id: "attempt-1" })),
       update: vi.fn(),
       updateMany: vi.fn(async () => ({ count: 1 })),
@@ -189,6 +258,8 @@ function fixture(runId = "run-1") {
       findFirst: vi.fn(async () => null),
     },
     thread: {
+      findFirst: vi.fn(async () => ({ groupId: null })),
+      updateMany: vi.fn(async () => ({ count: 1 })),
       findUniqueOrThrow: vi.fn(async () => ({ id: run.threadId, groupId: null })),
       update: vi.fn(async () => ({ nextMessageSeq: 2, nextEventSeq: 2 })),
     },
@@ -196,8 +267,13 @@ function fixture(runId = "run-1") {
     event: { create: vi.fn(async () => ({ seq: 1 })) },
     artifact: {
       findFirst: vi.fn(
-        async ({ where }: { where: { id: string } }) =>
-          artifactRows.find((row) => row.id === where.id) ?? null,
+        async ({
+          where,
+        }: {
+          where: {
+            id: string;
+          };
+        }) => artifactRows.find((row) => row.id === where.id) ?? null,
       ),
     },
     task: {
@@ -246,7 +322,12 @@ function fixture(runId = "run-1") {
       ),
     },
     spaceSettingOverride: { findUnique: async () => null },
-    userActionApprovalRule: { findMany: vi.fn(async () => []) },
+    // The owner authorized memory writes. Exercise deduplication after the approval gate.
+    userActionApprovalRule: {
+      findMany: vi.fn(async () => [
+        { effect: "always_allow", matchKind: "tool", matchValue: "remember" },
+      ]),
+    },
     userActionAutoReviewPreference: { findUnique: vi.fn(async () => ({ enabled: false })) },
     externalEffect,
   };
@@ -302,7 +383,6 @@ function fixture(runId = "run-1") {
     jobs: { enqueue },
     secrets: [],
   } as unknown as Parameters<typeof createRunExecutor>[0]);
-
   return {
     effects,
     enqueue,
@@ -339,7 +419,6 @@ describe("retrying a failed typed reply", () => {
       expect.objectContaining({ outcome: "failed", retryable: true }),
     );
   });
-
   it("does not offer a fresh reply after a tool has already written data", async () => {
     const f = fixture();
     f.setCalls([
@@ -412,6 +491,7 @@ describe("mutating tool effect idempotency keys", () => {
       else expect(f.messageCreate).not.toHaveBeenCalled();
     },
   );
+
   it("keys a new video job by the stable approved effect instead of the model call ID", async () => {
     const f = fixture("run-media-submit");
     const args = { prompt: "create a landscape" };
@@ -433,6 +513,7 @@ describe("mutating tool effect idempotency keys", () => {
     ).toMatchObject({ executionId: "wrapper" });
     expect(f.results[0]).toMatchObject({ status: "queued" });
   });
+
   it("leaves a queued video to background delivery when the run ends before it finishes", async () => {
     const f = fixture("run-video-handoff");
     const args = { prompt: "a landscape" };
@@ -454,6 +535,7 @@ describe("mutating tool effect idempotency keys", () => {
       expect.objectContaining({ name: "media.poll", payload: { jobId: job?.id } }),
     );
   });
+
   it("keeps interrupted media with no saved result uncertain instead of submitting again", async () => {
     const f = fixture("run-unknown-media");
     const args = { prompt: "create a landscape" };
@@ -472,6 +554,7 @@ describe("mutating tool effect idempotency keys", () => {
     expect(f.results[0]).toMatchObject({ uncertain: true });
     expect(submit).not.toHaveBeenCalled();
   });
+
   it("executes different tools that share a reused provider tool-call id", async () => {
     const f = fixture("run-a");
     f.setCalls([
@@ -486,9 +569,7 @@ describe("mutating tool effect idempotency keys", () => {
         executionId: "call_0",
       },
     ]);
-
     await f.run();
-
     expect(f.memoryCommit).toHaveBeenCalledOnce();
     expect(f.scratchpadRows).toHaveLength(1);
     expect(f.effects.map((effect) => effect.idempotencyKey)).toEqual([
@@ -528,9 +609,7 @@ describe("mutating tool effect idempotency keys", () => {
         executionId: "call_0",
       },
     ]);
-
     await f.run();
-
     expect(f.memoryCommit).toHaveBeenCalledOnce();
     expect(f.memoryCommit.mock.calls[0]?.[0]).toMatchObject({
       path: "MEMORY.md",
@@ -555,9 +634,7 @@ describe("mutating tool effect idempotency keys", () => {
           executionId: "call_0",
         },
       ]);
-
       await f.run();
-
       expect(f.memoryCommit).toHaveBeenCalledOnce();
       expect(f.memoryCommit.mock.calls[0]?.[0]).toMatchObject({
         path: "MEMORY.md",
@@ -587,9 +664,7 @@ describe("mutating tool effect idempotency keys", () => {
         executionId: "call_0",
       },
     ]);
-
     await f.run();
-
     expect(f.memoryCommit).not.toHaveBeenCalled();
     expect(f.results[0]).toEqual({ ok: true });
   });
@@ -613,9 +688,7 @@ describe("mutating tool effect idempotency keys", () => {
         executionId: "call_0",
       },
     ]);
-
     await f.run();
-
     expect(f.memoryCommit).toHaveBeenCalledTimes(2);
     expect(f.memoryCommit.mock.calls[0]?.[0]).toMatchObject({
       content: "durable fact (saved 2026-03-05)\n",
@@ -638,7 +711,6 @@ describe("mutating tool effect idempotency keys", () => {
       },
     ]);
     await first.run();
-
     const second = fixture("run-2");
     // Shared ExternalEffect table: prior completed rows remain visible by idempotency key.
     second.effects.push(...first.effects);
@@ -650,7 +722,6 @@ describe("mutating tool effect idempotency keys", () => {
       },
     ]);
     await second.run();
-
     expect(second.memoryCommit).toHaveBeenCalledOnce();
     expect(second.effects.map((effect) => effect.idempotencyKey)).toEqual([
       toolEffectIdempotencyKey("run-1", "remember", {
@@ -677,7 +748,6 @@ describe("mutating tool effect idempotency keys", () => {
     await f.run();
     expect(f.memoryCommit).toHaveBeenCalledOnce();
     expect(f.effects).toHaveLength(1);
-
     f.setCalls([
       {
         name: "remember",
@@ -686,7 +756,6 @@ describe("mutating tool effect idempotency keys", () => {
       },
     ]);
     await f.run();
-
     expect(f.memoryCommit).toHaveBeenCalledOnce();
     expect(f.effects).toHaveLength(1);
     expect(f.effects[0]?.idempotencyKey).toBe(
@@ -710,7 +779,6 @@ describe("mutating tool effect idempotency keys", () => {
     await f.run();
     expect(f.memoryCommit).toHaveBeenCalledOnce();
     expect(f.effects).toHaveLength(1);
-
     f.setCalls([
       {
         name: "remember",
@@ -719,7 +787,6 @@ describe("mutating tool effect idempotency keys", () => {
       },
     ]);
     await f.run();
-
     expect(f.memoryCommit).toHaveBeenCalledOnce();
     expect(f.effects).toHaveLength(1);
     expect(f.effects[0]?.idempotencyKey).toBe(
@@ -745,9 +812,7 @@ describe("mutating tool effect idempotency keys", () => {
         executionId: "call_0",
       },
     ]);
-
     await f.run();
-
     expect(f.memoryCommit).toHaveBeenCalledTimes(2);
     expect(f.effects).toHaveLength(2);
     expect(f.effects[0]?.idempotencyKey).not.toBe(f.effects[1]?.idempotencyKey);
@@ -773,9 +838,7 @@ describe("mutating tool effect idempotency keys", () => {
         executionId: "call_0",
       },
     ]);
-
     await f.run();
-
     expect(f.memoryCommit).not.toHaveBeenCalled();
     expect(f.effects).toHaveLength(1);
     expect(f.results[0]).toEqual({ ok: true, legacy: true });
@@ -809,9 +872,7 @@ describe("mutating tool effect idempotency keys", () => {
         executionId: "call_0",
       },
     ]);
-
     await f.run();
-
     expect(f.memoryCommit).not.toHaveBeenCalled();
     expect(f.effects).toHaveLength(1);
     expect(f.results[0]).toEqual({ ok: true, legacy: true });
@@ -835,9 +896,7 @@ describe("mutating tool effect idempotency keys", () => {
         executionId: "call_0",
       },
     ]);
-
     await f.run();
-
     expect(f.memoryCommit).toHaveBeenCalledOnce();
     expect(f.effects).toHaveLength(2);
     expect(f.effects[1]?.idempotencyKey).toBe(
@@ -856,9 +915,7 @@ describe("mutating tool effect idempotency keys", () => {
       { name: "remember", args, executionId: "call_a" },
       { name: "remember", args, executionId: "call_b" },
     ]);
-
     await f.run();
-
     expect(f.memoryCommit).toHaveBeenCalledTimes(2);
     expect(f.effects).toHaveLength(2);
     expect(f.effects[0]?.idempotencyKey).toBe(
@@ -898,9 +955,7 @@ describe("mutating tool effect idempotency keys", () => {
         executionId: "call_new",
       },
     ]);
-
     await f.run();
-
     expect(f.memoryCommit).not.toHaveBeenCalled();
     expect(f.effects).toHaveLength(1);
     expect(f.results[0]).toEqual({ ok: true, legacy: true });
@@ -917,9 +972,7 @@ describe("add_mcp_server", () => {
         executionId: "call_0",
       },
     ]);
-
     await f.run();
-
     expect(f.results[0]).toEqual({
       error: "Bots can't add local (stdio) MCP servers. Ask an admin to add it in Settings.",
     });

@@ -69,6 +69,7 @@ export async function prepareChildBotUpdate(
   if (computer && !computer.success) return { error: "computer must be team or dedicated." };
   const profileGiven = [
     "name",
+    "title",
     "description",
     "notifyOnFinish",
     "notify_on_finish",
@@ -79,6 +80,7 @@ export async function prepareChildBotUpdate(
   const credential = credentialField(
     {
       name: profile.patch.name,
+      title: profile.patch.title,
       description: profile.patch.description,
       teamChatRules: args.teamChatRules,
     },
@@ -151,6 +153,7 @@ export async function prepareChildBotUpdate(
   const lines: string[] = [];
   const { patch } = profile;
   if (patch.name !== undefined) lines.push(`Name: ${patch.name}`);
+  if (patch.title !== undefined) lines.push(`Title: ${patch.title}`);
   if (patch.description !== undefined) lines.push(`Description: ${patch.description}`);
   if (patch.notifyOnFinish !== undefined)
     lines.push(`Notify when done: ${onOff(patch.notifyOnFinish)}`);
@@ -193,6 +196,7 @@ export async function prepareChildBotUpdate(
     canonical: {
       bot_id: child.id,
       ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
       ...(patch.description !== undefined ? { description: patch.description } : {}),
       ...(patch.notifyOnFinish !== undefined ? { notifyOnFinish: patch.notifyOnFinish } : {}),
       ...(patch.dailyCheckIns !== undefined ? { dailyCheckIns: patch.dailyCheckIns } : {}),
@@ -221,6 +225,7 @@ export async function updateChildBot(
   const profile = {
     dailyCheckIns: argumentGiven(args.dailyCheckIns) ? args.dailyCheckIns : undefined,
     name: argumentGiven(args.name) ? args.name : undefined,
+    title: argumentGiven(args.title) ? args.title : undefined,
     description: argumentGiven(args.description) ? args.description : undefined,
     notifyOnFinish: argumentGiven(args.notifyOnFinish)
       ? args.notifyOnFinish
@@ -229,7 +234,7 @@ export async function updateChildBot(
         : undefined,
   };
   const credential = credentialField(
-    { name: profile.name, description: profile.description },
+    { name: profile.name, title: profile.title, description: profile.description },
     deps.runSecrets,
   );
   if (credential) return { error: credential };
@@ -260,7 +265,8 @@ export async function updateChildBot(
   const { computerMode, ...settings } = approved.data;
   if (Object.keys(patch).length === 0 && args.settings === undefined) {
     return {
-      error: "Provide at least one of name, description, notify_on_finish, or color.",
+      error:
+        "Provide at least one of name, title, description, notify_on_finish, dailyCheckIns, or color.",
     };
   }
   if (computerMode) {
@@ -284,6 +290,7 @@ export async function updateChildBot(
       spaceId: run.spaceId,
       threadId: child.thread.id,
       botId: child.id,
+      expectedSettings: { userId: run.userId, archivedAt: null },
       emitBotUpdated: true,
       data,
     });

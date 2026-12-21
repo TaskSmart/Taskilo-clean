@@ -189,9 +189,7 @@ describePostgres("cross-space bot sidebar previews (PostgreSQL)", () => {
         where: { id: created.threadId },
         data: {
           nextMessageSeq: spec.count,
-          ...(spec.unread
-            ? { reads: { create: { spaceId: who.spaceId, userId: who.userId, unread: true } } }
-            : {}),
+          ...(spec.unread ? { reads: { create: { userId: who.userId, unread: true } } } : {}),
         },
       });
     });

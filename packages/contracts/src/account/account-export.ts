@@ -1,9 +1,17 @@
 import * as z from "zod";
 import { PageSourceSchema, PageTitleSchema } from "../artifacts/pages.js";
-import { BotSchema } from "../bots/bot.js";
+import { BotSchema, InstructionVersionSchema } from "../bots/bot.js";
+
 import { BotAvatarSetSchema } from "../bots/bot-avatar.js";
-import { Id, IsoDate, ReplyModeSchema } from "../ids.js";
-import { RoutineSchema } from "../routines/routine.js";
+import { CoachPreferenceRecord } from "../coach/coach-plan.js";
+import { CoachReportSelector } from "../coach/coach-report.js";
+import { CoachEntry } from "../coach/coach-rpc.js";
+
+import { Id, IsoDate } from "../ids.js";
+
+import { RoutineEventFiltersSchema, RoutineSchema } from "../routines/routine.js";
+import { RoutineHandler } from "../routines/routine-handler.js";
+
 import { ThreadMessageSchema } from "../threads/thread-message.js";
 
 /**
@@ -22,11 +30,14 @@ import { ThreadMessageSchema } from "../threads/thread-message.js";
  * billing, computers and page links are not exported: they belong to the source install.
  */
 /** A page version number, within the database's 32-bit column. */
-const PageVersionNumber = z.number().int().positive().max(2_147_483_647);
+const PageVersionNumber = z.number().int().positive().max(2147483647);
 
 export const ACCOUNT_EXPORT_FORMAT = "rakazo-account-export";
+
 export const ACCOUNT_EXPORT_VERSION = 1;
+
 export const ACCOUNT_EXPORT_MANIFEST_PATH = "manifest.json";
+
 /** Larger workspace files stay behind, matching the workspace export limit elsewhere. */
 export const ACCOUNT_EXPORT_MAX_HOME_FILE_BYTES = 8 * 1024 * 1024;
 
@@ -39,6 +50,7 @@ export const accountExportPaths = {
 };
 
 export const AccountExportExecutablesSchema = z.array(z.object({ botId: Id, path: z.string() }));
+
 export type AccountExportExecutables = z.infer<typeof AccountExportExecutablesSchema>;
 
 export const AccountExportManifestSchema = z.object({
@@ -48,11 +60,36 @@ export const AccountExportManifestSchema = z.object({
   user: z.object({ name: z.string(), email: z.string(), timezone: z.string().nullable() }),
   spaces: z.array(z.object({ id: Id, name: z.string(), createdAt: IsoDate })),
 });
+
 export type AccountExportManifest = z.infer<typeof AccountExportManifestSchema>;
 
 const json = z.json();
 
 export const AccountExportRecordSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("coach_entry"),
+    id: Id,
+    record: CoachEntry,
+    createdAt: IsoDate,
+    updatedAt: IsoDate,
+  }),
+  CoachPreferenceRecord.extend({
+    type: z.literal("coach_preferences"),
+    id: Id,
+    date: z.iso.date(),
+    createdAt: IsoDate,
+    updatedAt: IsoDate,
+  }),
+  /** A saved report's selector; its page arrives earlier in the file. */
+  z.object({
+    type: z.literal("coach_report"),
+    id: Id,
+    date: z.iso.date(),
+    revision: z.number().int().positive(),
+    selector: CoachReportSelector,
+    createdAt: IsoDate,
+    updatedAt: IsoDate,
+  }),
   z.object({
     type: z.literal("bot_section"),
     id: Id,
@@ -64,10 +101,13 @@ export const AccountExportRecordSchema = z.discriminatedUnion("type", [
     type: z.literal("bot"),
     id: Id,
     name: z.string(),
+    title: z.string().default(""),
+    selfUpdateInstructions: z.boolean().default(false),
+    instructionHistory: z.array(InstructionVersionSchema).max(20).default([]),
     description: z.string(),
     instructions: z.string(),
     color: z.string(),
-    avatarSet: z.string(),
+    avatarSet: z.string().default("color"),
     notifyOnFinish: z.boolean(),
     pinned: z.boolean(),
     position: z.number().int(),
@@ -83,10 +123,10 @@ export const AccountExportRecordSchema = z.discriminatedUnion("type", [
     disabledBuiltinTools: z.array(z.string()),
     teamChatAmbientEnabled: z.boolean(),
     teamChatRules: z.string(),
-    crossSpaceCommunication: z.boolean(),
+    crossSpaceCommunication: z.boolean().default(false),
     dailyCheckIns: z.boolean().default(true),
-    fleetManagement: z.boolean(),
-    replyMode: ReplyModeSchema.default("chat"),
+    fleetManagement: z.boolean().default(true),
+    replyMode: z.enum(["chat", "messages"]).default("chat"),
     createdAt: IsoDate,
   }),
   z.object({
@@ -131,6 +171,8 @@ export const AccountExportRecordSchema = z.discriminatedUnion("type", [
     groupId: Id.nullable(),
     title: PageTitleSchema,
     pinnedAt: IsoDate.nullable(),
+    /** Absent in archives from before pages could be kept private to their owner. */
+    ownerOnly: z.boolean().optional(),
     currentVersion: PageVersionNumber,
     createdAt: IsoDate,
     updatedAt: IsoDate,
@@ -194,10 +236,14 @@ export const AccountExportRecordSchema = z.discriminatedUnion("type", [
     /** Absent in exports from older servers. */
     inChat: z.boolean().default(false),
     messageProvider: z.string().nullable(),
+    /** Absent in exports from older servers. */
+    eventFilters: RoutineEventFiltersSchema.default({}),
     modelProvider: z.string().nullable(),
     modelId: z.string().nullable(),
     thinkingLevel: z.string().nullable(),
     watch: json.nullable(),
+    /** A built-in check; null for a routine that runs its prompt. Absent in older exports. */
+    handler: RoutineHandler.nullable().default(null),
     endsAt: IsoDate.nullable().default(null),
     createdAt: IsoDate,
   }),
@@ -254,11 +300,13 @@ export const AccountExportRecordSchema = z.discriminatedUnion("type", [
     createdAt: IsoDate,
   }),
 ]);
+
 export type AccountExportRecord = z.infer<typeof AccountExportRecordSchema>;
 
 export const AccountImportResultSchema = z.object({
   spaces: z.array(z.object({ id: Id, name: z.string() })),
 });
+
 export type AccountImportResult = z.infer<typeof AccountImportResultSchema>;
 
 export const ExportManifestSchema = z.object({
@@ -275,4 +323,5 @@ export const ExportManifestSchema = z.object({
   ),
   history: z.array(ThreadMessageSchema),
 });
+
 export type ExportManifest = z.infer<typeof ExportManifestSchema>;

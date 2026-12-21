@@ -1,5 +1,5 @@
 import type * as db from "@rakazo/db";
-import { appendEventInTransaction } from "@rakazo/db";
+import { appendEventInTransaction, visibleCoachFilter } from "@rakazo/db";
 import { describe, expect, it, vi } from "vitest";
 import { chooseFocus, dismissFocus, markAppConnected, promptFocus } from "./onboarding.js";
 
@@ -272,7 +272,9 @@ it("rejects a group the space does not have", async () => {
   ).rejects.toThrow();
   expect(tx.message.update).not.toHaveBeenCalled();
   expect(deps.prisma.bot.findFirst).toHaveBeenCalledWith(
-    expect.objectContaining({ where: { id: "bot", spaceId: actor.spaceId } }),
+    expect.objectContaining({
+      where: { id: "bot", spaceId: actor.spaceId, ...visibleCoachFilter(actor.userId) },
+    }),
   );
 });
 

@@ -8,15 +8,22 @@ import {
   textBoundary,
 } from "@rakazo/core";
 import { LISTED_ARTIFACT } from "../artifacts/artifact-versions.js";
+import { coachImportKey } from "../coach/coach-access.js";
+
 import type { PrismaClient } from "../database/client.js";
+
 import { Prisma } from "../database/client.js";
+
 import { searchTerms } from "../encryption/content-crypto.js";
+
 import {
   contentEncryptionOf,
   INDEXED_MESSAGE,
   UNINDEXED_MESSAGE,
 } from "../encryption/content-encryption.js";
+
 import { routineReadableSql } from "../threads/messages.js";
+
 import {
   historyAttachmentBlocks,
   historyMessageText,
@@ -145,11 +152,12 @@ function bounded<T extends { messages: ReturnType<typeof reference>[] }>(respons
 }
 /**
  * The live history search index's own expression, so Postgres can use it: conversational text,
- * attachment names, and tool step labels and notes. The parser keeps a name like "q3-report.pdf"
- * as one token, so its separators become spaces first, as searchTerms splits them.
+ * attachment names, tool step labels and notes, and product titles, prices and stores. The parser
+ * keeps a name like "q3-report.pdf" as one token, so its separators become spaces first, as
+ * searchTerms splits them.
  */
 const searchableText = Prisma.sql`jsonb_path_query_array(m.blocks,
-  '$[*] ? (@.kind == "text" || @.kind == "channel_message" || @.kind == "bot_message_received" || @.kind == "bot_message_sent" || @.kind == "handoff").text')::text || jsonb_path_query_array(m.blocks, '$[*] ? (@.kind == "subagent").task')::text || jsonb_path_query_array(m.blocks, '$[*] ? (@.kind == "subagent").result')::text || translate(jsonb_path_query_array(m.blocks, '$[*] ? (@.kind == "file" || @.kind == "image").name')::text, '._-', '   ') || jsonb_path_query_array(m.blocks, '$[*] ? (@.kind == "steps").steps[*].label')::text || jsonb_path_query_array(m.blocks, '$[*] ? (@.kind == "steps").steps[*].note')::text`;
+  '$[*] ? (@.kind == "text" || @.kind == "channel_message" || @.kind == "bot_message_received" || @.kind == "bot_message_sent" || @.kind == "handoff").text')::text || jsonb_path_query_array(m.blocks, '$[*] ? (@.kind == "subagent").task')::text || jsonb_path_query_array(m.blocks, '$[*] ? (@.kind == "subagent").result')::text || translate(jsonb_path_query_array(m.blocks, '$[*] ? (@.kind == "file" || @.kind == "image").name')::text, '._-', '   ') || jsonb_path_query_array(m.blocks, '$[*] ? (@.kind == "steps").steps[*].label')::text || jsonb_path_query_array(m.blocks, '$[*] ? (@.kind == "steps").steps[*].note')::text || jsonb_path_query_array(m.blocks, '$[*] ? (@.kind == "products").items[*].title')::text || jsonb_path_query_array(m.blocks, '$[*] ? (@.kind == "products").items[*].price')::text || jsonb_path_query_array(m.blocks, '$[*] ? (@.kind == "products").items[*].store')::text`;
 const columns = Prisma.sql`m.id, m.seq, m.role, m."runId", m."replyToMessageId", m."createdAt", m.blocks, m."threadId", t."groupId" AS "groupId"`;
 
 /** Replies that used tools; matches the predicate of messages_tool_work_idx exactly. */
@@ -173,6 +181,11 @@ function visible(scope: HistoryScope, myChats = false, targetThreadId?: string):
     AND ((t."groupId" IS NULL AND EXISTS (
       SELECT 1 FROM bots b WHERE b.id = t."botId" AND b."spaceId" = ${scope.spaceId}
         AND b."archivedAt" IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM agent_imports coach
+          WHERE coach."botId" = b.id AND coach.source = 'template'
+            AND coach."importKey" = ${coachImportKey}
+        )
     )) OR (t."botId" IS NULL AND EXISTS (
       SELECT 1 FROM chat_groups g WHERE g.id = t."groupId" AND g."spaceId" = ${scope.spaceId}
         AND g."archivedAt" IS NULL
@@ -449,8 +462,8 @@ export async function searchHistory(
               ? Prisma.sql`m.role = 'user' AND jsonb_path_exists(m.blocks, '$[*] ? (@.kind == "text" || @.kind == "channel_message" || @.kind == "file" || @.kind == "image")')`
               : kind === "tool_work"
                 ? TOOL_WORK
-                : // A reply can be only tool steps; search indexes those too.
-                  Prisma.sql`m.role = 'bot' AND jsonb_path_exists(m.blocks, '$[*] ? (@.kind == "text" || @.kind == "steps")')`,
+                : // A reply can be only tool steps or product cards; search indexes those too.
+                  Prisma.sql`m.role = 'bot' AND jsonb_path_exists(m.blocks, '$[*] ? (@.kind == "text" || @.kind == "steps" || @.kind == "products")')`,
         ),
         " OR ",
       )})`

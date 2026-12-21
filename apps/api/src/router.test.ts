@@ -75,6 +75,7 @@ describe("account preferences", () => {
         ),
       },
       $transaction: vi.fn(async (run: (client: unknown) => Promise<unknown>) => run(prisma)),
+      $rowSecurityBypassKey: () => "fixture",
       $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
         const sql = strings.join("?");
         if (sql.includes("FOR SHARE")) return [{ timezone: user.timezone }];
@@ -843,7 +844,7 @@ describe("updater owner gate", () => {
       },
       dataDir: "/tmp/rakazo-router-test",
     } as unknown as RouterDeps;
-    return { deps, handler: new RPCHandler(createRouter(deps)) };
+    return { deps, handler: appHandler(deps) };
   }
 
   it("forbids non-owners from updater status", async () => {
@@ -1298,7 +1299,7 @@ describe("memory documents", () => {
     });
     await expect(client.memory.remove({ documentId: "doc-1" })).resolves.toEqual({ ok: true });
     expect(memoryDocument.findFirst).toHaveBeenCalledWith({
-      where: { id: "doc-1", spaceId: "space-1" },
+      where: { id: "doc-1", spaceId: "space-1", userId: "user-1" },
     });
     expect(memory.remove).toHaveBeenCalledWith(
       { id: "doc-1", scope: "bot", botId: "bot-1", path: "projects/retired.md" },

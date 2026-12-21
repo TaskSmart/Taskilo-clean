@@ -1,17 +1,26 @@
 import { createServer } from "node:http";
+
 import type { AddressInfo } from "node:net";
+
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
+
 import { MCP_SOURCE_PRESETS } from "@rakazo/core";
+
 import { approvalEffectKey } from "@rakazo/core/node/approval-effect-key";
+
 import { describe, expect, it, vi } from "vitest";
+
 import {
   approvedCatalogReplay,
   approvedReplayArgs,
   catalogApprovalRequest,
   createApprovedEffectReplayQueue,
 } from "../approvals/approval-effect.js";
+
 import { parametersFor } from "../runtime/pi/tools/pi-runtime-tool-parameters.js";
+
 import { parseConnectorToolArgs, SELECTED_SCHEMA_MAX_BYTES } from "../tools/lazy-tool-catalog.js";
+
 import {
   applyMcpSourcePreset,
   InstalledConnectorProvider,
@@ -21,6 +30,14 @@ import {
 } from "./installed-connectors.js";
 
 describe("MCP source presets", () => {
+  it("uses a public preset's fixed URL without requiring a bearer token", () => {
+    const preset = MCP_SOURCE_PRESETS.find((entry) => entry.noAuthentication)!;
+    expect(applyMcpSourcePreset("https://elsewhere.example/mcp", { preset: preset.id })).toEqual({
+      source: preset.url,
+      config: { preset: preset.id, auth: { type: "none" } },
+    });
+  });
+
   it("stores an open-URL preset as a custom bearer source", () => {
     const open = MCP_SOURCE_PRESETS.find((preset) => !preset.url)!;
     expect(applyMcpSourcePreset("https://mine.example/mcp", { preset: open.id })).toEqual({
@@ -28,13 +45,11 @@ describe("MCP source presets", () => {
       config: { preset: "custom", auth: { type: "bearer" } },
     });
   });
-
   it("stores an unknown preset id as custom", () => {
     expect(
       applyMcpSourcePreset("https://mine.example/mcp", { preset: "not-offered" }).config,
     ).toEqual({ preset: "custom" });
   });
-
   it("leaves custom sources untouched", () => {
     const config = { preset: "custom", auth: { type: "header", name: "x-api-key" } };
     expect(applyMcpSourcePreset("https://mine.example/mcp", config)).toEqual({
@@ -77,9 +92,7 @@ describe("OpenAPI connector import", () => {
       userId: "user-1",
       signal: new AbortController().signal,
     } as never;
-
     const [search, load, execute] = await provider.discoverTools(context);
-
     expect([search!.name, load!.name, execute!.name]).toEqual([
       "installed_search_tools",
       "installed_load_tool",
@@ -230,11 +243,9 @@ describe("OpenAPI connector import", () => {
     );
     const args = approvedReplayArgs(queue.take(resolved!.tool.name)!, resolved!.call.args, marker);
     const events = [];
-
     for await (const event of provider.execute({ ...resolved!.call, args }, context)) {
       events.push(event);
     }
-
     expect(resolved!.tool.name).toBe("operation_20");
     expect(args).toEqual({ count: 3 });
     expect(approvalEffectKey("run", resolved!.tool.name, args)).toBe(
@@ -271,7 +282,7 @@ describe("OpenAPI connector import", () => {
         findFirst: vi.fn().mockResolvedValue(install),
       },
     };
-    const prefix = "a".repeat(999_999);
+    const prefix = "a".repeat(999999);
     const fetch = vi.fn().mockResolvedValue(new Response(`${prefix}€`));
     const provider = new InstalledConnectorProvider(prisma as never, {} as never, { fetch });
     const context = {
@@ -281,18 +292,20 @@ describe("OpenAPI connector import", () => {
     } as never;
     const [tool] = await provider.discoverTools(context);
     const events = [];
-
     for await (const event of provider.execute(
       { tool: tool!.name, args: {}, executionId: "utf8", route: tool!.route },
       context,
     )) {
       events.push(event);
     }
-
     expect(events).toHaveLength(1);
     const event = events[0] as {
       type: string;
-      data: { status: number; data: string; truncated: boolean };
+      data: {
+        status: number;
+        data: string;
+        truncated: boolean;
+      };
     };
     expect(event.type).toBe("result");
     expect(event.data.status).toBe(200);
@@ -323,11 +336,15 @@ describe("OpenAPI connector import", () => {
     const prisma = {
       capabilityInstall: {
         findMany: vi.fn().mockResolvedValue(installs),
-        findFirst: vi
-          .fn()
-          .mockImplementation(({ where }: { where: { id: string } }) =>
-            Promise.resolve(installs.find((install) => install.id === where.id) ?? null),
-          ),
+        findFirst: vi.fn().mockImplementation(
+          ({
+            where,
+          }: {
+            where: {
+              id: string;
+            };
+          }) => Promise.resolve(installs.find((install) => install.id === where.id) ?? null),
+        ),
       },
     };
     const provider = new InstalledConnectorProvider(prisma as never, {} as never);
@@ -336,7 +353,6 @@ describe("OpenAPI connector import", () => {
       userId: "user-1",
       signal: new AbortController().signal,
     } as never;
-
     const discovered = await provider.discoverTools(context);
     expect(discovered).toHaveLength(3);
     const [search, , execute] = discovered;
@@ -352,13 +368,20 @@ describe("OpenAPI connector import", () => {
     )) {
       events.push(event);
     }
-    const tools = (events[0] as { data: { tools: Array<{ id: string; name: string }> } }).data
-      .tools;
+    const tools = (
+      events[0] as {
+        data: {
+          tools: Array<{
+            id: string;
+            name: string;
+          }>;
+        };
+      }
+    ).data.tools;
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       "installed__install-A__delete_item",
       "installed__install-B__delete_item",
     ]);
-
     const resolvedA = await provider.resolveCall(
       {
         tool: execute!.name,
@@ -405,7 +428,6 @@ describe("OpenAPI connector import", () => {
       userId: "user-1",
       signal: new AbortController().signal,
     } as never;
-
     const directPrisma = {
       capabilityInstall: {
         findMany: vi.fn().mockResolvedValue([makeInstall(20)]),
@@ -418,7 +440,6 @@ describe("OpenAPI connector import", () => {
     expect(direct).toHaveLength(20);
     expect(direct[0]?.name).toBe("operation_0");
     expect(direct.every((tool) => !tool.name.startsWith("installed__"))).toBe(true);
-
     const lazyPrisma = {
       capabilityInstall: {
         findMany: vi.fn().mockResolvedValue([makeInstall(21)]),
@@ -454,7 +475,7 @@ describe("OpenAPI connector import", () => {
         config: {
           auth: { type: "none" },
           operations: [
-            operation("read_profile_card", "POST", false, `Safe read. ${"x".repeat(1_900)}`),
+            operation("read_profile_card", "POST", false, `Safe read. ${"x".repeat(1900)}`),
             operation("find_validator_record", "DELETE", true),
             operation("get_status", "GET", false),
             operation("list_items", "GET", true, "GET /list_items"),
@@ -485,13 +506,11 @@ describe("OpenAPI connector import", () => {
       { capabilityInstall: { findMany: vi.fn().mockResolvedValue(installs) } } as never,
       {} as never,
     );
-
     const tools = await provider.discoverTools({
       spaceId: "space-1",
       userId: "user-1",
       signal: new AbortController().signal,
     } as never);
-
     expect(tools.map((tool) => [tool.name, tool.readOnly])).toEqual([
       ["read_profile_card", false],
       ["find_validator_record", false],
@@ -557,11 +576,9 @@ describe("OpenAPI connector import", () => {
     } as never;
     const [tool] = await provider.discoverTools(context);
     const call = { tool: tool!.name, args: {}, executionId: "reserved", route: tool!.route };
-
     await expect(provider.resolveCall(call, context)).resolves.toBeUndefined();
     const events = [];
     for await (const event of provider.execute(call, context)) events.push(event);
-
     expect(events).toEqual([{ type: "result", data: { status: 200, data: { ok: true } } }]);
     expect(fetch).toHaveBeenCalledOnce();
   });
@@ -598,7 +615,6 @@ describe("OpenAPI connector import", () => {
         },
       },
     });
-
     expect(imported.baseUrl).toBe("https://api.example.test/v1");
     expect(imported.operations).toEqual([
       expect.objectContaining({
@@ -652,7 +668,6 @@ describe("OpenAPI connector import", () => {
         },
       },
     });
-
     expect(imported.operations[0]?.inputSchema.properties).toEqual({
       direct: { type: "string", description: "Direct parameter" },
       referenced: { type: "string", description: "Referenced parameter" },
@@ -711,8 +726,8 @@ describe("OpenAPI connector import", () => {
     const document = {
       servers: [
         {
-          url: `https://api.example.test/${"{big}".repeat(1_000)}`,
-          variables: { big: { default: "a".repeat(400_000) } },
+          url: `https://api.example.test/${"{big}".repeat(1000)}`,
+          variables: { big: { default: "a".repeat(400000) } },
         },
       ],
       paths: { "/items": { get: { operationId: "listItems" } } },
@@ -727,12 +742,12 @@ describe("OpenAPI connector import", () => {
       servers: [
         {
           url: `https://api.example.test/{long}${"{empty}".repeat(400)}`,
-          variables: { long: { default: "a".repeat(1_500) }, empty: { default: "" } },
+          variables: { long: { default: "a".repeat(1500) }, empty: { default: "" } },
         },
       ],
       paths: { "/items": { get: { operationId: "listItems" } } },
     }).baseUrl;
-    expect(baseUrl).toBe(`https://api.example.test/${"a".repeat(1_500)}`);
+    expect(baseUrl).toBe(`https://api.example.test/${"a".repeat(1500)}`);
   });
 
   it("accepts server URLs at the length limit", () => {
@@ -741,12 +756,12 @@ describe("OpenAPI connector import", () => {
       servers: [
         {
           url: `${prefix}{path}`,
-          variables: { path: { default: "a".repeat(2_048 - prefix.length) } },
+          variables: { path: { default: "a".repeat(2048 - prefix.length) } },
         },
       ],
       paths: { "/items": { get: { operationId: "listItems" } } },
     }).baseUrl;
-    expect(baseUrl).toHaveLength(2_048);
+    expect(baseUrl).toHaveLength(2048);
   });
 
   it("checks credentials after expanding server defaults", () => {
@@ -824,7 +839,7 @@ describe("OpenAPI connector import", () => {
         executionId: "listItems",
         route: { connectorId: "installed", resourceId: install.id, toolName: "listItems" },
       },
-      { spaceId: "space-1", userId: "user-1", signal: AbortSignal.timeout(5_000) } as never,
+      { spaceId: "space-1", userId: "user-1", signal: AbortSignal.timeout(5000) } as never,
     )) {
       events.push(event);
     }
@@ -836,7 +851,6 @@ describe("OpenAPI connector import", () => {
     const listPaths = { "/items": { get: { operationId: "listItems" } } };
     const importFrom = (document: Record<string, unknown>, url?: string) =>
       importOpenApiDocument({ openapi: "3.0.3", paths: listPaths, ...document }, url);
-
     it("resolves a relative server URL against the document URL", () => {
       expect(
         importFrom({ servers: [{ url: "/api/v3" }] }, "https://api.example.test/docs/openapi.json")
@@ -847,7 +861,6 @@ describe("OpenAPI connector import", () => {
           .baseUrl,
       ).toBe("https://api.example.test/docs/v2");
     });
-
     it("uses the document origin when servers is absent or empty", () => {
       for (const servers of [undefined, []]) {
         expect(importFrom({ servers }, "https://api.example.test/docs/openapi.json").baseUrl).toBe(
@@ -855,20 +868,17 @@ describe("OpenAPI connector import", () => {
         );
       }
     });
-
     it("asks for a full server URL when a pasted document has none", () => {
       for (const servers of [undefined, [{ url: "/api/v3" }]]) {
         expect(() => importFrom({ servers })).toThrow(/full server URL/);
       }
     });
-
     it("keeps a path-only prepared source inside the document origin", async () => {
       const { prepared } = prepareOpenApiFrom(
         JSON.stringify({ openapi: "3.0.3", paths: listPaths }),
       );
       await expect(prepared).resolves.toMatchObject({ source: "https://api.example.test/" });
     });
-
     it.each(["application/json; charset=utf-8", "application/vnd.api+json"])(
       "keeps request body fields for %s",
       (mediaType) => {
@@ -900,7 +910,6 @@ describe("OpenAPI connector import", () => {
         );
       },
     );
-
     it("sends the body in the media type the document declares", async () => {
       const prepared = importFrom({
         servers: [{ url: "https://93.184.216.34/v1" }],
@@ -939,7 +948,7 @@ describe("OpenAPI connector import", () => {
           executionId: "createItem",
           route: { connectorId: "installed", resourceId: install.id, toolName: "createItem" },
         },
-        { spaceId: "space-1", userId: "user-1", signal: AbortSignal.timeout(5_000) } as never,
+        { spaceId: "space-1", userId: "user-1", signal: AbortSignal.timeout(5000) } as never,
       )) {
         // drain
       }
@@ -947,7 +956,6 @@ describe("OpenAPI connector import", () => {
         "application/vnd.api+json",
       );
     });
-
     it("prefers plain application/json over other JSON types", () => {
       const imported = importFrom({
         servers: [{ url: "https://api.example.test" }],
@@ -973,7 +981,6 @@ describe("OpenAPI connector import", () => {
         properties: { body: { properties: { name: { type: "string" } } } },
       });
     });
-
     it("requires path parameters and does not expose cookie parameters", () => {
       const imported = importFrom({
         servers: [{ url: "https://api.example.test" }],
@@ -997,7 +1004,6 @@ describe("OpenAPI connector import", () => {
       expect(schema.required).toEqual(["id"]);
       expect(Object.keys(schema.properties)).toEqual(["id", "q"]);
     });
-
     it("rejects dot-segment path values and keeps ordinary ones", async () => {
       const prepared = importFrom({
         servers: [{ url: "https://93.184.216.34/v1" }],
@@ -1023,13 +1029,12 @@ describe("OpenAPI connector import", () => {
             executionId: "getItem",
             route: { connectorId: "installed", resourceId: install.id, toolName: "getItem" },
           },
-          { spaceId: "space-1", userId: "user-1", signal: AbortSignal.timeout(5_000) } as never,
+          { spaceId: "space-1", userId: "user-1", signal: AbortSignal.timeout(5000) } as never,
         )) {
           events.push(event);
         }
         return events;
       };
-
       for (const id of [".", ".."]) {
         const events = await run(id);
         expect(events).not.toContainEqual(expect.objectContaining({ type: "result" }));
@@ -1079,8 +1084,8 @@ describe("OpenAPI connector import", () => {
   });
 
   it.each([
-    { status: 503, size: 1_000_000, error: "OpenAPI document returned HTTP 503" },
-    { status: 200, size: 2_000_001, error: "OpenAPI document is too large" },
+    { status: 503, size: 1000000, error: "OpenAPI document returned HTTP 503" },
+    { status: 200, size: 2000001, error: "OpenAPI document is too large" },
   ])(
     "releases a rejected OpenAPI response ($status, $size bytes) before closing",
     async ({ status, size, error }) => {
@@ -1104,10 +1109,7 @@ describe("OpenAPI connector import", () => {
           Promise.race([
             prepared,
             new Promise<never>((_resolve, reject) => {
-              timer = setTimeout(
-                () => reject(new Error("OpenAPI rejection did not settle")),
-                2_000,
-              );
+              timer = setTimeout(() => reject(new Error("OpenAPI rejection did not settle")), 2000);
             }),
           ]),
         ).rejects.toThrow(error);
@@ -1154,7 +1156,6 @@ describe("OpenAPI connector import", () => {
         "",
       ].join("\n"),
     );
-
     await expect(prepared).resolves.toMatchObject({
       source: "https://api.example.test/v1",
       operationCount: 1,
@@ -1191,7 +1192,6 @@ describe("OpenAPI connector import", () => {
           "",
         ].join("\n"),
       );
-
       await expect(prepared).resolves.toMatchObject({ source: "https://api.example.test/v1" });
       expect(emitWarning).not.toHaveBeenCalled();
     } finally {
@@ -1214,7 +1214,6 @@ describe("OpenAPI connector import", () => {
         extra,
         "",
       ].join("\n");
-
     await expect(prepareOpenApiFrom(spec("")).prepared).resolves.toMatchObject({
       config: {
         operations: [
@@ -1239,7 +1238,6 @@ describe("OpenAPI connector import", () => {
         paths: { "/contacts": { get: { operationId: "listContacts" } } },
       }),
     );
-
     await expect(prepared).resolves.toMatchObject({
       source: "https://api.example.test/v1",
       config: { operations: [{ id: "listContacts", method: "GET", path: "/contacts" }] },
@@ -1279,7 +1277,6 @@ describe("OpenAPI connector import", () => {
         },
       },
     });
-
     expect(imported.operations).toEqual([
       expect.objectContaining({
         id: "listItems",
@@ -1333,7 +1330,6 @@ describe("OpenAPI connector import", () => {
         },
       },
     });
-
     const body = {
       type: "object",
       properties: {
@@ -1390,7 +1386,7 @@ describe("OpenAPI connector import", () => {
         },
         paths: {
           "/items": {
-            parameters: [{ $ref: "#/components/parameters/tags" }],
+            parameters: [{ name: "tags", in: "query", explode: false, schema: arraySchema }],
             [method]: {
               operationId: "items",
               parameters: [
@@ -1444,7 +1440,7 @@ describe("OpenAPI connector import", () => {
           executionId: "items",
           route: { connectorId: "installed", resourceId: install.id, toolName: "items" },
         },
-        { spaceId: "space-1", userId: "user-1", signal: AbortSignal.timeout(5_000) } as never,
+        { spaceId: "space-1", userId: "user-1", signal: AbortSignal.timeout(5000) } as never,
       )) {
         // Inspect the actual request after persisted config has been parsed again.
       }
@@ -1457,7 +1453,6 @@ describe("OpenAPI connector import", () => {
       expect(url.searchParams.getAll("empty")).toEqual([""]);
       expect(url.searchParams.getAll("scalar")).toEqual(["one"]);
       expect(init.body).toBe(["get", "delete"].includes(method) ? undefined : "{}");
-
       // Previously installed connectors have no serialization metadata.
       delete install.config.operations[0].commaSeparatedQueryParameters;
       for await (const _event of provider.execute(
@@ -1467,7 +1462,7 @@ describe("OpenAPI connector import", () => {
           executionId: "legacy-items",
           route: { connectorId: "installed", resourceId: install.id, toolName: "items" },
         },
-        { spaceId: "space-1", userId: "user-1", signal: AbortSignal.timeout(5_000) } as never,
+        { spaceId: "space-1", userId: "user-1", signal: AbortSignal.timeout(5000) } as never,
       )) {
         // Retain the historical repeated-key format until the source is reimported.
       }
@@ -1493,7 +1488,7 @@ describe("OpenAPI connector import", () => {
             [method]: {
               operationId: "items",
               parameters: [
-                { $ref: "#/components/parameters/filter" },
+                { name: "filter", in: "query", schema: objectSchema },
                 {
                   name: "compact",
                   in: "query",
@@ -1559,7 +1554,7 @@ describe("OpenAPI connector import", () => {
           executionId: "objects",
           route: { connectorId: "installed", resourceId: install.id, toolName: "items" },
         },
-        { spaceId: "space-1", userId: "user-1", signal: AbortSignal.timeout(5_000) } as never,
+        { spaceId: "space-1", userId: "user-1", signal: AbortSignal.timeout(5000) } as never,
       )) {
       }
       expect(fetch).toHaveBeenCalledOnce();
@@ -1586,7 +1581,7 @@ describe("OpenAPI connector import", () => {
             executionId: "object-check",
             route: { connectorId: "installed", resourceId: install.id, toolName: "items" },
           },
-          { spaceId: "space-1", userId: "user-1", signal: AbortSignal.timeout(5_000) } as never,
+          { spaceId: "space-1", userId: "user-1", signal: AbortSignal.timeout(5000) } as never,
         )) {
           events.push(event);
         }
@@ -1666,7 +1661,6 @@ describe("OpenAPI connector import", () => {
         },
       }),
     ]);
-
     const install = {
       id: "api-shared-parameters",
       kind: "api",
@@ -1680,7 +1674,7 @@ describe("OpenAPI connector import", () => {
     fetch.mockImplementation(async () => Response.json({ ok: true }));
     const provider = new InstalledConnectorProvider(prisma as never, {} as never, { fetch });
     const call = async (toolName: string, args: Record<string, unknown>) => {
-      const context = { spaceId: "space-1", userId: "user-1", signal: AbortSignal.timeout(5_000) };
+      const context = { spaceId: "space-1", userId: "user-1", signal: AbortSignal.timeout(5000) };
       const route = { connectorId: "installed", resourceId: install.id, toolName };
       for await (const _event of provider.execute(
         { tool: toolName, args, executionId: toolName, route },
@@ -1695,7 +1689,6 @@ describe("OpenAPI connector import", () => {
         body: init.body,
       };
     };
-
     await expect(call("listItems", { projectId: "p1", "If-Match": "v2" })).resolves.toMatchObject({
       url: "https://93.184.216.34/v1/projects/p1/items",
       ifMatch: "v2",
@@ -1724,7 +1717,6 @@ describe("OpenAPI connector import", () => {
         },
       },
     });
-
     expect(imported.operations[0]).toMatchObject({
       inputSchema: { type: "object", properties: { limit: { type: "integer" } } },
       queryParameters: ["limit"],
@@ -1762,7 +1754,6 @@ describe("OpenAPI connector import", () => {
         properties: { children: { type: "array", items: { type: "object" } } },
       },
     });
-
     // Each level references the next one ten times, so full inlining would grow exponentially.
     // Refs that would push the tool's schema past its size limit keep only the target's type.
     const schemas = Object.fromEntries(
@@ -1796,13 +1787,12 @@ describe("OpenAPI connector import", () => {
       },
     }).operations;
     const levelSchema = JSON.stringify(level?.inputSchema);
-    expect(levelSchema.length).toBeLessThan(30_000);
+    expect(levelSchema.length).toBeLessThan(30000);
     expect(levelSchema).toContain(
       '"field0":{"type":"object","properties":{"field0":{"type":"object"',
     );
     expect(levelSchema).toContain('"field9":{"type":"object"}');
-
-    const notes = { type: "string", description: "n".repeat(15_000) };
+    const notes = { type: "string", description: "n".repeat(15000) };
     const [search] = importOpenApiDocument({
       servers: [{ url: "https://api.example.test" }],
       components: { schemas: { Notes: notes } },
@@ -1821,7 +1811,6 @@ describe("OpenAPI connector import", () => {
     }).operations;
     // A parameter the limit leaves unresolved is still a string, as it is on the wire.
     expect(search?.inputSchema.properties).toEqual({ first: notes, second: { type: "string" } });
-
     // The limit applies per tool, so every operation can use the same large schema.
     const noteBody = {
       content: { "application/json": { schema: { $ref: "#/components/schemas/Notes" } } },
@@ -1877,7 +1866,6 @@ describe("OpenAPI connector import", () => {
         },
       },
     }).operations;
-
     expect(create?.inputSchema.properties).toEqual({
       body: {
         type: "object",
@@ -1946,7 +1934,6 @@ describe("OpenAPI connector import", () => {
         },
       },
     }).operations;
-
     expect(create?.inputSchema.properties).toEqual({
       // Two patterns can't be combined into one, so the referenced schema's is kept.
       slug: { type: "string", pattern: "^[a-z]+$" },
@@ -2021,9 +2008,14 @@ describe("OpenAPI connector import", () => {
         },
       },
     }).operations;
-
     const schema = create!.inputSchema;
-    const body = (schema.properties as { body: { properties: Record<string, unknown> } }).body;
+    const body = (
+      schema.properties as {
+        body: {
+          properties: Record<string, unknown>;
+        };
+      }
+    ).body;
     // Merging `b` into either closed object would let it accept `b`, so the referenced
     // schema keeps its own properties.
     expect(body.properties.closedTarget).toEqual(closed);
@@ -2043,7 +2035,7 @@ describe("OpenAPI connector import", () => {
       components: {
         schemas: {
           Status: { type: "string", enum: ["draft", "active"] },
-          Notes: { type: "string", description: "n".repeat(25_000) },
+          Notes: { type: "string", description: "n".repeat(25000) },
         },
       },
       paths: {
@@ -2066,7 +2058,6 @@ describe("OpenAPI connector import", () => {
         },
       },
     }).operations;
-
     expect(search?.inputSchema.properties).toEqual({
       status: { type: "string", enum: ["draft", "active"] },
       notes: { type: "string", maxLength: 8 },
@@ -2097,7 +2088,6 @@ describe("OpenAPI connector import", () => {
         },
       },
     }).operations;
-
     expect(search?.inputSchema.properties).toEqual({
       ids: { type: "array", items: { type: "integer", minimum: 1 }, maxItems: 5 },
       // Conflicting item types keep the referenced schema's.
@@ -2138,7 +2128,6 @@ describe("OpenAPI connector import", () => {
         },
       },
     }).operations;
-
     expect(create?.inputSchema.properties).toEqual({
       itemId: { type: "string" },
       label: { type: "string", maxLength: 10 },
@@ -2178,7 +2167,6 @@ describe("OpenAPI connector import", () => {
         },
       },
     }).operations;
-
     const tool = { name: create!.id, description: "", inputSchema: create!.inputSchema };
     const args = {
       body: {
@@ -2197,7 +2185,7 @@ describe("OpenAPI connector import", () => {
     const [create] = importOpenApiDocument({
       servers: [{ url: "https://api.example.test" }],
       components: {
-        schemas: { Item: { type: "object", description: "i".repeat(15_000) } },
+        schemas: { Item: { type: "object", description: "i".repeat(15000) } },
       },
       paths: {
         "/items": {
@@ -2210,7 +2198,7 @@ describe("OpenAPI connector import", () => {
                     type: "object",
                     properties: {
                       item: { $ref: "#/components/schemas/Item" },
-                      notes: { type: "string", description: "n".repeat(90_000) },
+                      notes: { type: "string", description: "n".repeat(90000) },
                     },
                   },
                 },
@@ -2220,8 +2208,13 @@ describe("OpenAPI connector import", () => {
         },
       },
     }).operations;
-
-    const body = create?.inputSchema.properties as { body: { properties: { item: unknown } } };
+    const body = create?.inputSchema.properties as {
+      body: {
+        properties: {
+          item: unknown;
+        };
+      };
+    };
     expect(body.body.properties.item).toEqual({ type: "object" });
     expect(Buffer.byteLength(JSON.stringify(create?.inputSchema))).toBeLessThanOrEqual(
       SELECTED_SCHEMA_MAX_BYTES,
@@ -2323,14 +2316,17 @@ describe("OpenAPI connector import", () => {
 
 describe("installed MCP sessions last for a whole run", () => {
   const publicResolver = async () => [{ address: "203.0.113.10", family: 4 as const }];
-
   /** Streamable HTTP server that keeps its state per mcp-session-id, like a
    * stateful executor: `pause` stores a paused execution under the calling
    * session and `resume` only knows it in that same session. */
   function statefulMcpServer() {
     const sessions = new Set<string>();
     const paused = new Map<string, string>();
-    const toolCalls: Array<{ session: string | null; tool: string; args: unknown }> = [];
+    const toolCalls: Array<{
+      session: string | null;
+      tool: string;
+      args: unknown;
+    }> = [];
     const deletes: Array<string | null> = [];
     let initializations = 0;
     const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -2346,7 +2342,10 @@ describe("installed MCP sessions last for a whole run", () => {
       const message = JSON.parse(await request.text()) as {
         id?: number;
         method?: string;
-        params?: { name?: string; arguments?: Record<string, unknown> };
+        params?: {
+          name?: string;
+          arguments?: Record<string, unknown>;
+        };
       };
       if (message.method === "initialize") {
         initializations += 1;
@@ -2402,9 +2401,7 @@ describe("installed MCP sessions last for a whole run", () => {
               id: message.id,
               error: {
                 code: -32000,
-                message: `Paused execution is unknown: ${String(
-                  message.params?.arguments?.executionId,
-                )}`,
+                message: `Paused execution is unknown: ${String(message.params?.arguments?.executionId)}`,
               },
             });
           }
@@ -2435,7 +2432,6 @@ describe("installed MCP sessions last for a whole run", () => {
       deletes,
     };
   }
-
   function providerFor(server: ReturnType<typeof statefulMcpServer>) {
     const prisma = {
       capabilityInstall: { findFirst: vi.fn().mockResolvedValue(server.install) },
@@ -2445,7 +2441,6 @@ describe("installed MCP sessions last for a whole run", () => {
       resolveHostname: publicResolver,
     });
   }
-
   function runContext(runId: string) {
     const controller = new AbortController();
     const context = {
@@ -2456,14 +2451,23 @@ describe("installed MCP sessions last for a whole run", () => {
     } as never;
     return { context, controller };
   }
-
   async function callTool(
     provider: InstalledConnectorProvider,
     context: never,
     tool: string,
     args: Record<string, unknown>,
-  ): Promise<Array<{ type: string; data?: unknown; message?: string }>> {
-    const events: Array<{ type: string; data?: unknown; message?: string }> = [];
+  ): Promise<
+    Array<{
+      type: string;
+      data?: unknown;
+      message?: string;
+    }>
+  > {
+    const events: Array<{
+      type: string;
+      data?: unknown;
+      message?: string;
+    }> = [];
     for await (const event of provider.execute(
       {
         tool,
@@ -2477,27 +2481,32 @@ describe("installed MCP sessions last for a whole run", () => {
     }
     return events;
   }
-
-  function pausedExecutionId(events: Array<{ type: string; data?: unknown }>): string {
-    const data = events[0] as { data: { structuredContent: { executionId: string } } };
+  function pausedExecutionId(
+    events: Array<{
+      type: string;
+      data?: unknown;
+    }>,
+  ): string {
+    const data = events[0] as {
+      data: {
+        structuredContent: {
+          executionId: string;
+        };
+      };
+    };
     return data.data.structuredContent.executionId;
   }
-
   it("keeps one session across a run's pause and resume calls", async () => {
     const server = statefulMcpServer();
     const provider = providerFor(server);
     const { context } = runContext("run-1");
-
     const pause = await callTool(provider, context, "pause", {});
     expect(pause).toMatchObject([{ type: "result" }]);
     const executionId = pausedExecutionId(pause);
-
     const resume = await callTool(provider, context, "resume", { executionId });
-
     expect(resume).toMatchObject([{ type: "result" }]);
     expect(server.initializations()).toBe(1);
   });
-
   it("reuses the session on a run's next attempt after it waited for input", async () => {
     const server = statefulMcpServer();
     const provider = providerFor(server);
@@ -2505,27 +2514,21 @@ describe("installed MCP sessions last for a whole run", () => {
     const waiting = runContext("run-1");
     const pause = await callTool(provider, waiting.context, "pause", {});
     const executionId = pausedExecutionId(pause);
-
     // The run waits for the owner's answer (waiting_input), then the same run
     // continues in this process with a fresh attempt and a fresh signal.
     await new Promise((resolve) => setTimeout(resolve, 20));
     const resumed = runContext("run-1");
-
     const resume = await callTool(provider, resumed.context, "resume", { executionId });
-
     expect(resume).toMatchObject([{ type: "result" }]);
     expect(server.initializations()).toBe(1);
   });
-
   it("does not share a session between two runs", async () => {
     const server = statefulMcpServer();
     const provider = providerFor(server);
     const first = runContext("run-1");
     const second = runContext("run-2");
-
     const pause = await callTool(provider, first.context, "pause", {});
     const executionId = pausedExecutionId(pause);
-
     await expect(
       callTool(provider, second.context, "resume", { executionId }),
     ).resolves.toMatchObject([{ type: "error", message: /Paused execution is unknown/ }]);
@@ -2533,7 +2536,6 @@ describe("installed MCP sessions last for a whole run", () => {
       new Set(["session-1", "session-2"]),
     );
   });
-
   it("keeps the session when an attempt aborts, so the run's next attempt reuses it", async () => {
     const server = statefulMcpServer();
     const provider = providerFor(server);
@@ -2541,20 +2543,16 @@ describe("installed MCP sessions last for a whole run", () => {
     const waiting = runContext("run-1");
     const pause = await callTool(provider, waiting.context, "pause", {});
     const executionId = pausedExecutionId(pause);
-
     // The run waits for the owner's answer; withRuntimeCleanup aborts this
     // attempt's signal on the way out, which must not close the run's session.
     waiting.controller.abort();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(server.deletes).toEqual([]);
-
     const resumed = runContext("run-1");
     const resume = await callTool(provider, resumed.context, "resume", { executionId });
-
     expect(resume).toMatchObject([{ type: "result" }]);
     expect(server.initializations()).toBe(1);
   });
-
   it("closes the session when its run ends, and only that run's", async () => {
     const server = statefulMcpServer();
     const provider = providerFor(server);
@@ -2562,22 +2560,18 @@ describe("installed MCP sessions last for a whole run", () => {
     await callTool(provider, first.context, "pause", {});
     const second = runContext("run-2");
     const executionId = pausedExecutionId(await callTool(provider, second.context, "pause", {}));
-
     provider.endRun("run-1");
     await new Promise((resolve) => setTimeout(resolve, 50));
-
     expect(server.deletes).toEqual(["session-1"]);
     const resume = await callTool(provider, second.context, "resume", { executionId });
     expect(resume).toMatchObject([{ type: "result" }]);
     expect(server.initializations()).toBe(2);
     await provider.close();
   });
-
   it("keeps the session after a JSON-RPC error response with code -32000", async () => {
     const server = statefulMcpServer();
     const provider = providerFor(server);
     const { context } = runContext("run-1");
-
     const pause = await callTool(provider, context, "pause", {});
     const executionId = pausedExecutionId(pause);
     // A recoverable server error between pause and resume, answered in a normal
@@ -2586,9 +2580,7 @@ describe("installed MCP sessions last for a whole run", () => {
       callTool(provider, context, "resume", { executionId: "other" }),
     ).resolves.toMatchObject([{ type: "error", message: /Paused execution is unknown/ }]);
     expect(server.deletes).toEqual([]);
-
     const resume = await callTool(provider, context, "resume", { executionId });
-
     expect(resume).toMatchObject([{ type: "result" }]);
     expect(server.initializations()).toBe(1);
   });
@@ -2617,7 +2609,6 @@ describe("an installed source whose tools cannot be listed", () => {
       operations: [{ id: "listNotes", method: "GET", path: "/notes", readOnly: true }],
     },
   };
-
   /** A gateway that refuses every request while `down`, then lists one tool. */
   function gateway() {
     const state = { down: true };
@@ -2625,7 +2616,10 @@ describe("an installed source whose tools cannot be listed", () => {
       const request = new Request(input, init);
       if (state.down) return new Response("upstream is restarting", { status: 503 });
       if (request.method !== "POST") return new Response(null, { status: 405 });
-      const message = JSON.parse(await request.text()) as { id?: number; method?: string };
+      const message = JSON.parse(await request.text()) as {
+        id?: number;
+        method?: string;
+      };
       if (message.id === undefined) return new Response(null, { status: 202 });
       if (message.method === "initialize") {
         return Response.json({
@@ -2656,24 +2650,22 @@ describe("an installed source whose tools cannot be listed", () => {
     );
     return { state, provider };
   }
-
   function context(signal = new AbortController().signal) {
     return { spaceId: "space-1", userId: "user-1", signal } as never;
   }
-
   it("keeps the other tools and tells the model the source is unavailable", async () => {
     const { provider } = gateway();
-
     const tools = await provider.discoverTools(context());
-
     expect(tools.map((tool) => tool.name)).toEqual(["team_gateway__unavailable", "listNotes"]);
     expect(tools[0]).toMatchObject({
       readOnly: true,
       route: { connectorId: "installed", resourceId: "mcp-down", catalogGroup: "Team Gateway" },
     });
     expect(tools[0]?.description).toContain('"Team Gateway"');
-
-    const events: Array<{ type: string; message?: string }> = [];
+    const events: Array<{
+      type: string;
+      message?: string;
+    }> = [];
     for await (const event of provider.execute(
       { tool: "team_gateway__unavailable", args: {}, executionId: "one", route: tools[0]?.route },
       context(),
@@ -2684,7 +2676,6 @@ describe("an installed source whose tools cannot be listed", () => {
     expect(events[0]?.type).toBe("error");
     expect(events[0]?.message).toContain('"Team Gateway" could not list its tools');
   });
-
   it("keeps two unavailable sources with one name within the tool name limit", async () => {
     const installs = ["k1", "k2"].map((suffix) => ({
       ...mcpInstall,
@@ -2699,30 +2690,22 @@ describe("an installed source whose tools cannot be listed", () => {
         resolveHostname: publicResolver,
       },
     );
-
     const names = (await lister.discoverTools(context())).map((tool) => tool.name);
-
     expect(new Set(names).size).toBe(2);
     for (const name of names) expect(name.length).toBeLessThanOrEqual(64);
   });
-
   it("lists the real tools again once the source answers", async () => {
     const { provider, state } = gateway();
     await provider.discoverTools(context());
     state.down = false;
-
     const tools = await provider.discoverTools(context());
-
     expect(tools.map((tool) => tool.name)).toEqual(["search", "listNotes"]);
   });
-
   it("says nothing about the source when the run was cancelled", async () => {
     const { provider } = gateway();
     const controller = new AbortController();
     controller.abort();
-
     const tools = await provider.discoverTools(context(controller.signal));
-
     expect(tools.map((tool) => tool.name)).toEqual(["listNotes"]);
   });
 });
@@ -2733,7 +2716,6 @@ describe("private installed connectors", () => {
     auth: { type: "none" },
     operations: [{ id: "list_items", method: "GET", path: "/items" }],
   };
-
   it("installs a loopback API only with the private-endpoint escape", async () => {
     await expect(prepareApiInstall({ source: LOCAL_API, config })).rejects.toThrow(
       "Connector URL must use HTTPS",
@@ -2742,7 +2724,6 @@ describe("private installed connectors", () => {
       prepareApiInstall({ source: LOCAL_API, config, allowPrivateEndpoint: true }),
     ).resolves.toMatchObject({ source: LOCAL_API, operationCount: 1 });
   });
-
   it("requires operator configuration on every call regardless of stored owner", async () => {
     const install = {
       id: "api-local",
@@ -2780,7 +2761,6 @@ describe("private installed connectors", () => {
       }
       return events;
     };
-
     await expect(execute("owner-1")).resolves.toMatchObject([{ type: "error" }]);
     await expect(execute("member-1")).resolves.toEqual([
       {
@@ -2794,6 +2774,615 @@ describe("private installed connectors", () => {
     deployment.ownerUserId = "member-1";
     await expect(execute("owner-1")).resolves.toMatchObject([{ type: "error" }]);
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("OpenAPI shared references", () => {
+  it("sends shared $ref parameters where the spec declares them", async () => {
+    const document = {
+      openapi: "3.1.0",
+      servers: [{ url: "https://93.184.216.34/v1" }],
+      components: {
+        parameters: {
+          projectId: { name: "projectId", in: "path", required: true, schema: { type: "string" } },
+          ifMatch: { name: "If-Match", in: "header", schema: { type: "string" } },
+          dryRun: { name: "dryRun", in: "query", schema: { type: "boolean" } },
+        },
+        schemas: {
+          Item: {
+            type: "object",
+            properties: { owner: { $ref: "https://schemas.example.test/owner.json" } },
+          },
+        },
+      },
+      paths: {
+        "/projects/{projectId}/items": {
+          parameters: [{ $ref: "#/components/parameters/projectId" }],
+          get: {
+            operationId: "listItems",
+            parameters: [{ $ref: "#/components/parameters/ifMatch" }],
+          },
+          post: {
+            operationId: "createItem",
+            parameters: [{ $ref: "#/components/parameters/dryRun" }],
+            requestBody: {
+              content: { "application/json": { schema: { $ref: "#/components/schemas/Item" } } },
+            },
+          },
+        },
+      },
+    };
+    const fetch = vi.fn().mockResolvedValue(Response.json(document));
+    const prepared = await prepareApiInstall({
+      source: "https://93.184.216.34/openapi.json",
+      config: { openApi: true, auth: { type: "none" } },
+      remote: { fetch },
+    });
+    // The remote schema ref stays unresolved: installing fetched only the document itself.
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(prepared.config.operations).toEqual([
+      expect.objectContaining({ id: "listItems" }),
+      expect.objectContaining({
+        id: "createItem",
+        inputSchema: {
+          type: "object",
+          properties: {
+            projectId: { type: "string" },
+            dryRun: { type: "boolean" },
+            body: { type: "object", properties: { owner: { type: "object" } } },
+          },
+          required: ["projectId"],
+        },
+      }),
+    ]);
+    const install = {
+      id: "api-shared-parameters",
+      kind: "api",
+      source: prepared.source,
+      secretId: null,
+      createdAt: new Date(0),
+      config: prepared.config,
+    };
+    const prisma = { capabilityInstall: { findFirst: vi.fn().mockResolvedValue(install) } };
+    fetch.mockReset();
+    fetch.mockImplementation(async () => Response.json({ ok: true }));
+    const provider = new InstalledConnectorProvider(prisma as never, {} as never, { fetch });
+    const call = async (toolName: string, args: Record<string, unknown>) => {
+      const context = { spaceId: "space-1", userId: "user-1", signal: AbortSignal.timeout(5000) };
+      const route = { connectorId: "installed", resourceId: install.id, toolName };
+      for await (const _event of provider.execute(
+        { tool: toolName, args, executionId: toolName, route },
+        context as never,
+      )) {
+        // Only the outgoing request matters here.
+      }
+      const [url, init] = fetch.mock.lastCall as [URL, RequestInit];
+      return {
+        url: String(url),
+        ifMatch: new Headers(init.headers).get("if-match"),
+        body: init.body,
+      };
+    };
+    await expect(call("listItems", { projectId: "p1", "If-Match": "v2" })).resolves.toMatchObject({
+      url: "https://93.184.216.34/v1/projects/p1/items",
+      ifMatch: "v2",
+    });
+    await expect(
+      call("createItem", { projectId: "p1", dryRun: true, body: { owner: { id: "u1" } } }),
+    ).resolves.toMatchObject({
+      url: "https://93.184.216.34/v1/projects/p1/items?dryRun=true",
+      body: JSON.stringify({ owner: { id: "u1" } }),
+    });
+  });
+  it("lets an operation parameter override the path-level one with the same name and location", () => {
+    const imported = importOpenApiDocument({
+      servers: [{ url: "https://api.example.test" }],
+      components: {
+        parameters: { limit: { name: "limit", in: "query", schema: { type: "integer" } } },
+      },
+      paths: {
+        "/items": {
+          parameters: [{ name: "limit", in: "query", required: true, schema: {} }],
+          get: {
+            operationId: "listItems",
+            parameters: [{ $ref: "#/components/parameters/limit" }],
+          },
+        },
+      },
+    });
+    expect(imported.operations[0]).toMatchObject({
+      inputSchema: { type: "object", properties: { limit: { type: "integer" } } },
+      queryParameters: ["limit"],
+    });
+    expect(imported.operations[0]?.inputSchema).not.toHaveProperty("required");
+  });
+  it("bounds cyclic refs and how far refs can grow a tool's schema", () => {
+    const tree = importOpenApiDocument({
+      servers: [{ url: "https://api.example.test" }],
+      components: {
+        schemas: {
+          Node: {
+            type: "object",
+            properties: {
+              children: { type: "array", items: { $ref: "#/components/schemas/Node" } },
+            },
+          },
+        },
+      },
+      paths: {
+        "/nodes": {
+          post: {
+            operationId: "createNode",
+            requestBody: {
+              content: { "application/json": { schema: { $ref: "#/components/schemas/Node" } } },
+            },
+          },
+        },
+      },
+    });
+    expect(tree.operations[0]?.inputSchema.properties).toEqual({
+      body: {
+        type: "object",
+        properties: { children: { type: "array", items: { type: "object" } } },
+      },
+    });
+    // Each level references the next one ten times, so full inlining would grow exponentially.
+    // Refs that would push the tool's schema past its size limit keep only the target's type.
+    const schemas = Object.fromEntries(
+      Array.from({ length: 10 }, (_, level) => [
+        `Level${level}`,
+        {
+          type: "object",
+          properties: Object.fromEntries(
+            Array.from({ length: 10 }, (_, field) => [
+              `field${field}`,
+              { $ref: `#/components/schemas/Level${level + 1}` },
+            ]),
+          ),
+        },
+      ]),
+    );
+    const [level] = importOpenApiDocument({
+      servers: [{ url: "https://api.example.test" }],
+      components: { schemas },
+      paths: {
+        "/levels": {
+          post: {
+            operationId: "createLevel",
+            requestBody: {
+              content: {
+                "application/json": { schema: { $ref: "#/components/schemas/Level0" } },
+              },
+            },
+          },
+        },
+      },
+    }).operations;
+    const levelSchema = JSON.stringify(level?.inputSchema);
+    expect(levelSchema.length).toBeLessThan(30000);
+    expect(levelSchema).toContain(
+      '"field0":{"type":"object","properties":{"field0":{"type":"object"',
+    );
+    expect(levelSchema).toContain('"field9":{"type":"object"}');
+    const notes = { type: "string", description: "n".repeat(15000) };
+    const [search] = importOpenApiDocument({
+      servers: [{ url: "https://api.example.test" }],
+      components: { schemas: { Notes: notes } },
+      paths: {
+        "/notes": {
+          get: {
+            operationId: "searchNotes",
+            parameters: ["first", "second"].map((name) => ({
+              name,
+              in: "query",
+              schema: { $ref: "#/components/schemas/Notes" },
+            })),
+          },
+        },
+      },
+    }).operations;
+    // A parameter the limit leaves unresolved is still a string, as it is on the wire.
+    expect(search?.inputSchema.properties).toEqual({ first: notes, second: { type: "string" } });
+    // The limit applies per tool, so every operation can use the same large schema.
+    const noteBody = {
+      content: { "application/json": { schema: { $ref: "#/components/schemas/Notes" } } },
+    };
+    const shared = importOpenApiDocument({
+      servers: [{ url: "https://api.example.test" }],
+      components: { schemas: { Notes: notes } },
+      paths: {
+        "/notes": {
+          post: { operationId: "createNote", requestBody: noteBody },
+          put: { operationId: "replaceNote", requestBody: noteBody },
+        },
+      },
+    });
+    expect(shared.operations.map((operation) => operation.inputSchema.properties)).toEqual([
+      { body: notes },
+      { body: notes },
+    ]);
+  });
+  it("follows $ref only where a schema is expected and keeps literal values unchanged", () => {
+    const item = { type: "object", properties: { name: { type: "string" } } };
+    const literal = { $ref: "#/components/schemas/Item" };
+    const remote = { $ref: "https://schemas.example.test/item.json" };
+    const [create] = importOpenApiDocument({
+      servers: [{ url: "https://api.example.test" }],
+      components: { schemas: { Item: item } },
+      paths: {
+        "/items": {
+          post: {
+            operationId: "createItem",
+            requestBody: {
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: {
+                      item: { $ref: "#/components/schemas/Item" },
+                      tags: { type: "array", items: { $ref: "#/components/schemas/Item" } },
+                      choice: { oneOf: [{ $ref: "#/components/schemas/Item" }, { type: "null" }] },
+                    },
+                    default: remote,
+                    enum: [literal],
+                    const: literal,
+                    example: literal,
+                    examples: [literal],
+                    "x-template": literal,
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    }).operations;
+    expect(create?.inputSchema.properties).toEqual({
+      body: {
+        type: "object",
+        properties: {
+          item,
+          tags: { type: "array", items: item },
+          choice: { oneOf: [item, { type: "null" }] },
+        },
+        default: remote,
+        enum: [literal],
+        const: literal,
+        example: literal,
+        examples: [literal],
+        "x-template": literal,
+      },
+    });
+  });
+  it("applies a $ref together with its sibling constraints", () => {
+    const [create] = importOpenApiDocument({
+      servers: [{ url: "https://api.example.test" }],
+      components: {
+        schemas: {
+          Item: {
+            type: "object",
+            description: "An item",
+            required: ["id", "name"],
+            properties: {
+              id: { type: "string", maxLength: 64 },
+              name: { type: "string" },
+              status: { type: "string", enum: ["draft", "active", "archived"] },
+              count: { type: "integer", minimum: 0 },
+            },
+          },
+          Slug: { type: "string", pattern: "^[a-z]+$" },
+        },
+      },
+      paths: {
+        "/items": {
+          post: {
+            operationId: "createItem",
+            parameters: [
+              {
+                name: "slug",
+                in: "query",
+                schema: { $ref: "#/components/schemas/Slug", pattern: "^.{1,8}$" },
+              },
+            ],
+            requestBody: {
+              content: {
+                "application/json": {
+                  schema: {
+                    $ref: "#/components/schemas/Item",
+                    description: "The item to create",
+                    required: ["id"],
+                    properties: {
+                      id: { maxLength: 32 },
+                      status: { enum: ["active", "archived", "deleted"] },
+                      count: { minimum: 1 },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    }).operations;
+    expect(create?.inputSchema.properties).toEqual({
+      // Two patterns can't be combined into one, so the referenced schema's is kept.
+      slug: { type: "string", pattern: "^[a-z]+$" },
+      body: {
+        type: "object",
+        description: "The item to create",
+        required: ["id", "name"],
+        properties: {
+          id: { type: "string", maxLength: 32 },
+          name: { type: "string" },
+          status: { type: "string", enum: ["active", "archived"] },
+          count: { type: "integer", minimum: 1 },
+        },
+      },
+    });
+    const schema = create!.inputSchema;
+    expect(parseConnectorToolArgs(schema, { slug: "items" })).toEqual({ slug: "items" });
+    expect(() => parseConnectorToolArgs(schema, { slug: "Items" })).toThrow();
+    expect(() => parseConnectorToolArgs(schema, { body: { id: "a" } })).toThrow();
+  });
+  it("keeps a closed object's limits when a $ref sibling adds properties", () => {
+    const closed = {
+      type: "object",
+      properties: { a: { type: "string" } },
+      additionalProperties: false,
+    };
+    const [create] = importOpenApiDocument({
+      servers: [{ url: "https://api.example.test" }],
+      components: {
+        schemas: {
+          Closed: closed,
+          Open: { type: "object", properties: { a: { type: "string" } } },
+        },
+      },
+      paths: {
+        "/items": {
+          post: {
+            operationId: "createItem",
+            parameters: [
+              {
+                name: "owner",
+                in: "query",
+                schema: { $ref: "https://schemas.example.test/owner.json", type: "string" },
+              },
+            ],
+            requestBody: {
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: {
+                      closedTarget: {
+                        $ref: "#/components/schemas/Closed",
+                        properties: { b: { type: "string" } },
+                      },
+                      closedSibling: {
+                        $ref: "#/components/schemas/Open",
+                        properties: { b: { type: "string" } },
+                        additionalProperties: false,
+                      },
+                      described: {
+                        $ref: "#/components/schemas/Closed",
+                        description: "Kept closed",
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    }).operations;
+    const schema = create!.inputSchema;
+    const body = (
+      schema.properties as {
+        body: {
+          properties: Record<string, unknown>;
+        };
+      }
+    ).body;
+    // Merging `b` into either closed object would let it accept `b`, so the referenced
+    // schema keeps its own properties.
+    expect(body.properties.closedTarget).toEqual(closed);
+    expect(body.properties.closedSibling).toEqual({
+      type: "object",
+      properties: { a: { type: "string" } },
+    });
+    // A sibling that adds no names still merges into the closed object.
+    expect(body.properties.described).toEqual({ ...closed, description: "Kept closed" });
+    // An unresolved ref keeps its siblings.
+    expect((schema.properties as Record<string, unknown>).owner).toEqual({ type: "string" });
+  });
+  it("keeps the referenced enum when enums share no value, and siblings of an over-limit ref", () => {
+    const [search] = importOpenApiDocument({
+      servers: [{ url: "https://api.example.test" }],
+      components: {
+        schemas: {
+          Status: { type: "string", enum: ["draft", "active"] },
+          Notes: { type: "string", description: "n".repeat(25000) },
+        },
+      },
+      paths: {
+        "/items": {
+          get: {
+            operationId: "searchItems",
+            parameters: [
+              {
+                name: "status",
+                in: "query",
+                schema: { $ref: "#/components/schemas/Status", enum: ["archived"] },
+              },
+              {
+                name: "notes",
+                in: "query",
+                schema: { $ref: "#/components/schemas/Notes", type: "string", maxLength: 8 },
+              },
+            ],
+          },
+        },
+      },
+    }).operations;
+    expect(search?.inputSchema.properties).toEqual({
+      status: { type: "string", enum: ["draft", "active"] },
+      notes: { type: "string", maxLength: 8 },
+    });
+  });
+  it("merges array items under a $ref with their siblings", () => {
+    const [search] = importOpenApiDocument({
+      servers: [{ url: "https://api.example.test" }],
+      components: { schemas: { Ids: { type: "array", items: { type: "integer" } } } },
+      paths: {
+        "/items": {
+          get: {
+            operationId: "searchItems",
+            parameters: [
+              {
+                name: "ids",
+                in: "query",
+                schema: { $ref: "#/components/schemas/Ids", items: { minimum: 1 }, maxItems: 5 },
+              },
+              {
+                name: "tags",
+                in: "query",
+                schema: { $ref: "#/components/schemas/Ids", items: { type: "string" } },
+              },
+            ],
+          },
+        },
+      },
+    }).operations;
+    expect(search?.inputSchema.properties).toEqual({
+      ids: { type: "array", items: { type: "integer", minimum: 1 }, maxItems: 5 },
+      // Conflicting item types keep the referenced schema's.
+      tags: { type: "array", items: { type: "integer" } },
+    });
+  });
+  it("keeps unresolved parameter refs as strings and unresolved bodies as objects", () => {
+    const remote = "https://schemas.example.test/types.json";
+    const [create] = importOpenApiDocument({
+      servers: [{ url: "https://api.example.test" }],
+      components: { schemas: { Loop: { $ref: "#/components/schemas/Loop" } } },
+      paths: {
+        "/items/{itemId}": {
+          post: {
+            operationId: "updateItem",
+            parameters: [
+              { name: "itemId", in: "path", required: true, schema: { $ref: remote } },
+              {
+                name: "label",
+                in: "query",
+                schema: { $ref: "#/components/schemas/Missing", maxLength: 10 },
+              },
+              { name: "count", in: "query", schema: { $ref: remote, type: "integer" } },
+              { name: "If-Match", in: "header", schema: { $ref: "#/components/schemas/Loop" } },
+            ],
+            requestBody: {
+              content: {
+                "application/json": {
+                  schema: {
+                    $ref: remote,
+                    description: "The item",
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    }).operations;
+    expect(create?.inputSchema.properties).toEqual({
+      itemId: { type: "string" },
+      label: { type: "string", maxLength: 10 },
+      count: { type: "integer" },
+      "If-Match": { type: "string" },
+      body: { type: "object", description: "The item" },
+    });
+  });
+  it("shows the model objects for recursive and remote refs nested in a body", () => {
+    const [create] = importOpenApiDocument({
+      servers: [{ url: "https://api.example.test" }],
+      components: {
+        schemas: {
+          Node: {
+            type: "object",
+            properties: {
+              name: { type: "string" },
+              children: { type: "array", items: { $ref: "#/components/schemas/Node" } },
+              owner: { $ref: "https://schemas.example.test/owner.json" },
+              forest: { $ref: "#/components/schemas/Forest" },
+            },
+          },
+          Forest: { type: "array", items: { $ref: "#/components/schemas/Forest" } },
+        },
+      },
+      paths: {
+        "/nodes": {
+          post: {
+            operationId: "createNode",
+            requestBody: {
+              content: {
+                "application/json": { schema: { $ref: "#/components/schemas/Node" } },
+              },
+            },
+          },
+        },
+      },
+    }).operations;
+    const tool = { name: create!.id, description: "", inputSchema: create!.inputSchema };
+    const args = {
+      body: {
+        name: "root",
+        children: [{ name: "leaf", children: [{ name: "inner" }] }],
+        owner: { id: 1 },
+        forest: [[{ name: "tree" }]],
+      },
+    };
+    const call = { type: "toolCall", id: "call-1", name: tool.name, arguments: args };
+    const piTool = { ...tool, parameters: parametersFor(tool) };
+    expect(validateToolArguments(piTool as never, call as never)).toEqual(args);
+  });
+  it("counts a schema's later fields before expanding its refs, so the tool stays loadable", () => {
+    const [create] = importOpenApiDocument({
+      servers: [{ url: "https://api.example.test" }],
+      components: {
+        schemas: { Item: { type: "object", description: "i".repeat(15000) } },
+      },
+      paths: {
+        "/items": {
+          post: {
+            operationId: "createItem",
+            requestBody: {
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: {
+                      item: { $ref: "#/components/schemas/Item" },
+                      notes: { type: "string", description: "n".repeat(90000) },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    }).operations;
+    const body = create?.inputSchema.properties as {
+      body: {
+        properties: {
+          item: unknown;
+        };
+      };
+    };
+    expect(body.body.properties.item).toEqual({ type: "object" });
+    expect(Buffer.byteLength(JSON.stringify(create?.inputSchema))).toBeLessThanOrEqual(
+      SELECTED_SCHEMA_MAX_BYTES,
+    );
   });
 });
 
@@ -2887,4 +3476,247 @@ describe("declared JSON request bodies", () => {
       if (declared === "header") expect(new Headers(init.headers).get("body")).toBe("legacy");
     },
   );
+});
+
+describe("OpenAPI JSON and YAML documents", () => {
+  const prepareOpenApiFrom = (body: string) => {
+    const fetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => {
+      return new Response(body);
+    });
+    const prepared = prepareApiInstall({
+      source: "https://api.example.test/openapi",
+      config: { openApi: true, auth: { type: "none" } },
+      remote: {
+        fetch: fetch as unknown as typeof globalThis.fetch,
+        resolveHostname: async () => [{ address: "93.184.216.34", family: 4 as const }],
+      },
+    });
+    return { fetch, prepared };
+  };
+  it("imports an OpenAPI document published as YAML", async () => {
+    const { fetch, prepared } = prepareOpenApiFrom(
+      [
+        "openapi: 3.0.3",
+        "servers:",
+        "  - url: https://api.example.test/v1",
+        "paths:",
+        "  /contacts/{contactId}:",
+        "    get:",
+        "      operationId: getContact",
+        "      parameters:",
+        "        - name: contactId",
+        "          in: path",
+        "          required: true",
+        "          schema: { type: string }",
+        "",
+      ].join("\n"),
+    );
+    await expect(prepared).resolves.toMatchObject({
+      source: "https://api.example.test/v1",
+      operationCount: 1,
+      config: {
+        operations: [
+          {
+            id: "getContact",
+            method: "GET",
+            path: "/contacts/{contactId}",
+            inputSchema: { required: ["contactId"] },
+          },
+        ],
+      },
+    });
+    const headers = new Headers(fetch.mock.calls[0]![1]?.headers);
+    expect(headers.get("accept")).toContain("application/yaml");
+  });
+  it("parses YAML mappings without duplicate-key checks or warnings", async () => {
+    const emitWarning = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+    try {
+      // Skipping duplicate-key checks keeps large mappings linear; the last key wins, as with
+      // JSON.parse.
+      const { prepared } = prepareOpenApiFrom(
+        [
+          "servers:",
+          "  - url: https://api.example.test/old",
+          "servers:",
+          "  - url: https://api.example.test/v1",
+          "x-note: !private-tag kept-out-of-logs",
+          "paths:",
+          "  /contacts:",
+          "    get: { operationId: listContacts }",
+          "",
+        ].join("\n"),
+      );
+      await expect(prepared).resolves.toMatchObject({ source: "https://api.example.test/v1" });
+      expect(emitWarning).not.toHaveBeenCalled();
+    } finally {
+      emitWarning.mockRestore();
+    }
+  });
+  it("allows shared YAML anchors but refuses circular ones", async () => {
+    const spec = (extra: string) =>
+      [
+        "servers: [{ url: https://api.example.test/v1 }]",
+        "x-id: &id { type: string }",
+        "paths:",
+        "  /contacts/{contactId}:",
+        "    get:",
+        "      operationId: getContact",
+        "      parameters:",
+        "        - { name: contactId, in: path, required: true, schema: *id }",
+        "        - { name: tag, in: query, schema: *id }",
+        extra,
+        "",
+      ].join("\n");
+    await expect(prepareOpenApiFrom(spec("")).prepared).resolves.toMatchObject({
+      config: {
+        operations: [
+          {
+            inputSchema: {
+              properties: { contactId: { type: "string" }, tag: { type: "string" } },
+            },
+          },
+        ],
+      },
+    });
+    await expect(
+      prepareOpenApiFrom(spec("x-loop: &loop { items: [*loop] }")).prepared,
+    ).rejects.toThrow(/^OpenAPI document is not valid JSON or YAML$/);
+  });
+  it("still imports an OpenAPI document published as JSON", async () => {
+    const { prepared } = prepareOpenApiFrom(
+      JSON.stringify({
+        openapi: "3.0.3",
+        servers: [{ url: "https://api.example.test/v1" }],
+        paths: { "/contacts": { get: { operationId: "listContacts" } } },
+      }),
+    );
+    await expect(prepared).resolves.toMatchObject({
+      source: "https://api.example.test/v1",
+      config: { operations: [{ id: "listContacts", method: "GET", path: "/contacts" }] },
+    });
+  });
+  it("refuses an OpenAPI document that is neither JSON nor YAML", async () => {
+    for (const body of ["<!doctype html><title>Sign in</title>", "just text", "- a\n- b", ""]) {
+      await expect(prepareOpenApiFrom(body).prepared).rejects.toThrow(
+        /^OpenAPI document is not valid JSON or YAML$/,
+      );
+    }
+  });
+  it("keeps shared parameters referenced with $ref at path and operation level", () => {
+    const imported = importOpenApiDocument({
+      openapi: "3.1.0",
+      servers: [{ url: "https://api.example.test/v1" }],
+      components: {
+        parameters: {
+          projectId: { name: "projectId", in: "path", required: true, schema: { type: "string" } },
+          fields: { name: "fields", in: "query", schema: { $ref: "#/components/schemas/Fields" } },
+          ifMatch: { name: "If-Match", in: "header", schema: { type: "string" } },
+        },
+        schemas: { Fields: { type: "string", enum: ["default", "all"] } },
+      },
+      paths: {
+        "/projects/{projectId}/items": {
+          parameters: [{ $ref: "#/components/parameters/projectId" }],
+          get: {
+            operationId: "listItems",
+            parameters: [
+              { $ref: "#/components/parameters/fields" },
+              { $ref: "#/components/parameters/ifMatch" },
+            ],
+          },
+        },
+      },
+    });
+    expect(imported.operations).toEqual([
+      expect.objectContaining({
+        id: "listItems",
+        inputSchema: {
+          type: "object",
+          properties: {
+            projectId: { type: "string" },
+            fields: { type: "string", enum: ["default", "all"] },
+            "If-Match": { type: "string" },
+          },
+          required: ["projectId"],
+        },
+        queryParameters: ["fields"],
+        headerParameters: ["If-Match"],
+      }),
+    ]);
+  });
+  it("resolves $ref request bodies and body schemas so tool arguments validate", () => {
+    const imported = importOpenApiDocument({
+      openapi: "3.1.0",
+      servers: [{ url: "https://api.example.test/v1" }],
+      components: {
+        schemas: {
+          Item: {
+            type: "object",
+            properties: { settings: { $ref: "#/components/schemas/Settings" } },
+            required: ["settings"],
+          },
+          Settings: { type: "object", properties: { archived: { type: "boolean" } } },
+        },
+        requestBodies: {
+          Item: {
+            required: true,
+            content: { "application/json": { schema: { $ref: "#/components/schemas/Item" } } },
+          },
+        },
+      },
+      paths: {
+        "/items": {
+          post: {
+            operationId: "createItem",
+            requestBody: { $ref: "#/components/requestBodies/Item" },
+          },
+          put: {
+            operationId: "replaceItem",
+            requestBody: {
+              content: { "application/json": { schema: { $ref: "#/components/schemas/Item" } } },
+            },
+          },
+        },
+      },
+    });
+    const body = {
+      type: "object",
+      properties: {
+        settings: { type: "object", properties: { archived: { type: "boolean" } } },
+      },
+      required: ["settings"],
+    };
+    expect(imported.operations).toEqual([
+      expect.objectContaining({
+        id: "createItem",
+        inputSchema: { type: "object", properties: { body }, required: ["body"] },
+      }),
+      expect.objectContaining({
+        id: "replaceItem",
+        inputSchema: { type: "object", properties: { body } },
+      }),
+    ]);
+    for (const operation of imported.operations) {
+      const args = { body: { settings: { archived: true } } };
+      expect(parseConnectorToolArgs(operation.inputSchema, args)).toEqual(args);
+    }
+  });
+  it("refuses sensitive headers reached through a shared $ref parameter", () => {
+    expect(() =>
+      importOpenApiDocument({
+        servers: [{ url: "https://api.example.test" }],
+        components: {
+          parameters: { auth: { name: "Authorization", in: "header", schema: { type: "string" } } },
+        },
+        paths: {
+          "/contacts": {
+            get: {
+              operationId: "listContacts",
+              parameters: [{ $ref: "#/components/parameters/auth" }],
+            },
+          },
+        },
+      }),
+    ).toThrow("unsafe header Authorization");
+  });
 });

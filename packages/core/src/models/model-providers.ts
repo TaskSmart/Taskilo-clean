@@ -1,4 +1,5 @@
 import type { Bot, ModelApiProtocol, ModelCatalogEntry, ModelSettings } from "@rakazo/contracts";
+
 import {
   canonicalPiProviderId,
   modelConnectionNames,
@@ -7,6 +8,7 @@ import {
   selectCompatibleModelCredential,
   withConnectionName,
 } from "@rakazo/contracts";
+
 import { listSearch } from "../primitives/list-search.js";
 
 /** Bots that pick their own model ignore the space default and its changes. */
@@ -140,6 +142,7 @@ const DEEPSEEK_DISPLAY_MODEL_IDS: Record<string, string> = {
 };
 
 export type ConnectedModelChoice = {
+  credentialId?: string;
   preserveModelOrder?: boolean;
   key: string;
   provider: string;
@@ -193,16 +196,36 @@ function canonicalApiModelId(provider: string, modelId: string): string | undefi
   return canonical;
 }
 
-export function modelOptionKey(provider: string, modelId: string): string {
-  return `${canonicalPiProviderId(provider)}::${modelId}`;
+export function modelOptionKey(
+  provider: string,
+  modelId: string,
+  credentialId?: string | null,
+): string {
+  const prefix = credentialId ? `@${encodeURIComponent(credentialId)}/` : "";
+  return `${prefix}${canonicalPiProviderId(provider)}::${modelId}`;
 }
 
-export function parseModelOptionKey(key: string): { provider: string; modelId: string } | null {
+export function parseModelOptionKey(
+  key: string,
+): { provider: string; modelId: string; credentialId?: string } | null {
+  let credentialId: string | undefined;
+  if (key.startsWith("@")) {
+    const end = key.indexOf("/");
+    if (end < 2 || end > key.indexOf("::")) return null;
+    try {
+      credentialId = decodeURIComponent(key.slice(1, end));
+    } catch (error) {
+      if (error instanceof URIError) return null;
+      throw error;
+    }
+    key = key.slice(end + 1);
+  }
   const separator = key.indexOf("::");
   if (separator <= 0) return null;
   return {
     provider: canonicalPiProviderId(key.slice(0, separator)),
     modelId: key.slice(separator + 2),
+    ...(credentialId ? { credentialId } : {}),
   };
 }
 
@@ -272,7 +295,14 @@ export function credentialForModel<C extends CredentialModelRef>(
   credentials: readonly C[],
   provider: string | null | undefined,
   modelId: string | null | undefined,
+  credentialId?: string | null,
 ): C | undefined {
+  if (credentialId)
+    return credentialForModel(
+      credentials.filter((entry) => entry.id === credentialId),
+      provider,
+      modelId,
+    );
   if (!provider || !modelId) return undefined;
   const candidates = credentials.filter((credential) => credential.provider === provider);
   const preferences = [...candidates].sort(
@@ -337,7 +367,15 @@ export function connectionForModelChoice<C extends CredentialModelRef>(
 export function connectedModelChoices(
   credentials: readonly CredentialModelRef[],
   catalog: readonly CatalogModelRef[],
+  pins?: { selected?: string },
 ): ConnectedModelChoice[] {
+  const counts = new Map<string, number>();
+  if (pins)
+    for (const { provider, id } of credentials) {
+      if (!id) continue;
+      const key = canonicalPiProviderId(provider);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
   const choices: ConnectedModelChoice[] = [];
   const seen = new Set<string>();
   const modelsByProvider = new Map<string, CatalogModelRef[]>();
@@ -373,6 +411,25 @@ export function connectedModelChoices(
         : raw && !resolvedInCatalog
           ? [freeFormChoice(credential, resolved || raw)]
           : catalogChoices(providerModels, credential.preserveModelOrder);
+    // Only bot pickers can save a connection id. Preserve an existing pin
+    // after the other connections for the same provider have been removed.
+    const id = credential.id;
+    if (
+      pins &&
+      id &&
+      (pins.selected === id || (counts.get(canonicalPiProviderId(credential.provider)) ?? 0) > 1)
+    ) {
+      for (const choice of next) {
+        choice.key = modelOptionKey(choice.provider, choice.modelId, id);
+        choice.credentialId = id;
+        const providerLabel =
+          choice.providerLabel && choice.providerLabel !== credential.label
+            ? withConnectionName(choice.providerLabel, credential.label)
+            : credential.label;
+        choice.providerLabel = providerLabel;
+        choice.label = withConnectionName(choice.modelLabel ?? choice.modelId, providerLabel);
+      }
+    }
     choices.push(...next);
   }
   const unique = (choice: ConnectedModelChoice) => {
@@ -384,7 +441,7 @@ export function connectedModelChoices(
     const models = modelsByProvider.get(canonicalPiProviderId(choice.provider)) ?? [];
     const exact = models.find((entry) => entry.id === choice.modelId);
     const entry = exact ?? models[0];
-    if (!entry?.subscriptionName) return choice;
+    if (choice.credentialId || !entry?.subscriptionName) return choice;
     const serving = connectionForModelChoice(credentials, choice);
     const { connectionName: providerLabel } = modelConnectionNames(entry, serving);
     return {
@@ -519,7 +576,7 @@ function modelRelease(choice: ChatModelChoice): ModelRelease {
   const version: number[] = [];
   const date: number[] = [];
   let tagged = false;
-  const parts = name.match(/\d+(?:\.\d+)?[a-z][a-z\d]*|[a-z]+|\d+/g) ?? [];
+  const parts = name.match(/(?<!\d)\d+(?:\.\d+)?[a-z][a-z\d]*|[a-z]+|\d+/g) ?? [];
   let wordAfterVersion = false;
   for (const [index, part] of parts.entries()) {
     if (!/^\d+$/.test(part)) {

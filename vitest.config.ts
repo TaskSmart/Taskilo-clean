@@ -12,6 +12,7 @@ const include = [
   "apps/desktop/src/**/*.test.ts",
   "apps/web/src/**/*.test.{ts,tsx}",
   "apps/web/server/**/*.test.ts",
+  "apps/www/src/**/*.test.ts",
   "apps/mobile/{lib,components}/**/*.test.{ts,tsx}",
   "apps/mobile/plugins/**/*.test.js",
   "apps/api/src/**/*.test.ts",
@@ -28,13 +29,8 @@ const processes: string[] = JSON.parse(
   readFileSync(path.join(root, "vitest.processes.json"), "utf8"),
 );
 
-// Files that mock modules, assign globals, or change the environment by hand keep a fresh module
-// graph; the rest share one per worker, which skips re-importing the same modules for every file.
-// Spies, stubbed envs and globals, and fake timers are undone before each test (see `test` below
-// and pin-test-env.ts), so files that only use those share too.
-// Files that replace prototype methods keep a fresh graph as well. The model catalog is built
-// once per process from the model env vars, so files that stub them stay isolated too.
-// Database runs give every file its own database, so they never share.
+// Keep the existing CI project split for sharding. Both groups need fresh module
+// graphs. Even files without direct mocks import helpers that can change shared state.
 const mutatesSharedState =
   /vi\.(mock|doMock|resetModules)\(|globalThis\.\w+ *=[^=]|(globalThis|global|window)\[[^\]]+\] *=[^=]|process\.env(\.\w+|\[[^\]]+\]) *=[^=]|delete process\.env|defineProperty\((globalThis|global|window|document|navigator|process)|process\.chdir|@vitest-environment|\.prototype\.\w+ *=[^=]|stubEnv\(\s*["'`](RAKAZO_LOCAL_|RAKAZO_OPENAI_COMPATIBLE|PI_)/;
 const isolated = include
@@ -84,9 +80,9 @@ export default defineConfig({
       },
       // Native-only transitive deps of the renderer contain uncompiled Flow
       // source; stub them out in tests (they never render anyway).
-      ...["react-native-fit-image", "@react-native-vector-icons/material-design-icons"].map(
-        (dep) => ({
-          find: new RegExp(`^${dep.replace(/[/]/g, "\\/")}$`),
+      ...[/^react-native-fit-image$/, /^@react-native-vector-icons\/material-design-icons$/].map(
+        (find) => ({
+          find,
           replacement: fileURLToPath(
             new URL("./packages/chat-ui/src/native-test-stubs.tsx", import.meta.url),
           ),
@@ -110,7 +106,7 @@ export default defineConfig({
       { extends: true, test: { name: "isolated", include: isolated } },
       {
         extends: true,
-        test: { name: "shared", include, exclude: [...processes, ...isolated], isolate: false },
+        test: { name: "shared", include, exclude: [...processes, ...isolated], isolate: true },
       },
     ],
   },

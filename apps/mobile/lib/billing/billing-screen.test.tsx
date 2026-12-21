@@ -15,7 +15,11 @@ const mocks = vi.hoisted(() => ({
   locale: "en-US",
   rpc: vi.fn(),
   alert: vi.fn(),
-  openAuthSessionAsync: vi.fn(async () => ({ type: "dismiss" })),
+  openAuthSessionAsync: vi.fn(
+    async (): Promise<{ type: string; url?: string }> => ({
+      type: "dismiss",
+    }),
+  ),
 }));
 vi.mock("../platform/app-version", () => ({ analyticsAppVersion: () => undefined }));
 vi.mock("../layout/side-insets", () => ({ useSideInsets: () => ({}) }));
@@ -47,6 +51,7 @@ vi.mock("@expo/ui/community/menu", () => ({
 }));
 vi.mock("../../components/settings/settings-group", () => ({
   useStackedSettings: () => false,
+  SettingsFooter: ({ children }: { children: string }) => <p>{children}</p>,
   SettingsGroup: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   SettingsRow: ({
     title,
@@ -125,6 +130,45 @@ function button(label: string) {
 }
 const sent = (method: string) => mocks.rpc.mock.calls.filter(([name]) => name === method);
 
+it("explains unavailable billing without requesting payment data", async () => {
+  mocks.rpc.mockImplementation(async (method: string) =>
+    method === "me" ? { billingEnabled: false } : null,
+  );
+  await render();
+  expect(container.textContent).toContain("Live billing is not configured on this server.");
+  expect(sent("billing/status")).toHaveLength(0);
+});
+
+it("opens sandbox card checkout and reads the return on Taskilo's native scheme", async () => {
+  const url = "https://sandbox.example.test/checkout";
+  mocks.rpc.mockImplementation(async (method: string) => {
+    if (method === "me") return { billingEnabled: false };
+    if (method === "billing/sandbox")
+      return {
+        providerName: "Example",
+        setupUrl: "https://sandbox.example.test/setup",
+        checkoutAvailable: true,
+        subscriptionAvailable: false,
+      };
+    if (method === "billing/sandboxCheckout") return { url };
+    throw new Error(`Unexpected ${method}`);
+  });
+  mocks.openAuthSessionAsync.mockResolvedValueOnce({
+    type: "success",
+    url: "taskilo://billing?sandboxCheckout=paid",
+  });
+  await render();
+  await act(async () => button("Test card checkout").click());
+  expect(sent("billing/sandboxCheckout")[0]?.[1]).toEqual({
+    kind: "card-top-up",
+    client: "mobile",
+  });
+  expect(mocks.openAuthSessionAsync).toHaveBeenCalledWith(url, "taskilo://billing", {
+    preferEphemeralSession: true,
+  });
+  expect(mocks.alert).toHaveBeenCalledWith("Test payment completed.");
+});
+
 it.each([
   ["de-DE", 1234.5, "1.234,50\u00a0$"],
   ["en-US", 1234.5, "$1,234.50"],
@@ -132,6 +176,7 @@ it.each([
 ])("formats available credits in %s for %s", async (locale, balanceUsd, amount) => {
   mocks.locale = locale;
   mocks.rpc.mockImplementation(async (method: string) => {
+    if (method === "me") return { billingEnabled: true };
     if (method === "billing/status") return { ...status, balanceUsd };
     throw new Error(`Unexpected ${method}`);
   });
@@ -145,6 +190,7 @@ it.each([
 it("opens the portal once for a double tap and refreshes the status in the Space it opened in", async () => {
   const portal = deferred<{ url: string }>();
   mocks.rpc.mockImplementation(async (method: string) => {
+    if (method === "me") return { billingEnabled: true };
     if (method === "billing/status") return status;
     if (method === "billing/portal") return portal.promise;
     if (method === "billing/refresh") return { ...status, balanceUsd: 5 };
@@ -168,6 +214,7 @@ it("opens the portal once for a double tap and refreshes the status in the Space
 
 it("says the card was not charged when the server refuses payment", async () => {
   mocks.rpc.mockImplementation(async (method: string) => {
+    if (method === "me") return { billingEnabled: true };
     if (method === "billing/status") return status;
     throw Object.assign(new Error("Payment required"), { status: 402 });
   });
@@ -180,6 +227,7 @@ it("says the card was not charged when the server refuses payment", async () => 
 it("does not alert over another page when the status read fails after leaving", async () => {
   const read = deferred<typeof status>();
   mocks.rpc.mockImplementation(async (method: string) => {
+    if (method === "me") return { billingEnabled: true };
     if (method === "billing/status") return read.promise;
     throw new Error(`Unexpected ${method}`);
   });

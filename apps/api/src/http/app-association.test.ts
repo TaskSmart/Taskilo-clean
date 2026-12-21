@@ -49,6 +49,25 @@ describe("native app association", () => {
     );
   });
 
+  it("binds the signing fingerprints only to the selected Android application", async () => {
+    const app = association({
+      PASSKEY_ANDROID_PACKAGE: "ai.taskilo.app.stagingcheck",
+      PASSKEY_ANDROID_CERT_SHA256: fingerprint,
+    });
+    const links = await (await app.request("/.well-known/assetlinks.json")).json();
+    expect(links).toHaveLength(1);
+    expect(links[0].target).toMatchObject({
+      package_name: "ai.taskilo.app.stagingcheck",
+      sha256_cert_fingerprints: [fingerprint],
+    });
+  });
+
+  it("rejects multiple package names for one set of signing fingerprints", () => {
+    expect(() =>
+      association({ PASSKEY_ANDROID_PACKAGE: "com.example.one,com.example.two" }),
+    ).toThrow("PASSKEY_ANDROID_PACKAGE");
+  });
+
   it("serves only the files a deployment configures", async () => {
     const app = association({});
     expect((await app.request("/.well-known/apple-app-site-association")).status).toBe(404);
@@ -70,7 +89,7 @@ describe("native app association", () => {
         relation: ["delegate_permission/common.get_login_creds"],
         target: {
           namespace: "android_app",
-          package_name: "com.rakazo.app",
+          package_name: "ai.taskilo.app",
           sha256_cert_fingerprints: [fingerprint],
         },
       },

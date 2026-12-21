@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title description">
+  <title id="title">Taskilo</title>
+  <desc id="description">Taskilo's blue robot speech bubble with a white letter T and teal antennae</desc>
+  <path fill="#2563EB" d="M16 56c0-18 14-32 32-32h32c18 0 32 14 32 32v20c0 18-14 32-32 32H70l-12 12v-12H48c-18 0-32-14-32-32V56Z"/>
+  <path fill="none" stroke="#14B8A6" stroke-linecap="round" stroke-width="8" d="m45 27-8-11m46 11 8-11"/>
+  <circle cx="34" cy="13" r="8" fill="#14B8A6"/>
+  <circle cx="94" cy="13" r="8" fill="#14B8A6"/>
+  <path fill="#fff" d="M34 51h60v16H72v25H56V67H34V51Z"/>
+  <circle cx="43" cy="59" r="4.5" fill="#163B8F"/>
+  <circle cx="85" cy="59" r="4.5" fill="#163B8F"/>
+</svg>

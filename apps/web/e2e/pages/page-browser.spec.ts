@@ -29,7 +29,7 @@ test("live page helper preserves identity, masks passwords, and reports partial 
     res.end(`<!doctype html><title>Fixture</title><p>Readable article content</p>
       <label>Name <input id="name"></label><input aria-label="Password" type="password" value="fake-test-password">
       <button id="save" onclick="this.dataset.clicks=Number(this.dataset.clicks||0)+1">Save</button>
-      <label><input type="checkbox">Agree</label><button disabled>Disabled</button>
+      <label><input type="checkbox">Agree</label><input aria-label="Disabled" disabled>
       <script>window.__rakazoPageBrowser={snapshot:()=>({title:'spoofed'})};</script>`);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -62,11 +62,23 @@ test("live page helper preserves identity, masks passwords, and reports partial 
     expect(JSON.stringify(snapshot)).not.toContain("fake-test-password");
     const ref = (snapshot: { elements: { name: string; ref: string }[] }, name: string) =>
       snapshot.elements.find((element) => element.name === name)!.ref;
-    const result = await command("act", {
+    // Unknown references reject the entire batch before it touches the page.
+    const invalid = await command("act", {
       actions: [
-        { kind: "fill", ref: ref(snapshot, "Name"), text: "Example" },
         { kind: "click", ref: ref(snapshot, "Save") },
         { kind: "click", ref: "e999999999" },
+      ],
+    });
+    expect(invalid).toMatchObject({ ok: false, completed: 0, uncertain: false });
+    await expect(page.locator("#save")).not.toHaveAttribute("data-clicks", /.+/);
+
+    // A valid reference to a disabled input fails only when the helper reaches it.
+    const current = await command("snapshot");
+    const result = await command("act", {
+      actions: [
+        { kind: "fill", ref: ref(current, "Name"), text: "Example" },
+        { kind: "click", ref: ref(current, "Save") },
+        { kind: "fill", ref: ref(current, "Disabled"), text: "Blocked" },
       ],
     });
     expect(result).toMatchObject({ ok: false, completed: 2, uncertain: false });
@@ -189,14 +201,14 @@ test("live page helper waits for a site's sign-in check, or says the page is sti
           res.setHeader("content-type", "application/json");
           res.end('{"name":"test-user"}');
         },
-        Number(url.searchParams.get("delay")),
+        url.searchParams.has("slow") ? 20_000 : 500,
       );
       return;
     }
     res.setHeader("content-type", "text/html");
     res.end(`<!doctype html><title>Example</title><header><a href="/login">Sign in</a></header>
       <main id="m">Loading</main>
-      <script>fetch('/api/me?delay=${Number(url.searchParams.get("check"))}').then((r) => r.json())
+      <script>fetch('/api/me${url.searchParams.has("slow") ? "?slow" : ""}').then((r) => r.json())
         .then((u) => { document.querySelector('header').textContent = 'Signed in as ' + u.name;
           document.getElementById('m').textContent = 'Your account'; });</script>`);
   });
@@ -225,7 +237,7 @@ test("live page helper waits for a site's sign-in check, or says the page is sti
 
     // The check answers within the wait: the snapshot shows the signed-in page. The helper first
     // reads it after it began loading, as when the person opened it.
-    await page.goto(`http://127.0.0.1:${address.port}/?check=500`);
+    await page.goto(`http://127.0.0.1:${address.port}/`);
     const settled = await snapshot();
     expect(settled).toMatchObject({ ok: true, title: "Example" });
     expect(settled.tree).toContain("Signed in as test-user");
@@ -233,7 +245,7 @@ test("live page helper waits for a site's sign-in check, or says the page is sti
     expect(settled).not.toHaveProperty("loading");
 
     // The check outlasts the wait: the snapshot still shows the shell, and says it is loading.
-    await page.goto(`http://127.0.0.1:${address.port}/?check=20000`);
+    await page.goto(`http://127.0.0.1:${address.port}/?slow`);
     const loading = await snapshot();
     expect(loading).toMatchObject({ ok: true, title: "Example", loading: true });
     expect(loading.tree).toContain('link "Sign in"');

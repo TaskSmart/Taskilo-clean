@@ -26,7 +26,7 @@ describe("desktop window chrome", () => {
   it("uses the native Windows frame in the app and setup windows", () => {
     for (const opts of [
       browserWindowOptions("win32", laptop),
-      setupWindowOptions("win32", laptop),
+      setupWindowOptions("win32", laptop, true),
     ]) {
       expect(opts.frame).toBe(true);
       expect(opts.titleBarStyle).toBeUndefined();
@@ -50,11 +50,14 @@ describe("app window size", () => {
 
   it("fits inside a small scaled screen", () => {
     const small = { width: 1280, height: 672 };
-    for (const opts of [browserWindowOptions("win32", small), setupWindowOptions("win32", small)]) {
+    for (const opts of [
+      browserWindowOptions("win32", small),
+      setupWindowOptions("win32", small, true),
+    ]) {
       expect(opts.width).toBeLessThanOrEqual(small.width);
       expect(opts.height).toBeLessThanOrEqual(small.height);
     }
-    const setup = setupWindowOptions("win32", small);
+    const setup = setupWindowOptions("win32", small, true);
     expect(setup.minHeight).toBeLessThanOrEqual(setup.height);
   });
 
@@ -80,7 +83,7 @@ describe("app window size", () => {
 describe("setup window chrome", () => {
   it("matches the app window chrome so first run looks like the product", () => {
     for (const platform of ["darwin", "win32", "linux"] as const) {
-      const setup = setupWindowOptions(platform, laptop);
+      const setup = setupWindowOptions(platform, laptop, true);
       const app = browserWindowOptions(platform, laptop);
       expect(setup.frame).toBe(app.frame);
       expect(setup.titleBarStyle).toBe(app.titleBarStyle);
@@ -88,7 +91,7 @@ describe("setup window chrome", () => {
   });
 
   it("opens smaller than the app window and stays usable when resized down", () => {
-    const setup = setupWindowOptions("win32", laptop);
+    const setup = setupWindowOptions("win32", laptop, true);
     expect(setup.width).toBeLessThan(browserWindowOptions("win32", laptop).width);
     expect(setup.minWidth).toBeLessThanOrEqual(setup.width);
     expect(setup.minHeight).toBeLessThanOrEqual(setup.height);
@@ -157,11 +160,14 @@ describe("window background", () => {
     expect(parseSavedBackground("#0A0A0A")).toBeNull();
   });
 
-  it("keeps the always-dark setup page on the dark background", async () => {
-    const { webDarkTokens } = await import("@rakazo/ui-tokens");
-    for (const platform of ["darwin", "win32", "linux"] as const) {
-      expect(setupWindowOptions(platform, laptop).backgroundColor).toBe(webDarkTokens.background);
-    }
+  it("uses the shared web palette for the setup window's first paint", async () => {
+    const { webDarkTokens, webLightTokens } = await import("@rakazo/ui-tokens");
+    expect(setupWindowOptions("darwin", laptop, true).backgroundColor).toBe(
+      webDarkTokens.background,
+    );
+    expect(setupWindowOptions("darwin", laptop, false).backgroundColor).toBe(
+      webLightTokens.background,
+    );
   });
 });
 

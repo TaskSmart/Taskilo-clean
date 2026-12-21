@@ -1,16 +1,11 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { HostScreen } from "@rakazo/adapters/host-screen";
 import { startUserDeviceClient } from "@rakazo/adapters/user-device-client";
-import type {
-  DesktopLocalStackState,
-  DesktopReachability,
-  DesktopSetup,
-  RakazoDesktopDevice,
-} from "@rakazo/contracts";
+import type { DesktopLocalStackState, DesktopSetup, RakazoDesktopDevice } from "@rakazo/contracts";
 import { bestEffort } from "@rakazo/logging";
 import type { Session } from "electron";
 import {
@@ -26,6 +21,7 @@ import {
   shell,
   systemPreferences,
 } from "electron";
+import { readDistributionProfile } from "../distribution-profile.js";
 import { createBrowserAuthHandlers } from "./auth/browser-auth.js";
 import { chooseLinuxKeyring, deviceTokenCipher } from "./auth/device-token-cipher.js";
 import { associatedPasskeyRpIds } from "./auth/passkeys.js";
@@ -35,11 +31,13 @@ import { appWindowTargets, desktop, permissionTarget } from "./desktop-state.js"
 import { createLocaleHandler, errorDetail, startDesktopLocale, t, withDetail } from "./i18n.js";
 import type { IpcCaller } from "./ipc/ipc.js";
 import { handleIpc, sentFrom } from "./ipc/ipc.js";
+import { closeLocalAgent, refreshLocalAgent, registerLocalAgentIpc } from "./local-agent/ipc.js";
+import { probeServer } from "./server-probe.js";
 import { installServerHeaders } from "./setup/server-request-headers.js";
 import {
   DEFAULT_LOCAL_WEB_URL,
+  DEFAULT_TASKILO_SERVER_URL,
   desktopStackImageTag,
-  isRakazoHealth,
   managedLocalOpenUrl,
   maySendDesktopStackToken,
   normalizeServerUrl,
@@ -116,6 +114,8 @@ import {
 import type { ServerBundle } from "./this-computer/mac-runtime.js";
 import { nativeStackEligible, readServerBundle } from "./this-computer/mac-runtime.js";
 import { NativeStackController, prefetchForUpdate } from "./this-computer/native-stack.js";
+import { registerPhoneAccessIpc } from "./this-computer/phone-access.js";
+import { standalonePhoneAccess } from "./this-computer/standalone-phone-access.js";
 import {
   StackStopMenuAvailability,
   stopStackLeftBehind,
@@ -131,8 +131,8 @@ import {
   installBundledRenderer,
   markOnce,
   PROBE_TIMEOUT_MS,
-  probeDocument,
   remoteServerOrigin,
+  resolveAppDocumentUrl,
   resolveSessionForTarget,
   ServerUnavailable,
   startAppIcon,
@@ -203,59 +203,7 @@ const installApplicationMenu = applicationMenuInstaller({
   revokeLocalComputerAccess,
   updaterEnvironment,
 });
-async function probeServer(
-  rawUrl: string,
-  signal?: AbortSignal,
-  headers: Record<string, string> = {},
-): Promise<DesktopReachability> {
-  const url = normalizeServerUrl(rawUrl);
-  if (url === null) return { ok: false, error: t("Enter a valid http:// or https:// address.") };
-  const timeout = AbortSignal.timeout(PROBE_TIMEOUT_MS);
 
-  try {
-    const response = await net.fetch(`${url}/rpc/health`, {
-      method: "POST",
-      headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify({ json: {} }),
-      cache: "no-store",
-      credentials: "omit",
-      redirect: "manual",
-      signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
-    });
-    if (response.status >= 300 && response.status < 400) {
-      return {
-        ok: false,
-        status: response.status,
-        url,
-        error: t("That address redirects elsewhere. Enter the final Rakazo server address."),
-      };
-    }
-    if (!response.ok) {
-      return {
-        ok: false,
-        status: response.status,
-        url,
-        error: t("The server answered with HTTP {status}.", { status: response.status }),
-      };
-    }
-    const health = await readProbeJson(response);
-    if (!isRakazoHealth(health)) {
-      return {
-        ok: false,
-        status: response.status,
-        url,
-        error: t("That address did not respond like a Rakazo server."),
-      };
-    }
-    return {
-      ok: true,
-      status: response.status,
-      url,
-    };
-  } catch (error) {
-    return { ok: false, url, error: probeFailureMessage(error) };
-  }
-}
 /**
  * Asked once, and only of someone running This computer on Docker while Docker answers: a
  * declined offer is remembered; an accepted one moves the data when the stack next starts.
@@ -273,7 +221,7 @@ async function offerDockerMove(userStackDir: string): Promise<StackChoice> {
     return "docker";
   const options: Electron.MessageBoxOptions = {
     type: "question",
-    message: t("Run Rakazo without Docker?"),
+    message: t("Run Taskilo without Docker?"),
     detail: t("Your bots and data move over. Docker is stopped, not removed."),
     buttons: [t("Move"), t("Keep Docker")],
     defaultId: 0,
@@ -383,6 +331,8 @@ function restoreLocalSignup(window: BrowserWindow) {
     allowLocalSignupIn(window.webContents.session, true),
   );
 }
+const distribution = readDistributionProfile(path.join(import.meta.dirname, "distribution.json"));
+
 async function openAppOnce(targetUrl: string, switching: boolean) {
   const managedLocal =
     desktop.currentSetup?.mode === "new" && targetUrl === desktop.localStack.webUrl();
@@ -395,15 +345,15 @@ async function openAppOnce(targetUrl: string, switching: boolean) {
   let win: BrowserWindow | null = null;
   try {
     await allowLocalSignupIn(target.value, managedLocal);
-    const documentError = await probeDocument(targetUrl);
-    if (documentError !== null) throw documentError;
-    await installBundledRenderer(
+    const bundled = await installBundledRenderer(
       targetUrl,
       target.value,
       target.partition,
-      desktop.currentSetup?.mode === "new",
+      managedLocal,
+      distribution.kind === "managed" ? distribution.serverUrl : DEFAULT_TASKILO_SERVER_URL,
     );
-    const created = createWindow(targetUrl, target.partition);
+    const documentUrl = bundled ? targetUrl : await resolveAppDocumentUrl(targetUrl);
+    const created = createWindow(documentUrl, target.partition);
     win = created.win;
     // Kept until the caller commits (after setup.json is written) or the switch is abandoned.
     desktop.replacedAppWindow =
@@ -465,6 +415,7 @@ function syncHostComputerAccess() {
 /** Drop the previous app window after the new server is opened and persisted. */
 function commitPendingAppSwitch() {
   syncHostComputerAccess();
+  refreshLocalAgent();
   const previous = desktop.replacedAppWindow;
   desktop.replacedAppWindow = null;
   if (previous !== null && !previous.isDestroyed() && previous !== desktop.mainWindow)
@@ -493,6 +444,7 @@ function abandonPendingAppSwitch(
     // If setup was already closed (e.g. during a slow write), make the restored
     // session visible — otherwise macOS can be left with no shown window.
     if (desktop.setupWindow === null || desktop.setupWindow.isDestroyed()) {
+      void bestEffort("stop local agent", Promise.resolve(closeLocalAgent()));
       clearTimeout(desktop.warmWindowTimer);
       previous.show();
       previous.focus();
@@ -570,10 +522,7 @@ app.whenReady().then(async () => {
   if (app.isPackaged) app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME);
   installSessionPermissions(session.defaultSession, permissionTarget);
   const userDataDir = app.getPath("userData");
-  startDesktopLocale(
-    await readUiLocale(userDataDir),
-    app.getPreferredSystemLanguages()[0] ?? app.getLocale(),
-  );
+  startDesktopLocale(await readUiLocale(userDataDir));
   desktop.desktopUpdater = new DesktopUpdateController(
     updaterEnvironment,
     // Loaded only when a packaged build actually checks for updates.
@@ -607,16 +556,16 @@ app.whenReady().then(async () => {
         type: "info",
         title: t("Mac app control"),
         message: readyForRestart
-          ? t("Restart Rakazo to finish setup")
+          ? t("Restart Taskilo to finish setup")
           : t("Set up Mac app control"),
         detail: readyForRestart
           ? undefined
           : t(
-              "Commands already work. To use apps, allow Accessibility and Screen Recording for Rakazo in System Settings, then restart Rakazo.",
+              "Commands already work. To use apps, allow Accessibility and Screen Recording for Taskilo in System Settings, then restart Taskilo.",
             ),
         buttons: readyForRestart
-          ? [t("Restart Rakazo"), t("Not Now")]
-          : [t("Open System Settings"), t("Restart Rakazo"), t("Not Now")],
+          ? [t("Restart Taskilo"), t("Not Now")]
+          : [t("Open System Settings"), t("Restart Taskilo"), t("Not Now")],
         defaultId: 0,
         cancelId: readyForRestart ? 1 : 2,
         noLink: true,
@@ -683,12 +632,16 @@ app.whenReady().then(async () => {
       startUserDeviceClient({
         serverUrl: origin,
         token,
-        root: path.join(userDataDir, "computers"),
+        root: path.join(
+          userDataDir,
+          "computers",
+          createHash("sha256").update(origin).update("\0").update(token).digest("hex"),
+        ),
         screen: hostScreen,
         ...events,
       }),
   });
-  desktop.currentSetup = await readSetup(userDataDir);
+  desktop.currentSetup = distribution.kind === "self-hosted" ? await readSetup(userDataDir) : null;
   const userStackDir = stackDir(userDataDir);
   const resourceDir = stackResourceDir({
     packaged: app.isPackaged,
@@ -716,17 +669,19 @@ app.whenReady().then(async () => {
     // the stop item.
     stopStackMenu.stackChanged(state.phase);
   };
-  const serverBundle = nativeStackEligible({
-    platform: process.platform,
-    arch: process.arch,
-    release: os.release(),
-  })
-    ? await readServerBundle({
-        resourcesPath: process.resourcesPath,
-        packaged: app.isPackaged,
-        override: process.env.RAKAZO_SERVER_BUNDLE,
-      })
-    : null;
+  const serverBundle =
+    distribution.kind === "self-hosted" &&
+    nativeStackEligible({
+      platform: process.platform,
+      arch: process.arch,
+      release: os.release(),
+    })
+      ? await readServerBundle({
+          resourcesPath: process.resourcesPath,
+          packaged: app.isPackaged,
+          override: process.env.RAKAZO_SERVER_BUNDLE,
+        })
+      : null;
   // Read again when the choice is settled later: Docker or either stack may have changed since.
   const stackFacts = async () => ({
     ...stackExists(userStackDir, existsSync),
@@ -736,7 +691,7 @@ app.whenReady().then(async () => {
   });
   const decideStack = async () =>
     chooseStack({ eligible: serverBundle !== null, ...(await stackFacts()) });
-  const choice = await decideStack();
+  const choice = distribution.kind === "self-hosted" ? await decideStack() : "docker";
   const moveDeps = {
     stackDir: userStackDir,
     platform: process.platform,
@@ -773,7 +728,8 @@ app.whenReady().then(async () => {
       hostComputer: desktop.hostComputer?.connection,
       platform: process.platform,
       env: process.env,
-      launchDockerApp: (binary) => launchDockerApp(process.platform, binary),
+      launchDockerApp: (binary, reveal) =>
+        launchDockerApp(process.platform, binary, runDocker, reveal),
       // A confirmed reuse changes no phase; the menu must hear about it separately.
       onReuseConfirmed: () => stopStackMenu.reuseConfirmed(),
     });
@@ -790,7 +746,7 @@ app.whenReady().then(async () => {
   };
   // Setup can read the Docker controller's idle state while the move choice is pending.
   // Opening or starting the local stack waits for that choice before preparing the bridge.
-  if (choice === "ask") desktop.localStack = dockerStack();
+  if (distribution.kind === "managed" || choice === "ask") desktop.localStack = dockerStack();
   else await useStack(choice);
   const settleLocalStack = settleStackWhenNeeded(
     choice,
@@ -802,6 +758,7 @@ app.whenReady().then(async () => {
   );
   if (desktop.currentSetup?.mode === "new") await settleLocalStack();
   const target = resolveStartupTarget({
+    managedUrl: distribution.kind === "managed" ? distribution.serverUrl : undefined,
     envUrl: process.env.RAKAZO_WEB_URL,
     saved: desktop.currentSetup,
     forceSetup: process.env.RAKAZO_FORCE_SETUP === "1",
@@ -873,8 +830,8 @@ app.whenReady().then(async () => {
   if (process.platform === "darwin") {
     // Installed builds ship the helper as an extra resource; `pnpm build` compiles it for development.
     const helper = app.isPackaged
-      ? path.join(process.resourcesPath, "speech", "rakazo-speech")
-      : path.join(app.getAppPath(), "build", "speech", "rakazo-speech");
+      ? path.join(process.resourcesPath, "speech", "taskilo-speech")
+      : path.join(app.getAppPath(), "build", "speech", "taskilo-speech");
     const speech = createSystemSpeech(permissionTarget, (language) =>
       spawn(helper, [language], { stdio: "pipe" }),
     );
@@ -889,11 +846,19 @@ app.whenReady().then(async () => {
     createClipboardHandler(permissionTarget, (text) => clipboard.writeText(text)),
   );
   handleIpc("desktop.passkeys.rpIds", () => passkeyRpIds);
+  const externalServer = target.kind === "app" && target.source === "env";
+  const standalone =
+    externalServer && !app.isPackaged
+      ? standalonePhoneAccess(process.env, path.resolve(app.getAppPath(), "../web"), localWebUrl)
+      : null;
+  if (standalone) app.once("will-quit", () => standalone.close());
+  registerPhoneAccessIpc(userStackDir, externalServer ? standalone : undefined);
   handleIpc("desktop.monitoring.enabled", () => reportsErrors);
   handleIpc("desktop.server.change", () => {
     showSetupWindow();
   });
   registerWindowControls();
+  registerLocalAgentIpc();
   const updateState = () => desktop.desktopUpdater.state();
   handleIpc("desktop.update.state", updateState, updateState);
   handleIpc("desktop.update.check", () => desktop.desktopUpdater.check(true), updateState);
@@ -988,6 +953,7 @@ app.on("before-quit", (event) => {
     void desktop.localStack.stop().finally(() => app.quit());
     return;
   }
+  void bestEffort("stop local agent", Promise.resolve(closeLocalAgent()));
   clearTimeout(desktop.warmWindowTimer);
   // Containers keep running; only an in-flight pull/up is cut short.
   desktop.hostComputer?.activate(false);

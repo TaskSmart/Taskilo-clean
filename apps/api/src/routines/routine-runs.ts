@@ -3,7 +3,7 @@ import type { Actor, RoutineHistory, RoutineRun, RoutineRunCursor } from "@rakaz
 import { ROUTINE_HISTORY_PAGE_SIZE } from "@rakazo/contracts";
 import { runFailureError } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { Prisma } from "@rakazo/db";
+import { Prisma, routineOpenTo } from "@rakazo/db";
 
 export async function listRoutineRuns(
   prisma: PrismaClient,
@@ -18,9 +18,9 @@ export async function listRoutineRuns(
       spaceId: actor.spaceId,
       bot: { archivedAt: null },
     },
-    select: { botId: true },
+    select: { botId: true, handler: true, userId: true },
   });
-  if (!routine) throw new ORPCError("NOT_FOUND");
+  if (!routine || !(await routineOpenTo(prisma, actor, routine))) throw new ORPCError("NOT_FOUND");
 
   const rows = await prisma.run.findMany({
     where: {

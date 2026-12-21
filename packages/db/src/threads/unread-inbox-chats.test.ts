@@ -3,28 +3,47 @@ import type { PrismaClient } from "../database/client.js";
 import { currentDbContext, runAsTenant } from "../database/row-security.js";
 import { countUnreadInboxChats } from "./unread-inbox-chats.js";
 
-describe("unread inbox chat query", () => {
-  it("uses one bound query with an explicit system scope and restores the tenant", async () => {
-    const tenant = { userId: "user-1", spaceId: "space-1" };
-    const query = vi.fn(async (_sql: TemplateStringsArray, ...parameters: unknown[]) => {
+describe("unread inbox count boundary", () => {
+  const membership = () => ({
+    findUnique: vi
+      .fn()
+      .mockResolvedValue({ organizationId: "home-org", member: { role: "member" } }),
+  });
+  it("binds the viewer and selection in one system query and restores the tenant", async () => {
+    const owner = { userId: "viewer'--", spaceId: "selection'--" };
+    const query = vi.fn(async (_sql: TemplateStringsArray, ...values: unknown[]) => {
       expect(currentDbContext()).toEqual({
         kind: "system",
-        reason: "count unread inbox chats across the member's Spaces",
+        reason: "count the member's own unread inbox chats",
       });
-      expect(parameters).toContain(tenant.userId);
-      expect(parameters).toContain("org-1");
+      expect(values).toContain(owner.userId);
+      expect(values).toContain(owner.spaceId);
+      expect(values).toContain("home-org");
+      expect(_sql.join("")).not.toContain(owner.userId);
       return [{ count: 4 }];
     });
-    const prisma = {
-      $queryRaw: query,
-      spaceMember: {
-        findUnique: async () => ({ organizationId: "org-1", member: { role: "member" } }),
-      },
-    } as unknown as PrismaClient;
-    await runAsTenant(tenant, async () => {
-      expect(await countUnreadInboxChats(prisma, tenant)).toBe(4);
-      expect(currentDbContext()).toEqual({ kind: "tenant", ...tenant });
+    const spaceMember = membership();
+    const db = { spaceMember, $queryRaw: query } as unknown as PrismaClient;
+    await runAsTenant(owner, async () => {
+      expect(await countUnreadInboxChats(db, owner)).toBe(4);
+      expect(currentDbContext()).toEqual({ kind: "tenant", ...owner });
     });
+    expect(spaceMember.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { spaceId_userId: owner } }),
+    );
     expect(query).toHaveBeenCalledOnce();
+  });
+
+  it("restores tenant scope after a failed count", async () => {
+    const db = {
+      spaceMember: membership(),
+      $queryRaw: vi.fn().mockRejectedValue(new Error("offline")),
+    } as unknown as PrismaClient;
+    await runAsTenant({ userId: "viewer", spaceId: "selected" }, async () => {
+      await expect(
+        countUnreadInboxChats(db, { userId: "viewer", spaceId: "selected" }),
+      ).rejects.toThrow("offline");
+      expect(currentDbContext()).toEqual({ kind: "tenant", userId: "viewer", spaceId: "selected" });
+    });
   });
 });

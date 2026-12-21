@@ -16,6 +16,7 @@ import {
   resolveBotAvatarSet,
 } from "@rakazo/contracts";
 import { displayName, phoneCallSettings, ringingCall } from "@rakazo/core";
+import { visibleCoachFilter } from "../coach/coach-access.js";
 import type { ComputerMode } from "../computers/computers.js";
 import {
   ensureComputerRecord,
@@ -79,6 +80,7 @@ function mapBot(
     id: string;
     spaceId: string;
     name: string;
+    title?: string;
     description: string;
     instructions: string;
     color: string;
@@ -97,6 +99,7 @@ function mapBot(
     autoSpeak?: boolean;
     modelProvider?: string | null;
     modelId?: string | null;
+    modelCredentialId?: string | null;
     thinkingLevel?: string | null;
     teamChatAmbientEnabled?: boolean;
     teamChatRules?: string;
@@ -121,7 +124,7 @@ function mapBot(
     id: bot.id,
     spaceId: bot.spaceId,
     name: bot.name,
-    title: "",
+    title: bot.title ?? "",
     description: bot.description,
     instructions: bot.instructions,
     color: bot.color,
@@ -143,6 +146,7 @@ function mapBot(
     updatedAt: updatedAt.toISOString(),
     voiceId: bot.voiceId ?? null,
     autoSpeak: bot.autoSpeak ?? false,
+    modelCredentialId: bot.modelCredentialId ?? null,
     modelProvider: bot.modelProvider ? canonicalPiProviderId(bot.modelProvider) : null,
     modelId: bot.modelId ?? null,
     thinkingLevel: (bot.thinkingLevel as Bot["thinkingLevel"]) ?? null,
@@ -194,11 +198,13 @@ export function createRepos(
       where: {
         spaceId: { in: spaceIds },
         archivedAt: null,
+        ...visibleCoachFilter(userId),
       },
       select: {
         id: true,
         spaceId: true,
         name: true,
+        title: true,
         color: true,
         avatarSet: true,
         notifyOnFinish: true,
@@ -219,7 +225,7 @@ export function createRepos(
         id: bot.id,
         spaceId: bot.spaceId,
         name: bot.name,
-        title: "",
+        title: bot.title,
         color: bot.color,
         avatarSet: resolveBotAvatarSet(bot.avatarSet),
         notifyOnFinish: bot.notifyOnFinish,
@@ -247,6 +253,7 @@ export function createRepos(
         where: {
           id: options.botId,
           spaceId: actor.spaceId,
+          ...visibleCoachFilter(actor.userId),
           archivedAt: options.archived ? { not: null } : null,
         },
         omit: { instructionHistory: options.botId === undefined },
@@ -440,6 +447,7 @@ export function createRepos(
         where: {
           id: botId,
           spaceId: actor.spaceId,
+          ...visibleCoachFilter(actor.userId),
           ...(options.includeArchived ? {} : { archivedAt: null }),
         },
         include: { thread: true, computer: true },
@@ -453,6 +461,7 @@ export function createRepos(
       input: {
         id?: string;
         name: string;
+        title?: string;
         description: string;
         instructions: string;
         notifyOnFinish: boolean;
@@ -469,6 +478,7 @@ export function createRepos(
         spawnKey?: string;
         modelProvider?: string | null;
         modelId?: string | null;
+        modelCredentialId?: string | null;
         thinkingLevel?: string | null;
         disabledBuiltinTools?: string[];
         initialMessage?: {
@@ -570,6 +580,7 @@ export function createRepos(
               instructions: input.instructions,
               notifyOnFinish: input.notifyOnFinish,
               dailyCheckIns: input.dailyCheckIns,
+              title: input.title ?? "",
               fleetManagement: input.fleetManagement,
               replyMode: input.replyMode,
               color: avatar.color,

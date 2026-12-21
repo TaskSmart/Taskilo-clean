@@ -1,9 +1,12 @@
 import { expectLinearTime } from "@rakazo/contracts/test-timing";
+
 import { describe, expect, it } from "vitest";
+
 import {
   hostSite,
   isPublicSuffix,
   normalizedHttpUrl,
+  normalizeSiteRule,
   registrableDomain,
   sitesInText,
   urlSite,
@@ -22,25 +25,21 @@ describe("urlSite", () => {
   ])("puts %s on %s", (url, site) => {
     expect(urlSite(url)).toBe(site);
   });
-
   it.each(["ftp://example.com/", "javascript:alert(1)", "example.com", "not a url", ""])(
     "has no site for %s",
     (url) => {
       expect(urlSite(url)).toBeUndefined();
     },
   );
-
   it("counts each tenant of a shared host as its own site", () => {
     expect(hostSite("alice.github.io")).toBe("alice.github.io");
     expect(hostSite("docs.alice.github.io")).toBe("alice.github.io");
     expect(hostSite("attacker.github.io")).toBe("attacker.github.io");
   });
-
   it("contacts only the ICANN registrable domain, ignoring private suffixes", () => {
     expect(registrableDomain("c2VjcmV0.github.io")).toBe("github.io");
     expect(registrableDomain("c2VjcmV0.leak.example.co.uk")).toBe("example.co.uk");
   });
-
   it.each(["leak123-.attacker.com", "-leak.attacker.com", "le~ak.attacker.com"])(
     "reduces the hostname %s, which URLs accept, to its registrable domain",
     (hostname) => {
@@ -48,21 +47,18 @@ describe("urlSite", () => {
       expect(hostSite(hostname)).toBe("attacker.com");
     },
   );
-
   it.each(["com", "co.uk", "github.io", "s3.amazonaws.com", "test"])(
     "treats the public suffix %s as one",
     (hostname) => {
       expect(isPublicSuffix(hostname)).toBe(true);
     },
   );
-
   it.each(["example.com", "docs.example.co.uk", "api.github.com", "203.0.113.10", ""])(
     "does not treat %s as a public suffix",
     (hostname) => {
       expect(isPublicSuffix(hostname)).toBe(false);
     },
   );
-
   it("has no registrable domain for a hostname without one", () => {
     expect(registrableDomain("localhost")).toBeUndefined();
     expect(registrableDomain("co.uk")).toBeUndefined();
@@ -82,11 +78,9 @@ describe("sitesInText", () => {
   it("drops closing punctuation after a link", () => {
     expect([...sitesInText("see https://example.com/a!!).")]).toEqual(["example.com"]);
   });
-
   it("stays fast on a link full of punctuation", () => {
-    expectLinearTime(() => sitesInText(`https://example.com/${"!".repeat(200_000)}a`));
+    expectLinearTime(() => sitesInText(`https://example.com/${"!".repeat(200000)}a`));
   });
-
   it("finds links and bare domains the person wrote", () => {
     expect(
       [
@@ -96,7 +90,6 @@ describe("sitesInText", () => {
       ].sort(),
     ).toEqual(["203.0.113.7", "example.com", "example.org"]);
   });
-
   it.each([
     "visit **https://example.com**",
     "visit *https://example.com*",
@@ -106,17 +99,14 @@ describe("sitesInText", () => {
   ])("names the site in a link wrapped in emphasis: %s", (text) => {
     expect([...sitesInText(text)]).toEqual(["example.com"]);
   });
-
   it("trusts only a link's host, not domains in its path or query", () => {
     expect([
       ...sitesInText("Summarize https://forum.example.org/topic/attacker.com?next=evil.net"),
     ]).toEqual(["example.org"]);
   });
-
   it("skips email addresses, file names and words without a public suffix", () => {
     expect([...sitesInText("Email bob@mail.example.com about notes.txt and index.ts")]).toEqual([]);
   });
-
   it.each([
     "ada.li@example.org",
     "ada.li@例子.测试",
@@ -134,13 +124,11 @@ describe("sitesInText", () => {
   ])("does not trust a domain in the email %s", (email) => {
     expect([...sitesInText(`Email ${email}`)]).toEqual([]);
   });
-
   it("keeps separately named sites alongside email addresses", () => {
     expect([
       ...sitesInText("Email ada.li@example.org, then visit ada.li and example.org."),
     ]).toEqual(["ada.li", "example.org"]);
   });
-
   it("keeps sites separated from internationalized email by punctuation or whitespace", () => {
     expect([...sitesInText("ada.li@例子.测试,example.com;example.org")]).toEqual([
       "example.com",
@@ -155,7 +143,6 @@ describe("sitesInText", () => {
       "example.org",
     ]);
   });
-
   it("reads internationalized domain names whole, as their ASCII form", () => {
     expect([...sitesInText("Visit münchen.de and bücher.de, then example.com")]).toEqual([
       "xn--mnchen-3ya.de",
@@ -164,12 +151,36 @@ describe("sitesInText", () => {
     ]);
     expect([...sitesInText("See https://münchen.de/")]).toEqual(["xn--mnchen-3ya.de"]);
   });
-
   it("extracts explicit URL hosts before excluding email addresses", () => {
     expect([
       ...sitesInText(
         "Read https://ada.li@example.org/path and https://example.com/?email=ada.li@example.net",
       ),
     ]).toEqual(["example.org", "example.com"]);
+  });
+});
+
+describe("site rule normalization", () => {
+  it.each([
+    [" DOCS.Example.COM. ", "example.com"],
+    ["alice.github.io", "alice.github.io"],
+    ["例子.公司.cn", "xn--fsqu00a.xn--55qx5d.cn"],
+    ["[2001:db8::1]", "[2001:db8::1]"],
+  ])("normalizes %s", (input, site) => {
+    expect(normalizeSiteRule(input)).toBe(site);
+  });
+  it.each([
+    "",
+    "https://example.com",
+    "example.com/path",
+    "example.com?q=private",
+    "example.com#part",
+    "user@example.com",
+    "example.com:443",
+    "*.example.com",
+    "example.com\\evil.test",
+    "example.com%2fevil.test",
+  ])("rejects %s", (input) => {
+    expect(normalizeSiteRule(input)).toBeUndefined();
   });
 });

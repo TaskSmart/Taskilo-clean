@@ -1,6 +1,8 @@
 import type { MessageBlock } from "@rakazo/contracts";
+
+import { isSecretAskBlock } from "../runs/action-approval.js";
+
 import { TAKEOVER_COMPUTER_PENDING_STATE } from "../threads/thread-message-updates.js";
-import { isQuestionAskBlock } from "./ask-replies.js";
 
 /** What a chat app adds to a pending question it cannot show as a card. */
 export const CHAT_APP_ASK_NOTE = "(Answer in the app.)";
@@ -14,12 +16,13 @@ export const CHAT_APP_ASK_NOTE = "(Answer in the app.)";
  */
 export function chatAppAskText(block: MessageBlock, appUrl?: string): string | undefined {
   if (block.kind !== "ask" || block.status === "answered") return undefined;
-  const lines = isQuestionAskBlock(block)
-    ? [
-        block.detail?.trim(),
-        ...(block.actions ?? []).map((action, index) => `${index + 1}. ${action.label}`),
-      ]
-    : [];
+  const lines =
+    !isSecretAskBlock(block) && !block.approvalEffectId && !block.instructionUpdate
+      ? [
+          block.detail?.trim(),
+          ...(block.actions ?? []).map((action, index) => `${index + 1}. ${action.label}`),
+        ]
+      : [];
   const note = appUrl ? `Answer in the app: ${appUrl}` : CHAT_APP_ASK_NOTE;
   return [block.text.trim(), ...lines, note].filter(Boolean).join("\n");
 }

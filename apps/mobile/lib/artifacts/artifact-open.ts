@@ -1,17 +1,46 @@
 import { t } from "@lingui/core/macro";
+import type { Me } from "@rakazo/contracts";
+
 import { Directory, File, Paths } from "expo-file-system";
+
 import * as Sharing from "expo-sharing";
+
 import { Image } from "react-native";
+
 import type { ApiRequestContext } from "../api/api";
+
 import { captureApiRequestContext, currentApiBase, rpc, selectedSpaceId } from "../api/api";
+
 import { currentSessionGeneration, loadSessionToken } from "../api/session";
+
 import type { ImageSize } from "../messages/inline-image";
+
 import { createKeyedPromiseCache } from "../messages/inline-image";
+
 import { artifactCacheSession } from "./artifact-cache-session";
+
 import { artifactCacheFileName, artifactShareFileName } from "./artifact-file";
+
 import { ARTIFACT_DOWNLOAD_TIMEOUT_MS } from "./artifacts";
 
-export type MobileArtifactTarget = { botId: string } | { groupId: string };
+export type MobileArtifactTarget =
+  | {
+      botId: string;
+    }
+  | {
+      groupId: string;
+    };
+
+// Avoid URI decoding turning an encoded slash into a directory separator. Escaping
+// underscores first also keeps literal escape-looking values distinct from encoded ones.
+function cachePathComponent(value: string): string {
+  return encodeURIComponent(value)
+    .replace(
+      /[!'()*._~-]/g,
+      (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+    )
+    .replace(/%/g, "_");
+}
 
 /** Writes an artifact's bytes to its cache file; no network call. */
 export function writeArtifactCacheFile(
@@ -20,10 +49,13 @@ export function writeArtifactCacheFile(
   contentBase64: string,
   scope: readonly string[],
 ): File {
+  if (!scope[0]) throw new Error("Missing artifact cache namespace");
   const directory = new Directory(
     Paths.cache,
     "artifact-details",
-    ...scope.map(encodeURIComponent),
+    ...scope.map((part) => "scope-" + cachePathComponent(part)),
+    "artifact-" + cachePathComponent(artifactId),
+    "mime-" + cachePathComponent(mimeType),
   );
   directory.create({ intermediates: true, idempotent: true });
   const file = new File(directory, artifactCacheFileName(artifactId, mimeType));
@@ -39,7 +71,13 @@ type ArtifactScope = {
   namespace: string;
   userId: string;
 };
-let identity: { key: string; scope: Promise<ArtifactScope> } | undefined;
+
+let identity:
+  | {
+      key: string;
+      scope: Promise<ArtifactScope>;
+    }
+  | undefined;
 
 function assertCurrent(scope: ArtifactScope): void {
   if (
@@ -69,7 +107,7 @@ function artifactScope(): Promise<ArtifactScope> {
       selectionId !== selectedSpaceId()
     )
       throw new Error("Artifact session changed");
-    const me = await rpc("me", {}, { requestContext: context });
+    const me = await rpc<Pick<Me, "userId">>("me", {}, { requestContext: context });
     if (generation !== currentSessionGeneration()) throw new Error("Artifact session changed");
     if (!me.userId) throw new Error("Missing artifact owner");
     const result = {
@@ -111,12 +149,12 @@ async function cacheMobileArtifact(
   const root = new Directory(
     Paths.cache,
     "artifact-previews",
-    scope.namespace,
-    `endpoint-${encodeURIComponent(scope.context.apiBase)}`,
-    `user-${encodeURIComponent(scope.userId)}`,
-    `target-${encodeURIComponent("botId" in target ? `bot:${target.botId}` : `group:${target.groupId}`)}`,
-    `artifact-${encodeURIComponent(artifactId)}`,
-    `mime-${encodeURIComponent(mimeType)}`,
+    `session-${cachePathComponent(scope.namespace)}`,
+    `endpoint-${cachePathComponent(scope.context.apiBase)}`,
+    `user-${cachePathComponent(scope.userId)}`,
+    `target-${cachePathComponent("botId" in target ? `bot:${target.botId}` : `group:${target.groupId}`)}`,
+    `artifact-${cachePathComponent(artifactId)}`,
+    `mime-${cachePathComponent(mimeType)}`,
   );
   if (!root.exists) root.create({ intermediates: true });
   const file = new File(root, artifactCacheFileName(artifactId, mimeType));
@@ -129,7 +167,9 @@ async function cacheMobileArtifact(
       // A corrupt sidecar is a cache miss.
     }
   }
-  const artifact = await rpc(
+  const artifact = await rpc<{
+    contentBase64: string;
+  }>(
     "artifacts/get",
     { ...target, artifactId },
     { timeoutMs: ARTIFACT_DOWNLOAD_TIMEOUT_MS, requestContext: scope.context },
@@ -138,9 +178,9 @@ async function cacheMobileArtifact(
   // Invalidate first so an interrupted overwrite cannot leave valid metadata for wrong bytes.
   if (metadata.exists) metadata.delete();
   file.create({ overwrite: true });
-  file.writeSync(artifact.contentBase64, { encoding: "base64" });
+  file.write(artifact.contentBase64, { encoding: "base64" });
   metadata.create({ overwrite: true });
-  metadata.writeSync(JSON.stringify({ key }));
+  metadata.write(JSON.stringify({ key }));
   return file;
 }
 
@@ -183,9 +223,15 @@ const imageArtifactUris = createKeyedPromiseCache<string>(async (key) => {
   );
   return file.uri;
 });
+
 const imageArtifactRequests = new Map<
   string,
-  { target: MobileArtifactTarget; artifactId: string; mimeType: string; scope: ArtifactScope }
+  {
+    target: MobileArtifactTarget;
+    artifactId: string;
+    mimeType: string;
+    scope: ArtifactScope;
+  }
 >();
 
 /**
@@ -229,7 +275,10 @@ export async function imageArtifactPreview(
   target: MobileArtifactTarget,
   artifactId: string,
   mimeType: string,
-): Promise<{ uri: string; size: ImageSize }> {
+): Promise<{
+  uri: string;
+  size: ImageSize;
+}> {
   const scope = await artifactScope();
   const uri = await imageArtifactUri(target, artifactId, mimeType);
   assertCurrent(scope);

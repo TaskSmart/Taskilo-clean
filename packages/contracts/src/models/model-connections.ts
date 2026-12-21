@@ -385,6 +385,15 @@ export const ModelConnectInputSchema = z
       }
       return;
     }
+    for (const field of ["headers", "apiProtocol"] as const) {
+      if (value[field] !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: "This setting requires a custom model endpoint",
+          path: [field],
+        });
+      }
+    }
     const apiKey = value.apiKey?.trim() ?? "";
     if (apiKey.length > 0 && apiKey.length < 8) {
       ctx.addIssue({

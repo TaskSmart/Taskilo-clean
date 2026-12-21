@@ -994,7 +994,12 @@ export async function appendEventInTransaction(
     firstResponseAt = run?.firstResponseAt;
   }
   // Unpaired UTF-16 surrogates (e.g. a split emoji high half) are invalid JSON for Postgres.
-  const payload = sanitizeJsonValue(input.payload);
+  const { toolHistory: _history, ...visible } = input.payload;
+  if (input.type === "thread.message.created" && visible.blocks !== undefined) {
+    const { blocks } = readMessageBlocks({ id: input.threadId, blocks: visible.blocks });
+    visible.blocks = splitToolHistory(blocks).blocks;
+  }
+  const payload = sanitizeJsonValue(visible);
   const event = await tx.event.create({
     data: {
       spaceId: input.spaceId,

@@ -13,8 +13,26 @@ import { resolveWwwPort } from "./www-port.mjs";
 const wwwPort = resolveWwwPort();
 
 export default defineConfig({
-  site: "https://rakazo.com",
+  site: "https://taskilo.ai",
   output: "static",
+  security: {
+    csp: {
+      // Astro hashes inline scripts at build time. Never allow inline script/eval.
+      scriptDirective: { resources: ["'self'", "https://challenges.cloudflare.com"] },
+      // React demo styles and syntax-highlighted guides need inline *styles*, not scripts.
+      styleDirective: { resources: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"] },
+      directives: [
+        "default-src 'self'",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+        "img-src 'self' data: blob:",
+        "font-src 'self' https://fonts.gstatic.com",
+        "frame-src https://challenges.cloudflare.com",
+        "connect-src 'self' https://challenges.cloudflare.com https://us.i.posthog.com https://us-assets.i.posthog.com",
+      ],
+    },
+  },
   i18n: {
     defaultLocale: "en",
     locales: [...LOCALES],

@@ -1,5 +1,6 @@
 import * as crypto from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { createCredentialTagger } from "./credential-digest.js";
 import { EncryptedSecretStore, isPermanentDecryptFailure } from "./secrets.js";
 
 vi.mock("node:crypto", async (importOriginal) => {
@@ -14,6 +15,13 @@ const context = {
   spaceId: "space",
   signal: new AbortController().signal,
 };
+
+it("keeps a credential tag stable only within its own cache", () => {
+  const tag = createCredentialTagger();
+  const value = tag("fixture");
+  expect(tag("fixture")).toBe(value);
+  expect(createCredentialTagger()("fixture")).not.toBe(value);
+});
 
 describe("EncryptedSecretStore", () => {
   it("derives each record's key once however often it is read", async () => {
@@ -47,6 +55,13 @@ describe("EncryptedSecretStore", () => {
     const error = await store
       .load("not-really-a-secret", "record")
       .catch((caught: unknown) => caught);
+    expect(isPermanentDecryptFailure(error)).toBe(true);
+  });
+  it("treats a value sealed under another key as a permanent decrypt failure", async () => {
+    const first = new EncryptedSecretStore("test-only-original-key");
+    const next = new EncryptedSecretStore("test-only-replacement-key");
+    const record = await first.put("fake-value", context, { recordId: "record" });
+    const error = await next.load(record.ciphertext, record.id).catch((caught: unknown) => caught);
     expect(isPermanentDecryptFailure(error)).toBe(true);
   });
 });

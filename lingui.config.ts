@@ -1,28 +1,12 @@
 import { defineConfig } from "@lingui/conf";
 import { formatter } from "@lingui/format-po";
+import { UI_LOCALES } from "@rakazo/i18n";
 
 // One catalog for web and mobile, so a string both apps show is translated once. Lingui finds this
 // file from either app's folder.
 export default defineConfig({
   sourceLocale: "en",
-  locales: [
-    "en",
-    "de",
-    "ko",
-    "tr",
-    "hi",
-    "pt-BR",
-    "zh-CN",
-    "zh-TW",
-    "es",
-    "ru",
-    "fr",
-    "he",
-    "nl",
-    "ja",
-    "pl",
-    "th",
-  ],
+  locales: [...UI_LOCALES],
   catalogs: [
     {
       path: "<rootDir>/packages/i18n/locales/{locale}/messages",

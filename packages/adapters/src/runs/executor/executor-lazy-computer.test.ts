@@ -119,6 +119,7 @@ async function runRoutine(
   const prisma = {
     $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
     $queryRaw: vi.fn(async () => []),
+    user: { findUnique: vi.fn(async () => ({ deactivatedAt: null })) },
     space: { findUnique: vi.fn(async () => null) },
     spaceMember: { findUnique: vi.fn(async () => ({ id: "member-1" })) },
     run: {
@@ -214,6 +215,7 @@ async function runRoutine(
     },
     task: { findUniqueOrThrow: vi.fn(async () => ({ id: run.taskId, prompt: "Sweep the inbox" })) },
     computer: {
+      findUnique: vi.fn(async () => ({ controlHolder: "none", controlRunId: null })),
       updateMany: vi.fn(async () => ({ count: 1 })),
       findFirst: vi.fn(async () => ({
         state: "running",

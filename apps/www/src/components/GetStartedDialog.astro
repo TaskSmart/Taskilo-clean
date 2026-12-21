@@ -1,0 +1,67 @@
+---
+import type { HomeCopy } from "../i18n/home";
+import { SIGN_IN_URL, SIGN_UP_URL } from "../site";
+import Button from "./Button.astro";
+
+type Props = {
+  copy: HomeCopy["getStartedDialog"];
+};
+
+const { copy } = Astro.props;
+---
+
+<dialog class="get-started-dialog" data-get-started-dialog aria-labelledby="get-started-title">
+  <div class="get-started-dialog__panel">
+    <button
+      class="get-started-dialog__close"
+      type="button"
+      data-get-started-close
+      aria-label={copy.closeLabel}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="m6 6 12 12M18 6 6 18"></path>
+      </svg>
+    </button>
+
+    <div class="eyebrow">{copy.eyebrow}</div>
+    <h2 id="get-started-title">{copy.title}</h2>
+    <p class="get-started-dialog__copy">{copy.copy}</p>
+    <div class="get-started-dialog__choices">
+      <section class="get-started-dialog__choice">
+        <h3 class="get-started-dialog__choice-title">{copy.serverTitle}</h3>
+        <p class="get-started-dialog__choice-hint">{copy.serverHint}</p>
+        <div class="get-started-dialog__actions">
+          <Button href={SIGN_UP_URL}>{copy.signUp}</Button>
+          <Button href={SIGN_IN_URL} variant="secondary">{copy.logIn}</Button>
+        </div>
+      </section>
+      <button class="get-started-dialog__choice" type="button" disabled aria-disabled="true">
+        <span class="get-started-dialog__choice-title">{copy.selfHostNow}</span>
+        <span class="get-started-dialog__choice-hint">{copy.selfHostHint}</span>
+      </button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+  (function () {
+    const dialog = document.querySelector<HTMLDialogElement>("[data-get-started-dialog]");
+    if (!dialog) return;
+
+    document.addEventListener("click", (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest("[data-get-started-open]")) {
+        if (!dialog.open) dialog.showModal();
+      } else if (target.closest("[data-get-started-close]")) {
+        dialog.close();
+      }
+    });
+
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+
+    document.documentElement.dataset.getStartedReady = "";
+  })();
+</script>

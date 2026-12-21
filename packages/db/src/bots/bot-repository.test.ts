@@ -112,7 +112,10 @@ describe("createRepos.listBots", () => {
 
     expect(bots.map((bot) => bot.preview)).toEqual(["Answer one", "Answer two"]);
     expect(prisma.run.findMany).toHaveBeenCalledExactlyOnceWith({
-      where: { id: { in: ["run-one", "run-two"] }, trigger: { in: ["bot_message", "tickets"] } },
+      where: {
+        id: { in: ["run-one", "run-two"] },
+        trigger: { in: ["bot_message", "tickets", "helper"] },
+      },
       select: { id: true, trigger: true },
     });
   });
@@ -177,7 +180,7 @@ describe("createRepos.listBots", () => {
     expect(prisma.run.findMany).toHaveBeenNthCalledWith(2, {
       where: {
         id: { in: ["peer-old", "user-old"] },
-        trigger: { in: ["bot_message", "tickets"] },
+        trigger: { in: ["bot_message", "tickets", "helper"] },
       },
       select: { id: true, trigger: true },
     });
@@ -480,6 +483,7 @@ describe("createRepos.listSpaceBotsForSpaces", () => {
         id: "bot-2",
         spaceId: "ws-2",
         name: "Support",
+        title: "Support lead",
         color: "#123456",
         avatarSet: "organic",
         notifyOnFinish: false,
@@ -522,7 +526,7 @@ describe("createRepos.listSpaceBotsForSpaces", () => {
         id: "bot-2",
         spaceId: "ws-2",
         name: "Support",
-        title: "",
+        title: "Support lead",
         color: "#123456",
         avatarSet: "organic",
         notifyOnFinish: false,
@@ -547,6 +551,7 @@ describe("createRepos.listSpaceBotsForSpaces", () => {
       }),
     );
     expect(query.where).toEqual(expect.objectContaining({ spaceId: { in: ["ws-2"] } }));
+    expect(query.select.title).toBe(true);
     expect(query.select).not.toHaveProperty("description");
     expect(query.select).not.toHaveProperty("instructions");
     expect(query.select).not.toHaveProperty("computer");

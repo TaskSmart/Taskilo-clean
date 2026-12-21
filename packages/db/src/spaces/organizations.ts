@@ -1,13 +1,22 @@
 import { randomUUID } from "node:crypto";
 import type { Actor, OrganizationList } from "@rakazo/contracts";
-import { ClientError } from "@rakazo/core";
-import { createOrganizationWithDefaultSpace } from "../account/bootstrap-user.js";
+import { OrganizationNameSchema } from "@rakazo/contracts";
+import { ClientError, displayName } from "@rakazo/core";
+
 import { GUEST_ROLE, isOwnerRole, LIVE_ORGANIZATION as LIVE } from "../billing/billing.js";
+
 import type { PrismaClient } from "../database/client.js";
+
 import { Prisma } from "../database/client.js";
+
+import { runAsSystem } from "../database/row-security.js";
+
 import { IsolationError } from "../database/scope.js";
+
 import { withTransactionRetry } from "../database/transaction-retry.js";
+
 import { organizationRole } from "./organization-members.js";
+
 import {
   claimSpaceForDeletion,
   homeOrganizationId,
@@ -24,6 +33,24 @@ export class OrganizationLimitError extends ClientError {
     super("BAD_REQUEST", `You can have up to ${MAX_ORGANIZATIONS_PER_USER} organizations.`);
     this.name = "OrganizationLimitError";
   }
+}
+
+export class InvalidOrganizationNameError extends ClientError {
+  constructor() {
+    super("BAD_REQUEST", "Organization name must be readable and between 1 and 60 characters");
+    this.name = "InvalidOrganizationNameError";
+  }
+}
+
+function nameOf(input: string) {
+  const parsed = OrganizationNameSchema.safeParse(input);
+  if (!parsed.success || !displayName(parsed.data, "")) throw new InvalidOrganizationNameError();
+  return parsed.data;
+}
+
+/** Better Auth roles are comma-separated; partial role names never confer ownership. */
+function owns(role: string) {
+  return role.split(",").some((part) => part.trim() === "owner");
 }
 
 export class CannotDeleteLastOrganizationError extends ClientError {
@@ -49,28 +76,75 @@ async function lockUserOrganizations(tx: Prisma.TransactionClient, userId: strin
   `);
 }
 
+/** Separate from signup: creating another organization must not claim deployment ownership. */
 export async function createOrganizationForUser(
   prisma: PrismaClient,
-  input: { userId: string; name: string },
-): Promise<{ id: string; name: string; defaultSpaceId: string }> {
-  const name = normalizeSpaceName(input.name);
-  const orgId = randomUUID();
-  await withTransactionRetry(() =>
-    prisma.$transaction(async (tx) => {
-      await lockUserOrganizations(tx, input.userId);
-      const owned = await tx.member.count({
-        where: { userId: input.userId, role: OWNER, organization: LIVE },
-      });
-      if (owned >= MAX_ORGANIZATIONS_PER_USER) throw new OrganizationLimitError();
-      await createOrganizationWithDefaultSpace(tx, {
-        userId: input.userId,
-        orgId,
-        name,
-        slug: `org-${randomUUID()}`,
-      });
-    }),
+  input: {
+    userId: string;
+    name: string;
+  },
+) {
+  const name = nameOf(input.name);
+  const id = randomUUID();
+  await runAsSystem("create an organization for an authenticated account", () =>
+    withTransactionRetry(() =>
+      prisma.$transaction(async (tx) => {
+        await tx.$queryRaw(
+          Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`organizations:${input.userId}`}, 0))::text AS "lock"`,
+        );
+        const memberships = await tx.member.findMany({
+          where: { userId: input.userId, organization: { spaces: { some: { deletingAt: null } } } },
+          select: { role: true },
+        });
+        if (memberships.filter((member) => owns(member.role)).length >= MAX_ORGANIZATIONS_PER_USER)
+          throw new OrganizationLimitError();
+        const createdAt = new Date();
+        await tx.organization.create({
+          data: { id, name, slug: `org-${randomUUID()}`, createdAt },
+        });
+        await tx.member.create({
+          data: {
+            id: randomUUID(),
+            organizationId: id,
+            userId: input.userId,
+            role: "owner",
+            createdAt,
+          },
+        });
+        await tx.space.create({
+          data: {
+            id,
+            organizationId: id,
+            name,
+            isDefault: true,
+            createdByUserId: input.userId,
+            createdAt,
+          },
+        });
+        await tx.spaceMember.create({
+          data: {
+            id: randomUUID(),
+            organizationId: id,
+            spaceId: id,
+            userId: input.userId,
+            role: "owner",
+            createdAt,
+          },
+        });
+        await tx.memoryDocument.create({
+          data: {
+            spaceId: id,
+            userId: input.userId,
+            scope: "user",
+            path: "MEMORY.md",
+            content: "# Space memory\n\n",
+          },
+        });
+        await tx.notificationPreference.create({ data: { spaceId: id, userId: input.userId } });
+      }),
+    ),
   );
-  return { id: orgId, name, defaultSpaceId: orgId };
+  return { id, name, defaultSpaceId: id };
 }
 
 /**
@@ -139,8 +213,15 @@ export async function listMemberOrganizations(
 
 export async function renameOrganization(
   prisma: PrismaClient,
-  input: { userId: string; organizationId: string; name: string },
-): Promise<{ id: string; name: string }> {
+  input: {
+    userId: string;
+    organizationId: string;
+    name: string;
+  },
+): Promise<{
+  id: string;
+  name: string;
+}> {
   const name = normalizeSpaceName(input.name);
   const { count } = await prisma.organization.updateMany({
     where: {
@@ -157,7 +238,10 @@ export async function renameOrganization(
 /** Throws `IsolationError` unless the user owns the organization. */
 export async function assertOrganizationOwner(
   prisma: PrismaClient,
-  input: { userId: string; organizationId: string },
+  input: {
+    userId: string;
+    organizationId: string;
+  },
 ): Promise<void> {
   const owner = await prisma.member.findFirst({
     where: { organizationId: input.organizationId, userId: input.userId, role: OWNER },
@@ -175,8 +259,15 @@ export async function assertOrganizationOwner(
  */
 export async function claimOrganizationForDeletion(
   prisma: PrismaClient,
-  input: { userId: string; organizationId: string },
-): Promise<{ claimId: string; spaceIds: string[]; fresh: boolean }> {
+  input: {
+    userId: string;
+    organizationId: string;
+  },
+): Promise<{
+  claimId: string;
+  spaceIds: string[];
+  fresh: boolean;
+}> {
   const claimId = `organization-deletion:${input.organizationId}:${randomUUID()}`;
   return withTransactionRetry(() =>
     prisma.$transaction(
@@ -248,7 +339,10 @@ export async function claimOrganizationForDeletion(
  */
 export async function releaseOrganizationDeletionClaim(
   prisma: PrismaClient,
-  input: { organizationId: string; claimId: string },
+  input: {
+    organizationId: string;
+    claimId: string;
+  },
 ): Promise<void> {
   await prisma.space.updateMany({
     where: { organizationId: input.organizationId, deletionClaimId: input.claimId },
@@ -262,7 +356,11 @@ export async function releaseOrganizationDeletionClaim(
  */
 export async function setOrganizationDeletionLease(
   prisma: PrismaClient,
-  input: { organizationId: string; claimId: string; at: Date },
+  input: {
+    organizationId: string;
+    claimId: string;
+    at: Date;
+  },
 ): Promise<boolean> {
   const { count } = await prisma.space.updateMany({
     where: { organizationId: input.organizationId, deletionClaimId: input.claimId },
@@ -272,9 +370,12 @@ export async function setOrganizationDeletionLease(
 }
 
 /** Organizations whose deletion stopped part way and whose lease has lapsed, with their owner. */
-export async function listStalledOrganizationDeletions(
-  prisma: PrismaClient,
-): Promise<{ id: string; ownerId: string }[]> {
+export async function listStalledOrganizationDeletions(prisma: PrismaClient): Promise<
+  {
+    id: string;
+    ownerId: string;
+  }[]
+> {
   const spaces = await prisma.space.findMany({
     where: {
       deletionClaimId: { startsWith: "organization-deletion:" },

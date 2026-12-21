@@ -25,7 +25,7 @@ import {
   voiceChatHoldsMessage,
 } from "@rakazo/core";
 import type { GroupAvatarMember } from "@rakazo/ui-web";
-import { Button, cn, Spinner } from "@rakazo/ui-web";
+import { BotAvatar, Button, cn, Spinner } from "@rakazo/ui-web";
 import { ArrowDown } from "lucide-react";
 import type { CSSProperties, RefObject } from "react";
 import {
@@ -93,6 +93,7 @@ export const Transcript = memo(function Transcript({
   dismissableAskIds,
   running,
   workingBots,
+  composingBots,
   workingRoutine,
   userBubble,
   onCallBack,
@@ -139,6 +140,7 @@ export const Transcript = memo(function Transcript({
   dismissableAskIds: Set<string>;
   running: boolean;
   workingBots: GroupAvatarMember[];
+  composingBots: string;
   workingRoutine?: string;
   /** Your bubbles take the bot's color in its own chat. */
   userBubble?: { background: string; foreground: string };
@@ -312,8 +314,26 @@ export const Transcript = memo(function Transcript({
   );
   const shownItems = showTail ? items.slice(-FIRST_FRAME_ROWS) : items;
   const continuedSenderIds = continuedSenderMessageIds(shownItems, separatorIds, unreadDividerId);
+  const writingAvatars = new Map<string, GroupAvatarMember>();
+  const visibleWriters = new Set<string>();
+  const directBotId = "botId" in artifactTarget ? artifactTarget.botId : undefined;
+  for (const item of shownItems) {
+    if (item.kind === "voiceChat") continue;
+    const { message } = item;
+    if (!message.id.startsWith("progress:") || !liveMessageComposing(message.blocks)) continue;
+    const botId = message.botId ?? directBotId;
+    if (!botId) continue;
+    const bot = workingBots.find((member) => member.botId === botId);
+    if (!bot) continue;
+    writingAvatars.set(message.id, bot);
+    visibleWriters.add(botId);
+  }
+  const footerBots = workingBots.filter((bot) => !bot.botId || !visibleWriters.has(bot.botId));
+  const footerBotId = footerBots.length === 1 ? footerBots[0]?.botId : undefined;
+  const footerWriting = footerBotId && composingBots.split(",").includes(footerBotId);
   const workingLabel =
-    liveActivityLine(messages) ?? (workingRoutine ? t`Running ${workingRoutine}…` : t`Thinking…`);
+    liveActivityLine(messages) ??
+    (footerWriting ? t`Writing…` : workingRoutine ? t`Running ${workingRoutine}…` : t`Thinking…`);
   const [quoteDraft, setQuoteDraft] = useState<{
     message: ThreadMessage;
     text: string;
@@ -727,6 +747,7 @@ export const Transcript = memo(function Transcript({
             const message = item.message;
             const peerReceipt = isPeerReceiptBlocks(message.blocks);
             const messageReactions = reactionView.reactions.get(message.id);
+            const writingBot = writingAvatars.get(message.id);
             return (
               <Fragment key={message.id}>
                 {separatorIds.has(message.id) ? (
@@ -743,7 +764,11 @@ export const Transcript = memo(function Transcript({
                     className={
                       peerReceipt
                         ? undefined
-                        : `relative flex ${message.role === "user" ? "justify-end" : "justify-start"}`
+                        : cn(
+                            "relative flex",
+                            message.role === "user" ? "justify-end" : "justify-start",
+                            writingBot && "items-start gap-2",
+                          )
                     }
                   >
                     <div
@@ -758,17 +783,21 @@ export const Transcript = memo(function Transcript({
                                   block.kind === "tool_question",
                               )
                             ? "relative w-full min-w-0 max-w-[min(calc(100%_-_8rem),36rem)] [@media(hover:none)]:max-w-xl"
-                            : `relative ${
-                                message.blocks.some(
-                                  (block) =>
-                                    block.kind === "app_connect" ||
-                                    block.kind === "page" ||
-                                    block.kind === "computer" ||
-                                    block.kind === "routine_event",
-                                ) || pageView.pages.has(message.id)
-                                  ? "w-full"
-                                  : "w-fit"
-                              } min-w-0 ${bubbleFrameWidth(message.role)}`
+                            : // Product cards scroll across the transcript, wider than a bubble, but
+                              // still leave room for the actions beside them.
+                              message.blocks.some((block) => block.kind === "products")
+                              ? "relative w-full min-w-0 max-w-[calc(100%_-_8rem)] [@media(hover:none)]:max-w-none"
+                              : `relative ${
+                                  message.blocks.some(
+                                    (block) =>
+                                      block.kind === "app_connect" ||
+                                      block.kind === "page" ||
+                                      block.kind === "computer" ||
+                                      block.kind === "routine_event",
+                                  ) || pageView.pages.has(message.id)
+                                    ? "w-full"
+                                    : "w-fit"
+                                } min-w-0 ${bubbleFrameWidth(message.role)}`
                       }
                     >
                       <MessageView
@@ -820,6 +849,21 @@ export const Transcript = memo(function Transcript({
                         onReact={onReact}
                       />
                     </div>
+                    {writingBot ? (
+                      <span
+                        aria-hidden="true"
+                        className="mt-1.5 flex shrink-0 animate-in fade-in-0 slide-in-from-bottom-1 duration-150 motion-reduce:animate-none"
+                      >
+                        <BotAvatar
+                          identity={writingBot.botId}
+                          color={writingBot.color}
+                          avatarSet={writingBot.avatarSet}
+                          status={writingBot.status}
+                          size={28}
+                          activity="writing"
+                        />
+                      </span>
+                    ) : null}
                   </div>
                   {!peerReceipt && messageReactions ? (
                     <div
@@ -844,11 +888,8 @@ export const Transcript = memo(function Transcript({
               </Fragment>
             );
           })}
-          {running &&
-          !messages.some(
-            (message) => message.id.startsWith("progress:") && liveMessageComposing(message.blocks),
-          ) ? (
-            <ActiveBotGlyph bots={workingBots} label={workingLabel} />
+          {running && footerBots.length > 0 ? (
+            <ActiveBotGlyph bots={footerBots} label={workingLabel} />
           ) : null}
         </div>
       </ImageGalleryProvider>

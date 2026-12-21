@@ -1,6 +1,21 @@
 import type { AccountExportManifest, AccountExportRecord } from "@rakazo/contracts";
+import {
+  CoachPayload,
+  CoachPreferences,
+  CoachReportSelector,
+  InstructionVersionSchema,
+  RoutineEventFiltersSchema,
+  RoutineHandler,
+} from "@rakazo/contracts";
+import { parseSkillReferenceFiles } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "../database/client.js";
-import { runAsTenant } from "../database/row-security.js";
+import {
+  JsonColumnMismatchError,
+  readJsonColumn,
+  reportJsonColumnOnce,
+} from "../database/json-column.js";
+import { runAsSystem, runAsTenant } from "../database/row-security.js";
+import { IsolationError } from "../database/scope.js";
 
 const PAGE = 200;
 
@@ -8,6 +23,8 @@ type Tenant = { spaceId: string; userId: string };
 
 export interface AccountExportSpace {
   id: string;
+  /** Rechecked before records and provider bytes leave the server. */
+  assertAccess(): Promise<void>;
   /** In time order, parents before children, as the archive format requires. */
   records(): AsyncGenerator<AccountExportRecord>;
   /**
@@ -32,10 +49,14 @@ export interface AccountExportSource {
 export async function* runGeneratorAsTenant<T>(
   tenant: Tenant,
   generator: AsyncGenerator<T>,
+  assertAccess?: () => Promise<void>,
 ): AsyncGenerator<T> {
   try {
     for (;;) {
-      const step = await runAsTenant(tenant, () => generator.next());
+      const step = await runAsTenant(tenant, async () => {
+        await assertAccess?.();
+        return generator.next();
+      });
       if (step.done) return;
       yield step.value;
     }
@@ -53,37 +74,74 @@ export async function readAccountExport(
   prisma: PrismaClient,
   userId: string,
 ): Promise<AccountExportSource> {
-  const [user, memberships] = await Promise.all([
-    prisma.user.findUniqueOrThrow({
-      where: { id: userId },
-      select: { name: true, email: true, timezone: true },
-    }),
-    prisma.spaceMember.findMany({
-      where: { userId, space: { deletingAt: null } },
-      orderBy: [{ space: { createdAt: "asc" } }, { spaceId: "asc" }],
-      select: { role: true, space: { select: { id: true, name: true, createdAt: true } } },
-    }),
-  ]);
+  const [user, memberships] = await runAsSystem(
+    "read the authenticated account export inventory",
+    () =>
+      Promise.all([
+        prisma.user.findUniqueOrThrow({
+          where: { id: userId, deactivatedAt: null },
+          select: { name: true, email: true, timezone: true },
+        }),
+        prisma.spaceMember.findMany({
+          where: {
+            userId,
+            space: {
+              deletingAt: null,
+              organization: {
+                members: { some: { userId } },
+                spaces: { none: { deletionClaimId: { startsWith: "organization-deletion:" } } },
+              },
+            },
+          },
+          orderBy: [{ space: { createdAt: "asc" } }, { spaceId: "asc" }],
+          select: { role: true, space: { select: { id: true, name: true, createdAt: true } } },
+        }),
+      ]),
+  );
   return {
     userId,
     user,
     spaces: memberships.map(({ role, space }) => {
       const tenant = { spaceId: space.id, userId };
+      const assertAccess = () =>
+        runAsSystem("authorize the member's export Space", async () => {
+          const membership = await prisma.spaceMember.findFirst({
+            where: {
+              ...tenant,
+              space: {
+                deletingAt: null,
+                organization: {
+                  members: { some: { userId } },
+                  spaces: { none: { deletionClaimId: { startsWith: "organization-deletion:" } } },
+                },
+              },
+            },
+            select: { role: true },
+          });
+          if (!membership || (role === "owner" && membership.role !== "owner"))
+            throw new IsolationError();
+        });
       const written: Written = { artifacts: [], botIds: [] };
       return {
         id: space.id,
+        assertAccess,
         name: space.name,
         createdAt: space.createdAt.toISOString(),
         records: () =>
           runGeneratorAsTenant(
             tenant,
             spaceRecords(prisma, tenant, { owner: role === "owner", written }),
+            assertAccess,
           ),
         artifacts: async function* () {
-          yield* written.artifacts;
+          for (const artifact of written.artifacts) {
+            await assertAccess();
+            yield artifact;
+          }
         },
         homes: () =>
           runAsTenant(tenant, async () => {
+            await assertAccess();
             const bots = await prisma.bot.findMany({
               where: { ...tenant, id: { in: written.botIds }, computerId: { not: null } },
               orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -145,10 +203,13 @@ async function* spaceRecords(
       type: "bot",
       id: bot.id,
       name: bot.name,
+      title: bot.title,
+      selfUpdateInstructions: bot.selfUpdateInstructions,
+      instructionHistory: InstructionVersionSchema.array().parse(bot.instructionHistory),
       description: bot.description,
       instructions: bot.instructions,
       color: bot.color,
-      avatarSet: bot.avatarSet,
+      avatarSet: "color",
       notifyOnFinish: bot.notifyOnFinish,
       pinned: bot.pinned,
       position: bot.position,
@@ -164,10 +225,10 @@ async function* spaceRecords(
       disabledBuiltinTools: bot.disabledBuiltinTools,
       teamChatAmbientEnabled: bot.teamChatAmbientEnabled,
       teamChatRules: bot.teamChatRules,
-      crossSpaceCommunication: bot.crossSpaceCommunication,
-      dailyCheckIns: bot.dailyCheckIns,
-      fleetManagement: bot.fleetManagement,
-      replyMode: bot.replyMode === "messages" ? "messages" : "chat",
+      crossSpaceCommunication: false,
+      dailyCheckIns: bot.dailyCheckIns ?? false,
+      fleetManagement: true, // This install controls fleet tools individually via disabledBuiltinTools.
+      replyMode: "chat",
       createdAt: iso(bot.createdAt),
     };
 
@@ -204,6 +265,7 @@ async function* spaceRecords(
         groupId: ownGroup(page.groupId),
         title: page.title,
         pinnedAt: isoOrNull(page.pinnedAt),
+        ownerOnly: page.ownerOnly,
         currentVersion: page.currentVersion,
         createdAt: iso(page.createdAt),
         updatedAt: iso(page.updatedAt),
@@ -316,7 +378,7 @@ async function* spaceRecords(
       hash: row.hash,
       rootArtifactId: row.rootArtifactId,
       version: row.version,
-      standalone: row.standalone,
+      standalone: row.standalone ?? false,
       createdAt: iso(row.createdAt),
     };
   };
@@ -407,10 +469,19 @@ async function* spaceRecords(
       notify: routine.notify,
       inChat: routine.inChat,
       messageProvider: routine.messageProvider,
+      // An import brings routines in paused, so a condition that cannot be read is left for the
+      // owner to set again rather than stopping the archive.
+      eventFilters: readJsonColumn(
+        RoutineEventFiltersSchema,
+        routine.eventFilters,
+        { table: "routines", column: "eventFilters", id: routine.id },
+        { fallback: {} },
+      ),
       modelProvider: routine.modelProvider,
       modelId: routine.modelId,
       thinkingLevel: routine.thinkingLevel,
       watch: json(routine.watch),
+      handler: RoutineHandler.safeParse(routine.handler).data ?? null,
       endsAt: isoOrNull(routine.endsAt),
       createdAt: iso(routine.createdAt),
     };
@@ -442,9 +513,74 @@ async function* spaceRecords(
       name: skill.name,
       description: skill.description,
       content: skill.content,
-      files: json(skill.files),
+      files: parseSkillReferenceFiles(skill.files ?? null, "user"),
       createdAt: iso(skill.createdAt),
     };
+
+  let coachCursor: string | undefined;
+  for (;;) {
+    const records = await prisma.coachRecord.findMany({
+      where: { ...tenant, id: { gt: coachCursor } },
+      orderBy: { id: "asc" },
+      take: PAGE,
+    });
+    for (const row of records) {
+      try {
+        if (row.kind === "report") {
+          yield {
+            type: "coach_report",
+            id: row.id,
+            date: row.date,
+            revision: row.revision,
+            selector: readJsonColumn(
+              CoachReportSelector,
+              row.content,
+              { table: "CoachRecord", column: "content", id: row.id },
+              "reject",
+            ),
+            createdAt: iso(row.createdAt),
+            updatedAt: iso(row.updatedAt),
+          };
+          continue;
+        }
+        if (row.kind === "preferences") {
+          yield {
+            type: "coach_preferences",
+            id: row.id,
+            date: row.date,
+            revision: row.revision,
+            preferences: readJsonColumn(
+              CoachPreferences,
+              row.content,
+              { table: "CoachRecord", column: "content", id: row.id },
+              "reject",
+            ),
+            createdAt: iso(row.createdAt),
+            updatedAt: iso(row.updatedAt),
+          };
+          continue;
+        }
+        const entry = readJsonColumn(
+          CoachPayload,
+          row.content,
+          { table: "CoachRecord", column: "content", id: row.id },
+          "reject",
+        );
+        yield {
+          type: "coach_entry",
+          id: row.id,
+          record: { id: row.recordId, date: row.date, revision: row.revision, entry },
+          createdAt: iso(row.createdAt),
+          updatedAt: iso(row.updatedAt),
+        };
+      } catch (error) {
+        if (!(error instanceof JsonColumnMismatchError)) throw error;
+        reportJsonColumnOnce("A Coach entry cannot be exported", error.row);
+      }
+    }
+    if (records.length < PAGE) break;
+    coachCursor = records.at(-1)!.id;
+  }
 
   if (!owner) return;
   const board = await prisma.board.findUnique({ where: { spaceId } });

@@ -1,65 +1,73 @@
-import { parseServerHeaders } from "@rakazo/contracts";
+import { parseServerHeaders, serverHeadersForOrigin } from "@rakazo/contracts";
 import * as SecureStore from "expo-secure-store";
 
 const SERVER_HEADERS_KEY = "rakazo.server_headers";
-
 let saved: { apiBase: string; headers: Record<string, string> } | null = null;
+let generation = 0;
+let writes = Promise.resolve();
 
-/** Headers configured for this server; none for any other origin. */
 export function serverHeaders(apiBase: string): Record<string, string> {
-  return saved?.apiBase === apiBase ? saved.headers : {};
+  return saved?.apiBase === apiBase ? { ...saved.headers } : {};
 }
-
-/** Headers for a request URL, only when it is on the server they were configured for. */
 export function serverHeadersForUrl(url: string, apiBase: string): Record<string, string> {
-  try {
-    return new URL(url).origin === new URL(apiBase).origin ? serverHeaders(apiBase) : {};
-  } catch {
-    return {};
-  }
+  return serverHeadersForOrigin(url, apiBase, serverHeaders(apiBase));
 }
 
 export async function loadServerHeaders(apiBase: string): Promise<void> {
-  let stored: string | null = null;
+  const mine = ++generation;
+  let next: typeof saved = null;
   try {
-    stored = await SecureStore.getItemAsync(SERVER_HEADERS_KEY);
-  } catch {
-    // SecureStore is unavailable in some test / web hosts.
-  }
-  saved = null;
-  if (!stored) return;
-  try {
-    const value = JSON.parse(stored) as { apiBase?: unknown; headers?: unknown };
-    const headers = parseServerHeaders(value.headers);
-    if (value.apiBase === apiBase && headers) saved = { apiBase, headers };
-  } catch {
-    // A damaged value sends nothing rather than something unexpected.
-  }
-}
-
-/** Replaces the headers for `apiBase`; an empty set removes them. */
-export async function saveServerHeaders(
-  apiBase: string,
-  headers: Record<string, string>,
-): Promise<boolean> {
-  const parsed = parseServerHeaders(headers);
-  if (parsed === null) return false;
-  headers = parsed;
-  try {
-    if (Object.keys(headers).length === 0) {
-      await SecureStore.deleteItemAsync(SERVER_HEADERS_KEY);
-      saved = null;
-    } else {
-      await SecureStore.setItemAsync(SERVER_HEADERS_KEY, JSON.stringify({ apiBase, headers }));
-      saved = { apiBase, headers };
+    const text = await SecureStore.getItemAsync(SERVER_HEADERS_KEY);
+    if (text) {
+      const value = JSON.parse(text) as { apiBase?: unknown; headers?: unknown };
+      const headers = parseServerHeaders(value.headers);
+      if (
+        value.apiBase === apiBase &&
+        headers &&
+        Object.keys(serverHeadersForOrigin(apiBase, apiBase, headers)).length ===
+          Object.keys(headers).length
+      )
+        next = { apiBase, headers };
     }
-    return true;
   } catch {
-    return false;
+    /* Missing or damaged storage sends no headers. */
   }
+  if (mine === generation) saved = next;
 }
 
-/** Native fetch does not reliably strip custom headers on cross-origin redirects. */
+/** Cache changes only after secure storage commits; stale loads cannot overwrite a save. */
+export function saveServerHeaders(apiBase: string, input: unknown): Promise<boolean> {
+  const parsed = parseServerHeaders(input);
+  if (
+    !parsed ||
+    Object.keys(serverHeadersForOrigin(apiBase, apiBase, parsed)).length !==
+      Object.keys(parsed).length
+  )
+    return Promise.resolve(false);
+  const headers = { ...parsed };
+  ++generation;
+  const save = async () => {
+    try {
+      if (Object.keys(headers).length)
+        await SecureStore.setItemAsync(SERVER_HEADERS_KEY, JSON.stringify({ apiBase, headers }));
+      else await SecureStore.deleteItemAsync(SERVER_HEADERS_KEY);
+      ++generation;
+      saved = Object.keys(headers).length ? { apiBase, headers } : null;
+      return true;
+    } catch {
+      ++generation;
+      return false;
+    }
+  };
+  const result = writes.then(save, save);
+  writes = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
+/** Server requests never replay credentials, session tokens or bodies through a redirect. */
 export function fetchServer(
   input: Parameters<typeof fetch>[0],
   init: RequestInit,
@@ -67,9 +75,16 @@ export function fetchServer(
   fetchImpl: typeof fetch = fetch,
 ): ReturnType<typeof fetch> {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-  const extra = Object.entries(serverHeadersForUrl(url, apiBase));
-  if (extra.length === 0) return fetchImpl(input, init);
   const headers = new Headers(init.headers);
-  for (const [name, value] of extra) headers.set(name, value);
-  return fetchImpl(input, { ...init, headers, redirect: "error" });
+  const scoped = serverHeadersForUrl(url, apiBase);
+  // Captured auth headers may already contain access credentials.
+  if (!Object.keys(scoped).length)
+    for (const name of Object.keys(serverHeaders(apiBase))) headers.delete(name);
+  for (const [name, value] of Object.entries(scoped))
+    if (!headers.has(name)) headers.set(name, value);
+  return fetchImpl(input, {
+    ...init,
+    headers: Object.fromEntries(headers.entries()),
+    redirect: "error",
+  });
 }

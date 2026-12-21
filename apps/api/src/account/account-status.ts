@@ -53,6 +53,7 @@ export async function setAccountActive(
   userId: string,
   active: boolean,
   directoryProvisioning: boolean,
+  preserveMemberships = false,
 ): Promise<"changed" | "unchanged" | "directory"> {
   return runAsSystem("change an account's status", async () => {
     if (directoryProvisioning) {
@@ -69,7 +70,7 @@ export async function setAccountActive(
       where: { id: userId, deactivatedAt: active ? { not: null } : null },
       data: { deactivatedAt: active ? null : new Date() },
     });
-    await finishStatusChange(deps, userId, active, count > 0, "operator");
+    await finishStatusChange(deps, userId, active, count > 0, "operator", preserveMemberships);
     return count ? "changed" : "unchanged";
   });
 }
@@ -86,6 +87,7 @@ async function finishStatusChange(
   active: boolean,
   changed: boolean,
   by: "directory" | "operator",
+  preserveMemberships = false,
 ) {
   if (changed)
     await recordSecurityEvent({
@@ -93,7 +95,7 @@ async function finishStatusChange(
       userId,
       metadata: { by },
     });
-  if (!active) await endDeactivatedAccess(deps, userId);
+  if (!active) await endDeactivatedAccess(deps, userId, preserveMemberships);
   else if (changed) await deps.prisma.session.deleteMany({ where: { userId } });
 }
 
@@ -104,7 +106,11 @@ async function finishStatusChange(
  * stays deactivated. Every step is tried even when an earlier one fails, and running it again
  * is safe; the operator's `account-status.js deactivate` does.
  */
-export async function endDeactivatedAccess(deps: AccountStatusDeps, userId: string) {
+export async function endDeactivatedAccess(
+  deps: AccountStatusDeps,
+  userId: string,
+  preserveMemberships = false,
+) {
   const { prisma } = deps;
   const steps: Array<() => Promise<unknown>> = [
     () => prisma.session.deleteMany({ where: { userId } }),
@@ -122,12 +128,14 @@ export async function endDeactivatedAccess(deps: AccountStatusDeps, userId: stri
     // Before the account-wide cancel, so each departure stops its own runs there and starts
     // the teammates' follow-ups that waited behind them.
     () =>
-      leaveInvitedSpaces(
-        prisma,
-        userId,
-        (departure) => deps.afterDeparture({ spaceId: departure.spaceId, userId }, departure),
-        { deactivated: true },
-      ),
+      preserveMemberships
+        ? Promise.resolve()
+        : leaveInvitedSpaces(
+            prisma,
+            userId,
+            (departure) => deps.afterDeparture({ spaceId: departure.spaceId, userId }, departure),
+            { deactivated: true },
+          ),
     () => cancelDeactivatedAccountRuns(prisma, deps.events, userId),
   ];
   const failures: unknown[] = [];

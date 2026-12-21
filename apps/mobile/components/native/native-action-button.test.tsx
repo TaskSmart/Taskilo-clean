@@ -9,6 +9,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NativeActionButton as FallbackButton } from "./native-action-button";
 import { NativeActionButton as IosButton } from "./native-action-button.ios";
 
+vi.mock("../../lib/native/haptics", () => ({ hapticImpact: vi.fn() }));
+
 const platform = vi.hoisted(() => ({ OS: "ios", Version: 26 }));
 const pressable = vi.hoisted(() => vi.fn());
 const swiftButton = vi.hoisted(() => vi.fn());

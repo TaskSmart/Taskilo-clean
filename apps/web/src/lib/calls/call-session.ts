@@ -1,6 +1,6 @@
 import { t } from "@lingui/core/macro";
 import type { BotAvatarSet, ProductEvent, ThreadMessage, ThreadSnapshot } from "@rakazo/contracts";
-import type { CallExchange } from "@rakazo/core";
+import type { CallExchange, LiveVoiceCall, LiveVoiceCapability } from "@rakazo/core";
 import {
   CALL_FAREWELL_TIMEOUT_MS,
   callClientNonce,
@@ -9,6 +9,7 @@ import {
   createCallReplySpeech,
   createCallSendTracker,
   createInterimBargeIn,
+  createLiveVoice,
   errorStatus,
   isActive,
   isApprovalAskBlock,
@@ -18,6 +19,7 @@ import {
   isRunWorking,
   isSecretAskBlock,
   isThreadSnapshotEvent,
+  latestSpokenCallReply,
   newClientId,
   pendingCallSecretAsk,
   progressMessageId,
@@ -35,12 +37,19 @@ import {
   webLogoAvatarActivity,
 } from "../bots/logo-avatar-activity.js";
 import { reportClientError } from "../platform/monitoring";
-import { recheckSessionOnUnauthorized, rpc } from "../query/rpc.js";
+import {
+  createSpaceRpc,
+  recheckSessionOnUnauthorized,
+  rpc,
+  selectedSpaceId,
+} from "../query/rpc.js";
 import { errorText } from "../query/user-error";
 import { callAutoLanguage } from "./call-language-preference.js";
 import { pickUp } from "./call-pickup.js";
 import { dictation, usesServerDictation } from "./dictation.js";
+import { mountLiveVoiceMedia } from "./live-voice-media.js";
 import { speaker } from "./tts.js";
+import { ensureVoiceConsent } from "./voice-consent.js";
 
 /** `ringing` until the call picks up; the rest describe the conversation. */
 type CallPhase = "ringing" | "listening" | "thinking" | "speaking";
@@ -76,6 +85,8 @@ export const SIGN_OUT_HANG_UP_MS = 3_000;
  */
 export const SIGNED_IN_USER_KEY = "rakazo.signedInUser";
 let state: CallState | null = null;
+let liveVoice: LiveVoiceCall | undefined;
+let liveVoiceStartup: AbortController | undefined;
 /** The signed-in user this page belongs to; undefined until the session first resolves. */
 let identity: string | null | undefined;
 /** Other tabs' sign-outs and account changes are watched once a user is signed in. */
@@ -170,12 +181,13 @@ export function startCall(call: {
   botAvatarSet?: BotAvatarSet;
   transcribe?: boolean;
   autoLanguage?: boolean;
+  live?: LiveVoiceCapability;
   /** The bot called and the user picked up: no ringing, and the bot speaks first. */
   answered?: { callId: string; opening: string };
 }): void {
   if (leaving) return;
   endCall();
-  prepareCallAudio();
+  if (!call.live) prepareCallAudio();
   callId = call.answered?.callId ?? newClientId();
   transcribe = call.transcribe;
   autoLanguage = call.autoLanguage ?? callAutoLanguage.get();
@@ -203,6 +215,12 @@ export function startCall(call: {
     heard: "",
     exchanges: [],
   };
+  if (call.live) {
+    watchThread(call.botId);
+    emit();
+    void startLiveCall(call.botId, callId, call.live, call.answered?.opening);
+    return;
+  }
   unsubSpeech = speaker.subscribe((speech) => {
     if (!state || state.phase === "ringing") return;
     if (openingPending && speech.status === "idle") openingPending = false;
@@ -270,6 +288,47 @@ export function startCall(call: {
   });
 }
 
+async function startLiveCall(
+  botId: string,
+  openedCallId: string,
+  capability: LiveVoiceCapability,
+  greeting?: string,
+) {
+  const startup = new AbortController();
+  liveVoiceStartup = startup;
+  const spaceId = selectedSpaceId();
+  const client = createSpaceRpc(spaceId);
+  const failure = (error?: unknown) =>
+    set({
+      phase: "listening",
+      caption: errorText(error, t`Could not connect live voice. Hang up and try again.`),
+    });
+  try {
+    await ensureVoiceConsent(spaceId, undefined, startup.signal);
+    if (startup.signal.aborted || callId !== openedCallId || !state) return;
+    liveVoice = createLiveVoice({
+      capability,
+      mount: mountLiveVoiceMedia,
+      prepare: (sdp, signal) =>
+        client.voice.startLive({ botId, callId: openedCallId, sdp }, { signal }),
+      onReady: () => {
+        set({ phase: "listening", connectedAt: Date.now(), caption: capability.label });
+        if (greeting) liveVoice?.reply(greeting);
+      },
+      onCaption: (caption) => set({ caption }),
+      onTurn: (text) => {
+        void handleTranscript(text);
+      },
+      onFailure: failure,
+      onClosed: endCall,
+    });
+    if (state.muted || !thread || pendingCallSecretAsk(thread)) liveVoice.mute(true);
+  } catch (error) {
+    if (!startup.signal.aborted && callId === openedCallId)
+      set({ phase: "listening", caption: errorText(error, t`Could not connect live voice.`) });
+  }
+}
+
 export function prepareCallAudio(): void {
   speaker.unlock();
 }
@@ -300,6 +359,10 @@ export function endCall(): void {
 
 /** Stops the call on this device only. */
 function dropCall(): void {
+  liveVoiceStartup?.abort();
+  liveVoiceStartup = undefined;
+  liveVoice?.close();
+  liveVoice = undefined;
   pickup?.abort();
   pickup = null;
   openingPending = false;
@@ -431,6 +494,11 @@ export function toggleMute(): void {
   if (!state) return;
   const muted = !state.muted;
   set({ muted });
+  if (liveVoiceStartup) {
+    liveVoice?.mute(muted || !thread || Boolean(pendingCallSecretAsk(thread)));
+    if (muted) set({ heard: "" });
+    return;
+  }
   if (muted) {
     pendingTranscript = undefined;
     dictation.stop("cancel");
@@ -543,6 +611,10 @@ function speakFarewell(payload: Record<string, unknown>) {
   awaitingReply = false;
   set({ exchanges: [...state.exchanges, { role: "bot", text: farewell }], heard: "" });
   spokenMemory.remember(farewell);
+  if (liveVoice) {
+    liveVoice.reply(farewell);
+    return;
+  }
   const options = { botId: state.botId, messageId, callId };
   void (afterReply ? speaker.queue(farewell, options) : speaker.speak(farewell, options));
 }
@@ -611,6 +683,7 @@ async function listen() {
 
 /** Starts dictation unless it is already running, muted, or waiting on a typed secret. */
 async function openMic() {
+  if (liveVoiceStartup) return;
   if (!state || micOpen || state.muted || pendingCallSecretAsk(thread)) return;
   if (autoLanguage) {
     if (state.phase === "speaking" || replyStillWritten()) return;
@@ -642,11 +715,15 @@ async function handleTranscript(text: string) {
     return;
   }
   // A completed automatic transcript belongs to the next turn, not the reply being read.
-  if (autoLanguage && (state.phase === "speaking" || guardTimer || replyStillWritten())) {
+  if (
+    !liveVoice &&
+    autoLanguage &&
+    (state.phase === "speaking" || guardTimer || replyStillWritten())
+  ) {
     pendingTranscript = text;
     return;
   }
-  if (state.phase === "speaking" || replyStillWritten()) {
+  if (!liveVoice && (state.phase === "speaking" || replyStillWritten())) {
     if (!isCallBargeIn(text)) {
       set({ heard: "" });
       void openMic();
@@ -660,7 +737,7 @@ async function handleTranscript(text: string) {
   }
   dictation.stop("submit");
   // The microphone caught the reply, not the caller: drop it and keep listening.
-  if (spokenMemory.isEcho(text)) {
+  if (!liveVoice && spokenMemory.isEcho(text)) {
     set({ heard: "" });
     void listen();
     return;
@@ -755,6 +832,7 @@ function watchInterim(text: string) {
  * card's phase indicator is the only feedback, so nothing talks over the caller.
  */
 function reactToThread() {
+  if (state && thread) liveVoice?.mute(state.muted || Boolean(pendingCallSecretAsk(thread)));
   // Nothing is spoken before the call picks up, or over the bot's opening.
   if (!state || state.phase === "ringing" || openingPending) return;
   // The bot already said goodbye: neither its marker nor the work it files after it is spoken.
@@ -774,14 +852,17 @@ function reactToThread() {
   const turnIndex = messages.findLastIndex((message) => message.role === "user");
   const replyRunId = approvalRunId ?? awaitedRunId;
   speakAsWritten(replyRunId, messages);
-  const lastBot = messages
-    .slice(turnIndex + 1)
-    .findLast(
-      (message) =>
-        message.role === "bot" &&
-        !(message.id.startsWith("progress:") && replyFinished(message)) &&
-        (!replyRunId || message.runId === replyRunId),
-    );
+  const lastBot =
+    liveVoice && !replyRunId
+      ? latestSpokenCallReply(messages, callId)
+      : messages
+          .slice(turnIndex + 1)
+          .findLast(
+            (message) =>
+              message.role === "bot" &&
+              !(message.id.startsWith("progress:") && replyFinished(message)) &&
+              (!replyRunId || message.runId === replyRunId),
+          );
   if (lastBot && !spokenMessageIds.has(lastBot.id) && replyFinished(lastBot)) {
     const text = speechFromBlocks(lastBot.blocks);
     const ask = lastBot.blocks.find((block) => block.kind === "ask" && block.status !== "answered");
@@ -813,6 +894,11 @@ function reactToThread() {
             ? t`Say yes or no, or answer in a sentence.`
             : "";
       const said = instruction ? (rest ? thenSay(rest, instruction) : instruction) : rest;
+      if (liveVoice && said) {
+        liveVoice.reply(said);
+        if (!hangUpAfterReply) set({ phase: "listening" });
+        return;
+      }
       const options = { botId, messageId: lastBot.id, callId };
       // The rest follows the sentences still playing; with nothing left, the turn ends once
       // they have played.
@@ -851,6 +937,7 @@ function finishTurnWithoutReply() {
  * marks that text as the reply. Without the mark, the reply is said once it is whole.
  */
 function speakAsWritten(runId: string | null, messages: readonly ThreadMessage[]) {
+  if (liveVoiceStartup) return;
   if (!state || !runId || !awaitingReply || !runWorking(runId)) return;
   const sentences = replySpeech.take(messages, runId);
   if (!sentences) return;

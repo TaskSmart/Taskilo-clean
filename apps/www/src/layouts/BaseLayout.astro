@@ -1,33 +1,39 @@
 ---
+import { createHash } from "node:crypto";
 import "../styles/global.css";
 import { getMarkdownAlternate } from "../agent-content";
-import type { ArticleMeta } from "../structured-data";
 import {
   DEFAULT_LOCALE,
+  LOCALES,
   LOCALE_HREFLANG,
   LOCALE_HTML_LANG,
   LOCALE_OG,
-  isLocale,
   RTL_LOCALES,
+  isLocale,
+  localeHomePath,
   type Locale,
 } from "../i18n/locales";
-import { pageVersions } from "../i18n/translations";
 import { SITE_NAME, SITE_URL } from "../site";
 
 type Props = {
+  markdownAlternate?: string;
   title?: string;
   description: string;
   structuredData?: object;
   locale?: Locale;
   skipLabel?: string;
+  homeAlternates?: boolean;
+  localeAlternates?: boolean;
   ogImageAlt?: string;
   /** Path or absolute URL. Defaults to the shared homepage image. */
   ogImage?: string;
-  article?: ArticleMeta;
+  ogType?: string;
+  articlePublishedTime?: string;
+  articleModifiedTime?: string;
+  articleSection?: string;
+  articleAuthor?: string;
   /** False on the not-found page: noindex, and no canonical URL. */
   index?: boolean;
-  /** For prerendered pages the edge middleware does not know about. */
-  markdownAlternate?: string;
 };
 
 const {
@@ -35,9 +41,15 @@ const {
   description,
   structuredData,
   skipLabel = "Skip to content",
-  ogImageAlt = "Rakazo. AI teammates you actually own. Your keys, your model, your machine.",
+  homeAlternates = false,
+  localeAlternates = true,
+  ogImageAlt = "Taskilo. AI teammates you actually own. Your keys, your model, your machine.",
   ogImage = "/og-image.png",
-  article,
+  ogType = "website",
+  articlePublishedTime,
+  articleModifiedTime,
+  articleSection,
+  articleAuthor,
   index = true,
 } = Astro.props;
 
@@ -48,54 +60,92 @@ const locale: Locale = isLocale(Astro.currentLocale)
 const canonical = index ? new URL(Astro.url.pathname, SITE_URL).toString() : undefined;
 const robots = index ? "index, follow, max-image-preview:large" : "noindex";
 const socialImage = new URL(ogImage, SITE_URL).toString();
+const socialImageType = ogImage.toLowerCase().endsWith(".jpg") || ogImage.toLowerCase().endsWith(".jpeg")
+  ? "image/jpeg"
+  : ogImage.toLowerCase().endsWith(".webp")
+    ? "image/webp"
+    : "image/png";
 const structuredDataJson = structuredData
   ? JSON.stringify(structuredData).replaceAll("<", "\\u003c")
   : null;
-const markdownAlternate =
-  Astro.props.markdownAlternate ?? getMarkdownAlternate(Astro.url.pathname);
+const markdownAlternate = Astro.props.markdownAlternate ?? getMarkdownAlternate(Astro.url.pathname);
 const htmlLang = LOCALE_HTML_LANG[locale];
 const ogLocale = LOCALE_OG[locale];
-const versions = pageVersions(Astro.url.pathname).map((version) => ({
-  ...version,
-  url: new URL(version.path, SITE_URL).toString(),
-}));
-const englishVersion = versions.find((version) => version.locale === DEFAULT_LOCALE);
+const homeUrls = Object.fromEntries(
+  LOCALES.map((l) => [l, new URL(localeHomePath(l), SITE_URL).toString()]),
+) as Record<Locale, string>;
+// Keep this blocking theme initializer hash-authorized to avoid a theme flash.
+const themeScript = `(() => {
+  const storageKey = "taskilo-site-theme";
+  const system = window.matchMedia("(prefers-color-scheme: dark)");
+  let preference = "system";
+  try {
+    const saved = localStorage.getItem(storageKey);
+    if (saved === "dark" || saved === "light") preference = saved;
+  } catch {}
+
+  function applyTheme() {
+    const theme = preference === "system" ? (system.matches ? "dark" : "light") : preference;
+    document.documentElement.dataset.themePreference = preference;
+    document.documentElement.dataset.theme = theme;
+    document.querySelector("#theme-color")?.setAttribute("content", theme === "dark" ? "#090A0C" : "#FDFDFD");
+  }
+
+  applyTheme();
+  system.addEventListener("change", () => {
+    if (preference === "system") applyTheme();
+  });
+  document.addEventListener("DOMContentLoaded", () => {
+    const picker = document.querySelector("[data-site-theme-select]");
+    if (!picker) return;
+    picker.value = preference;
+    picker.disabled = false;
+    picker.addEventListener("change", () => {
+      preference = picker.value;
+      applyTheme();
+      try { localStorage.setItem(storageKey, preference); } catch {}
+    });
+  }, { once: true });
+})();`;
+Astro.csp?.insertScriptHash(`sha256-${createHash("sha256").update(themeScript).digest("base64")}`);
 ---
 
 <!doctype html>
 <html lang={htmlLang} dir={RTL_LOCALES.has(locale) ? "rtl" : undefined}>
   <head>
     <meta charset="utf-8" />
+    <meta id="theme-color" name="theme-color" content="#FDFDFD" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content={description} />
     <meta name="robots" content={robots} />
-    <meta name="theme-color" content="#FDFDFD" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     {canonical && <meta property="og:url" content={canonical} />}
-    <meta property="og:type" content={article ? "article" : "website"} />
+    <meta property="og:type" content={ogType} />
+    {ogType === "article" && articlePublishedTime && (
+      <meta property="article:published_time" content={articlePublishedTime} />
+    )}
+    {ogType === "article" && articleModifiedTime && (
+      <meta property="article:modified_time" content={articleModifiedTime} />
+    )}
+    {ogType === "article" && articleSection && (
+      <meta property="article:section" content={articleSection} />
+    )}
+    {ogType === "article" && articleAuthor && (
+      <meta property="article:author" content={articleAuthor} />
+    )}
     <meta property="og:site_name" content={SITE_NAME} />
     <meta property="og:locale" content={ogLocale} />
     {
-      versions
-        .filter((version) => version.locale !== locale)
-        .map((version) => (
-          <meta property="og:locale:alternate" content={LOCALE_OG[version.locale]} />
+      localeAlternates &&
+        LOCALES.filter((l) => l !== locale).map((l) => (
+          <meta property="og:locale:alternate" content={LOCALE_OG[l]} />
         ))
-    }
-    {
-      article && (
-        <>
-          <meta property="article:published_time" content={article.published.toISOString()} />
-          <meta property="article:modified_time" content={article.modified.toISOString()} />
-          <meta property="article:author" content={article.authorUrl} />
-        </>
-      )
     }
     <meta property="og:image" content={socialImage} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:type" content={socialImageType} />
     <meta property="og:image:alt" content={ogImageAlt} />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
@@ -103,20 +153,24 @@ const englishVersion = versions.find((version) => version.locale === DEFAULT_LOC
     <meta name="twitter:image" content={socialImage} />
     <meta name="twitter:image:alt" content={ogImageAlt} />
     {canonical && <link rel="canonical" href={canonical} />}
-    {versions.map((version) => (
-      <link rel="alternate" hreflang={LOCALE_HREFLANG[version.locale]} href={version.url} />
-    ))}
-    {englishVersion && <link rel="alternate" hreflang="x-default" href={englishVersion.url} />}
+    {
+      homeAlternates && (
+        <>
+          {LOCALES.map((l) => (
+            <link rel="alternate" hreflang={LOCALE_HREFLANG[l]} href={homeUrls[l]} />
+          ))}
+          <link rel="alternate" hreflang="x-default" href={homeUrls.en} />
+        </>
+      )
+    }
     {markdownAlternate && (
       <link rel="alternate" type="text/markdown" href={markdownAlternate} />
     )}
-    <link rel="alternate" type="application/rss+xml" title="Rakazo blog" href="/blog/rss.xml" />
+    <link rel="alternate" type="application/rss+xml" title="Taskilo blog" href="/blog/rss.xml" />
     <link rel="sitemap" href="/sitemap-index.xml" />
-    <link rel="describedby" type="text/plain" href="/llms.txt" />
-    <link rel="ai-catalog" type="application/ai-catalog+json" href="/.well-known/ai-catalog.json" />
-    <link rel="icon" href="/favicon.ico" sizes="any" />
-    <link rel="icon" href="/favicon.png" type="image/png" sizes="128x128" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" href="/favicon.ico?v=echo" sizes="any" />
+    <link rel="icon" href="/brand/taskilo-mark.svg?v=echo" type="image/svg+xml" sizes="any" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=echo" />
     <link rel="manifest" href="/site.webmanifest" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -131,6 +185,7 @@ const englishVersion = versions.find((version) => version.locale === DEFAULT_LOC
     </script>
   </head>
   <body>
+    <script is:inline set:html={themeScript} />
     <a class="skip-link" href="#main">{skipLabel}</a>
     <div class="page-shell">
       <slot />

@@ -1,24 +1,46 @@
 import { useLingui } from "@lingui/react/macro";
+
 import { useTimeout } from "@rakazo/chat-ui/hooks";
+
 import { useExternalLinkOpener } from "@rakazo/chat-ui/web";
+
 import type { MessageBlock } from "@rakazo/contracts";
+
 import { MCP_APP_VIEWER_PATH } from "@rakazo/contracts/content-security-policy";
+
 import { createMcpAppHost, mcpAppCsp, mcpAppDocument } from "@rakazo/core";
+
 import { cn } from "@rakazo/ui-web";
-import { useQuery } from "@tanstack/react-query";
+
 import { useEffect, useMemo, useRef, useState } from "react";
-import { composerDraftKey, offerComposerText } from "../../lib/composer/composer-draft";
+
+import {
+  composerDraftKey,
+  composerOfferScope,
+  offerComposerText,
+} from "../../lib/composer/composer-draft";
+
+import { useAppTheme, useMedia } from "../../lib/mcp-app-theme";
+
 import type { ArtifactTarget } from "../../lib/pages/artifact-open";
+
 import { fetchArtifactBytes } from "../../lib/pages/artifact-open";
-import { useAppTheme, useMedia } from "../../lib/pages/pages";
+
 import { useEventListener } from "../../lib/use-event-listener";
 
-type AppBlock = Extract<MessageBlock, { kind: "app" }>;
+type AppBlock = Extract<
+  MessageBlock,
+  {
+    kind: "app";
+  }
+>;
 
 const MIN_HEIGHT = 80;
+
 export const MCP_APP_MAX_HEIGHT = 640;
+
 /** An app that has not started by then is not shown; the bot's reply stands without it. */
-const START_TIMEOUT_MS = 15_000;
+const START_TIMEOUT_MS = 15000;
 
 async function fetchAppHtml(target: ArtifactTarget, artifactId: string): Promise<string> {
   return new TextDecoder().decode(await fetchArtifactBytes(target, artifactId));
@@ -42,12 +64,28 @@ export function McpAppCard({ block, target }: { block: AppBlock; target: Artifac
   const [height, setHeight] = useState(0);
   const [started, setStarted] = useState(false);
   const [failed, setFailed] = useState(false);
-  const html = useQuery({
-    queryKey: ["mcp-app-html", block.artifactId],
-    queryFn: () => fetchAppHtml(target, block.artifactId),
-    enabled: near,
-    staleTime: Number.POSITIVE_INFINITY,
-  });
+  const [html, setHtml] = useState<{
+    data?: string;
+    isError?: boolean;
+  }>({});
+  const artifactScope = composerOfferScope(composerDraftKey(target));
+  useEffect(() => {
+    if (!near) return;
+    let active = true;
+    setHtml({});
+    void fetchAppHtml(target, block.artifactId).then(
+      (data) => {
+        if (active && artifactScope === composerOfferScope(composerDraftKey(target)))
+          setHtml({ data });
+      },
+      () => {
+        if (active) setHtml({ isError: true });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [near, block.artifactId, artifactScope]);
   const excludeHosts = useMemo(() => [window.location.hostname], []);
   // A refetched message is a new object with the same values; the app's session must outlive it.
   const cspKey = JSON.stringify(block.csp ?? {});
@@ -76,9 +114,9 @@ export function McpAppCard({ block, target }: { block: AppBlock; target: Artifac
   contextRef.current = hostContext;
   const openRef = useRef(open);
   openRef.current = open;
-  const draftKey = useRef(composerDraftKey(target));
-  draftKey.current = composerDraftKey(target);
-
+  const scope = composerOfferScope(composerDraftKey(target));
+  const currentScope = useRef(scope);
+  currentScope.current = scope;
   // Drawn only near the screen: a long chat of apps should not run them all at once.
   useEffect(() => {
     const element = box.current;
@@ -98,9 +136,9 @@ export function McpAppCard({ block, target }: { block: AppBlock; target: Artifac
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-
   const host = useMemo(() => {
     if (!appDocument) return null;
+    const mountedScope = currentScope.current;
     const usedGesture = { current: null as string | null, latest: null as string | null };
     const created = createMcpAppHost({
       input: latest.current.toolArguments,
@@ -111,6 +149,11 @@ export function McpAppCard({ block, target }: { block: AppBlock; target: Artifac
         frame.current?.contentWindow?.postMessage({ type: "rakazo-app:host", message }, "*"),
       // One action per click or key, and only while this frame still holds the focus.
       allowAction: () => {
+        if (
+          mountedScope !== currentScope.current ||
+          mountedScope !== composerOfferScope(composerDraftKey(target))
+        )
+          return false;
         const gesture = usedGesture.latest;
         if (!gesture || gesture === usedGesture.current) return false;
         if (document.activeElement !== frame.current) return false;
@@ -118,24 +161,28 @@ export function McpAppCard({ block, target }: { block: AppBlock; target: Artifac
         return true;
       },
       openLink: (url) => openRef.current(url),
-      offerMessage: (text) => offerComposerText(draftKey.current, text),
+      offerMessage: (text) => offerComposerText(mountedScope, text),
       onHeight: (next) =>
         setHeight(Math.min(Math.max(Math.ceil(next), MIN_HEIGHT), MCP_APP_MAX_HEIGHT)),
     });
     return { ...created, usedGesture };
   }, [appDocument, csp]);
-
   useEventListener(host ? window : null, "message", (event) => {
     if (!host || event.source !== frame.current?.contentWindow) return;
-    const data = event.data as { type?: unknown; message?: unknown; gesture?: unknown };
+    const data = event.data as {
+      type?: unknown;
+      message?: unknown;
+      gesture?: unknown;
+    };
     if (data?.type !== "rakazo-app:view") return;
     host.usedGesture.latest = typeof data.gesture === "string" ? data.gesture : null;
-    const message = data.message as { method?: unknown };
+    const message = data.message as {
+      method?: unknown;
+    };
     if (message?.method === "ui/initialize") setStarted(true);
     host.receive(data.message);
   });
   useEffect(() => (host ? () => host.teardown() : undefined), [host]);
-
   // A running view hears about later changes instead of restarting.
   useEffect(
     () =>
@@ -146,9 +193,7 @@ export function McpAppCard({ block, target }: { block: AppBlock; target: Artifac
       }),
     [host, hostContext],
   );
-
   useTimeout(() => setFailed(true), !appDocument || started ? null : START_TIMEOUT_MS, appDocument);
-
   if (html.isError || failed) return null;
   const bordered = block.prefersBorder !== false;
   return (

@@ -1,7 +1,8 @@
 import type { DemoBot } from "../demo";
 import { DEMO_BOTS } from "../demo";
+import { amharicDemoText } from "./demo-am";
 import type { DemoMessages, DemoTextKey, DemoTranslations } from "./demo-text";
-import { fillDemoText } from "./demo-text";
+import { fillDemoText, lookupDemoText } from "./demo-text";
 import type { Locale } from "./locales";
 
 const ZH_DEMO_TEXT: DemoTranslations = {
@@ -4054,7 +4055,8 @@ const PL_DEMO_TEXT: DemoTranslations = {
     "już się tym zajmuję. powiedz, co zrobić, a zacznę.",
 };
 
-const DEMO_TEXT: Partial<Record<Locale, DemoTranslations>> = {
+const DEMO_TEXT: Partial<Record<Locale, DemoMessages>> = {
+  am: amharicDemoText,
   pl: PL_DEMO_TEXT,
   zh: ZH_DEMO_TEXT,
   ja: JA_DEMO_TEXT,
@@ -4081,6 +4083,7 @@ export function getDemoBots(locale: Locale): DemoBot[] {
   const text = (value: DemoTextKey) => fillDemoText(messages, value);
   return DEMO_BOTS.map((bot) => ({
     ...bot,
+    name: lookupDemoText(messages, bot.name),
     time: text(bot.time),
     preview: text(bot.preview),
     routines: bot.routines.map((routine) => ({

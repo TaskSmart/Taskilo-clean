@@ -1,6 +1,7 @@
 import { expectLinearTime } from "@rakazo/contracts/test-timing";
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
+
 import {
   narrateTool,
   sentenceKey,
@@ -44,7 +45,7 @@ describe("speakable", () => {
   it("says the file, not the path to it", () => {
     expect(speakable("I changed server/drivers/acp/core.ts today")).toBe("I changed core.ts today");
     expect(speakable("open @scope/pkg/src/index.ts, ok")).toBe("open index.ts, ok");
-    const run = "a/".repeat(100_000);
+    const run = "a/".repeat(100000);
     expectLinearTime(() => expect(speakable(run)).toBe(run));
     expect(speakable(`see ${"a/".repeat(300)}file.ts now`)).toBe("see file.ts now");
   });
@@ -86,7 +87,7 @@ describe("speakable", () => {
 
   it("strips emphasis in linear time on markers that never close", () => {
     for (const unit of ["(_a", ".*a", "(*a_"]) {
-      const text = unit.repeat(Math.floor(200_000 / unit.length));
+      const text = unit.repeat(Math.floor(200000 / unit.length));
       expectLinearTime(() => expect(speakable(text)).toBe(text));
     }
   });
@@ -131,6 +132,24 @@ describe("speakable", () => {
         { kind: "ask", text: "Ship it?", status: "pending" },
       ]),
     ).toContain("Ship it?");
+  });
+
+  it("reads a products card's titles and prices, not its links", () => {
+    expect(
+      speechFromBlocks([
+        {
+          kind: "products",
+          items: [
+            {
+              title: "Kettle",
+              price: "$32",
+              href: "https://shop.example.test/kettle",
+              images: ["https://images.example.test/photo.png"],
+            },
+          ],
+        },
+      ]),
+    ).toBe("Kettle: $32");
   });
 
   it("leaves tool activity out of what a voice reads, keeping the bot's own narration", () => {
@@ -318,14 +337,12 @@ describe("splitSentences", () => {
       "Ship it?",
     ]);
   });
-
   it("does not cut at abbreviations or decimals", () => {
     expect(splitSentences("I asked Dr. Lee about v2.5 e.g. the beta. Done.")).toEqual([
       "I asked Dr. Lee about v2.5 e.g. the beta.",
       "Done.",
     ]);
   });
-
   it("speaks markdown, so lines and headings end sentences and code is named", () => {
     expect(splitSentences("## Plan\n- Fix it\n- **Ship** it\n\n```ts\nx.y();\n```")).toEqual([
       "Plan.",
@@ -334,7 +351,6 @@ describe("splitSentences", () => {
       "(a TypeScript code block)",
     ]);
   });
-
   it("splits Japanese and Chinese sentences after full-width punctuation with no space", () => {
     expect(
       splitSentences("今日は晴れです。明日は雨が降るでしょう。週末は曇りになりそうです。"),
@@ -346,15 +362,12 @@ describe("splitSentences", () => {
     ]);
     expect(splitSentences("他停住了……然后走了。")).toEqual(["他停住了……", "然后走了。"]);
   });
-
   it("keeps closing quotes and brackets with the sentence they close", () => {
     expect(splitSentences("他说「好。」然后走了。")).toEqual(["他说「好。」", "然后走了。"]);
   });
-
   it("does not split a full-width period inside a number", () => {
     expect(splitSentences("版本１．５已发布。")).toEqual(["版本１．５已发布。"]);
   });
-
   it("leaves an unfinished sentence as the last piece", () => {
     expect(splitSentences("Booked for Friday. The hotel is")).toEqual([
       "Booked for Friday.",
@@ -389,18 +402,15 @@ describe("narrateTool", () => {
     expect(narrateTool("update_group")).toBe("updating a group");
     expect(narrateTool("set_child_instructions")).toBe("rewriting a bot's instructions");
   });
-
   it("sees through an MCP tool prefix", () => {
     expect(narrateTool("mcp__computer__click")).toBe("using the computer");
     expect(narrateTool("mcp__agents__ask_bot")).toBe("asking a teammate");
   });
-
   it("stays quiet for chips the user is already told about another way", () => {
     expect(narrateTool("auto-approved Bash:git (always allowed)")).toBeNull();
     expect(narrateTool("error: claude exited 1")).toBeNull();
     expect(narrateTool("")).toBeNull();
   });
-
   it("falls back to naming an unknown tool, without reading its argv", () => {
     expect(narrateTool("deploy_thing")).toBe("running deploy_thing");
     expect(narrateTool('curl -X POST "https://x/y" --data @{}')).toBeNull();
@@ -414,7 +424,6 @@ describe("spokenDecision", () => {
     expect(spokenDecision("I'm sure that's fine, go look at the logs")).toBeNull();
     expect(spokenDecision("")).toBeNull();
   });
-
   it.each([
     ["Sí", "yes"],
     ["¡Sí, hazlo!", "yes"],
@@ -426,14 +435,11 @@ describe("spokenDecision", () => {
   ])("hears the Spanish %j as %j", (said, decision) => {
     expect(spokenDecision(said)).toBe(decision);
   });
-
   it.each(["¿No?", "No?", "¿Sí", "si", "sí uno dos tres cuatro cinco seis"])(
     "does not approve or reject %j",
     (text) => expect(spokenDecision(text)).toBeNull(),
   );
-
   it("accepts accented sí", () => expect(spokenDecision("sí")).toBe("yes"));
-
   it.each([
     "okay, do not",
     "sure, cancel that",
@@ -445,28 +451,39 @@ describe("spokenDecision", () => {
   ])("does not pick a side when %j says both yes and no", (text) =>
     expect(spokenDecision(text)).toBeNull(),
   );
-
   it("still hears a plain yes or no that carries a polite extra", () => {
     expect(spokenDecision("yes please")).toBe("yes");
     expect(spokenDecision("ok, thanks")).toBe("yes");
     expect(spokenDecision("no thanks")).toBe("no");
   });
-
   it("keeps a refusal that repeats the action as a no", () => {
     expect(spokenDecision("don't do it")).toBe("no");
     expect(spokenDecision("no, do it later")).toBe("no");
   });
-
   it("hears a curly apostrophe like a straight one", () => {
     expect(spokenDecision("don’t")).toBe("no");
     expect(spokenDecision("don’t do it")).toBe("no");
     expect(spokenDecision("don't")).toBe("no");
   });
-
   it("does not hear a yes in a Spanish condition, question or instruction", () => {
     expect(spokenDecision("si puedes, revisa los logs")).toBeNull();
     expect(spokenDecision("sino revisa el deploy")).toBeNull();
     expect(spokenDecision("¿Sí? ¿Cuáles?")).toBeNull();
     expect(spokenDecision("dale los permisos de admin")).toBeNull();
   });
+});
+
+it.each(["okay, do not", "yes, no", "sí, mejor no", "sure, don’t", "Yes?", "¿Sí?"])(
+  "does not infer consent from %s",
+  (answer) => expect(spokenDecision(answer)).toBeNull(),
+);
+
+it.each(["don't do it", "no, do it", "cancélalo"])("retains negative consent from %s", (answer) =>
+  expect(spokenDecision(answer)).toBe("no"),
+);
+
+it("keeps identifiers intact while removing actual emphasis", () => {
+  expect(speakable("use user_id and task_name_now, with _care_ and *attention*")).toBe(
+    "use user_id and task_name_now, with care and attention",
+  );
 });

@@ -1,7 +1,14 @@
+import { t } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import type { Routine } from "@rakazo/contracts";
+import type { Routine, RoutineEventTrigger } from "@rakazo/contracts";
 import { ROUTINE_NAME_MAX_LENGTH } from "@rakazo/contracts";
-import { cronFromPreset, isOneShotRoutineCrons, routineCanEnd, wallClock } from "@rakazo/core";
+import {
+  cronFromPreset,
+  formatCron,
+  isOneShotRoutineCrons,
+  routineCanEnd,
+  wallClock,
+} from "@rakazo/core";
 import {
   Button,
   Field,
@@ -22,20 +29,46 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useSpaceQueries } from "../../lib/query/query";
 import type { RoutineDraftState } from "../../lib/routines/routine-draft";
 import {
+  draftEventTriggers,
+  eventContainsText,
   routineDraftDirty,
   routineDraftEventTriggered,
   routineNeedsOneShotArm,
 } from "../../lib/routines/routine-draft";
 import { RoutineRunHistory } from "./RoutineRunHistory";
 import { RoutineSchedule } from "./RoutineSchedule";
+import { WatchTriggerCard } from "./routine-editor/trigger-cards";
+
+export {
+  draftStateFromRoutine as draftFromRoutine,
+  emptyRoutineDraftState as emptyRoutineDraft,
+} from "../../lib/routines/routine-draft";
+
+export function routineTriggerSummary(routine: Routine): string {
+  if (!routine.active) return t`Paused`;
+  const parts: string[] = [];
+  if (routine.watch) parts.push(t`When something changes`);
+  if (routine.webhookEnabled) parts.push(t`When a webhook fires`);
+  if (routine.githubEnabled) parts.push(t`Git event`);
+  if (routine.messageProvider === "slack") parts.push(t`Slack message`);
+  else if (routine.messageProvider === "teams") parts.push(t`Teams message`);
+  else if (routine.messageProvider) parts.push(t`Message event`);
+  for (const cron of routine.crons) parts.push(formatCron(cron));
+  return parts.length > 0 ? parts.join(", ") : t`No trigger`;
+}
+
 import { RoutineOwnerNote } from "./routine-editor/access-note";
+
 import { AddTriggerMenu } from "./routine-editor/add-trigger-menu";
+
 import { RoutineModelSettings } from "./routine-editor/model-settings";
+
 import {
   EmailTriggerCard,
+  EventContainsField,
+  EventWhereList,
   InboundTriggerCard,
   MessageTriggerCard,
-  WatchTriggerCard,
 } from "./routine-editor/trigger-cards";
 
 export function RoutineEditor({
@@ -61,12 +94,19 @@ export function RoutineEditor({
   onRevealWebhook,
   onHideWebhook,
 }: {
-  bot: { id: string; name: string };
+  bot: {
+    id: string;
+    name: string;
+  };
   draft: RoutineDraftState;
   onChange: (next: RoutineDraftState) => void;
   editing: Routine | null;
   timezone: string;
-  webhook: { path: string; secret: string | null; configured: boolean };
+  webhook: {
+    path: string;
+    secret: string | null;
+    configured: boolean;
+  };
   githubPath: string;
   messageProviders: string[];
   saving: boolean;
@@ -121,9 +161,42 @@ export function RoutineEditor({
     Boolean(draft.messageProvider) ||
     Boolean(draft.emailSenders) ||
     Boolean(draft.watch);
+  const condition = (trigger: RoutineEventTrigger) => {
+    const where = draft.eventWhere[trigger] ?? draft.savedEventFilters[trigger]?.where ?? {};
+    return (
+      <>
+        <EventContainsField
+          id={`${fieldId}-${trigger}-contains`}
+          value={
+            draft.eventContains[trigger] ?? eventContainsText(draft.savedEventFilters, trigger)
+          }
+          onChange={(text) =>
+            onChange({ ...draft, eventContains: { ...draft.eventContains, [trigger]: text } })
+          }
+        />
+        <EventWhereList
+          trigger={trigger}
+          where={where}
+          onRemove={(field) =>
+            onChange({
+              ...draft,
+              eventWhere: {
+                ...draft.eventWhere,
+                [trigger]: Object.fromEntries(
+                  Object.entries(where).filter(([name]) => name !== field),
+                ),
+              },
+            })
+          }
+        />
+      </>
+    );
+  };
   const canTest = Boolean(editing) && !saving && !running;
   // Only the owner changes another member's routine; anyone may still turn it on or off.
   const readOnly = editing?.editable === false;
+  // A built-in check keeps its own instruction and triggers: only its name and schedule change.
+  const builtIn = editing?.builtIn === true;
   const draftCrons = draft.schedules.map(cronFromPreset);
   const needsOneShotArm = editing != null && routineNeedsOneShotArm(editing, draftCrons);
   const repeats = routineCanEnd(
@@ -131,7 +204,6 @@ export function RoutineEditor({
     draft.watch !== null,
     routineDraftEventTriggered(draft),
   );
-
   return (
     <div>
       <div className="mb-5 flex items-center justify-between">
@@ -183,9 +255,11 @@ export function RoutineEditor({
               <Trans>Delete</Trans>
             </Button>
           ) : null}
-          <Button variant="secondary" disabled={!canTest} onClick={onTestRun}>
-            {running ? t`Running…` : t`Run now`}
-          </Button>
+          {builtIn ? null : (
+            <Button variant="secondary" disabled={!canTest} onClick={onTestRun}>
+              {running ? t`Running…` : t`Run now`}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -208,28 +282,35 @@ export function RoutineEditor({
           />
         </label>
 
-        <label htmlFor={`${fieldId}-prompt`} className="mt-5 block text-body text-muted-foreground">
-          <Trans>Instruction</Trans>
-          <Textarea
-            id={`${fieldId}-prompt`}
-            value={draft.prompt}
-            placeholder={t`What should this routine do each time it runs?`}
-            onChange={(e) => onChange({ ...draft, prompt: e.target.value })}
-            rows={4}
-            className="mt-2"
-          />
-        </label>
+        {builtIn ? null : (
+          <label
+            htmlFor={`${fieldId}-prompt`}
+            className="mt-5 block text-body text-muted-foreground"
+          >
+            <Trans>Instruction</Trans>
+            <Textarea
+              id={`${fieldId}-prompt`}
+              value={draft.prompt}
+              placeholder={t`What should this routine do each time it runs?`}
+              onChange={(e) => onChange({ ...draft, prompt: e.target.value })}
+              rows={4}
+              className="mt-2"
+            />
+          </label>
+        )}
 
         <div className="mt-5 text-body text-muted-foreground">
           <div className="flex items-center gap-2">
             <Trans>When to run</Trans>
             <span className="text-label text-muted-foreground/70">{timezone}</span>
-            <RoutineModelSettings
-              draft={draft}
-              onChange={onChange}
-              fieldId={fieldId}
-              computerOffered={editing?.useComputer !== undefined}
-            />
+            {builtIn ? null : (
+              <RoutineModelSettings
+                draft={draft}
+                onChange={onChange}
+                fieldId={fieldId}
+                computerOffered={editing?.useComputer !== undefined}
+              />
+            )}
           </div>
 
           <div className="mt-2 space-y-2">
@@ -260,7 +341,9 @@ export function RoutineEditor({
                 onRotate={() => void onEnsureWebhook()}
                 onReveal={revealWebhook}
                 onHide={onHideWebhook}
-              />
+              >
+                {condition("webhook")}
+              </InboundTriggerCard>
             ) : null}
 
             {draft.githubEnabled ? (
@@ -274,23 +357,32 @@ export function RoutineEditor({
                 onRotate={() => void onEnsureWebhook()}
                 onReveal={revealWebhook}
                 onHide={onHideWebhook}
-              />
+              >
+                {condition("git")}
+              </InboundTriggerCard>
             ) : null}
 
             {draft.watch ? (
               <WatchTriggerCard
+                key={editing?.id ?? "draft"}
+                botId={bot.id}
                 watch={draft.watch}
+                savedMcp={editing?.watch?.kind === "mcp"}
                 state={editing?.watch ? editing.watchState : null}
                 onChange={(watch) => onChange({ ...draft, watch })}
                 onRemove={() => onChange({ ...draft, watch: null })}
-              />
+              >
+                {draftEventTriggers(draft).watch ? condition("watch") : null}
+              </WatchTriggerCard>
             ) : null}
 
             {draft.messageProvider ? (
               <MessageTriggerCard
                 provider={draft.messageProvider}
                 onRemove={() => onChange({ ...draft, messageProvider: null })}
-              />
+              >
+                {condition("chat")}
+              </MessageTriggerCard>
             ) : null}
 
             {/* Shown without email too, so a server that stopped receiving mail still lets it go. */}
@@ -303,10 +395,12 @@ export function RoutineEditor({
                 senders={draft.emailSenders}
                 onChange={(emailSenders) => onChange({ ...draft, emailSenders })}
                 onRemove={() => onChange({ ...draft, emailSenders: null })}
-              />
+              >
+                {condition("email")}
+              </EmailTriggerCard>
             ) : null}
 
-            {repeats ? (
+            {repeats && !builtIn ? (
               <Field>
                 <FieldLabel htmlFor={`${fieldId}-ends`} className="font-normal">
                   <Trans>Ends</Trans>
@@ -352,7 +446,7 @@ export function RoutineEditor({
             ) : null}
           </div>
 
-          {readOnly ? null : (
+          {readOnly || builtIn ? null : (
             <AddTriggerMenu
               draft={draft}
               onChange={onChange}

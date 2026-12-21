@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
+
 import path from "node:path";
+
 import type { ComputerAction, ComputerObservation, ComputerRef } from "@rakazo/adapter-kit";
+
 import type { ComputerMode } from "@rakazo/contracts";
 
 export function toComputerRef(computer: {
@@ -45,7 +48,12 @@ export function placeholderObservation(label = "ready"): ComputerObservation {
   });
 }
 
-export function applyPlaceholderAction(box: { screen: string }, action: ComputerAction): void {
+export function applyPlaceholderAction(
+  box: {
+    screen: string;
+  },
+  action: ComputerAction,
+): void {
   if (action.kind === "clipboard") box.screen = action.text;
   else if (action.kind === "open") box.screen = `opened ${action.path}`;
   else if (action.kind === "launch") box.screen = `launched ${action.application}`;

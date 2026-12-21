@@ -1,5 +1,6 @@
 import type { AdapterContext, ManagedConnectorProvider } from "@rakazo/adapter-kit";
 import type { PrismaClient } from "@rakazo/db";
+
 import type { PluginConnectionRow } from "../providers/integration/composio/composio-connector.js";
 import {
   personalComposioConnections,
@@ -81,7 +82,17 @@ export async function loadOrganizationReconnectCheck(
 export async function loadLivePlugins(
   listConnectedPlugins: ExecutorDeps["listConnectedPlugins"],
   userId: string,
-): Promise<{ ok: true; slugs: string[]; refs?: string[]; refsFailed?: boolean } | { ok: false }> {
+): Promise<
+  | {
+      ok: true;
+      slugs: string[];
+      refs?: string[];
+      refsFailed?: boolean;
+    }
+  | {
+      ok: false;
+    }
+> {
   if (!listConnectedPlugins) return { ok: false };
   try {
     return { ok: true, ...(await listConnectedPlugins(userId)) };
@@ -92,9 +103,16 @@ export async function loadLivePlugins(
 
 export async function persistLivePluginConnections(
   prisma: PrismaClient,
-  owner: { userId: string; spaceId: string },
+  owner: {
+    userId: string;
+    spaceId: string;
+  },
   rows: PluginConnectionRow[],
-  live: { slugs: string[]; refs?: string[]; refsFailed?: boolean },
+  live: {
+    slugs: string[];
+    refs?: string[];
+    refsFailed?: boolean;
+  },
 ): Promise<void> {
   // The rows wait for a pass that can tell whose account is signed in.
   if (live.refsFailed) return;

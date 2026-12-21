@@ -103,24 +103,27 @@ function tokens(text: string) {
 }
 
 // Returns one line per translation that drops or adds a placeholder or tag, or drops a plural `#`.
-export function findMismatches(po: string): string[] {
+export function findMismatches(po: string, source: Record<string, string> = {}): string[] {
   return po
     .split("\n\n")
     .map(parseEntry)
     .filter((entry): entry is Entry => entry !== null && entry.msgstr !== "")
-    .filter(
-      ({ msgid, msgstr }) =>
-        tokens(msgid) !== tokens(msgstr) ||
-        (showsCount(msgid) && !showsCount(msgstr)) ||
-        msgstr.split("{").length !== msgstr.split("}").length,
-    )
+    .filter(({ key, msgid, msgstr }) => {
+      const message = key.startsWith("explicit-id:") ? (source[key] ?? msgid) : msgid;
+      return (
+        tokens(message) !== tokens(msgstr) ||
+        (showsCount(message) && !showsCount(msgstr)) ||
+        msgstr.split("{").length !== msgstr.split("}").length
+      );
+    })
     .map(({ key, msgstr }) => `${JSON.stringify(key)} -> ${JSON.stringify(msgstr)}`);
 }
 
 const catalogPath = (locale: string) => join(LOCALES_DIR, locale, "messages.po");
-const targetLocales = () =>
-  readdirSync(LOCALES_DIR)
-    .filter((locale) => locale !== SOURCE_LOCALE)
+export const catalogLocales = (directory: string) =>
+  readdirSync(directory, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
     .sort();
 
 function main([command, ...args]: string[]) {
@@ -141,10 +144,14 @@ function main([command, ...args]: string[]) {
   }
   if (command === "check") {
     let failed = false;
-    for (const locale of args.length ? args : targetLocales()) {
+    const source = translationsOf(readFileSync(catalogPath(SOURCE_LOCALE), "utf8"));
+    const targets = args.length
+      ? args
+      : catalogLocales(LOCALES_DIR).filter((l) => l !== SOURCE_LOCALE);
+    for (const locale of targets) {
       const po = readFileSync(catalogPath(locale), "utf8");
       const gaps = listGaps(po).length;
-      const mismatches = findMismatches(po);
+      const mismatches = findMismatches(po, source);
       console.log(`${locale}: ${gaps} untranslated, ${mismatches.length} placeholder mismatches`);
       for (const line of mismatches) console.log(`  ${line}`);
       failed ||= gaps > 0 || mismatches.length > 0;

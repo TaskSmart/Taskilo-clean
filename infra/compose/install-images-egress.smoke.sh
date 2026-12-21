@@ -68,27 +68,27 @@ run_case linux Linux "Ubuntu 24.04 LTS" 1 0 ""
 script_ran linux || fail "Linux Engine should run the egress script"
 
 run_case rules-fail Linux "Ubuntu 24.04 LTS" 1 1 ""
-[[ "$(egress_of rules-fail)" == open ]] || fail "failed rules should fall back to open"
+[[ "$(egress_of rules-fail)" == restricted ]] || fail "failed rules should stay restricted"
 grep -q 'could not be installed' "$tmp/rules-fail/out.log" || fail "fallback must say why"
 
 run_case macos Darwin "Docker Desktop" 1 0 ""
-[[ "$(egress_of macos)" == open ]] || fail "macOS should record open"
+[[ "$(egress_of macos)" == restricted ]] || fail "macOS should record restricted"
 script_ran macos && fail "macOS must not run the egress script"
-grep -q 'Warning: bot computers can reach' "$tmp/macos/out.log" || fail "macOS must warn"
+grep -q 'Warning: bot computers remain unavailable' "$tmp/macos/out.log" || fail "macOS must warn"
 
 run_case desktop-linux Linux "Docker Desktop" 1 0 ""
-[[ "$(egress_of desktop-linux)" == open ]] || fail "Docker Desktop on Linux should record open"
+[[ "$(egress_of desktop-linux)" == restricted ]] || fail "Docker Desktop on Linux should record restricted"
 script_ran desktop-linux && fail "Docker Desktop must not run the egress script"
 
 run_case no-iptables Linux "Debian GNU/Linux 12" 0 0 ""
-[[ "$(egress_of no-iptables)" == open ]] || fail "missing iptables should record open"
+[[ "$(egress_of no-iptables)" == restricted ]] || fail "missing iptables should record restricted"
 
 script_ran no-iptables && fail "missing iptables must not run the egress script"
 grep -q 'iptables is not installed' "$tmp/no-iptables/out.log" ||
   fail "missing iptables must reach the unsupported-host fallback"
 
 run_case missing-script Linux "Ubuntu 24.04 LTS" 1 0 "" 1
-[[ "$(egress_of missing-script)" == open ]] || fail "missing offline script should record open"
+[[ "$(egress_of missing-script)" == restricted ]] || fail "missing offline script should record restricted"
 script_ran missing-script && fail "missing offline script must not run"
 [[ ! -s "$tmp/missing-script/curl.log" ]] || fail "--offline must not download the optional egress script"
 grep -q 'restrict-computer-egress.sh' "$tmp/missing-script/out.log" ||

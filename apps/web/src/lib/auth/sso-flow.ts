@@ -1,16 +1,20 @@
 import { t } from "@lingui/core/macro";
+import { SSO_CALLBACK_PATH } from "@rakazo/contracts";
 import { newClientId } from "@rakazo/core";
 import { desktopBridge } from "../platform/desktop";
+import { runDesktopSignIn } from "./desktop-sign-in";
 
-type SsoResult = {
+export type SsoResult = {
   data: { url?: string } | null;
   error: { message?: string; code?: string } | null;
 };
 
-export const SSO_CALLBACK_PATH = "/sso/callback";
+export { SSO_CALLBACK_PATH } from "@rakazo/contracts";
+
 const SSO_CHANNEL = "rakazo-sso-oauth";
 const SSO_TIMEOUT_MS = 5 * 60_000;
 let cancelActiveAttempt: (() => void) | undefined;
+let browserAttempt: AbortController | undefined;
 
 /** The callback runs before session routing, including failed authentication. */
 export function completeSsoCallback(): boolean {
@@ -40,12 +44,28 @@ export function completeSsoCallback(): boolean {
   return true;
 }
 
-/** Named Electron popups share the app session; normal browsers use Better Auth's redirect. */
 export async function runSsoFlow(
   begin: (disableRedirect: boolean, callbackURL: (url: string) => string) => Promise<SsoResult>,
   callbackURLs: readonly string[],
+  systemBrowser?: true,
 ): Promise<SsoResult> {
-  if (!desktopBridge()) return begin(false, (url) => url);
+  const desktop = desktopBridge();
+  if (!desktop) return begin(false, (url) => url);
+  browserAttempt?.abort();
+  if (systemBrowser) {
+    cancelActiveAttempt?.();
+    if (!desktop.oauth?.open) throw new Error(t`Update Taskilo to continue in your browser.`);
+    const attempt = new AbortController();
+    browserAttempt = attempt;
+    try {
+      return await runDesktopSignIn(desktop.oauth, begin, callbackURLs, attempt.signal);
+    } catch (error) {
+      if (attempt.signal.aborted) return { data: null, error: null };
+      throw error;
+    } finally {
+      if (browserAttempt === attempt) browserAttempt = undefined;
+    }
+  }
   const nonce = newClientId();
   const callbacks = callbackURLs.map((url) => new URL(url, window.location.href));
   const callbackURL = (url: string) => {

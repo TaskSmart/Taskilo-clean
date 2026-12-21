@@ -145,7 +145,9 @@ export const botsRpc = {
         }),
       )
       .output(MemoryDocumentSchema),
-    remove: oc.input(z.object({ documentId: Id })).output(z.object({ ok: z.literal(true) })),
+    remove: oc
+      .input(z.object({ documentId: Id, expectedRevision: z.number().int().positive().optional() }))
+      .output(z.object({ ok: z.literal(true) })),
     exportMarkdown: oc.input(z.object({ botId: Id.optional() })).output(z.string()),
     providerConfig: oc.output(SpaceMemoryConfigSchema.nullable()),
     /** The providers a Space can connect, with the settings form each one asks for. */

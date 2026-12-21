@@ -743,3 +743,31 @@ export async function touchGroupUpdatedAt(
     data: { updatedAt: new Date() },
   });
 }
+
+export async function lockOwnedGroup(
+  prisma: Pick<Prisma.TransactionClient, "$queryRaw">,
+  actor: Pick<Actor, "spaceId" | "userId">,
+  groupId: string,
+  options: {
+    forDelete?: boolean;
+  } = {},
+) {
+  // Keep Taskilo's owner check. NO KEY UPDATE serializes group writers while
+  // allowing a thread writer's foreign-key share, preventing a lock-order cycle.
+  const locked = options.forDelete
+    ? await prisma.$queryRaw<
+        Array<{
+          id: string;
+        }>
+      >`
+        SELECT id FROM chat_groups WHERE id = ${groupId}
+          AND "spaceId" = ${actor.spaceId} AND "userId" = ${actor.userId} FOR UPDATE`
+    : await prisma.$queryRaw<
+        Array<{
+          id: string;
+        }>
+      >`
+        SELECT id FROM chat_groups WHERE id = ${groupId}
+          AND "spaceId" = ${actor.spaceId} AND "userId" = ${actor.userId} FOR NO KEY UPDATE`;
+  if (locked.length !== 1) throw new IsolationError();
+}

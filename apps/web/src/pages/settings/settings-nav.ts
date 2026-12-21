@@ -13,6 +13,7 @@ import {
   Monitor,
   Settings,
   ShieldCheck,
+  Smartphone,
   Volume2,
   Wallet,
 } from "lucide-react";
@@ -27,12 +28,10 @@ export type SettingsNavItem = {
   description?: string;
 };
 
-/** The settings sections this deployment offers, in nav order; a Space's own page opens from Spaces. */
+/** Account settings in nav order; a Space's own page opens from Spaces. */
 export function useSettingsNavItems(available: {
-  messaging: boolean;
+  phone: boolean;
   wallet: boolean;
-  computer: boolean;
-  billing: boolean;
   updates: boolean;
   labs: boolean;
 }): SettingsNavItem[] {
@@ -76,22 +75,19 @@ export function useSettingsNavItems(available: {
       icon: Volume2,
       description: t`Calls, dictation, and replies read aloud.`,
     },
-    ...(available.messaging
-      ? [
-          {
-            id: "messaging" as const,
-            label: t`Messaging`,
-            icon: MessageCircle,
-            description: t`Chat with your bots from other apps.`,
-          },
-        ]
-      : []),
-    ...(available.computer
-      ? [{ id: "computer" as const, label: t`Computers`, icon: Monitor }]
-      : []),
+    {
+      id: "messaging",
+      label: t`Messaging`,
+      icon: MessageCircle,
+      description: t`Chat with your bots from other apps.`,
+    },
+    { id: "computer", label: t`Computers`, icon: Monitor },
     ...(available.labs ? [{ id: "labs" as const, label: t`Labs`, icon: FlaskConical }] : []),
     { id: "usage", label: t`Usage`, icon: Gauge },
-    ...(available.billing ? [{ id: "billing" as const, label: t`Billing`, icon: CreditCard }] : []),
+    { id: "billing", label: t`Billing`, icon: CreditCard },
+    ...(available.phone
+      ? [{ id: "phone" as const, label: t`Mobile Connect`, icon: Smartphone }]
+      : []),
     {
       id: "spaces",
       label: t`Spaces`,

@@ -26,6 +26,8 @@ export type NativeActionButtonProps = {
   /** Disables the control. Android shows a spinner; iOS keeps the label on a disabled native button. */
   busy?: boolean;
   prominence?: ActionProminence;
+  /** Use the Taskilo accent for a primary action on a branded screen. */
+  tone?: "brand";
   /** Text actions, without native glass styling. */
   variant?: "text";
   /** Small native control, without the default filled button minimum height. */

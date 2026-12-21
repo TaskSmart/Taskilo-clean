@@ -1,6 +1,9 @@
 import type { ModelRoleSettings } from "@rakazo/contracts";
+
 import { describe, expect, it, vi } from "vitest";
+
 import { deferred } from "../primitives/async.test-support.js";
+
 import {
   createModelRoleSettings,
   modelRoleListPatch,
@@ -8,10 +11,12 @@ import {
 } from "./model-role-settings.js";
 
 const empty: ModelRoleSettings = { primary: null, backups: [] };
+
 const saved: ModelRoleSettings = {
   primary: { provider: "openrouter", modelId: "typesafe/jev-1.14" },
   backups: [],
 };
+
 function setup(key = crypto.randomUUID()) {
   const transport = {
     load: vi.fn(async () => empty),
@@ -20,6 +25,7 @@ function setup(key = crypto.randomUUID()) {
   };
   return { transport, controller: createModelRoleSettings(transport, key), key };
 }
+
 describe("shared model role settings lifecycle", () => {
   it("shows initial settings at once and replaces them when the load returns", async () => {
     const transport = {
@@ -147,17 +153,14 @@ describe("shared model role settings lifecycle", () => {
 describe("modelRoleListPatch", () => {
   const primary = { provider: "openrouter", modelId: "typesafe/jev-1.14", credentialId: "a" };
   const backup = { provider: "anthropic", modelId: "opus" };
-
   it("sends the whole list as fallbacks when no primary is set", () => {
     expect(modelRoleListPatch(empty, [backup])).toEqual({ backups: [backup] });
   });
-
   it("leaves an unchanged primary out of the save", () => {
     expect(modelRoleListPatch({ primary, backups: [] }, [{ ...primary }, backup])).toEqual({
       backups: [backup],
     });
   });
-
   it("sends the primary when it changes, including the same model on another connection", () => {
     expect(modelRoleListPatch({ primary, backups: [backup] }, [backup, primary])).toEqual({
       primary: backup,
@@ -173,6 +176,20 @@ describe("modelRoleListPatch", () => {
       backups: [],
     });
   });
+});
+
+it("renders the server-normalized final save without overwriting a later queued edit", async () => {
+  const { controller, transport } = setup();
+  await controller.load();
+  const first = deferred<ModelRoleSettings>();
+  transport.save.mockReturnValueOnce(first.promise).mockResolvedValueOnce(empty);
+  const one = controller.save({ primary: saved.primary });
+  const two = controller.save({ primary: null });
+  first.resolve(saved);
+  await one;
+  expect(controller.snapshot().settings?.primary).toBeNull();
+  await two;
+  expect(controller.snapshot().settings).toEqual(empty);
 });
 
 describe("sameModelRoleChoice", () => {

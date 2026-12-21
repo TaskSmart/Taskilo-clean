@@ -75,7 +75,9 @@ describe("unavailableBuiltinToolReasons", () => {
     expect(routineReasons.schedule_update).toBe(
       "schedule_update is not available in routine runs.",
     );
-    expect(routineReasons).not.toHaveProperty("schedule_create");
+    expect(routineReasons.schedule_create).toBe(
+      "schedule_create is not available in routine runs.",
+    );
     expect(routineReasons).not.toHaveProperty("schedule_list");
     expect(routineReasons).not.toHaveProperty("schedule_cancel");
 

@@ -6,7 +6,7 @@ export type MessageActionSheet = {
 };
 
 let current: MessageActionSheet | null = null;
-let mounted = false;
+const hosts = new Set<symbol>();
 let selecting = false;
 const listeners = new Set<() => void>();
 
@@ -26,17 +26,23 @@ export function subscribeMessageActionSheet(listener: () => void) {
 }
 
 export function mountMessageActionSheetHost() {
-  mounted = true;
+  const host = Symbol();
+  hosts.add(host);
   return () => {
-    mounted = false;
-    setSheet(null);
+    hosts.delete(host);
+    if (hosts.size === 0) setSheet(null);
   };
 }
 
 export function showMessageActionSheet(sheet: MessageActionSheet): boolean {
-  if (!mounted) return false;
+  if (hosts.size === 0) return false;
   setSheet(sheet);
   return true;
+}
+
+/** Account, server and space changes invalidate pending callbacks synchronously. */
+export function clearMessageActionSheet() {
+  setSheet(null);
 }
 
 export function dismissMessageActionSheet(sheet: MessageActionSheet) {

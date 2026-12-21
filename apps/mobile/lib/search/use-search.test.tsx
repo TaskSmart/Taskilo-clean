@@ -8,7 +8,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { rpc } from "../api/api";
 import { useSearch } from "./use-search";
 
-vi.mock("../api/api", () => ({ rpc: vi.fn() }));
+vi.mock("../api/api", () => ({ rpc: vi.fn(), captureApiRequestContext: async () => ({}) }));
+vi.mock("../api-request-owner", () => ({
+  mobileRequestOwner: () => "test-owner",
+  subscribeMobileRequestOwner: () => () => undefined,
+}));
 
 type Request = {
   q: string;

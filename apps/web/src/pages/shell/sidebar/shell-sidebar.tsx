@@ -19,6 +19,7 @@ import { useBilling } from "../../../components/billing/SubscriptionGate";
 import { CreateOrganizationDialog } from "../../../components/spaces/CreateOrganizationDialog";
 import { InviteDialog } from "../../../components/spaces/InviteDialog";
 import { useSignOut } from "../../../lib/auth/sign-out";
+import { useDesktopPhoneAccess } from "../../../lib/platform/use-desktop-phone-access";
 import type { BotsSidebarDensity } from "../../../lib/preferences/bots-sidebar-density-pref";
 import { useQueryUserId } from "../../../lib/query/query";
 import { switchOrganization, useOrganizations } from "../../../lib/spaces/organizations";
@@ -77,6 +78,7 @@ export function ShellSidebar({
   navigate,
   setNewSpaceOpen,
   openAgentImport,
+  openBotTemplates,
   setCreateBotOpen,
   chatMenu,
   roster,
@@ -84,6 +86,7 @@ export function ShellSidebar({
   footerLogos,
   user,
   boardEnabled,
+  canAdminister,
   navLinks,
   openSettings,
   openIntegrations,
@@ -109,6 +112,7 @@ export function ShellSidebar({
   navigate: (path: string) => void;
   setNewSpaceOpen: (open: boolean) => void;
   openAgentImport: () => void;
+  openBotTemplates: () => void;
   setCreateBotOpen: (open: boolean) => void;
   chatMenu: ChatMenuState;
   roster: ReactNode;
@@ -116,6 +120,7 @@ export function ShellSidebar({
   footerLogos: Array<{ name: string; logo?: string | null }>;
   user: User | undefined;
   boardEnabled: boolean;
+  canAdminister?: boolean;
   navLinks: NavLink[];
   openSettings: (section: SettingsSection) => void;
   openIntegrations: () => void;
@@ -197,6 +202,7 @@ export function ShellSidebar({
           navigate={navigate}
           setNewSpaceOpen={setNewSpaceOpen}
           openAgentImport={openAgentImport}
+          openBotTemplates={openBotTemplates}
           setCreateBotOpen={setCreateBotOpen}
         />
         {mini ||
@@ -319,6 +325,7 @@ export function ShellSidebar({
           logos={footerLogos}
           user={user}
           boardEnabled={boardEnabled}
+          canAdminister={canAdminister}
           navLinks={navLinks}
           closeMobileSidebar={() => setMobileOpen(false)}
           navigate={navigate}
@@ -337,6 +344,7 @@ function ShellSidebarFooter({
   logos,
   user,
   boardEnabled,
+  canAdminister,
   navLinks,
   closeMobileSidebar,
   navigate,
@@ -349,6 +357,7 @@ function ShellSidebarFooter({
   logos: Array<{ name: string; logo?: string | null }>;
   user: User | undefined;
   boardEnabled: boolean;
+  canAdminister?: boolean;
   navLinks: NavLink[];
   closeMobileSidebar: () => void;
   navigate: (path: string) => void;
@@ -368,6 +377,7 @@ function ShellSidebarFooter({
       ? billing.byokFreeUntil
       : null;
   const usage = useUsageHint();
+  const { phoneAccess } = useDesktopPhoneAccess();
   const [menuOpen, setMenuOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [creatingOrganization, setCreatingOrganization] = useState(false);
@@ -443,6 +453,23 @@ function ShellSidebarFooter({
           setMenuOpen(false);
           openSettings("general");
         }}
+        onMobileConnect={
+          phoneAccess
+            ? () => {
+                setMenuOpen(false);
+                openSettings("phone");
+              }
+            : undefined
+        }
+        onAdminDashboard={
+          canAdminister
+            ? () => {
+                setMenuOpen(false);
+                closeMobileSidebar();
+                navigate("/admin");
+              }
+            : undefined
+        }
         usage={usage}
         onUsage={() => {
           setMenuOpen(false);

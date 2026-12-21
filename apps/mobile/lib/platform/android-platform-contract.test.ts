@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { normalizeApiBase } from "../api/endpoint.js";
 
 const mobileRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -32,8 +32,16 @@ describe("Android mobile platform contract", () => {
       ),
     );
     expect(cases.length).toBeGreaterThan(0);
-    for (const [endpoint, allowed] of cases) {
-      expect({ endpoint, allowed: normalizeApiBase(endpoint).ok }).toEqual({ endpoint, allowed });
+    // The native list is the maximum set accepted by a development build with LAN opt-in.
+    vi.stubGlobal("__DEV__", true);
+    vi.stubEnv("EXPO_PUBLIC_ALLOW_LAN_HTTP", "1");
+    try {
+      for (const [endpoint, allowed] of cases) {
+        expect({ endpoint, allowed: normalizeApiBase(endpoint).ok }).toEqual({ endpoint, allowed });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
     }
   });
 

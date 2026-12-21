@@ -162,6 +162,7 @@ export const xaiVoice: VoiceProviderDefinition = {
   synthesisModel: "tts",
   transcriptionModel: TRANSCRIPTION_MODEL,
   catalog: {
+    logo: "xai",
     name: "xAI",
     description: "Expressive Grok voices and transcription, with a key or a Grok sign-in.",
     transcribe: true,

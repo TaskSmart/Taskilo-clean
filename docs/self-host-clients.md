@@ -5,19 +5,19 @@ web app may load.
 
 ## Connect mobile clients
 
-The iOS and Android app can also point at a self-hosted origin at runtime. On the sign-in screen, tap **Use a custom server** and enter the same HTTPS origin as `WEB_ORIGIN` (for example `https://app.example.com`). Store builds still default to `EXPO_PUBLIC_API_URL`; the in-app setting is an override for people running their own API. Changing the server signs the device out of any previous session.
+Self-hosted-compatible iOS and Android builds can point at a different server at runtime. On the sign-in screen, tap **Use a custom server** and enter the same HTTPS origin as `WEB_ORIGIN` (for example `https://app.example.com`). Managed builds stay on the configured server and can only pair with that server. Changing the server signs the device out of any previous session.
 
-The app accepts plain `http://` only for a private IP, `localhost`, or a `.local` name, but Docker Compose publishes the web port on loopback by default. For LAN access, follow [Connecting a phone on the same network](#connecting-a-phone-on-the-same-network). A hostname reached over a VPN such as WireGuard or Tailscale needs HTTPS with a certificate the phone trusts: see [Connecting a phone over Tailscale](#connecting-a-phone-over-tailscale), or use a real domain with a Let's Encrypt certificate issued through a DNS challenge.
+Use HTTPS for regular builds. Development builds with `EXPO_PUBLIC_ALLOW_LAN_HTTP=1` can use plain HTTP for private network hosts, but Docker Compose publishes the web port on loopback by default. For LAN access, follow [Connecting a phone on the same network](#connecting-a-phone-on-the-same-network). A hostname reached over a VPN such as WireGuard or Tailscale needs HTTPS with a certificate the phone trusts: see [Connecting a phone over Tailscale](#connecting-a-phone-over-tailscale), or use a real domain with a Let's Encrypt certificate issued through a DNS challenge.
 
-The desktop app's **This computer** server can't be reached from a phone. See
+For optional desktop pairing, see
 [Desktop "This computer" servers](#desktop-this-computer-servers).
 
 If a domain login gate redirects the server probe to a browser sign-in page, use the
 app's **Server → Headers** with a dedicated access-proxy credential. See
 [connecting through a login gate](./self-host-kubernetes.md#connect-the-mobile-app-through-the-same-gate)
-for the configuration and checks; an entry key does not replace the Rakazo account login.
+for the configuration and checks; an entry key does not replace the Taskilo account login.
 
-Native apps need a setting on the server before they can use its [passkeys](./self-host-accounts.md#passkeys).
+A compatible HTTPS server can offer [passkey sign-in](./self-host-accounts.md#passkeys) in the system browser. Native passkey registration still requires app association.
 
 ## Connecting a phone on the same network
 
@@ -62,17 +62,52 @@ address for the same install, list it in
 
 ## Desktop "This computer" servers
 
-The server the desktop app runs under **This computer** is for that computer only. It listens on
-loopback (`http://127.0.0.1:45173` by default, or another loopback port if that one is taken), and
-the app sets its origins to that address each time it starts. It also accepts a single account and
-relaxes some network settings because nothing else can reach it. Exposing it to other devices is
-not supported, so a phone can't connect to it over the LAN or Tailscale.
+Open **Settings → Mobile Connect → Connect a phone**. On a pairing-enabled HTTPS website
+or a computer with phone access configured, the QR code appears immediately.
 
-To use the mobile app, run Rakazo with the [published images](./self-host.md#published-images-no-checkout)
-on a server, or on the same computer, and connect the phone as described above. Point the desktop
-app at that server with **Existing instance**.
+For a private desktop server, access starts off. Choose **Use HTTPS** and enter the address
+of your private HTTPS reverse proxy, then **Save and show QR code**. Forward that origin to
+the loopback web port shown in **Connection settings**. Taskilo does not create the proxy.
+Keep the database, API and desktop control ports private.
+
+For a development client with LAN HTTP enabled, choose **Enable and show QR code** on
+trusted Wi-Fi. This restarts the local server and leaves unencrypted network access on.
+To turn it off and disconnect all phones, choose **Connection settings → Phone access → Off**.
+
+On the signed-out phone, open Taskilo
+and choose **Pair with computer → Scan QR code**. If the camera is unavailable, choose
+**Copy link** on the computer and **Paste pairing link** on the phone. Keep the link private.
+Check the server address and tap **Connect**. Each code works once, expires in five minutes
+and requires the issuing session to stay signed in. Choose **Done** on the computer to see
+the updated **Linked phones** list. Disconnect a single phone using its row.
+
+On a separately hosted HTTPS instance, the operator can enable the same pairing controls
+with `RAKAZO_DESKTOP_PHONE_PAIRING=true` on the API when password authentication is enabled.
+Revoke paired phones from **Mobile Connect** before disabling the setting.
 
 ## Mobile push notifications
+
+Self-hosted phone builds start with **Settings → General → Notifications → Local only** on.
+Managed builds can register automatically when the build supports remote alerts and the user
+allows notifications. Turn on Local only to stop remote messages, calls and live cards for
+that phone session. Stay online until the server confirms removal. If removal fails, retry
+from Settings. Already dispatched notifications may still arrive. Enabling remote delivery
+on a self-hosted phone applies to the current server only.
+
+To block remote mobile delivery for the entire installation, set `MOBILE_PUSH=off` in
+both the API and worker environments and restart both processes. This also blocks new
+mobile push registrations. It leaves stored registrations in place, so turning delivery back
+on can resume alerts for sessions that are still valid. Direct in-app updates remain available.
+Android's optional **Live working status** uses a direct connection during active work.
+The operating system can delay background updates.
+
+Under **Coach → Today → Reminders → On this phone**, choose water, meals, workouts or
+shopping, set the time and weekdays, and allow notifications. The phone repeats these
+reminders in local time even offline. A reminder opens the Coach conversation. Each phone
+has its own schedule, cleared on sign-out. These are fixed reminders, independent of
+server-side check-ins, quiet hours and shopping list conditions.
+
+### Optional remote delivery
 
 The API and worker send iOS and Android notifications through Expo's push service. If the Expo
 project has [enhanced security for push notifications](https://docs.expo.dev/push-notifications/sending-notifications/#additional-security)
@@ -226,7 +261,7 @@ base file, or the web service won't find the theme and serves the default look.
 ## Menu links
 
 `RAKAZO_NAV_LINKS` adds items to the account menu that open a page from the same domain inside the
-web app, such as an internal tool your reverse proxy serves next to Rakazo. Set it on the API:
+web app, such as an internal tool your reverse proxy serves next to Taskilo. Set it on the API:
 
 ```bash
 RAKAZO_NAV_LINKS='[{"id":"clients","label":"Clients","path":"/ext/clients/"}]'
@@ -237,7 +272,7 @@ single `/` and must not be under `/app`, `/api`, `/rpc`, `/novnc` or `/health`. 
 catch-all in your proxy, for example `handle /ext/* { reverse_proxy office:8080 }` in
 `Caddyfile.prod`. A malformed value stops the API from starting.
 
-Pages open sandboxed with an opaque origin, so they cannot read Rakazo's pages or act with the
+Pages open sandboxed with an opaque origin, so they cannot read Taskilo's pages or act with the
 signed-in user's session; that also blocks their own cookies and storage. Add `"trusted": true` to a
 link only for a service you control: a trusted page runs with the signed-in user's access, like a
 script allowed by `RAKAZO_CSP_SCRIPT_SRC`. The page must allow framing by the app

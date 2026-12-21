@@ -11,16 +11,17 @@ import { InviteDialog } from "../../../components/spaces/InviteDialog";
 import { WindowChrome } from "../../../components/WindowChrome";
 import { desktopBridge, windowChromeKind } from "../../../lib/platform/desktop";
 
+import { CoachControl } from "../coach/coach-control";
+
 const MeetingsDialog = lazy(() => import("../meetings/meetings-dialog"));
 
-/** The floating header over the transcript: navigation, the chat's name, call and invite. */
+/** The floating header over the transcript: navigation, the chat's name and actions. */
 export function ChatHeader({
   inGroup,
   active,
   activeGroup,
   activeSnapshot,
   phoneCallsEnabled,
-  meetingsEnabled,
   voiceReady,
   inCall,
   panelOpen,
@@ -33,7 +34,6 @@ export function ChatHeader({
   activeGroup: Group | undefined;
   activeSnapshot: ThreadSnapshot | null;
   phoneCallsEnabled: boolean;
-  meetingsEnabled?: boolean;
   /** False while the voice status loads or no voice is connected; the button then opens voice settings. */
   voiceReady: boolean;
   inCall: boolean;
@@ -115,8 +115,9 @@ export function ChatHeader({
             </Button>
           </IconTooltip>
         ) : null}
-        {meetingsEnabled && !inGroup && active ? (
-          <MeetingsControl key={active.id} botId={active.id} />
+        {!inGroup && active ? <CoachControl key={`coach:${active.id}`} botId={active.id} /> : null}
+        {!inGroup && active ? (
+          <MeetingsControl key={`meetings:${active.id}`} botId={active.id} />
         ) : null}
         {referral && !inGroup && active ? (
           <IconTooltip label={t`Invite a friend`}>

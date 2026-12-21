@@ -324,25 +324,15 @@ describe("avatar motion on mobile", () => {
   });
 
   it("stops on a screen behind the visible one and resumes on return", () => {
-    let focused = false;
-    const listeners = new Set<() => void>();
-    const navigation = {
-      isFocused: () => focused,
-      addListener: (_event: "focus" | "blur", listener: () => void) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-    };
-    render(
-      <AvatarScreenFocus navigation={navigation}>
-        <BotAvatar color={SHAPE} identity="bot-1" size={62} status="running" motion="lazy" />
-      </AvatarScreenFocus>,
-    );
+    const show = (focused: boolean) =>
+      render(
+        <AvatarScreenFocus value={focused}>
+          <BotAvatar color={SHAPE} identity="bot-1" size={62} status="running" motion="lazy" />
+        </AvatarScreenFocus>,
+      );
+    show(false);
     expect(clockStarted()).toBe(false);
-    focused = true;
-    act(() => {
-      for (const listener of listeners) listener();
-    });
+    show(true);
     expect(clockStarted()).toBe(true);
   });
 });
@@ -388,30 +378,20 @@ describe("activity mark", () => {
   });
 
   it("stops cycling members and pulsing photo dots on a covered screen, and resumes on return", () => {
-    let focused = false;
-    const listeners = new Set<() => void>();
-    const navigation = {
-      isFocused: () => focused,
-      addListener: (_event: "focus" | "blur", listener: () => void) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-    };
     const photo = { id: "bot-p", color: "data:image/png;base64,AAAA", status: "running" };
     const pulsing = () => motion.timings.some(([, duration]) => duration === CLOCK_MS);
-    render(
-      <AvatarScreenFocus navigation={navigation}>
-        <ActivityMark bots={[photo, bots[0]!]} atBottom />
-      </AvatarScreenFocus>,
-    );
+    const show = (focused: boolean) =>
+      render(
+        <AvatarScreenFocus value={focused}>
+          <ActivityMark bots={[photo, bots[0]!]} atBottom />
+        </AvatarScreenFocus>,
+      );
+    show(false);
     const drawnShown = () => container.querySelector("[data-fill]") !== null;
     act(() => vi.advanceTimersByTime(6000));
     expect(drawnShown()).toBe(false);
     expect(pulsing()).toBe(false);
-    focused = true;
-    act(() => {
-      for (const listener of listeners) listener();
-    });
+    show(true);
     expect(pulsing()).toBe(true);
     act(() => vi.advanceTimersByTime(2000));
     expect(drawnShown()).toBe(true);

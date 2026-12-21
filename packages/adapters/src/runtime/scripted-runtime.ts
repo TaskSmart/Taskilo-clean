@@ -4,6 +4,7 @@ import type {
   AgentRuntime,
   AgentRuntimeEvent,
 } from "@rakazo/adapter-kit";
+import { trimEndChars } from "@rakazo/contracts";
 import {
   APPROVED_ACTION_NOT_RUN_ERROR,
   abortableDelay,
@@ -15,8 +16,8 @@ import {
   modelFallbackFailure,
   STEERING_CONTINUATION_PROMPT,
 } from "@rakazo/core";
-
 import { BACKGROUND_HELPER_TASK_CUE } from "../tasks/background-helpers.prompt.js";
+import { childEditCalls, fleetCall } from "./scripted-fleet.js";
 
 const running = new Map<string, AbortController>();
 
@@ -199,14 +200,13 @@ export function inferScript(
   const words = peerMessage(prompt)?.text ?? prompt.replace(REPLY_CONTEXT, "");
   const lower = words.toLowerCase();
   // In a group the words open with the mention that picked this bot.
-  const page = /^(?:@\S+\s+)?call save_page with (.+?)(?:\nthen say ([\s\S]+))?$/s.exec(
-    words.trim(),
-  );
-  const pageArgs = page ? jsonObject(page[1]!) : undefined;
+  const page = /^(?:@\S+\s+)?call save_page with (.+)$/s.exec(words.trim())?.[1];
+  const splitAt = page?.indexOf("\nthen say ") ?? -1;
+  const pageArgs = page ? jsonObject(splitAt < 0 ? page : page.slice(0, splitAt)) : undefined;
   if (page && pageArgs) {
     return [
       {
-        assistant: page[2],
+        assistant: splitAt < 0 ? undefined : page.slice(splitAt + "\nthen say ".length),
         toolCalls: [{ name: "save_page", args: pageArgs }],
         complete: true,
       },
@@ -254,7 +254,9 @@ export function inferScript(
     return [{ assistant: `Here's what ${report.from} found: ${report.gist}`, complete: true }];
   }
   // Before every content-based intent so payload text cannot steal the branch.
-  const shellCommand = /run the shell command\s+([\s\S]+)$/i.exec(prompt)?.[1]?.trim();
+  const shellPrefix = /run the shell command\s/i.exec(prompt);
+  const shellCommand =
+    shellPrefix && prompt.slice(shellPrefix.index + shellPrefix[0].length).trim();
   if (shellCommand) {
     return [
       {
@@ -273,7 +275,7 @@ export function inferScript(
       },
     ];
   }
-  const lookAt = /look at (.+?) on my computer/i.exec(prompt)?.[1]?.trim();
+  const lookAt = phraseBefore(prompt, /look at /i, " on my computer");
   if (lookAt) {
     return [
       {
@@ -283,16 +285,17 @@ export function inferScript(
       },
     ];
   }
-  const typeIn = /type "([^"]+)" in a new (.+?) document on my computer/i.exec(prompt);
-  if (typeIn) {
+  const typeIn = /type "([^"]+)" in a new /i.exec(prompt);
+  const app = typeIn && phraseBefore(prompt, typeIn, " document on my computer");
+  if (typeIn && app) {
     return [
       {
-        assistant: `typing in ${typeIn[2]}.`,
+        assistant: `typing in ${app}.`,
         toolCalls: [
           {
             name: "user_computer_act",
             args: {
-              app: typeIn[2],
+              app,
               actions: [
                 { kind: "menu", path: ["File", "New"] },
                 { kind: "type", text: typeIn[1] },
@@ -306,10 +309,10 @@ export function inferScript(
   }
   if (lower.includes("message the bot named") || lower.includes("message bot named")) {
     const name = namedBot(prompt) ?? "Peer";
+    const prefix = /named\s+[A-Za-z0-9][A-Za-z0-9_-]{0,39}\s+(?:saying|with|:)/i.exec(prompt);
     const message =
-      /named\s+[A-Za-z0-9][A-Za-z0-9_-]{0,39}\s+(?:saying|with|:)\s*([\s\S]+)$/i
-        .exec(prompt)?.[1]
-        ?.trim() ?? `Please help with: ${prompt}`;
+      (prefix && prompt.slice(prefix.index + prefix[0].length).trim()) ||
+      `Please help with: ${prompt}`;
     return [
       {
         assistant: "messaging that bot now.",
@@ -441,7 +444,7 @@ export function inferScript(
             args: {
               merchantName: "Fixture Shop",
               merchantUrl: "https://shop.example.test/checkout",
-              amount: 2_340,
+              amount: 2340,
               currency: "usd",
               reason:
                 "The owner asked to buy the groceries already in the cart at this shop, and the checkout page shows this total.",
@@ -684,7 +687,7 @@ code-b
     !lower.trimEnd().endsWith("?") &&
     !peerMessage(prompt)
   ) {
-    const task = prompt.replace(/\s*in the background/i, "").trim();
+    const task = withoutBackgroundCue(prompt);
     return [
       {
         assistant: "a background helper is on it; ask me anything meanwhile.",
@@ -751,15 +754,15 @@ code-b
         toolCalls: [
           {
             name: "destination.write",
-            args: { collection: "notes", title: "Rakazo result", body: prompt },
+            args: { collection: "notes", title: "Taskilo result", body: prompt },
           },
         ],
         complete: true,
       },
     ];
   }
-  if (lower.includes("attach") && (lower.includes("thread") || lower.includes("into the thread"))) {
-    const said = /says?\s+(.+)$/i.exec(prompt)?.[1]?.replace(/[.]+$/, "") ?? prompt;
+  if (/\battach\b/.test(lower) && lower.includes("thread")) {
+    const said = fileContents(prompt);
     const content = `${said.trim()}\n`;
     const filePath =
       /(?:called|named|path|file)\s+([A-Za-z0-9._/-]+)/i.exec(prompt)?.[1] ?? "notes/result.txt";
@@ -775,7 +778,7 @@ code-b
     lower.includes("write shared memory")
   ) {
     const contentMatch =
-      /\b(?:with|content):\s*([\s\S]+)$/i.exec(prompt) ?? /\bwith\s+([\s\S]+)$/i.exec(prompt);
+      /\b(?:with|content):([\s\S]+)$/i.exec(prompt) ?? /\bwith\s([\s\S]+)$/i.exec(prompt);
     const content = contentMatch?.[1]?.trim();
     const header = contentMatch ? prompt.slice(0, contentMatch.index) : prompt;
     const named =
@@ -809,10 +812,10 @@ code-b
     ];
   }
   if (
-    lower.includes("write") &&
+    /\bwrite\b/.test(lower) &&
     (lower.includes("file") || lower.includes("home") || lower.includes("note"))
   ) {
-    const said = /says?\s+(.+)$/i.exec(prompt)?.[1]?.replace(/[.]+$/, "") ?? prompt;
+    const said = fileContents(prompt);
     const content = `${said.trim()}\n`;
     const filePath =
       /(?:called|named)\s+([A-Za-z0-9._/-]+)/i.exec(prompt)?.[1] ?? "notes/result.txt";
@@ -842,15 +845,20 @@ code-b
 }
 
 /** The outcome a helper-result turn relays, from the block its prompt wraps it in. */
-function helperOutcome(
-  prompt: string,
-): { status: "completed" | "failed"; text: string } | undefined {
+function helperOutcome(prompt: string):
+  | {
+      status: "completed" | "failed";
+      text: string;
+    }
+  | undefined {
   if (prompt.startsWith(BACKGROUND_HELPER_TASK_CUE)) return undefined;
-  const match =
-    /<helper_result from="[^"]*" status="(completed|failed)">\n([\s\S]*?)\n<\/helper_result>/.exec(
-      prompt,
-    );
-  return match ? { status: match[1] as "completed" | "failed", text: match[2]! } : undefined;
+  const match = /<helper_result from="[^"]*" status="(completed|failed)">\n/.exec(prompt);
+  if (!match) return undefined;
+  const start = match.index + match[0].length;
+  const end = prompt.indexOf("\n</helper_result>", start);
+  return end < 0
+    ? undefined
+    : { status: match[1] as "completed" | "failed", text: prompt.slice(start, end) };
 }
 
 function shouldFail(prompt: string): boolean {
@@ -907,128 +915,13 @@ function hangDuration(prompt: string): number | undefined {
     : undefined;
 }
 
-/** One fleet tool call per prompt, so journeys can drive each tool in plain words. */
-function fleetCall(prompt: string): { name: string; args: Record<string, unknown> } | undefined {
-  const target = (kind: string, name: string) => ({
-    [kind.toLowerCase() === "group" ? "group_name" : "bot_name"]: clean(name),
-  });
-  const listed = /\blist the bots you manage(?: with bot\s+([A-Za-z0-9_-]+))?/i.exec(prompt);
-  if (listed) return { name: "list_fleet", args: listed[1] ? { bot_id: listed[1] } : {} };
-  const created = /create a group named\s+([^\n<&]+?)\s+with\s+([^\n<&]+)/i.exec(prompt);
-  if (created) {
-    const names = clean(created[2]!)
-      .split(/\s*,\s*|\s+and\s+/)
-      .filter(Boolean);
-    return { name: "create_group", args: { name: clean(created[1]!), bot_names: names } };
-  }
-  const membership =
-    /\b(add|remove) bots?\s+([A-Za-z0-9_,\s-]+?)\s+(?:to|from) the group named\s+([^\n<&]+)/i.exec(
-      prompt,
-    );
-  if (membership) {
-    const ids = membership[2]!.split(/[\s,]+/).filter(Boolean);
-    const key = membership[1]!.toLowerCase() === "add" ? "add_bot_ids" : "remove_bot_ids";
-    return { name: "update_group", args: { group_name: clean(membership[3]!), [key]: ids } };
-  }
-  const renamed = /rename the group named\s+([^\n<&]+?)\s+to\s+([^\n<&]+)/i.exec(prompt);
-  if (renamed) {
-    return {
-      name: "update_group",
-      args: { group_name: clean(renamed[1]!), name: clean(renamed[2]!) },
-    };
-  }
-  const moved = /move the (bot|group) named\s+([^\n<&]+?)\s+to section\s+([^\n<&]+)/i.exec(prompt);
-  if (moved) {
-    return {
-      name: "organize_bot",
-      args: { ...target(moved[1]!, moved[2]!), section: clean(moved[3]!) },
-    };
-  }
-  const cleared = /clear the section of the (bot|group) named\s+([^\n<&]+)/i.exec(prompt);
-  if (cleared) {
-    return {
-      name: "organize_bot",
-      args: { ...target(cleared[1]!, cleared[2]!), clear_section: true },
-    };
-  }
-  const model =
-    /set the model of bot\s+([A-Za-z0-9_-]+)\s+to\s+([A-Za-z0-9_.-]+)\/([^\s<&]+)/i.exec(prompt);
-  if (model) {
-    return {
-      name: "set_child_bot_model",
-      args: { bot_id: model[1], provider: model[2], model: clean(model[3]!) },
-    };
-  }
-  const reset = /reset the model of bot\s+([A-Za-z0-9_-]+)/i.exec(prompt);
-  if (reset) return { name: "set_child_bot_model", args: { bot_id: reset[1], clear: true } };
-  const routine =
-    /schedule bot\s+([A-Za-z0-9_-]+)\s+routine\s+([^\n<&]+?)\s+every\s+(\d+)\s+(minutes|hours|days)\s+saying\s+([^\n<&]+)/i.exec(
-      prompt,
-    );
-  if (routine) {
-    return {
-      name: "create_child_routine",
-      args: {
-        bot_id: routine[1],
-        name: clean(routine[2]!),
-        every: Number(routine[3]),
-        unit: routine[4]!.toLowerCase(),
-        prompt: clean(routine[5]!),
-        inChat: false,
-      },
-    };
-  }
-  const pinned = /\b(un)?pin the (bot|group) named\s+([^\n<&]+)/i.exec(prompt);
-  if (pinned) {
-    return {
-      name: "organize_bot",
-      args: { ...target(pinned[2]!, pinned[3]!), pinned: !pinned[1] },
-    };
-  }
-  return undefined;
-}
-
-/** Child edits a journey can chain in one run: instruction rewrites, a rename, a self-rename. */
-function childEditCalls(
-  prompt: string,
-): Array<{ name: string; args: Record<string, unknown> }> | undefined {
-  const edit =
-    /rewrite the instructions of bot\s+([A-Za-z0-9_-]+)(?:\s+at version\s+([A-Za-z0-9_-]+))?\s+to\s+([^\n<&]+)/i.exec(
-      prompt,
-    );
-  if (edit) {
-    return edit[3]!.split(/\s+and then to\s+/i).map((instructions) => ({
-      name: "set_child_instructions",
-      args: {
-        bot_id: edit[1],
-        ...(edit[2] ? { expected_version: edit[2] } : {}),
-        instructions: clean(instructions),
-      },
-    }));
-  }
-  const renamed = /rename bot\s+([A-Za-z0-9_-]+)\s+to\s+([^\n<&]+)/i.exec(prompt);
-  if (renamed)
-    return [{ name: "update_bot", args: { bot_id: renamed[1], name: clean(renamed[2]!) } }];
-  // Some providers send every omitted optional field as an empty string.
-  const blank = /rename yourself to\s+([^\n<&]+?)\s+with blank bot management fields/i.exec(prompt);
-  if (blank) return [{ name: "update_bot", args: { name: clean(blank[1]!), bot_id: "" } }];
-  return undefined;
-}
-
-/** A phrase from a journey prompt without its surrounding space and closing punctuation. */
-function clean(value: string): string {
-  return value.trim().replace(/[.!?]+$/, "");
-}
-
 function namedBot(prompt: string) {
   return /named\s+([A-Za-z0-9][A-Za-z0-9_-]{0,39})/i.exec(prompt)?.[1];
 }
 
 function namedSpace(prompt: string) {
-  return /space\s+(?:named|called)\s+["“]?([^"”\n]{1,60})/i
-    .exec(prompt)?.[1]
-    ?.replace(/[.!?]+$/, "")
-    .trim();
+  const name = /space\s+(?:named|called)\s+["“]?([^"”\n]{1,60})/i.exec(prompt)?.[1];
+  return name === undefined ? undefined : trimEndChars(name, ".!?").trim();
 }
 
 /** The quoted message a reply's prompt opens with (see reply-context.ts). */
@@ -1039,11 +932,20 @@ const REPLY_CONTEXT =
  * The sender and body of a bot-message wake prompt, without the wake instructions around it. A
  * delivery that threads back to this bot's own message opens with that message quoted.
  */
-function peerMessage(prompt: string): { from: string; text: string } | undefined {
+function peerMessage(prompt: string):
+  | {
+      from: string;
+      text: string;
+    }
+  | undefined {
   if (!prompt.replace(REPLY_CONTEXT, "").startsWith(BOT_MESSAGE_WAKE_CUE)) return undefined;
-  const match = /<bot_message from="([^"]*)">\n([\s\S]*?)\n<\/bot_message>/.exec(prompt);
+  const match = /<bot_message from="([^"]*)">\n/.exec(prompt);
   if (!match) return undefined;
-  const text = match[2]!
+  const start = match.index + match[0].length;
+  const end = prompt.indexOf("\n</bot_message>", start);
+  if (end < 0) return undefined;
+  const text = prompt
+    .slice(start, end)
     .replaceAll("&lt;", "<")
     .replaceAll("&gt;", ">")
     .replaceAll("&amp;", "&")
@@ -1052,7 +954,12 @@ function peerMessage(prompt: string): { from: string; text: string } | undefined
 }
 
 /** A delegated result or status to relay: who sent it and its last paragraph. */
-function delegatedReport(prompt: string): { from: string; gist: string } | undefined {
+function delegatedReport(prompt: string):
+  | {
+      from: string;
+      gist: string;
+    }
+  | undefined {
   if (!/^This is a (?:result|status) for work you delegated\./m.test(prompt)) return undefined;
   const message = peerMessage(prompt);
   if (!message?.text) return undefined;
@@ -1066,4 +973,26 @@ function delegatedReport(prompt: string): { from: string; gist: string } | undef
 
 function summarize(prompt: string): string {
   return `done. i handled: ${prompt.slice(0, 180)}`;
+}
+
+function phraseBefore(prompt: string, prefix: RegExp | RegExpExecArray, suffix: string) {
+  const match = prefix instanceof RegExp ? prefix.exec(prompt) : prefix;
+  if (!match) return undefined;
+  const rest = prompt.slice(match.index + match[0].length).split(/[\r\n]/, 1)[0]!;
+  const end = rest.toLowerCase().indexOf(suffix);
+  return end < 0 ? undefined : rest.slice(0, end).trim();
+}
+
+function withoutBackgroundCue(prompt: string) {
+  const match = /in the background/i.exec(prompt);
+  if (!match) return prompt.trim();
+  return (
+    prompt.slice(0, match.index).trimEnd() + prompt.slice(match.index + match[0].length)
+  ).trim();
+}
+
+function fileContents(prompt: string) {
+  const line = prompt.slice(Math.max(prompt.lastIndexOf("\n"), prompt.lastIndexOf("\r")) + 1);
+  const said = /says?\s(.+)/i.exec(line)?.[1];
+  return said === undefined ? prompt : trimEndChars(said, ".");
 }

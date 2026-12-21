@@ -12,6 +12,7 @@ import http.client
 import http.server
 import json
 import os
+import re
 import socketserver
 import ssl
 import sys
@@ -29,6 +30,17 @@ DROPPED = {
     "authorization", "chatgpt-account-id", "connection", "content-length", "host", "keep-alive",
     "proxy-authorization", "proxy-connection", "transfer-encoding", "upgrade", "x-api-key",
 }
+
+
+def forwarded_headers(fields):
+    for raw_name, raw_value in fields:
+        name = raw_name.replace("\r", "").replace("\n", "")
+        value = raw_value.replace("\r", "").replace("\n", "")
+        # Drop folded fields entirely. Joining lines may change a header's meaning.
+        if name != raw_name or value != raw_value or name.lower() in DROPPED:
+            continue
+        if re.fullmatch(r"[!#$%&'*+.^_|~0-9A-Za-z\x60-]+", name) and re.fullmatch(r"[\t\x20-\x7e\x80-\xff]*", value):
+            yield name, value
 
 
 def load(path: str) -> dict:
@@ -104,10 +116,7 @@ def handler(path: str):
             length = int(self.headers.get("content-length") or 0)
             body = self.rfile.read(length) if length else None
             tokens = load(path)["tokens"]
-            headers = {
-                k: v for k, v in self.headers.items()
-                if k.lower() not in DROPPED and not any(c in k + v for c in "\r\n")
-            }
+            headers = dict(forwarded_headers(self.headers.items()))
             headers["Authorization"] = f"Bearer {tokens['access_token']}"
             if account := account_id(tokens):
                 headers["chatgpt-account-id"] = account
@@ -115,11 +124,8 @@ def handler(path: str):
             upstream.request(self.command, self.path, body=body, headers=headers)
             response = upstream.getresponse()
             self.send_response(response.status)
-            for name, value in response.getheaders():
-                if name.lower() not in ("connection", "content-length", "transfer-encoding") and not any(
-                    c in name + value for c in "\r\n"
-                ):
-                    self.send_header(name, value)
+            for name, value in forwarded_headers(response.getheaders()):
+                self.send_header(name, value)
             self.send_header("transfer-encoding", "chunked")
             self.end_headers()
             while chunk := response.read1(65536):

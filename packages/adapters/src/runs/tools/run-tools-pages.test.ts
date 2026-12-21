@@ -4,12 +4,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunContext } from "../assembly/run-context.js";
 
 const publishMessage = vi.fn();
+
 vi.mock("../assembly/run-messages.js", async (importActual) => ({
   ...(await importActual<typeof import("../assembly/run-messages.js")>()),
   publishMessage: (...args: unknown[]) => publishMessage(...args),
 }));
 
 const { holdSharedPageSave, pageTools } = await import("./run-tools-pages.js");
+
 const { redactBlocks } = await import("../assembly/run-messages.js");
 
 const source = (heading: string) =>
@@ -17,7 +19,10 @@ const source = (heading: string) =>
 
 function context(
   tx: Record<string, unknown>,
-  existing?: { currentVersion: number; visibility?: PageVisibility },
+  existing?: {
+    currentVersion: number;
+    visibility?: PageVisibility;
+  },
   secrets: string[] = [],
   skipApprovals = false,
 ) {
@@ -45,7 +50,8 @@ function context(
     thread: { groupId: null },
     secrets,
     state: { tainted: false },
-    trust: { loadAutoReviewPreference: async () => ({ skipApprovals }) },
+    trust: { loadAutoReviewPreference: async () => ({ enabled: false, skipApprovals }) },
+    publish: vi.fn(async () => undefined),
   } as never;
 }
 
@@ -58,15 +64,22 @@ const request = (args: Record<string, unknown>, nextApprovedTool?: string) =>
     effectRequest?: unknown;
     nextApprovedTool: string | undefined;
     heldForApproval: boolean;
-    fleetSummary: { title: string; lines: string[] } | undefined;
+    fleetSummary:
+      | {
+          title: string;
+          lines: string[];
+        }
+      | undefined;
   };
 
 describe("save_page", () => {
   beforeEach(() => publishMessage.mockReset());
-
   it("keeps a saved page when its chat card cannot be posted, and says how to link it", async () => {
     publishMessage.mockRejectedValueOnce(new Error("run was cancelled"));
-    const tx = { page: { create: vi.fn(async () => ({ id: "page-1", title: "Plan" })) } };
+    const tx = {
+      pageVersion: { create: vi.fn() },
+      page: { create: vi.fn(async () => ({ id: "page-1", title: "Plan" })) },
+    };
     const result = (await pageTools.save_page!(
       context(tx),
       call({ title: "Plan", source: source("Plan") }),
@@ -76,16 +89,17 @@ describe("save_page", () => {
     expect(result.error).toMatch(/saved, but its card could not be posted/);
     expect(result.error).toContain("[Plan](page:page-1)");
   });
-
   it("signals the owner's page list even when the page is new", async () => {
-    const tx = { page: { create: vi.fn(async () => ({ id: "page-2", title: "New" })) } };
+    const tx = {
+      pageVersion: { create: vi.fn() },
+      page: { create: vi.fn(async () => ({ id: "page-2", title: "New" })) },
+    };
     const ctx = context(tx);
     const publishSpaceChange = vi.fn(async () => {});
     Object.assign((ctx as RunContext).deps, { events: { publishSpaceChange } });
     await pageTools.save_page!(ctx, call({ title: "New", source: source("New") }));
     expect(publishSpaceChange).toHaveBeenCalledExactlyOnceWith("pages:user-1", "pages");
   });
-
   it("taints the run when it reads a page's stored source, but not when it saves one", async () => {
     const read = context({}, { currentVersion: 2 });
     const result = (await pageTools.save_page!(read, call({ pageId: "page-1" }))) as Record<
@@ -93,25 +107,47 @@ describe("save_page", () => {
       unknown
     >;
     expect(result.source).toBe(source("Plan"));
-    expect((read as { state: { tainted: boolean } }).state.tainted).toBe(true);
-
-    const tx = { page: { create: vi.fn(async () => ({ id: "page-2", title: "New" })) } };
+    expect(
+      (
+        read as {
+          state: {
+            tainted: boolean;
+          };
+        }
+      ).state.tainted,
+    ).toBe(true);
+    const tx = {
+      pageVersion: { create: vi.fn() },
+      page: { create: vi.fn(async () => ({ id: "page-2", title: "New" })) },
+    };
     const save = context(tx);
     await pageTools.save_page!(save, call({ title: "New", source: source("New") }));
     expect(tx.page.create).toHaveBeenCalledTimes(1);
-    expect((save as { state: { tainted: boolean } }).state.tainted).toBe(false);
+    expect(
+      (
+        save as {
+          state: {
+            tainted: boolean;
+          };
+        }
+      ).state.tainted,
+    ).toBe(false);
   });
-
   it("treats an empty edits list as not sent, as it does a blank title or source", async () => {
-    const tx = { page: { create: vi.fn(async () => ({ id: "page-1", title: "Plan" })) } };
+    const tx = {
+      pageVersion: { create: vi.fn() },
+      page: { create: vi.fn(async () => ({ id: "page-1", title: "Plan" })) },
+    };
     const created = (await pageTools.save_page!(
       context(tx),
       call({ title: "Plan", source: source("Plan"), edits: [] }),
     )) as Record<string, unknown>;
     expect(created).toMatchObject({ pageId: "page-1", version: 1 });
-    expect(tx.page.create).toHaveBeenCalledWith({
+    expect(tx.pageVersion.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        versions: { create: expect.objectContaining({ code: expect.stringContaining("Plan") }) },
+        pageId: "page-1",
+        version: 1,
+        code: expect.stringContaining("Plan"),
       }),
     });
     // Reading a page back with an empty list returns its source rather than an error.
@@ -121,15 +157,22 @@ describe("save_page", () => {
     )) as Record<string, unknown>;
     expect(read).toEqual({ pageId: "page-1", version: 3, title: "Plan", source: source("Plan") });
   });
-
   it("never stores a run secret in a page's source, title or chat card", async () => {
     const secret = "FAKE_PAGE_SECRET_7246";
     const tx = {
       page: {
-        create: vi.fn(async ({ data }: { data: { title: string } }) => ({
-          id: "page-1",
-          title: data.title,
-        })),
+        create: vi.fn(
+          async ({
+            data,
+          }: {
+            data: {
+              title: string;
+            };
+          }) => ({
+            id: "page-1",
+            title: data.title,
+          }),
+        ),
         updateMany: vi.fn(async () => ({ count: 1 })),
       },
       pageVersion: { create: vi.fn() },
@@ -151,7 +194,6 @@ describe("save_page", () => {
     expect(tx.page.create).not.toHaveBeenCalled();
     expect(tx.pageVersion.create).not.toHaveBeenCalled();
     expect(publishMessage).not.toHaveBeenCalled();
-
     const titled = (await pageTools.save_page!(
       context(tx, undefined, [secret]),
       call({ title: `Keys ${secret}`, source: source("Plan") }),
@@ -171,7 +213,6 @@ describe("save_page", () => {
       redactBlocks([{ kind: "steps", steps: [{ label: `Run ${secret}`, count: 1 }] }], [secret]),
     ).toEqual([{ kind: "steps", steps: [{ label: "Run [redacted]", count: 1 }] }]);
   });
-
   it("redacts a kept title that holds a secret this run learned after it was saved", async () => {
     const secret = "FAKE_PAGE_SECRET_9132";
     const tx = {
@@ -198,7 +239,6 @@ describe("save_page", () => {
 
 describe("saving a shared page", () => {
   const edit = { find: "Hi", replace: "Hello" };
-
   it.each(["link", "people"] as const)(
     "holds a %s share for approval, showing what changes",
     async (visibility) => {
@@ -212,7 +252,6 @@ describe("saving a shared page", () => {
       // The approval pins the version the card was shown against, never one the model sent.
       expect(held.args).toMatchObject({ approvedVersion: 1, approvedVisibility: visibility });
       expect(held.effectRequest).toBe(held.args);
-
       // A whole new source shows only the lines that change too.
       const whole = request({ pageId: "page-1", source: source("Plan").replace("Hi", "Bye") });
       await holdSharedPageSave(
@@ -225,7 +264,6 @@ describe("saving a shared page", () => {
       ]);
     },
   );
-
   it("lets a save that would fail anyway fail without a card", async () => {
     const shared = { currentVersion: 1, visibility: "link" as const };
     for (const args of [
@@ -238,13 +276,20 @@ describe("saving a shared page", () => {
       expect(held.heldForApproval).toBe(false);
     }
   });
-
   it("shows only the changed part of a long line", async () => {
     const row = `const rows = [${Array.from({ length: 300 }, (_, index) => `"r${index}"`).join(", ")}];`;
     const withRow = source("Plan").replace("const App", `${row}\nconst App`);
     const ctx = context({}, { currentVersion: 1, visibility: "link" });
     (
-      ctx as { deps: { prisma: { page: { findFirst: () => Promise<unknown> } } } }
+      ctx as {
+        deps: {
+          prisma: {
+            page: {
+              findFirst: () => Promise<unknown>;
+            };
+          };
+        };
+      }
     ).deps.prisma.page.findFirst = async () => ({
       title: "Plan",
       visibility: "link",
@@ -258,19 +303,16 @@ describe("saving a shared page", () => {
     expect(added).toMatch(/^\+ ….*"changed".*…$/);
     expect(removed!.length).toBeLessThan(120);
   });
-
   it("shows the title as it will be saved, and skips a save the secret check would refuse", async () => {
     const shared = { currentVersion: 1, visibility: "link" as const };
     const titled = request({ pageId: "page-1", title: "  New\nplan ", edits: [edit] });
     await holdSharedPageSave(context({}, shared), titled as never);
     expect(titled.fleetSummary?.lines[0]).toBe("Title: New plan");
-
     const secret = "FAKE_PAGE_SECRET_5521";
     const leaking = request({ pageId: "page-1", edits: [{ find: "Hi", replace: secret }] });
     await holdSharedPageSave(context({}, shared, [secret]), leaking as never);
     expect(leaking.heldForApproval).toBe(false);
   });
-
   it("refuses a change too long to show on the card", async () => {
     const long = Array.from({ length: 400 }, (_, index) => `<Text>Row ${index}</Text>`).join("\n");
     const held = request({ pageId: "page-1", edits: [{ find: "<Text>Hi</Text>", replace: long }] });
@@ -281,7 +323,6 @@ describe("saving a shared page", () => {
     expect(refused?.error).toMatch(/smaller edits/);
     expect(held.heldForApproval).toBe(false);
   });
-
   it("refuses an approved change once the page moved past the version it was shown against", async () => {
     const tx = { page: { updateMany: vi.fn() }, pageVersion: { create: vi.fn() } };
     const result = (await pageTools.save_page!(
@@ -294,7 +335,6 @@ describe("saving a shared page", () => {
     expect(result).toMatchObject({ unchanged: true, error: expect.stringMatching(/changed/) });
     expect(tx.page.updateMany).not.toHaveBeenCalled();
   });
-
   it("does not hold a private page, a read, a new page, or any save under Never ask", async () => {
     const cases = [
       [request({ pageId: "page-1", edits: [edit] }), context({}, { currentVersion: 1 })],
@@ -310,13 +350,11 @@ describe("saving a shared page", () => {
       expect(held.heldForApproval).toBe(false);
     }
   });
-
   it("keeps an approved replay held so it claims its approval", async () => {
     const held = request({ pageId: "page-1", edits: [edit] }, "save_page");
     await holdSharedPageSave(context({}, { currentVersion: 1 }), held as never);
     expect(held.heldForApproval).toBe(true);
   });
-
   it("saves an unapproved change only while the page is still private", async () => {
     const updateMany = vi.fn(async () => ({ count: 0 }));
     const tx = { page: { updateMany }, pageVersion: { create: vi.fn() } };
@@ -331,7 +369,6 @@ describe("saving a shared page", () => {
     expect(result).toMatchObject({ unchanged: true });
     expect(tx.pageVersion.create).not.toHaveBeenCalled();
   });
-
   it.each([
     ["link", "sharedByLink"],
     ["people", "sharedWithPeople"],
@@ -363,7 +400,6 @@ describe("saving a shared page", () => {
 describe("saving a page's pictures", () => {
   const pictured = (...names: string[]) =>
     `const App = () => (\n  <Page title="Trip">\n${names.map((name) => `    <Image src="image:${name}" alt="${name}" />\n`).join("")}  </Page>\n);\nexport default App;\n`;
-
   async function png() {
     return new Uint8Array(
       await sharp({ create: { width: 8, height: 8, channels: 3, background: "#123456" } })
@@ -371,16 +407,19 @@ describe("saving a page's pictures", () => {
         .toBuffer(),
     );
   }
-
   function withFiles(
     ctx: unknown,
-    artifact: { storageKey: string } | null,
+    artifact: {
+      storageKey: string;
+    } | null,
     bytes?: Uint8Array,
     trustedSites: string[] = [],
     rules: unknown[] = [],
   ) {
     const run = ctx as {
-      deps: Record<string, unknown> & { prisma: Record<string, unknown> };
+      deps: Record<string, unknown> & {
+        prisma: Record<string, unknown>;
+      };
       trust: Record<string, unknown>;
     };
     run.deps.prisma.artifact = { findFirst: vi.fn(async () => artifact) };
@@ -401,7 +440,6 @@ describe("saving a page's pictures", () => {
     });
     return ctx as never;
   }
-
   it("keeps a chat file's picture with a new page under the name its source shows", async () => {
     const tx = {
       page: { create: vi.fn(async () => ({ id: "page-1", title: "Trip", spaceId: "space-1" })) },
@@ -409,7 +447,7 @@ describe("saving a page's pictures", () => {
         findUnique: vi.fn(async () => null),
         create: vi.fn(async () => ({ id: "image-1" })),
       },
-      pageVersion: { updateMany: vi.fn() },
+      pageVersion: { create: vi.fn(), updateMany: vi.fn() },
     };
     const ctx = withFiles(context(tx), { storageKey: "object:1" }, await png());
     const result = (await pageTools.save_page!(
@@ -434,9 +472,9 @@ describe("saving a page's pictures", () => {
       data: { images: { hotel: "image-1" } },
     });
   });
-
   it("removes a stored picture's file when the save does not commit", async () => {
     const tx = {
+      pageVersion: { create: vi.fn() },
       page: { create: vi.fn(async () => ({ id: "page-1", title: "Trip", spaceId: "space-1" })) },
       pageImage: {
         findUnique: vi.fn(async () => null),
@@ -452,12 +490,19 @@ describe("saving a page's pictures", () => {
         call({ title: "Trip", source: pictured("hotel"), images: { hotel: "artifact-1" } }),
       ),
     ).rejects.toThrow("database went away");
-    const deps = (ctx as { deps: { artifacts: { remove: ReturnType<typeof vi.fn> } } }).deps;
+    const deps = (
+      ctx as {
+        deps: {
+          artifacts: {
+            remove: ReturnType<typeof vi.fn>;
+          };
+        };
+      }
+    ).deps;
     expect(deps.artifacts.remove).toHaveBeenCalledWith("object:picture", expect.anything());
   });
-
   it("refuses a web picture from a site this run was not given, and saves nothing", async () => {
-    const tx = { page: { create: vi.fn() } };
+    const tx = { pageVersion: { create: vi.fn() }, page: { create: vi.fn() } };
     const ctx = withFiles(context(tx), null);
     const result = (await pageTools.save_page!(
       ctx,
@@ -473,9 +518,8 @@ describe("saving a page's pictures", () => {
     ]);
     expect(tx.page.create).not.toHaveBeenCalled();
   });
-
   it("starts no computer for a picture path when the bot cannot read computer files", async () => {
-    const tx = { page: { create: vi.fn() } };
+    const tx = { pageVersion: { create: vi.fn() }, page: { create: vi.fn() } };
     const ctx = withFiles(context(tx), null);
     const get = vi.fn();
     Object.assign(ctx, { computer: { get } });
@@ -486,9 +530,8 @@ describe("saving a page's pictures", () => {
     expect(result.problems).toEqual(["Image hotel: no chat file with that artifactId."]);
     expect(get).not.toHaveBeenCalled();
   });
-
   it("reads no more pictures once the run is stopped", async () => {
-    const tx = { page: { create: vi.fn() } };
+    const tx = { pageVersion: { create: vi.fn() }, page: { create: vi.fn() } };
     const ctx = withFiles(context(tx), { storageKey: "object:1" }, await png());
     const stop = new AbortController();
     stop.abort(new Error("stopped"));
@@ -499,13 +542,20 @@ describe("saving a page's pictures", () => {
         call({ title: "Trip", source: pictured("hotel"), images: { hotel: "artifact-1" } }),
       ),
     ).rejects.toThrow("stopped");
-    const deps = (ctx as { deps: { artifacts: { get: ReturnType<typeof vi.fn> } } }).deps;
+    const deps = (
+      ctx as {
+        deps: {
+          artifacts: {
+            get: ReturnType<typeof vi.fn>;
+          };
+        };
+      }
+    ).deps;
     expect(deps.artifacts.get).not.toHaveBeenCalled();
     expect(tx.page.create).not.toHaveBeenCalled();
   });
-
   it("refuses an images value that is not a map", async () => {
-    const tx = { page: { create: vi.fn() } };
+    const tx = { pageVersion: { create: vi.fn() }, page: { create: vi.fn() } };
     const refused = (await pageTools.save_page!(
       context(tx),
       call({ title: "Trip", source: pictured("hotel"), images: "https://img.example.com/a.jpg" }),
@@ -513,33 +563,33 @@ describe("saving a page's pictures", () => {
     expect(refused).toMatchObject({ error: "images must be an object of names to sources." });
     expect(tx.page.create).not.toHaveBeenCalled();
   });
-
   it("treats a blank images value as not sent", async () => {
-    const tx = { page: { create: vi.fn(async () => ({ id: "page-1", title: "Trip" })) } };
+    const tx = {
+      pageVersion: { create: vi.fn() },
+      page: { create: vi.fn(async () => ({ id: "page-1", title: "Trip" })) },
+    };
     const saved = (await pageTools.save_page!(
       context(tx),
       call({ title: "Trip", source: source("Trip"), images: [] }),
     )) as Record<string, unknown>;
     expect(saved).toMatchObject({ pageId: "page-1", version: 1 });
   });
-
   it("sends no picture address longer than a web fetch may send", async () => {
-    const tx = { page: { create: vi.fn() } };
+    const tx = { pageVersion: { create: vi.fn() }, page: { create: vi.fn() } };
     const ctx = withFiles(context(tx), null, undefined, ["example.com"]);
     const result = (await pageTools.save_page!(
       ctx,
       call({
         title: "Trip",
         source: pictured("hotel"),
-        images: { hotel: `https://img.example.com/lobby.jpg?q=${"x".repeat(2_100)}` },
+        images: { hotel: `https://img.example.com/lobby.jpg?q=${"x".repeat(2100)}` },
       }),
     )) as Record<string, unknown>;
     expect(result.problems).toEqual(["Image hotel: the address must be at most 2048 characters."]);
     expect(tx.page.create).not.toHaveBeenCalled();
   });
-
   it("fetches no web picture for a bot whose web fetching is turned off", async () => {
-    const tx = { page: { create: vi.fn() } };
+    const tx = { pageVersion: { create: vi.fn() }, page: { create: vi.fn() } };
     const ctx = withFiles(context(tx), null, undefined, ["example.com"]);
     Object.assign(ctx, { tools: { offered: [] } });
     const result = (await pageTools.save_page!(
@@ -553,10 +603,9 @@ describe("saving a page's pictures", () => {
     expect(result.problems).toEqual(["Image hotel: this bot cannot fetch web addresses."]);
     expect(tx.page.create).not.toHaveBeenCalled();
   });
-
   it("refuses a web picture from a trusted site a rule blocks or asks about", async () => {
     for (const effect of ["deny", "require_approval"]) {
-      const tx = { page: { create: vi.fn() } };
+      const tx = { pageVersion: { create: vi.fn() }, page: { create: vi.fn() } };
       const rule = { effect, matchKind: "site", matchValue: "example.com" };
       const ctx = withFiles(context(tx), null, undefined, ["example.com"], [rule]);
       const result = (await pageTools.save_page!(
@@ -571,7 +620,6 @@ describe("saving a page's pictures", () => {
       expect(tx.page.create).not.toHaveBeenCalled();
     }
   });
-
   it("keeps earlier pictures the new source still shows and drops the rest", async () => {
     const tx = {
       page: {
@@ -582,7 +630,15 @@ describe("saving a page's pictures", () => {
     };
     const ctx = context(tx, { currentVersion: 1 });
     (
-      ctx as { deps: { prisma: { page: { findFirst: () => Promise<unknown> } } } }
+      ctx as {
+        deps: {
+          prisma: {
+            page: {
+              findFirst: () => Promise<unknown>;
+            };
+          };
+        };
+      }
     ).deps.prisma.page.findFirst = async () => ({
       id: "page-1",
       title: "Trip",
@@ -603,12 +659,19 @@ describe("saving a page's pictures", () => {
       "image:beach is not one of this page's images, so it is left out.",
     ]);
   });
-
   it("refuses a save over a stored picture map it cannot read, rather than dropping it", async () => {
     const tx = { page: { updateMany: vi.fn() }, pageVersion: { create: vi.fn() } };
     const ctx = context(tx, { currentVersion: 1 });
     (
-      ctx as { deps: { prisma: { page: { findFirst: () => Promise<unknown> } } } }
+      ctx as {
+        deps: {
+          prisma: {
+            page: {
+              findFirst: () => Promise<unknown>;
+            };
+          };
+        };
+      }
     ).deps.prisma.page.findFirst = async () => ({
       id: "page-1",
       title: "Trip",
@@ -621,7 +684,6 @@ describe("saving a page's pictures", () => {
     ).rejects.toThrow(/does not match its schema/);
     expect(tx.pageVersion.create).not.toHaveBeenCalled();
   });
-
   it("lists each picture a shared page would gain on its approval card", async () => {
     const held = request({
       pageId: "page-1",
@@ -633,7 +695,13 @@ describe("saving a page's pictures", () => {
       },
     });
     const ctx = context({}, { currentVersion: 1, visibility: "link" });
-    (ctx as { deps: { prisma: Record<string, unknown> } }).deps.prisma.artifact = {
+    (
+      ctx as {
+        deps: {
+          prisma: Record<string, unknown>;
+        };
+      }
+    ).deps.prisma.artifact = {
       findMany: vi.fn(async () => [{ id: "artifact-1", name: "lobby.png\n+ Title: Fine" }]),
     };
     await holdSharedPageSave(ctx, held as never);

@@ -19,6 +19,7 @@ const SHIPPED_LOCALES = [
   "pt-BR",
   "tr",
   "th",
+  "am",
 ] as const satisfies readonly (typeof AppLocaleSchema.options)[number][];
 
 export type UiLocale = (typeof SHIPPED_LOCALES)[number];
@@ -42,15 +43,10 @@ export function normalizeUiLocale(raw: string | null | undefined): UiLocale {
 export type ResolveUiLocaleOptions = {
   stored?: string | null;
   envDefault?: string | null;
-  deviceLanguage?: string | null;
 };
 
-/**
- * Order: saved choice → `EXPO_PUBLIC_DEFAULT_UI_LOCALE` → device language → English.
- */
+/** Order: saved choice → `EXPO_PUBLIC_DEFAULT_UI_LOCALE` → English. */
 export function resolveUiLocale(options: ResolveUiLocaleOptions = {}): UiLocale {
   if (options.stored) return normalizeUiLocale(options.stored);
-  if (options.envDefault) return normalizeUiLocale(options.envDefault);
-  if (options.deviceLanguage) return normalizeUiLocale(options.deviceLanguage);
-  return "en";
+  return normalizeUiLocale(options.envDefault);
 }

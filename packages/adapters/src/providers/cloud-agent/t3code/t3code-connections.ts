@@ -11,9 +11,8 @@ import type {
 import { USER_CLOUD_AGENT_KEY_PREFIX } from "../../../cloud-agents/cloud-agent-factory.js";
 import type { McpOAuthBroker } from "../../../mcp/mcp-oauth.js";
 import { TOKEN_REFRESH_SKEW_MS } from "../../../mcp/mcp-oauth.js";
-import { mcpToolAllowed } from "../../../mcp/mcp-tool-permissions.js";
 import { listRemoteMcpTools } from "../../../mcp/remote-mcp.js";
-import { credentialDigest } from "../../../secrets/credential-digest.js";
+import { createCredentialTagger } from "../../../secrets/credential-digest.js";
 import type { T3CodeCloudAgentOptions } from "./t3code-cloud-agent.js";
 import { T3CodeCloudAgentProvider } from "./t3code-cloud-agent.js";
 
@@ -22,6 +21,7 @@ import { T3CodeCloudAgentProvider } from "./t3code-cloud-agent.js";
  * New launches require its OAuth and orchestrator protocol, independently of display labels.
  */
 export class T3CodeConnections implements UserCloudAgents {
+  private readonly credentialTag = createCredentialTagger();
   private readonly fingerprints = new Map<string, { until: number; result: Promise<boolean> }>();
 
   constructor(
@@ -54,14 +54,9 @@ export class T3CodeConnections implements UserCloudAgents {
         secretId: { not: null },
         // The same per-agent access the server's own tools follow.
         ...(botIds && {
-          AND: [
-            {
-              OR: [
-                { allBots: true },
-                { assignments: { some: { botId: { in: botIds }, spaceId: actor.spaceId } } },
-              ],
-            },
-          ],
+          assignments: {
+            some: { botId: { in: botIds }, spaceId: actor.spaceId, userId: actor.userId },
+          },
         }),
       },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -72,11 +67,10 @@ export class T3CodeConnections implements UserCloudAgents {
         try {
           if (botIds && !(await this.authorized(server.id, actor, botIds))) return null;
           return await this.connect(server, actor, true);
-        } catch (error) {
+        } catch {
           // One unreadable server must not hide the others or the deployment's provider.
           getLogger().warn("cloud_agent.connection_unreadable", {
             "mcp.server.id": server.id,
-            error,
           });
           return null;
         }
@@ -201,15 +195,18 @@ export class T3CodeConnections implements UserCloudAgents {
       server &&
         botIds.every((botId) => {
           const assignment = server.assignments.find((item) => item.botId === botId);
-          // An explicit assignment overrides allBots, just as the MCP connector does.
-          if (!assignment) return server.allBots;
-          return Object.keys(PROTOCOL).every((tool) => mcpToolAllowed(assignment, tool));
+          // Taskilo MCP requires an explicit bot assignment in this account and Space.
+          if (!assignment) return false;
+          return Object.keys(PROTOCOL).every(
+            (tool) =>
+              assignment.allowAllTools || (assignment.allowedTools as unknown[]).includes(tool),
+          );
         }),
     );
   }
 
   private fingerprint(server: McpServer, token: string): Promise<boolean> {
-    const key = credentialDigest(
+    const key = this.credentialTag(
       JSON.stringify([server.id, server.revision, server.endpoint, token]),
     );
     const cached = this.fingerprints.get(key);

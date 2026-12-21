@@ -1,6 +1,7 @@
 import type { Bot, ChatAlert, ProductEvent } from "@rakazo/contracts";
 import { chatAlertNeedsAttention } from "@rakazo/contracts";
 import { chatSnoozed } from "@rakazo/core";
+import { bestEffort } from "@rakazo/logging/best-effort";
 import type { RefObject } from "react";
 import { useCallback, useEffect, useRef } from "react";
 import { computerUpdates } from "../../lib/computers/computer-updates";
@@ -147,6 +148,11 @@ export function useBrowserNotifications(
     const stop = followStream(
       (signal) => rpc.notifications.subscribe(undefined, { signal }),
       (frame) => {
+        if (
+          (frame.type === "heartbeat" || frame.type === "roster") &&
+          document.visibilityState === "visible"
+        )
+          bestEffort("record foreground session", rpc.notifications.foreground());
         if (frame.type === "roster") {
           rosterRef.current?.changed();
           void spaceChanged("capabilities");

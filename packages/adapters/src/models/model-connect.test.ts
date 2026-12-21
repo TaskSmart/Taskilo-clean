@@ -15,8 +15,11 @@ import {
   modelCredentialDto,
   storedOpenAiCompatibleProbeKey,
 } from "./model-connect.js";
+
 import { parseModelSecret, serializeModelSecret } from "./model-secret.js";
+
 import { connectionModelSettings, withModelSettings } from "./model-settings.js";
+
 import { filterImageReturningComputerTools, modelAcceptsImageInput } from "./model-vision.js";
 
 /** Fixtures connect as the deployment owner, who may use local model servers. */
@@ -33,18 +36,15 @@ describe("stored OpenAI-compatible probe key", () => {
     baseUrl,
     apiKey: "fake-saved-key",
   });
-
   it.each([baseUrl, `${baseUrl}/`, "https://example.invalid", "https://example.invalid/"])(
     "reuses the key for the matching normalized URL %s",
     (url) => {
       expect(storedOpenAiCompatibleProbeKey(url, stored)).toBe("fake-saved-key");
     },
   );
-
   it("does not transfer a key to a different host", () => {
     expect(storedOpenAiCompatibleProbeKey("https://other.invalid/v1", stored)).toBeUndefined();
   });
-
   it.each([
     undefined,
     serializeModelSecret({ kind: "openai_compatible", baseUrl }),
@@ -63,7 +63,6 @@ describe("built-in provider output limits", () => {
     label: "Anthropic",
     isDefault: true,
   };
-
   it("stores an output-token limit with an API key", () => {
     const plaintext = connectAsOwner({
       provider: "anthropic",
@@ -82,7 +81,6 @@ describe("built-in provider output limits", () => {
     });
     expect(JSON.stringify(modelCredentialDto(row, plaintext))).not.toContain("sk-test-key");
   });
-
   it.each([
     ["non-Latin text", "sk-fixture-你好-key"],
     ["a pasted sentence", "my key is sk-fixture-key"],
@@ -98,13 +96,11 @@ describe("built-in provider output limits", () => {
       }),
     ).toThrow(MODEL_KEY_FORMAT_ERROR);
   });
-
   it("trims the whitespace around a pasted key", () => {
     expect(connectAsOwner({ provider: "deepseek", apiKey: "  sk-fixture-key\n" })).toBe(
       "sk-fixture-key",
     );
   });
-
   it("keeps a raw API key when no limit is configured", () => {
     expect(
       connectAsOwner({
@@ -113,7 +109,6 @@ describe("built-in provider output limits", () => {
       }),
     ).toBe("sk-test-key");
   });
-
   it("updates the limit without replacing the key", () => {
     const previous = connectAsOwner({
       provider: "anthropic",
@@ -127,34 +122,31 @@ describe("built-in provider output limits", () => {
       maxTokens: 16384,
     });
   });
-
   it("validates an output-only update against the saved context window", () => {
     const previous = connectAsOwner({
       provider: "openrouter",
       apiKey: "fake-api-key",
-      contextWindow: 16_384,
+      contextWindow: 16384,
       maxTokens: 4096,
     });
-    expect(() => connectAsOwner({ provider: "openrouter", maxTokens: 20_000 }, previous)).toThrow(
+    expect(() => connectAsOwner({ provider: "openrouter", maxTokens: 20000 }, previous)).toThrow(
       "Maximum output tokens must leave room for input",
     );
     expect(
-      parseModelSecret(connectAsOwner({ provider: "openrouter", maxTokens: 12_288 }, previous)),
-    ).toMatchObject({ contextWindow: 16_384, maxTokens: 12_288 });
+      parseModelSecret(connectAsOwner({ provider: "openrouter", maxTokens: 12288 }, previous)),
+    ).toMatchObject({ contextWindow: 16384, maxTokens: 12288 });
   });
-
   it("validates a context-only update against the saved output limit", () => {
     const previous = connectAsOwner({
       provider: "openrouter",
       apiKey: "fake-api-key",
-      contextWindow: 32_768,
+      contextWindow: 32768,
       maxTokens: 8192,
     });
     expect(() => connectAsOwner({ provider: "openrouter", contextWindow: 4096 }, previous)).toThrow(
       "Maximum output tokens must leave room for input",
     );
   });
-
   it("clears the limit without replacing the key", () => {
     const previous = connectAsOwner({
       provider: "anthropic",
@@ -165,7 +157,6 @@ describe("built-in provider output limits", () => {
       "sk-test-key",
     );
   });
-
   it("preserves the limit when a replacement key omits it", () => {
     const previous = connectAsOwner({
       provider: "anthropic",
@@ -178,7 +169,6 @@ describe("built-in provider output limits", () => {
       ),
     ).toEqual({ kind: "api_key", key: "sk-new-key-value", maxTokens: 8192 });
   });
-
   it("updates an OAuth connection limit without dropping the credential", () => {
     const credential = {
       type: "oauth" as const,
@@ -202,7 +192,6 @@ describe("built-in provider output limits", () => {
       ).authKind,
     ).toBe("oauth");
   });
-
   it("keeps an output limit saved while the connection needs sign-in again", () => {
     const previous = serializeModelSecret({
       kind: "oauth",
@@ -213,7 +202,6 @@ describe("built-in provider output limits", () => {
       parseModelSecret(connectAsOwner({ provider: "openai-codex", maxTokens: 8192 }, previous)),
     ).toEqual({ kind: "oauth", reconnectRequired: true, maxTokens: 8192 });
   });
-
   it("names a compatible connection at a hosted preset and nowhere else", () => {
     const dto = (baseUrl: string) =>
       modelCredentialDto(
@@ -225,7 +213,6 @@ describe("built-in provider output limits", () => {
     );
     expect(dto("http://127.0.0.1:8000/v1").endpointName).toBeUndefined();
   });
-
   it("rejects a limit update when no credential exists", () => {
     expect(() => connectAsOwner({ provider: "anthropic", maxTokens: 8192 })).toThrow(/API key/);
   });
@@ -236,25 +223,21 @@ describe("openai-codex API key guard", () => {
     kind: "oauth",
     credential: { type: "oauth", access: "access", refresh: "refresh", expires: 10 },
   });
-
   it("rejects an API key because the Codex transport needs the sign-in JWT", () => {
     expect(() => connectAsOwner({ provider: "openai-codex", apiKey: "sk-test-key-123" })).toThrow(
       /ChatGPT subscription sign-in is required/,
     );
   });
-
   it("rejects replacing a ChatGPT sign-in with an API key", () => {
     expect(() =>
       connectAsOwner({ provider: "openai-codex", apiKey: "sk-test-key-123" }, codexOauth),
     ).toThrow(/ChatGPT subscription sign-in is required/);
   });
-
   it("points a keyless first connect at subscription sign-in instead of asking for a key", () => {
     expect(() => connectAsOwner({ provider: "openai-codex", maxTokens: 8192 })).toThrow(
       /ChatGPT subscription sign-in is required/,
     );
   });
-
   it("rejects re-saving a legacy stored API key on a keyless connect", () => {
     const legacyKey = connectAsOwner({
       provider: "anthropic",
@@ -264,7 +247,6 @@ describe("openai-codex API key guard", () => {
       /ChatGPT subscription sign-in is required/,
     );
   });
-
   it("carries a previous ChatGPT sign-in forward when only the output limit changes", () => {
     expect(
       parseModelSecret(connectAsOwner({ provider: "openai-codex", maxTokens: 8192 }, codexOauth)),
@@ -274,7 +256,6 @@ describe("openai-codex API key guard", () => {
       maxTokens: 8192,
     });
   });
-
   it("keeps other providers' API keys working", () => {
     expect(connectAsOwner({ provider: "anthropic", apiKey: "sk-test-key-123" })).toBe(
       "sk-test-key-123",
@@ -288,7 +269,6 @@ describe("openai-codex API key guard", () => {
       }),
     ).toBe("sk-test-key-123");
   });
-
   it("stores Workers AI account routing and preserves it without a replacement key", () => {
     const provider = "cloudflare-workers-ai";
     const plaintext = connectAsOwner({
@@ -312,7 +292,6 @@ describe("openai-codex API key guard", () => {
       "Cloudflare Workers AI needs an account ID.",
     );
   });
-
   it("stores Cloudflare AI Gateway routing with the key and keeps it on a limit update", () => {
     const input = {
       provider: CLOUDFLARE_AI_GATEWAY_PROVIDER_ID,
@@ -435,6 +414,7 @@ describe("modelCredentialDto", () => {
       kind: "openai_compatible",
       baseUrl: "https://example.invalid/v1",
     });
+
     expect(
       modelCredentialDto(
         {
@@ -504,7 +484,6 @@ describe("modelCredentialDto", () => {
       isDefault: true,
       supportsImages: false,
     };
-
     expect(modelCredentialDto({ ...row, defaultModel: "vision-model" }, plaintext)).toMatchObject({
       supportsImages: true,
       modelId: "vision-model",
@@ -521,7 +500,6 @@ describe("modelCredentialDto", () => {
       baseUrl: "https://example.invalid/v1",
       maxImagesPerPrompt: 1,
     });
-
     expect(
       modelCredentialDto(
         {
@@ -542,7 +520,6 @@ describe("modelCredentialDto", () => {
       baseUrl: "https://example.invalid/v1",
       maxTokens: 8192,
     });
-
     expect(
       modelCredentialDto(
         {
@@ -563,7 +540,6 @@ describe("modelCredentialDto", () => {
       baseUrl: "https://example.invalid/v1",
       contextWindow: 65536,
     });
-
     expect(
       modelCredentialDto(
         {
@@ -592,7 +568,6 @@ describe("modelCredentialDto", () => {
     };
     expect(modelCredentialDto(row, deepseek)).toMatchObject({ hasKey: true });
     expect(JSON.stringify(modelCredentialDto(row, deepseek))).not.toContain("sk-deepseek-test");
-
     const compatible = serializeModelSecret({
       kind: "openai_compatible",
       baseUrl: "https://api.deepseek.com/v1",
@@ -601,7 +576,6 @@ describe("modelCredentialDto", () => {
     const compatibleDto = modelCredentialDto({ ...row, provider: "openai-compatible" }, compatible);
     expect(compatibleDto.hasKey).toBe(true);
     expect(JSON.stringify(compatibleDto)).not.toContain("sk-deepseek-test");
-
     const keyless = connectAsOwner({
       provider: "openai-compatible",
       baseUrl: "http://127.0.0.1:8000/v1",
@@ -613,14 +587,12 @@ describe("modelCredentialDto", () => {
         keyless,
       ).hasKey,
     ).toBe(false);
-
     const oauth = serializeModelSecret({
       kind: "oauth",
       credential: { type: "oauth", access: "access-token", refresh: "refresh-token", expires: 10 },
     });
     expect(modelCredentialDto({ ...row, provider: "openai-codex" }, oauth).hasKey).toBe(false);
     expect(modelCredentialDto(row).hasKey).toBe(false);
-
     const rejected = serializeModelSecret({
       kind: "oauth",
       reconnectRequired: true,
@@ -734,7 +706,6 @@ describe("compatible connection updates", () => {
     apiKey: "fake-saved-key",
   });
   afterEach(() => vi.unstubAllEnvs());
-
   it("preserves a saved key on a capability-only update to the same normalized URL", () => {
     expect(
       parseModelSecret(connectAsOwner({ ...input, baseUrl: "http://localhost:8000" }, previous)),
@@ -745,7 +716,6 @@ describe("compatible connection updates", () => {
       parseModelSecret(connectAsOwner({ ...input, baseUrl: "http://localhost:8001/v1" }, previous)),
     ).not.toHaveProperty("apiKey");
   });
-
   it("keeps image capability scoped to each explicitly enabled model", () => {
     const vision = connectAsOwner({ ...input, supportsImages: true });
     const text = connectAsOwner({ ...input, modelId: "text-model", supportsImages: false }, vision);
@@ -753,7 +723,6 @@ describe("compatible connection updates", () => {
       { ...input, modelId: "another-vision-model", supportsImages: true },
       text,
     );
-
     expect(parseModelSecret(text)).toMatchObject({
       visionModelIds: ["arbitrary-model"],
     });
@@ -808,7 +777,6 @@ describe("compatible connection updates", () => {
       maxImagesPerPrompt: 1,
     });
     const updated = connectAsOwner({ ...input, reasoning: false }, configured);
-
     expect(parseModelSecret(configured)).toMatchObject({ maxImagesPerPrompt: 1 });
     expect(parseModelSecret(updated)).toMatchObject({ maxImagesPerPrompt: 1 });
   });
@@ -824,17 +792,14 @@ describe("compatible connection updates", () => {
       },
       configured,
     );
-
     expect(parseModelSecret(cleared)).not.toHaveProperty("maxImagesPerPrompt");
   });
-
   it("persists the output-token limit while preserving it on connection updates", () => {
     const configured = connectAsOwner({
       ...input,
       maxTokens: 8192,
     });
     const updated = connectAsOwner({ ...input, reasoning: false }, configured);
-
     expect(parseModelSecret(configured)).toMatchObject({ maxTokens: 8192 });
     expect(parseModelSecret(updated)).toMatchObject({ maxTokens: 8192 });
   });
@@ -844,7 +809,6 @@ describe("compatible connection updates", () => {
       contextWindow: 65536,
     });
     const updated = connectAsOwner({ ...input, reasoning: false }, configured);
-
     expect(parseModelSecret(configured)).toMatchObject({ contextWindow: 65536 });
     expect(parseModelSecret(updated)).toMatchObject({ contextWindow: 65536 });
   });

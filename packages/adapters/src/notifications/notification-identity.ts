@@ -27,21 +27,24 @@ async function renderAvatar(bot: { id: string; color: string; avatarSet?: string
   const image = sharp(bytes, { limitInputPixels: 16_777_216 }).rotate();
   // A drawn avatar is two-tone art, which JPEG quality 30 softens around every edge. A small
   // palette PNG stays sharp within the same payload budget; saved photos keep JPEG.
-  const encode = (size: number) => {
+  const encode = (size: number, colours = 16) => {
     const resized = image
       .clone()
       .resize(size, size, { fit: "cover" })
       .flatten({ background: "white" });
     return (
       drawn
-        ? resized.png({ palette: true, colours: 16, effort: 10 })
+        ? resized.png({ palette: true, colours, effort: 10, dither: 0 })
         : resized.jpeg({ quality: 30, mozjpeg: true })
     ).toBuffer();
   };
   const fits = async (sizes: number[]) => {
     for (const size of sizes) {
-      const avatar = await encode(size);
-      if (avatar.length <= MAX_AVATAR_BYTES) return avatar.toString("base64");
+      // Simplify the drawn palette before shrinking small details like glasses and eyes.
+      for (const colours of drawn ? [16, 8, 4] : [16]) {
+        const avatar = await encode(size, colours);
+        if (avatar.length <= MAX_AVATAR_BYTES) return avatar.toString("base64");
+      }
     }
     return undefined;
   };

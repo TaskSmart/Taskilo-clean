@@ -16,12 +16,15 @@ model AiDataConsent {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   space Space @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   spaceMember SpaceMember @relation(fields: [spaceId, userId], references: [spaceId, userId], onDelete: Cascade)
-
   @@id([userId, spaceId, recipientKey])
   @@map("ai_data_consents")
 }
 
 model User {
+  coachRecords CoachRecord[]
+  coachReminders CoachReminder[]
+  dashboardAdmin DashboardAdmin?
+  dashboardReader DashboardReader?
   meetingSessions MeetingSession[]
   nativeCalendarRequests NativeCalendarRequest[]
   aiDataConsents AiDataConsent[]
@@ -45,7 +48,7 @@ model User {
   createdAt                   DateTime                     @default(now())
   updatedAt                   DateTime                     @updatedAt
   avatarStyle                 String                       @default("organic")
-  botAvatarSet                String                       @default("organic")
+  botAvatarSet                String                       @default("rakazo")
   /// Null lets each client keep its previous device preference.
   composerModelPicker          Boolean?
   streamReplies                Boolean?
@@ -88,6 +91,7 @@ model User {
   invitations                 Invitation[]
   modelCredentials            UserModelCredential[]
   voiceCredentials            UserVoiceCredential[]
+  voiceConnectionUsage       VoiceConnectionUsage[]
   paymentWallet               PaymentWallet?
   spendingLimit               SpendingLimit?
   payments                    Payment[]
@@ -119,14 +123,13 @@ model User {
   signupSurvey                SignupSurvey?
   computerRuns                ComputerRun[]
   devices                     UserDevice[]
-
   @@unique([email])
+  @@index([createdAt])
   @@map("user")
   messagingInstallations MessagingInstallation[]
   messagingInstallSessions MessagingInstallSession[]
 }
 
-/// A row with no answers means the user skipped the survey.
 model SignupSurvey {
   userId    String   @id
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -135,11 +138,12 @@ model SignupSurvey {
   teamSize  String?
   source    String?
   createdAt DateTime @default(now())
-
   @@map("signup_surveys")
 }
 
 model Session {
+  foregroundAt DateTime?
+  lastRequestAt DateTime?
   id                   String   @id
   expiresAt            DateTime
   token                String
@@ -150,14 +154,11 @@ model Session {
   userId               String
   user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   activeOrganizationId String?
-
   @@unique([token])
   @@index([userId])
   @@map("session")
 }
 
-/// One row per signed-in device; a device token belongs to one account at a time.
-/// No session FK: password changes delete a session before the replacement is created.
 model PushRegistration {
   userId String
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -166,8 +167,8 @@ model PushRegistration {
   ciphertext String
   /// "android_sender" when the installed Android build renders data-only sender pushes.
   presentation String?
+  mutedCategories String[] @default([])
   updatedAt DateTime @updatedAt
-
   @@id([userId, tokenDigest])
   @@index([sessionId])
   @@map("push_registrations")
@@ -182,7 +183,6 @@ model CallPushDevice {
   sessionId String
   ciphertext String
   updatedAt DateTime @updatedAt
-
   @@index([userId, sessionId])
   @@map("call_push_devices")
 }
@@ -198,7 +198,6 @@ model WorkActivityToken {
   lastState String?
   lastWaiting Int @default(0)
   createdAt DateTime @default(now())
-
   @@index([userId])
   @@index([sessionId])
   @@map("work_activity_tokens")
@@ -214,7 +213,6 @@ model WorkActivityStartToken {
   /// The last card started on this phone, so each stretch of work starts at most one.
   startedAt DateTime?
   createdAt DateTime @default(now())
-
   @@index([userId])
   @@index([sessionId])
   @@map("work_activity_start_tokens")
@@ -225,7 +223,6 @@ model EmailSend {
   user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   kind   String
   sentAt DateTime @default(now())
-
   @@id([userId, kind])
   @@map("email_sends")
 }
@@ -237,15 +234,15 @@ model UserDevice {
   name        String
   platform    String
   tokenHash   String                 @unique
-  sessionId   String?
+  sessionId String?
   createdAt   DateTime               @default(now())
   lastSeenAt  DateTime?
   revokedAt   DateTime?
   revokedBy   String?
   connections UserDeviceConnection[]
-
   @@index([userId, revokedAt])
   @@map("user_devices")
+  @@index([sessionId])
 }
 
 model UserDeviceConnection {
@@ -255,7 +252,6 @@ model UserDeviceConnection {
   address      String
   connectedAt  DateTime   @default(now())
   heartbeatAt  DateTime   @default(now())
-
   @@index([heartbeatAt])
   @@map("user_device_connections")
 }
@@ -275,7 +271,6 @@ model Account {
   password              String?
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
-
   @@index([userId])
   @@map("account")
 }
@@ -287,12 +282,10 @@ model Verification {
   expiresAt  DateTime
   createdAt  DateTime? @default(now())
   updatedAt  DateTime? @updatedAt
-
   @@index([identifier])
   @@map("verification")
 }
 
-/// Better Auth WebAuthn credentials. `publicKey` is the base64 COSE key.
 model Passkey {
   id           String    @id
   name         String?
@@ -306,7 +299,6 @@ model Passkey {
   transports   String?
   createdAt    DateTime? @default(now())
   aaguid       String?
-
   @@unique([credentialID])
   @@index([userId])
   @@map("passkey")
@@ -363,7 +355,6 @@ model ScimConnectionBinding {
   decommissionCompletedAt         DateTime?
   decommissionLeaseId             String?
   decommissionLeaseExpiresAt      DateTime?
-
   @@index([connectionId])
   @@map("scim_connection_bindings")
 }
@@ -378,7 +369,6 @@ model ScimIdentityTombstone {
   user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   profile              String
   deletedAt            DateTime
-
   @@index([connectionId])
   @@index([provisioningDomainId])
   @@index([userId])
@@ -393,7 +383,6 @@ model ScimSubject {
   revision        Int
   createdAt       DateTime
   updatedAt       DateTime
-
   @@index([profileSourceId])
   @@map("scim_subjects")
 }
@@ -424,7 +413,6 @@ model ScimUser {
   updatedAt            DateTime
   projectionGrants     ScimProjectionGrant[]
   groupMemberships     ScimGroupMember[]
-
   @@index([connectionId])
   @@index([provisioningDomainId])
   @@index([userId])
@@ -446,7 +434,6 @@ model ScimProjectionGrant {
   grantKey             String   @unique
   createdAt            DateTime
   updatedAt            DateTime
-
   @@index([connectionId])
   @@index([provisioningDomainId])
   @@index([scimUserId])
@@ -467,7 +454,6 @@ model ScimGroup {
   createdAt            DateTime
   updatedAt            DateTime
   members              ScimGroupMember[]
-
   @@index([connectionId])
   @@index([provisioningDomainId])
   @@map("scim_groups")
@@ -482,20 +468,17 @@ model ScimGroupMember {
   scimUser      ScimUser  @relation(fields: [scimUserId], references: [id], onDelete: Cascade)
   membershipKey String    @unique
   createdAt     DateTime
-
   @@index([connectionId])
   @@index([groupId])
   @@index([scimUserId])
   @@map("scim_group_members")
 }
 
-/// Better Auth credential rate limits. `lastRequest` is epoch milliseconds.
 model RateLimit {
   id          String @id
   key         String @unique
   count       Int
   lastRequest BigInt
-
   @@map("rateLimit")
 }
 
@@ -571,7 +554,6 @@ model BillingAccount {
   syncedAt            DateTime?
   createdAt           DateTime     @default(now())
   updatedAt           DateTime     @updatedAt
-
   @@map("billing_accounts")
 }
 
@@ -580,7 +562,6 @@ model ReferralCode {
   organizationId String       @unique
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   createdAt      DateTime     @default(now())
-
   @@map("referral_codes")
 }
 
@@ -592,14 +573,10 @@ model Referral {
   cardFingerprint        String?      @unique
   outcome                String?
   rewardedAt             DateTime?
-
   @@index([referrerOrganizationId])
   @@map("referrals")
 }
 
-/// A plan payment reported to the partner program, so each is reported, and refunded, once.
-/// Kept by billing customer, not organization: a refund after the account is deleted must still
-/// withdraw the commission.
 model PartnerSale {
   invoiceId  String    @id
   customerId       String
@@ -609,7 +586,6 @@ model PartnerSale {
   /// When the sale was sent, set just before sending; cleared when the send failed so it is retried.
   reportedAt       DateTime?
   refundedAt       DateTime?
-
   @@index([customerId])
   @@map("partner_sales")
 }
@@ -628,7 +604,6 @@ model AccessGrant {
   /// The credit code the account redeemed for this grant; each account redeems a code once.
   code           String?
   createdAt      DateTime  @default(now())
-
   @@unique([code, email])
   @@index([email])
   @@index([createdAt])
@@ -641,13 +616,10 @@ model ComputerAllowanceGrant {
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   amountCents    Int
   createdAt      DateTime     @default(now())
-
   @@index([organizationId, createdAt])
   @@map("computer_allowance_grants")
 }
 
-/// Hosted image and video generation an organization spent its monthly media balance on. Kept
-/// apart from the run that spent it, so deleting a bot or Space does not give the balance back.
 model MediaCharge {
   id             String       @id @default(cuid())
   organizationId String
@@ -657,7 +629,6 @@ model MediaCharge {
   kind           String
   amountMicros   Int
   createdAt      DateTime     @default(now())
-
   @@index([organizationId, createdAt])
   @@map("media_charges")
 }
@@ -682,11 +653,12 @@ model PluginSubmission {
   reviewedAt   DateTime?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
-
   @@index([status, createdAt])
   @@index([source])
   @@index([claim, status])
   @@map("plugin_submissions")
+  revision     Int       @default(0)
+  locale       String    @default("en")
 }
 
 model ActionApprovalRule {
@@ -699,7 +671,6 @@ model ActionApprovalRule {
   matchKind       String
   matchValue      String
   createdAt       DateTime @default(now())
-
   @@unique([spaceId, createdByUserId, effect, matchKind, matchValue])
   @@index([spaceId, createdByUserId])
   @@map("action_approval_rules")
@@ -715,7 +686,6 @@ model ActionAutoReviewPreference {
   skipApprovals Boolean  @default(false)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
-
   @@unique([spaceId, userId])
   @@map("action_auto_review_preferences")
 }
@@ -729,7 +699,6 @@ model Member {
   role             String
   createdAt        DateTime
   spaceMemberships SpaceMember[]
-
   @@unique([organizationId, userId])
   @@index([organizationId])
   @@index([userId])
@@ -737,6 +706,8 @@ model Member {
 }
 
 model Space {
+  coachRecords CoachRecord[]
+  coachReminders CoachReminder[]
   meetingSessions MeetingSession[]
   meetingAllowanceUses MeetingAllowanceUse[]
   aiDataConsents              AiDataConsent[]
@@ -803,26 +774,22 @@ model Space {
   agentSkillSpaces            AgentSkillSpace[]
   mcpServerSpaces             McpServerSpace[]
   capabilityInstallSpaces     CapabilityInstallSpace[]
-
   @@unique([id, organizationId])
   @@index([organizationId, createdAt])
   @@index([createdByUserId])
   @@map("spaces")
   messagingInstallations MessagingInstallation[]
   messagingInstallSessions MessagingInstallSession[]
+  usageRecords                UsageRecord[]
 }
 
-/// A space's data encryption key, wrapped by a master key. There is no foreign key:
-/// keys are created on their own connection, possibly before the space row commits.
-/// A trigger deletes them with the space, which crypto-shreds anything left behind.
 model SpaceKey {
   id          String   @id
   spaceId     String
   version     Int
   masterKeyId String
-  wrappedKey  String
+  wrappedKey String @db.Text
   createdAt   DateTime @default(now())
-
   @@unique([spaceId, version])
   @@index([masterKeyId])
   @@map("space_keys")
@@ -846,11 +813,11 @@ model SpaceMember {
   modelRoleChoices SpaceModelRoleChoice[]
   settingOverrides SpaceSettingOverride[]
   threadReads      ThreadRead[]
-
   @@unique([spaceId, userId])
   @@index([organizationId, userId])
   @@index([userId, createdAt])
   @@map("space_members")
+  localAgentDevices LocalAgentDevice[]
 }
 
 model Invitation {
@@ -864,14 +831,11 @@ model Invitation {
   createdAt      DateTime     @default(now())
   inviterId      String
   user           User         @relation(fields: [inviterId], references: [id], onDelete: Cascade)
-
   @@index([organizationId])
   @@index([email])
   @@map("invitation")
 }
 
-/// A single-use link that adds whoever opens it to a space. Only the token's
-/// SHA-256 is stored, so a database copy cannot be used to join.
 model SpaceInvite {
   id              String    @id @default(cuid())
   spaceId         String
@@ -883,7 +847,6 @@ model SpaceInvite {
   acceptedAt      DateTime?
   acceptedByUserId String?
   createdAt       DateTime  @default(now())
-
   @@index([spaceId, createdAt])
   @@map("space_invites")
 }
@@ -904,13 +867,32 @@ model DeploymentSettings {
   computerProviderCipher          String?
   createdAt                       DateTime @default(now())
   updatedAt                       DateTime @updatedAt
-
   @@map("deployment_settings")
 }
 
-/// Append-only security audit trail. No foreign keys, so an account deletion
-/// keeps the record of what happened; retention pruning is the only delete.
-/// Never stores message content, secrets, or tokens.
+model DashboardReader {
+  userId String @id
+  role String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@map("dashboard_readers")
+}
+
+model DashboardAdmin {
+  userId String @id
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("dashboard_admins")
+}
+
+model SignupPolicy {
+  id                      String  @id @default("default")
+  signupsEnabled          Boolean @default(true)
+  signupAllowlist         String  @default("")
+  signupPolicyInitialized Boolean @default(false)
+
+  @@map("signup_policy")
+}
+
 model SecurityEvent {
   id        String   @id @default(cuid())
   type      String
@@ -920,7 +902,6 @@ model SecurityEvent {
   userAgent String?
   metadata  Json     @default("{}")
   createdAt DateTime @default(now())
-
   @@index([createdAt])
   @@index([type, createdAt])
   @@index([ip, createdAt])
@@ -928,9 +909,6 @@ model SecurityEvent {
   @@map("security_events")
 }
 
-/// The organization's record of who did what. No foreign keys, so deleting a space, chat,
-/// run, bot, or account keeps its history; ids dangle and the labels are copied at write time.
-/// Append-only: retention pruning is the only delete. Never stores message content or secrets.
 model AuditEvent {
   id             String   @id @default(cuid())
   organizationId String
@@ -950,7 +928,6 @@ model AuditEvent {
   userAgent      String?
   metadata       Json     @default("{}")
   createdAt      DateTime @default(now())
-
   @@index([organizationId, createdAt])
   @@index([createdAt])
   @@index([targetType, targetId, createdAt])
@@ -964,7 +941,6 @@ model AuditEventForwarding {
   failures      Int       @default(0)
   nextAttemptAt DateTime?
   updatedAt     DateTime  @updatedAt
-
   @@map("audit_event_forwarding")
 }
 
@@ -982,10 +958,11 @@ model UserModelCredential {
   roleChoices SpaceModelRoleChoice[]
   userPreferences UserModelPreference[]
   userRoleChoices UserModelRoleChoice[]
-
   @@unique([id, userId])
   @@index([userId, provider, updatedAt])
   @@map("user_model_credentials")
+  bots Bot[]
+  routines Routine[]
 }
 
 model FeedbackReport {
@@ -1000,21 +977,17 @@ model FeedbackReport {
   kind        String
   description String
   createdAt   DateTime @default(now())
-
   @@index([userId, createdAt])
   @@index([createdAt])
   @@map("feedback_reports")
 }
 
-/// A site one user opens from chat links without the external-link prompt, in every space.
-/// Never consulted for what a bot may fetch: those are action approval rules.
 model TrustedLinkSite {
   id        String   @id @default(cuid())
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   site      String
   createdAt DateTime @default(now())
-
   @@unique([userId, site])
   @@map("trusted_link_sites")
 }
@@ -1029,7 +1002,6 @@ model UserVoiceCredential {
   updatedAt   DateTime               @updatedAt
   preferences SpaceVoicePreference[]
   userPreferences UserVoicePreference[]
-
   @@unique([id, userId])
   @@index([userId, provider, updatedAt])
   @@map("user_voice_credentials")
@@ -1046,7 +1018,6 @@ model SpaceModelPreference {
   thinkingLevel String?
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
-
   @@unique([spaceId, userId, credentialId])
   @@index([credentialId])
   @@map("space_model_preferences")
@@ -1064,7 +1035,6 @@ model SpaceVoicePreference {
   isDefault    Boolean             @default(false)
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
-
   @@unique([spaceId, userId, credentialId])
   @@index([spaceId, userId, isDefault, updatedAt])
   @@index([credentialId])
@@ -1073,6 +1043,7 @@ model SpaceVoicePreference {
 }
 
 model Bot {
+  coachReminder CoachReminder?
   organizationLoginGrants OrganizationLoginGrant[]
   meetingSessions MeetingSession[]
   screenGeneration Int @default(0)
@@ -1085,7 +1056,7 @@ model Bot {
   instructions      String            @default("")
   instructionHistory Json @default("[]")
   color             String
-  avatarSet         String            @default("organic")
+  avatarSet         String            @default("rakazo")
   avatarSetPinned   Boolean           @default(false)
   notifyOnFinish    Boolean           @default(true)
   pinned            Boolean           @default(false)
@@ -1100,8 +1071,8 @@ model Bot {
   children          Bot[]             @relation("BotChildren")
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
-  thread            Thread?           @relation("BotThread")
-  helperThreads     Thread[]          @relation("BotHelperThreads")
+  thread            Thread?
+  helperThreads     Thread[] @relation("BackgroundHelpers")
   computerId        String?
   computer          Computer?         @relation(fields: [computerId], references: [id], onDelete: SetNull)
   computerSwitching Boolean           @default(false)
@@ -1115,7 +1086,7 @@ model Bot {
   teamChatAmbientEnabled Boolean @default(false)
   teamChatRules          String  @default("")
   crossSpaceCommunication Boolean @default(true)
-  dailyCheckIns Boolean @default(true)
+  dailyCheckIns Boolean @default(false)
   fleetManagement        Boolean @default(true)
   replyMode              String  @default("chat")
   routines          Routine[]
@@ -1137,11 +1108,9 @@ model Bot {
   assignedTickets   Ticket[]          @relation("TicketAssigneeBot")
   createdTickets    Ticket[]          @relation("TicketCreatorBot")
   ticketComments    TicketComment[]   @relation("TicketCommentAuthorBot")
-
   externalConversations ExternalConversation[]
   emailAddress      BotEmailAddress?
   emailMessages     BotEmailMessage[]
-
   @@unique([spaceId, spawnKey])
   @@index([spaceId, userId, archivedAt, pinned, updatedAt])
   @@index([sectionId])
@@ -1150,6 +1119,12 @@ model Bot {
   @@map("bots")
   messagingInstallations MessagingInstallation[]
   messagingInstallSessions MessagingInstallSession[]
+  title             String            @default("")
+  selfUpdateInstructions Boolean @default(false)
+  pendingInstructionsRunId String?
+  modelCredentialId String?
+  modelCredential UserModelCredential? @relation(fields: [modelCredentialId, userId], references: [id, userId], onDelete: NoAction)
+  @@index([modelCredentialId])
 }
 
 model BotSection {
@@ -1164,7 +1139,6 @@ model BotSection {
   updatedAt DateTime    @updatedAt
   bots      Bot[]
   groups    ChatGroup[]
-
   @@unique([spaceId, userId, name])
   @@index([spaceId, userId, position, createdAt])
   @@map("bot_sections")
@@ -1178,7 +1152,6 @@ model BotDeletion {
   deletedByUserId   String
   memoriesPreserved Boolean
   deletedAt         DateTime @default(now())
-
   @@index([spaceId, deletedAt])
   @@map("bot_deletions")
 }
@@ -1199,7 +1172,6 @@ model ChatGroup {
   thread     Thread?
   artifacts  Artifact[]
   pages      Page[]
-
   @@index([spaceId, userId, archivedAt, pinned, updatedAt])
   @@index([sectionId])
   @@map("chat_groups")
@@ -1212,7 +1184,6 @@ model ChatGroupMember {
   botId     String
   bot       Bot       @relation(fields: [botId], references: [id], onDelete: NoAction)
   createdAt DateTime  @default(now())
-
   @@unique([groupId, botId])
   @@index([botId])
   @@map("chat_group_members")
@@ -1223,9 +1194,9 @@ model Thread {
   spaceId                     String
   space                       Space      @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   botId                       String?    @unique
-  bot                         Bot?       @relation("BotThread", fields: [botId], references: [id], onDelete: Cascade)
+  bot                         Bot?       @relation(fields: [botId], references: [id], onDelete: Cascade)
   helperBotId                 String?
-  helperBot                   Bot?       @relation("BotHelperThreads", fields: [helperBotId], references: [id], onDelete: Cascade)
+  helperBot                   Bot? @relation("BackgroundHelpers", fields: [helperBotId], references: [id], onDelete: Cascade)
   groupId                     String?    @unique
   group                       ChatGroup? @relation(fields: [groupId], references: [id], onDelete: Cascade)
   externalConversationId      String?    @unique
@@ -1246,19 +1217,17 @@ model Thread {
   tasks                       Task[]
   runs                        Run[]
   routines                    Routine[]
-
   @@index([spaceId])
   @@index([spaceId, userId])
   @@index([helperBotId])
   @@map("threads")
+  localAgentSession LocalAgentSession?
+  @@unique([id, spaceId])
 }
 
-/// One member's personal state for a chat: how far they've read, and whether they've snoozed
-/// it. Named for its first use (reads). No row means caught up and not snoozed.
-/// Leaving the Space deletes it with the membership.
 model ThreadRead {
   threadId    String
-  thread      Thread      @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  thread Thread @relation(fields: [threadId, spaceId], references: [id, spaceId], onDelete: Cascade)
   userId      String
   spaceId     String
   member      SpaceMember @relation(fields: [spaceId, userId], references: [spaceId, userId], onDelete: Cascade)
@@ -1267,7 +1236,6 @@ model ThreadRead {
   lastReadSeq Int         @default(-1)
   /// Hidden from this member's chat list until then; once past, the chat shows as woken until opened.
   snoozedUntil DateTime?
-
   @@id([threadId, userId])
   @@index([spaceId, userId])
   @@map("thread_reads")
@@ -1293,14 +1261,11 @@ model Message {
   nativeCalendarSessionId String?
   nativeCalendarDeviceDigest String?
   searchTokens     Int[]
-  /// A bot reply's tool calls as sent and returned (JSON, see ToolHistorySchema), encrypted like
-  /// the blocks. Only the bot's runs read it: message reads leave it out unless they select it.
-  toolHistory      String?
+  toolHistory      String?   @db.Text
   sourceRuns            Run[]             @relation("RunSourceMessage")
   externalTranscriptFor  ExternalMessage?
   steeringMessages SteeringMessage[]
   createdAt        DateTime  @default(now())
-
   @@unique([threadId, seq])
   @@unique([threadId, clientNonce])
   @@index([replyToMessageId])
@@ -1308,10 +1273,9 @@ model Message {
   @@index([searchTokens], type: Gin)
   // Partial index messages_tool_work_idx (bot replies that used tools) is created in SQL.
   @@map("messages")
+  @@index([threadId, seq])
 }
 
-/// The send nonce of a message that history retention deleted, so a replayed signed delivery
-/// still finds it was handled. Holds no message content.
 model PrunedMessageNonce {
   threadId    String
   thread      Thread   @relation(fields: [threadId], references: [id], onDelete: Cascade)
@@ -1319,7 +1283,6 @@ model PrunedMessageNonce {
   messageId   String
   seq         Int
   createdAt   DateTime @default(now())
-
   @@id([threadId, clientNonce])
   @@map("pruned_message_nonces")
 }
@@ -1336,11 +1299,11 @@ model Event {
   payload   Json
   runId     String?
   createdAt DateTime @default(now())
-
   @@unique([threadId, seq])
   @@index([spaceId, createdAt])
   @@index([runId, type, seq])
   @@map("events")
+  @@index([threadId, seq])
 }
 
 model Task {
@@ -1439,7 +1402,6 @@ model Run {
   nativeCalendarRequests NativeCalendarRequest[]
   steeringMessages     SteeringMessage[]
   externalMessage      ExternalMessage?
-
   @@unique([spaceId, clientNonce])
   @@index([status, wakeAt])
   @@index([status, leaseExpiresAt])
@@ -1451,11 +1413,20 @@ model Run {
   @@index([threadId, status, createdAt])
   @@index([threadId, createdAt, id])
   @@index([userId, status, createdAt])
+  @@index([startedAt])
   // Partial index runs_recent_activity_idx (recent foreground activity) is created in SQL.
   // Partial index runs_bot_outcome_pending_idx (unreturned bot-message outcomes) is created in SQL.
   // Partial index runs_helper_outcome_pending_idx (unreturned background-helper outcomes) is created in SQL.
   @@index([routineId, createdAt])
   @@map("runs")
+  localAgentRun LocalAgentRun?
+  modelCredentialId String?
+  // Private provider transcript. Omitted from ordinary reads and cleared at terminal status.
+  turnCheckpoint       String?
+  usageRecords         UsageRecord[]
+  @@index([botOutcomeReturnedAt, status])
+  @@index([trigger, status, messagingMirroredAt, updatedAt])
+  @@index([modelCredentialId])
 }
 
 model SteeringMessage {
@@ -1474,11 +1445,12 @@ model SteeringMessage {
   thinkingLevel String?
   claimedAt DateTime?
   createdAt DateTime @default(now())
-
   @@unique([messageId, botId])
   @@index([botId, runId, createdAt])
   @@index([runId])
   @@map("steering_messages")
+  modelCredentialId String?
+  @@index([modelCredentialId])
 }
 
 model Attempt {
@@ -1490,13 +1462,10 @@ model Attempt {
   error      String?
   startedAt  DateTime  @default(now())
   finishedAt DateTime?
-
   @@index([runId])
   @@map("attempts")
 }
 
-// Deliberately independent of chat/user cascades: the worker must still be able
-// to cancel remote work after its originating chat or account is deleted.
 model CloudAgent {
   id                  String   @id @default(uuid())
   operationKey        String   @unique
@@ -1524,13 +1493,11 @@ model CloudAgent {
   nextPollAt          DateTime? @default(now())
   errorCount          Int      @default(0)
   createdAt           DateTime @default(now())
-
   @@index([providerKey, nextPollAt])
   @@index([spaceId, userId, id])
   @@map("cloud_agents")
 }
 
-/// The most a user's bots may spend in a period, across every bot and Space. Minor units.
 model SpendingLimit {
   userId    String   @id
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1540,12 +1507,9 @@ model SpendingLimit {
   period    String
   startsAt  DateTime @default(now())
   updatedAt DateTime @updatedAt
-
   @@map("spending_limits")
 }
 
-/// A payment the user approved, from a checkout click or their wallet, counted against the
-/// spending limit until it is released (it never went through). No card details.
 model Payment {
   id           String    @id @default(uuid())
   operationKey String    @unique
@@ -1560,7 +1524,6 @@ model Payment {
   currency     String
   releasedAt   DateTime?
   createdAt    DateTime  @default(now())
-
   @@index([userId, createdAt])
   @@map("payments")
 }
@@ -1581,7 +1544,6 @@ model PaymentWallet {
   connectedAt DateTime?
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
-
   @@map("payment_wallets")
 }
 
@@ -1612,7 +1574,6 @@ model Purchase {
   tokenCiphertext String?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
-
   @@index([nextPollAt])
   @@index([spaceId, userId, createdAt])
   @@map("purchases")
@@ -1657,12 +1618,12 @@ model ExternalEffect {
   reviewModel    String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
-
   @@unique([idempotencyKey])
   @@index([runId, status])
   @@index([spaceId, kind, status])
   @@index([kind, status, updatedAt])
   @@map("external_effects")
+  userComputerAllowance Boolean @default(false)
 }
 
 model Routine {
@@ -1692,11 +1653,16 @@ model Routine {
   githubEnabled  Boolean   @default(false)
   messageProvider String?
   emailSenders   String?
+  /// Conditions by trigger (`RoutineEventFiltersSchema`); a trigger without one starts on every event.
+  eventFilters   Json      @default("{}")
   modelProvider  String?
   modelId        String?
   thinkingLevel  String?
   watch          Json?
   watchState     Json?
+  /// A built-in check a first-party service runs in place of the prompt, so its runs need no
+  /// model. Set only by a reviewed template; its instruction, triggers and model never change.
+  handler        String?
   lastRunAt      DateTime?
   nextRunAt      DateTime?
   endsAt         DateTime?
@@ -1708,21 +1674,21 @@ model Routine {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   runs           Run[]
-
   @@index([active, nextRunAt])
   @@index([spaceId, botId])
   // routines_ends_at_idx (routines with an end) is raw SQL: Prisma cannot express partial indexes.
   @@map("routines")
+  modelCredentialId String?
+  modelCredential UserModelCredential? @relation(fields: [modelCredentialId, userId], references: [id, userId], onDelete: NoAction)
+  @@index([modelCredentialId])
 }
 
-/// A bot's inbound email name. The row outlives its bot, so a name is never handed out twice.
 model BotEmailAddress {
   name      String   @id
   botId     String?  @unique
   bot       Bot?     @relation(fields: [botId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now())
   unverifiedNoticeAt DateTime?
-
   @@map("bot_email_addresses")
 }
 
@@ -1748,14 +1714,11 @@ model BotEmailMessage {
   attachments Json      @default("[]")
   receivedAt  DateTime  @default(now())
   searchTokens Int[]
-
   @@unique([botId, key])
   @@index([botId, receivedAt])
   @@map("bot_email_messages")
 }
 
-/// One email a bot sent, for the daily send limits. Kept apart from the bot and its Space, so
-/// deleting a bot or spreading bots over Spaces never resets what its owner has sent.
 model BotEmailSend {
   id     String   @id @default(cuid())
   userId String
@@ -1765,7 +1728,6 @@ model BotEmailSend {
   /// Envelope recipients reserved before delivery, including failed attempts. Legacy writers
   /// omit the count and are conservatively charged the maximum envelope size.
   recipientCount Int @default(10)
-
   @@index([userId, sentAt])
   @@map("bot_email_sends")
 }
@@ -1782,7 +1744,6 @@ model ScratchpadItem {
   notes     String   @default("")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-
   @@index([spaceId, botId, status])
   @@index([spaceId, botId, updatedAt])
   @@index([botId, status, updatedAt, id])
@@ -1806,7 +1767,6 @@ model TaughtSkill {
   stoppedAt DateTime?
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
-
   @@index([spaceId, botId])
   @@index([spaceId, botId, status])
   // Partial unique index taught_skills_botId_recording_key is created in SQL:
@@ -1827,7 +1787,6 @@ model AgentImport {
   importKey     String?
   requestDigest String?
   createdAt     DateTime @default(now())
-
   @@unique([spaceId, userId, importKey])
   @@index([botId, createdAt])
   @@map("agent_imports")
@@ -1845,7 +1804,7 @@ model AgentSkill {
   /// user | builtin | plugin — only user skills are writable via API/tools.
   source      String   @default("user")
   installId   String?
-  install     CapabilityInstall? @relation(fields: [installId], references: [id], onDelete: Cascade)
+  install     CapabilityInstall? @relation(fields: [installId, spaceId, userId], references: [id, spaceId, userId], onDelete: Cascade)
   allSpaces   Boolean  @default(false)
   availableIn AgentSkillSpace[]
   createdAt   DateTime @default(now())
@@ -1898,7 +1857,6 @@ model CapabilityInstall {
   config    Json     @default("{}")
   allSpaces Boolean  @default(false)
   createdAt DateTime @default(now())
-
   agentSkills AgentSkill[]
   mcpServers  McpServer[]
   availableIn CapabilityInstallSpace[]
@@ -1909,6 +1867,7 @@ model CapabilityInstall {
   @@index([organizationId])
   @@index([spaceId, userId])
   @@map("capability_installs")
+  @@unique([id, spaceId, userId])
 }
 
 model MemoryDocument {
@@ -1925,7 +1884,6 @@ model MemoryDocument {
   createdAt DateTime         @default(now())
   updatedAt DateTime         @updatedAt
   revisions MemoryRevision[]
-
   @@unique([spaceId, scope, botId, path])
   @@index([spaceId, userId])
   @@map("memory_documents")
@@ -1940,7 +1898,6 @@ model MemoryRevision {
   sourceRunId    String?
   sourceThreadId String?
   createdAt      DateTime       @default(now())
-
   @@unique([documentId, revision])
   @@map("memory_revisions")
 }
@@ -1955,7 +1912,6 @@ model AgentHome {
   revision  String   @default("empty")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-
   @@map("agent_homes")
 }
 
@@ -1969,7 +1925,6 @@ model BrowserProfile {
   secretId  String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-
   @@map("browser_profiles")
 }
 
@@ -1983,7 +1938,6 @@ model ComputerUpdate {
   stage      String   @default("preparing")
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
-
   @@index([computerId, createdAt])
   @@index([status, updatedAt])
   @@map("computer_updates")
@@ -2039,9 +1993,9 @@ model Computer {
   updates                 ComputerUpdate[]
   homeDeletionNotice      HomeDeletionNotice?
   homeVersions            ComputerHomeVersion[]
-
   @@index([spaceId, scope])
   @@map("computers")
+  controlRunId            String?
 }
 
 model ComputerHomeVersion {
@@ -2051,7 +2005,6 @@ model ComputerHomeVersion {
   storageId  String
   revision   String
   savedAt    DateTime
-
   @@unique([storageId, revision])
   @@index([computerId, savedAt])
   @@map("computer_home_versions")
@@ -2064,26 +2017,16 @@ model HomeDeletionNotice {
   warnedAt       DateTime?
   deleteAfter    DateTime?
   createdAt      DateTime  @default(now())
-
   @@map("home_deletion_notices")
 }
 
-/// One holder at a time for long work across processes. `withLease` in packages/db/src/database/leases.ts
-/// is the only writer. A release deletes its row; `fence` comes from `leases_fence_seq`, so a key's
-/// next holder always outranks every earlier one.
 model Lease {
   key       String   @id
   fence     BigInt
   expiresAt DateTime @db.Timestamptz(3)
-
   @@map("leases")
 }
 
-/// One stretch a computer ran at its provider, from `computers.runningSince` until it stopped,
-/// attributed to the computer's owning user and space. Run time is what sandbox providers bill.
-///
-/// `computerId` is deliberately not a relation, so the row outlives a deleted computer. Deleting
-/// the user or space anonymises the row instead of erasing the run time it records.
 model ComputerRun {
   id         String    @id @default(cuid())
   computerId String
@@ -2100,7 +2043,6 @@ model ComputerRun {
   endedAt    DateTime?
   endReason  String?
   lastSeenAt DateTime?
-
   @@unique([computerId, startedAt])
   @@index([spaceId, userId, startedAt])
   // computer_runs_open_idx (open runs by computer) is raw SQL: Prisma cannot express partial indexes.
@@ -2117,7 +2059,6 @@ model ComputerExecutionLease {
   expiresAt  DateTime
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
-
   @@unique([computerId, botId])
   @@index([runId])
   @@index([computerId, expiresAt])
@@ -2153,7 +2094,6 @@ model Artifact {
   meetingSessionId String? @unique
   meetingSession MeetingSession? @relation(fields: [meetingSessionId], references: [id], onDelete: Cascade)
   clientNonce    String?
-
   @@unique([spaceId, userId, clientNonce])
   @@index([spaceId, botId])
   @@index([groupId])
@@ -2174,6 +2114,8 @@ model Page {
   group          ChatGroup?    @relation(fields: [groupId], references: [id], onDelete: Cascade)
   title          String
   visibility     String        @default("private")
+  /// Never shared by link, people or review, such as a saved health report.
+  ownerOnly      Boolean       @default(false)
   shareTokenHash String?       @unique
   /// The link token itself, sealed in the secret store so the owner can copy the link again.
   shareSecretId  String?       @unique
@@ -2188,7 +2130,6 @@ model Page {
   comments       PageComment[]
   readerStates   PageReaderState[]
   images         PageImage[]
-
   @@index([spaceId, userId, updatedAt])
   @@index([botId])
   @@index([groupId])
@@ -2206,7 +2147,6 @@ model PageVersion {
   code      String
   images    Json?
   createdAt DateTime @default(now())
-
   @@unique([pageId, version])
   @@map("page_versions")
 }
@@ -2223,7 +2163,6 @@ model PageImage {
   size      Int
   storageKey String
   createdAt DateTime @default(now())
-
   @@unique([pageId, hash])
   @@map("page_images")
 }
@@ -2238,7 +2177,6 @@ model PageGrant {
   /// Retains the binding when the account is deleted. It takes a fresh grant to share the address again.
   bound          Boolean @default(false)
   firstVersion   Int
-
   @@unique([pageId, recipientEmail])
   @@index([userId, pageId])
   @@map("page_grants")
@@ -2253,7 +2191,6 @@ model PageReaderState {
   spaceId   String
   values    Json
   updatedAt DateTime @updatedAt
-
   @@unique([pageId, userId])
   @@index([userId])
   @@map("page_reader_states")
@@ -2272,7 +2209,6 @@ model PageComment {
   createdAt  DateTime @default(now())
   resolvedAt DateTime?
   requests   PageRevisionRequest[]
-
   @@index([pageId, createdAt, id])
   @@map("page_comments")
 }
@@ -2292,7 +2228,6 @@ model PageRevisionRequest {
   draftSource String?
   draftCode   String?
   resultVersion Int?
-
   @@index([grantId])
   @@index([commentId, createdAt])
   @@map("page_revision_requests")
@@ -2337,9 +2272,12 @@ model UsageRecord {
   parentRunId        String?
   agentId            String?
   createdAt          DateTime @default(now())
-
   @@index([spaceId, userId, createdAt])
+  @@index([userId, createdAt])
+  @@index([createdAt])
   @@map("usage_records")
+  space            Space    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  run              Run?     @relation(fields: [runId], references: [id], onDelete: SetNull)
 }
 
 model NotificationPreference {
@@ -2350,7 +2288,6 @@ model NotificationPreference {
   finish   Boolean @default(true)
   help     Boolean @default(true)
   takeover Boolean @default(true)
-
   @@unique([spaceId, userId])
   @@map("notification_preferences")
 }
@@ -2367,7 +2304,6 @@ model SpaceMemoryConfig {
   defaultMemoryScope String   @default("isolated")
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
-
   @@map("space_memory_configs")
 }
 
@@ -2388,7 +2324,6 @@ model Secret {
   spaceMemoryConfig SpaceMemoryConfig?
   agentSecret       AgentSecret?
   pageShare         Page?
-
   @@index([userId, spaceId])
   @@index([organizationId])
   @@map("secrets")
@@ -2419,7 +2354,7 @@ model McpServer {
   secretId      String?
   secret        Secret?           @relation(fields: [secretId], references: [id], onDelete: SetNull)
   installId     String?
-  install       CapabilityInstall? @relation(fields: [installId], references: [id], onDelete: Cascade)
+  install       CapabilityInstall? @relation(fields: [installId, spaceId, userId], references: [id, spaceId, userId], onDelete: Cascade)
   enabled       Boolean           @default(true)
   /// Tool results from this server stay whole. A result that cannot fit fails the turn.
   verbatimResults Boolean         @default(false)
@@ -2436,7 +2371,6 @@ model McpServer {
   availableIn   McpServerSpace[]
   /// Every agent of its owner can use it; otherwise only agents with an assignment.
   allBots       Boolean           @default(false)
-
   @@unique([spaceId, userId, slug])
   @@unique([organizationId, slug])
   @@index([spaceId, userId])
@@ -2456,13 +2390,10 @@ model McpOAuthSession {
   oauthCiphertext String
   botId           String?
   createdAt       DateTime  @default(now())
-
   @@index([spaceId, userId, createdAt])
   @@map("mcp_oauth_sessions")
 }
 
-/// A pending subscription sign-in and its outcome, so any API process can report,
-/// finish or cancel it. A pasted-code sign-in's ciphertext holds its PKCE verifier.
 model ModelOAuthSession {
   id             String    @id
   spaceId        String
@@ -2479,7 +2410,6 @@ model ModelOAuthSession {
   surface        String?
   connectNumber  Int?
   createdAt      DateTime  @default(now())
-
   @@index([userId, provider])
   @@index([scope])
   @@index([createdAt])
@@ -2499,7 +2429,6 @@ model BotMcpServer {
   allowedTools  Json      @default("[]")
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
-
   @@unique([botId, serverId])
   @@index([spaceId, userId, botId])
   @@map("bot_mcp_servers")
@@ -2524,7 +2453,6 @@ model MessagingIdentity {
   capReleaseHandle     String?
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
-
   @@unique([provider, address])
   @@index([userId])
   @@index([installationId])
@@ -2543,7 +2471,6 @@ model MessagingChannel {
   createdAt     DateTime            @default(now())
   updatedAt     DateTime            @updatedAt
   members       MessagingChannelMember[]
-
   @@map("messaging_channels")
 }
 
@@ -2556,7 +2483,6 @@ model MessagingChannelMember {
   status     String
   createdAt  DateTime    @default(now())
   updatedAt  DateTime    @updatedAt
-
   @@unique([channelId, address])
   @@index([identityId])
   @@map("messaging_channel_members")
@@ -2570,7 +2496,6 @@ model MessagingLinkCode {
   botId     String
   expiresAt DateTime
   createdAt DateTime @default(now())
-
   @@index([userId])
   @@map("messaging_link_codes")
 }
@@ -2607,7 +2532,6 @@ model AgentConnection {
   status         String
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
-
   @@unique([requesterBotId, targetBotId])
   @@index([targetBotId, status])
   @@map("agent_connections")
@@ -2627,7 +2551,6 @@ model BotSecret {
   ciphertext String
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
-
   @@unique([userId, spaceId, botId, name])
   @@index([botId])
   @@index([spaceId])
@@ -2684,14 +2607,11 @@ model VaultCredential {
   codesStoppedAt DateTime?
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
-
   @@index([spaceId])
   // Unique index vault_credentials_userId_spaceId_name_key (NULLS NOT DISTINCT) is created in SQL.
   @@map("vault_credentials")
 }
 
-/// A bot its owner chose for a vault item. `spaceId` is the bot's Space, also for an item in the
-/// account vault, which each Space that uses it chooses its own bots for.
 model VaultCredentialBot {
   id           String          @id @default(cuid())
   credentialId String
@@ -2702,14 +2622,11 @@ model VaultCredentialBot {
   spaceId      String
   space        Space           @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   createdAt    DateTime        @default(now())
-
   @@unique([credentialId, botId])
   @@index([userId, spaceId, botId])
   @@map("vault_credential_bots")
 }
 
-/// A Space where a vault item is limited to the bots chosen for it there. An item in the account
-/// vault is limited in each Space that uses it on its own.
 model VaultCredentialLimit {
   id           String          @id @default(cuid())
   credentialId String
@@ -2718,7 +2635,6 @@ model VaultCredentialLimit {
   spaceId      String
   space        Space           @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   createdAt    DateTime        @default(now())
-
   @@unique([credentialId, spaceId])
   @@index([userId, spaceId])
   @@map("vault_credential_limits")
@@ -2744,7 +2660,6 @@ model ExternalConversation {
   messages                 ExternalMessage[]
   createdAt                DateTime          @default(now())
   updatedAt                DateTime          @updatedAt
-
   @@unique([provider, workspaceId, externalKey])
   @@index([spaceId, botId])
   @@map("external_conversations")
@@ -2791,18 +2706,15 @@ model AgentSecret {
   secret          Secret   @relation(fields: [secretId], references: [id], onDelete: Cascade)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
-
   @@unique([spaceId, name])
   @@index([spaceId, updatedAt])
   @@map("agent_secrets")
 }
 
-// Deployment-owned integration credentials; never exposed through read DTOs.
 model IntegrationProviderConfig {
   id         String @id
   ciphertext String
   updatedAt  DateTime @updatedAt
-
   @@map("integration_provider_configs")
 }
 
@@ -2816,7 +2728,6 @@ model Board {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   tickets      Ticket[]
-
   @@map("boards")
 }
 
@@ -2841,7 +2752,6 @@ model Ticket {
   updatedAt       DateTime  @updatedAt
   completedAt       DateTime?
   comments        TicketComment[]
-
   @@unique([boardId, number])
   @@index([spaceId, status])
   @@index([boardId, status])
@@ -2861,12 +2771,10 @@ model TicketComment {
   body         String
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
-
   @@index([ticketId, createdAt])
   @@map("ticket_comments")
 }
 
-/// Wallet projection; financial deltas live in the append-only billing journal.
 model ModelCreditAccount {
   organizationId        String             @id
   organization          Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -2881,22 +2789,18 @@ model ModelCreditAccount {
   lots                  ModelCreditLot[]
   createdAt             DateTime           @default(now())
   updatedAt             DateTime           @updatedAt
-
   @@map("model_credit_accounts")
 }
 
-/// The current expiry for a named complimentary own-key tier, tracked separately from other tiers.
 model FreeByokTier {
   organizationId String
   account        ModelCreditAccount @relation(fields: [organizationId], references: [organizationId], onDelete: Cascade)
   tier           String
   expiresAt      DateTime
-
   @@id([organizationId, tier])
   @@map("free_byok_tiers")
 }
 
-/// Current purchase, reservation, or expiry projection. Database triggers journal every change.
 model ModelCreditEntry {
   id                     String             @id @default(cuid())
   organizationId         String
@@ -2923,13 +2827,11 @@ model ModelCreditEntry {
   /// Sum of allocations; detects settlements by older writers without inferring credit provenance.
   fundedMicros           BigInt?
   createdAt              DateTime           @default(now())
-
   @@index([reconciliationState, nextReconcileAt])
   @@index([organizationId, createdAt])
   @@map("model_credit_entries")
 }
 
-/// Immutable financial journal. Deliberately no lifecycle foreign keys.
 model BillingAuditEvent {
   id                String   @id @default(cuid())
   source            String   @unique
@@ -2945,14 +2847,12 @@ model BillingAuditEvent {
   currency          String   @default("usd")
   details           Json
   createdAt         DateTime @default(now())
-
   @@index([organizationId, createdAt])
   @@index([organizationId, amountMicros])
   @@index([callId, createdAt])
   @@map("billing_audit_events")
 }
 
-/// Grant allocation projection. Used funds include reservations; null expiry means non-expiring.
 model ModelCreditLot {
   id              String             @id
   organizationId  String
@@ -2964,7 +2864,6 @@ model ModelCreditLot {
   expiresAt       DateTime?
   auditRevision   Int                @default(0)
   createdAt       DateTime           @default(now())
-
   @@index([organizationId, expiresAt])
   // Partial indexes for outstanding grants are managed in SQL migrations.
   @@map("model_credit_lots")
@@ -2982,27 +2881,21 @@ model SpaceModelRoleChoice {
   creditOfferingId String?
   credentialId  String?
   credential    UserModelCredential? @relation(fields: [credentialId, userId], references: [id, userId], onDelete: Cascade)
-
   @@id([spaceId, userId, role, position])
   @@index([credentialId, userId])
   @@map("space_model_role_choices")
 }
 
-/// Which of a member's account-wide settings a Space replaces with its own. Without a row the
-/// Space follows the account: "models" covers every model role, "voice" the voice choices,
-/// "confirmations" the approval rules and auto review.
 model SpaceSettingOverride {
   spaceId     String
   userId      String
   spaceMember SpaceMember @relation(fields: [spaceId, userId], references: [spaceId, userId], onDelete: Cascade)
   setting     String
   createdAt   DateTime    @default(now())
-
   @@id([spaceId, userId, setting])
   @@map("space_setting_overrides")
 }
 
-/// The member's account-wide models per purpose; position 0 runs, the rest take over in order.
 model UserModelRoleChoice {
   userId        String
   user          User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -3014,7 +2907,6 @@ model UserModelRoleChoice {
   creditOfferingId String?
   credentialId  String?
   credential    UserModelCredential? @relation(fields: [credentialId, userId], references: [id, userId], onDelete: Cascade)
-
   @@id([userId, role, position])
   @@index([credentialId, userId])
   // Unique index user_model_role_choices_model_connection_key (NULLS NOT DISTINCT) is created in SQL.
@@ -3030,7 +2922,6 @@ model UserModelPreference {
   thinkingLevel String?
   createdAt     DateTime            @default(now())
   updatedAt     DateTime            @updatedAt
-
   @@id([userId, credentialId])
   @@map("user_model_preferences")
 }
@@ -3045,7 +2936,6 @@ model UserVoicePreference {
   isDefault    Boolean             @default(false)
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
-
   @@id([userId, credentialId])
   // Partial unique index user_voice_preferences_default_key is created in SQL.
   @@map("user_voice_preferences")
@@ -3059,7 +2949,6 @@ model UserActionApprovalRule {
   matchKind  String
   matchValue String
   createdAt  DateTime @default(now())
-
   @@unique([userId, effect, matchKind, matchValue])
   @@map("user_action_approval_rules")
 }
@@ -3071,7 +2960,6 @@ model UserActionAutoReviewPreference {
   skipApprovals Boolean  @default(false)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
-
   @@map("user_action_auto_review_preferences")
 }
 
@@ -3116,7 +3004,6 @@ model AgentSkillSpace {
   spaceId String
   space   Space      @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   userId  String
-
   @@id([skillId, spaceId])
   @@index([spaceId, userId])
   @@map("agent_skill_spaces")
@@ -3128,7 +3015,6 @@ model McpServerSpace {
   spaceId  String
   space    Space     @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   userId   String
-
   @@id([serverId, spaceId])
   @@index([spaceId, userId])
   @@map("mcp_server_spaces")
@@ -3140,13 +3026,28 @@ model CapabilityInstallSpace {
   spaceId   String
   space     Space             @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   userId    String
-
   @@id([installId, spaceId])
   @@index([spaceId, userId])
   @@map("capability_install_spaces")
 }
 
-/// Financial evidence survives chat deletion; contains no audio, transcripts or credentials.
+model VoiceConnectionUsage {
+  id        String   @id @default(cuid())
+  userId    String
+  spaceId   String
+  provider  String
+  operation String
+  model     String?
+  unit      String?
+  units     Float?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt], map: "voice_connection_usage_created")
+  @@index([userId, createdAt], map: "voice_connection_usage_account")
+  @@map("voice_connection_usage")
+}
+
 model SpeechCost {
   id String @id
   userId String
@@ -3207,7 +3108,6 @@ model MeetingSession {
   expiresAt    DateTime
   scheduledFor DateTime?
   createdAt    DateTime  @default(now())
-
   @@index([spaceId, userId, botId, createdAt])
   @@index([spaceId, createdAt])
   @@index([userId])
@@ -3216,13 +3116,11 @@ model MeetingSession {
   @@map("meeting_sessions")
 }
 
-/// Meetings a deleted bot already used, so deleting it does not give the Space its allowance back.
 model MeetingAllowanceUse {
   id        String   @id @default(cuid())
   spaceId   String
   space     Space    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   countedAt DateTime
-
   @@index([spaceId, countedAt])
   @@map("meeting_allowance_uses")
 }
@@ -3238,7 +3136,6 @@ model MeetingCalendarConnection {
   eventsDigest       String?
   rules              MeetingCalendarRule[]
   bookings           MeetingCalendarBooking[]
-
   @@unique([spaceId, userId])
   @@unique([provider, externalCalendarId])
   @@map("meeting_calendar_connections")
@@ -3251,7 +3148,6 @@ model MeetingCalendarAuthorization {
   botId     String?
   expiresAt DateTime
   sessionId String?
-
   @@unique([spaceId, userId])
   @@map("meeting_calendar_authorizations")
 }
@@ -3265,7 +3161,6 @@ model MeetingCalendarRule {
   eventStartsAt DateTime?
   seriesId      String?
   shareTranscript Boolean @default(false)
-
   @@id([connectionId, scope, targetId])
   @@map("meeting_calendar_rules")
 }
@@ -3279,8 +3174,165 @@ model MeetingCalendarBooking {
   linked       Boolean                   @default(false)
   configDigest String
   shareTranscript Boolean @default(false)
-
   @@id([connectionId, eventId])
   @@index([sessionId])
   @@map("meeting_calendar_bookings")
+}
+
+model BetaAccessRequest {
+  id                 String    @id @default(cuid())
+  email              String
+  platform           String
+  consentVersion     String    @default("beta-access-v1")
+  createdAt          DateTime  @default(now())
+  requestedAt        DateTime  @default(now())
+  tokenHash          String?   @unique
+  tokenExpiresAt     DateTime?
+  confirmedAt        DateTime?
+  instructionsSentAt DateTime?
+  @@unique([email, platform])
+  @@index([confirmedAt, createdAt])
+  @@map("beta_access_requests")
+}
+
+model BetaEmailQuota {
+  day   String @id
+  count Int
+  @@map("beta_email_quotas")
+}
+
+
+
+model LocalAgentDevice {
+  id String @id @default(cuid())
+  spaceId String
+  userId String
+  owner SpaceMember @relation(fields: [spaceId, userId], references: [spaceId, userId], onDelete: Cascade)
+  publicKey String @unique
+  credentialHash String @unique
+  credentialExpiresAt DateTime
+  name String
+  os String
+  appVersion String
+  protocolVersion Int
+  presenceSequence Int @default(0)
+  lastSeenAt DateTime?
+  revokedAt DateTime?
+  runtimes Json
+  createdAt DateTime @default(now())
+  grants LocalAgentFolderGrant[]
+  sessions LocalAgentSession[]
+  runs LocalAgentRun[]
+  @@index([spaceId, userId])
+  @@map("local_agent_devices")
+}
+
+model LocalAgentFolderGrant {
+  id String @id @default(cuid())
+  deviceId String
+  device LocalAgentDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  botId String
+  fingerprint String
+  displayName String
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  sessions LocalAgentSession[]
+  runs LocalAgentRun[]
+  @@unique([deviceId, botId, fingerprint])
+  @@map("local_agent_folder_grants")
+}
+
+model LocalAgentSession {
+  id String @id @default(cuid())
+  threadId String @unique
+  thread Thread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  deviceId String
+  device LocalAgentDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  runtimeId String
+  folderGrantId String
+  folderGrant LocalAgentFolderGrant @relation(fields: [folderGrantId], references: [id], onDelete: Cascade)
+  nativeSessionId String?
+  generation Int @default(1)
+  terminalReason String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  runs LocalAgentRun[]
+  @@map("local_agent_sessions")
+}
+
+model LocalAgentRun {
+  runId String @id
+  run Run @relation(fields: [runId], references: [id], onDelete: Cascade)
+  deviceId String
+  device LocalAgentDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  folderGrantId String
+  folderGrant LocalAgentFolderGrant @relation(fields: [folderGrantId], references: [id], onDelete: Cascade)
+  sessionId String
+  session LocalAgentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  sessionGeneration Int
+  runtimeId String
+  state String
+  requestHash String
+  lastEventSequence Int @default(0)
+  eventBytes Int @default(0)
+  commandSequence Int @default(1)
+  dispatchedAt DateTime?
+  cancelRequestedAt DateTime?
+  cancelReason String?
+  errorCode String?
+  pendingApprovalId String?
+  approvalExpiresAt DateTime?
+  approvalDecision String?
+  approvalActorId String?
+  updatedAt DateTime @updatedAt
+  events LocalAgentRunEvent[]
+  @@index([deviceId, state])
+  @@index([state, updatedAt])
+  @@map("local_agent_runs")
+}
+
+model LocalAgentRunEvent {
+  runId String
+  run LocalAgentRun @relation(fields: [runId], references: [runId], onDelete: Cascade)
+  sequence Int
+  digest String
+  envelope Json
+  createdAt DateTime @default(now())
+  @@id([runId, sequence])
+  @@map("local_agent_run_events")
+}
+
+model CoachRecord {
+  id        String   @id @default(cuid())
+  recordId  String
+  spaceId   String
+  userId    String
+  kind      String
+  date      String
+  revision  Int      @default(1)
+  content   Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  space     Space    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([spaceId, userId, recordId])
+  @@index([spaceId, userId, kind, date, recordId])
+  @@index([userId])
+  @@map("coach_records")
+}
+
+model CoachReminder {
+  botId             String    @id
+  spaceId           String
+  userId            String
+  settings          Json
+  revision          Int       @default(1)
+  nextAt            DateTime?
+  lastScheduledDate String?
+  bot               Bot       @relation(fields: [botId], references: [id], onDelete: Cascade)
+  space             Space     @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([spaceId, userId])
+  @@index([userId])
+  @@map("coach_reminders")
 }

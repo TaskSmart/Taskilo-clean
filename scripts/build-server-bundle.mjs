@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Packs the API, worker, web server and migrations into one archive that runs on plain Node, or
 // on Electron's binary with ELECTRON_RUN_AS_NODE=1, for hosts that run Rakazo without containers.
-// Usage: build-server-bundle.mjs <out-dir> [download-base-url]
+// Usage: build-server-bundle.mjs <out-dir> [download-base-url | --bundled]
 // Needs `pnpm db:generate` and `pnpm --filter @rakazo/web build` first. Writes
 // rakazo-server-<platform>-<arch>-<version>.tar.xz and server-bundle.json { url, sha256, size,
 // version } to <out-dir>; the url is the base joined with the archive's name.
+// With --bundled, writes server-bundle.tar.xz and a descriptor with no download URL.
 //
 // The archive holds one folder, rakazo-server/, laid out like the repository so the paths
 // build-server.mjs writes into node_modules/.pnpm resolve unchanged: built entrypoints, the web
@@ -28,8 +29,12 @@ import { serverBuildOptions } from "./build-server.mjs";
 
 const repo = path.resolve(import.meta.dirname, "..");
 const store = path.join(repo, "node_modules", ".pnpm");
-const [outArg, downloadBase] = process.argv.slice(2);
-if (!outArg) throw new Error("Usage: build-server-bundle.mjs <out-dir> [download-base-url]");
+const [outArg, sourceArg] = process.argv.slice(2);
+if (!outArg) {
+  throw new Error("Usage: build-server-bundle.mjs <out-dir> [download-base-url | --bundled]");
+}
+const bundled = sourceArg === "--bundled";
+const downloadBase = bundled ? undefined : sourceArg;
 const outDir = path.resolve(outArg);
 
 const ENTRYPOINTS = {
@@ -53,7 +58,9 @@ for (const required of ["apps/web/dist/index.html", "packages/db/src/generated"]
 const version = JSON.parse(
   fs.readFileSync(path.join(repo, "apps/desktop/package.json"), "utf8"),
 ).version;
-const name = `rakazo-server-${process.platform}-${process.arch}-${version}`;
+const name = bundled
+  ? "server-bundle"
+  : `rakazo-server-${process.platform}-${process.arch}-${version}`;
 const work = fs.mkdtempSync(path.join(tmpdir(), "rakazo-server-bundle-"));
 const stage = path.join(work, "rakazo-server");
 const staged = (file) => path.join(stage, path.relative(repo, file));

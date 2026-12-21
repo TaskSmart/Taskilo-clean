@@ -202,8 +202,15 @@ function replyBlockText(block: MessageBlock): string {
     case "chart":
     case "routine_event":
       return block.name;
+    case "products":
+      return block.items.map((item) => item.title).join(", ");
     case "app":
       return block.server;
+    case "coach_summary":
+    case "coach_check_in":
+    case "coach_plan":
+    case "coach_log":
+      return "";
     case "tool_question":
       return block.question.source;
     case "import_setup":

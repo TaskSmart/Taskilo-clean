@@ -1,36 +1,64 @@
 import { useLingui } from "@lingui/react/macro";
+
 import type { ModelHeaderRow } from "@rakazo/contracts";
+
 import { serverHeadersFromRows } from "@rakazo/contracts";
-import { Stack, useRouter } from "expo-router";
+
+import { Redirect, Stack, useRouter } from "expo-router";
+
 import { useContext, useEffect, useRef, useState } from "react";
+
 import { KeyboardAvoidingView, Platform, ScrollView, Text, TextInput } from "react-native";
+
 import { SafeAreaView } from "react-native-safe-area-context";
+
 import { HeaderRowsEditor } from "../components/integrations/header-rows-editor";
+
 import { NativeActionButton } from "../components/native/native-action-button";
+
 import { cancelHeaderOptions, trailingHeaderOptions } from "../components/native/sheet-header";
+
 import { SettingsGroup, SettingsRow } from "../components/settings/settings-group";
+
 import { LongPressMenu } from "../components/ui/long-press-menu";
-import { currentApiBase } from "../lib/api/api";
-import { resetApiBase, saveApiBase } from "../lib/api/api-server";
+
 import {
   apiBaseWarning,
+  currentApiBase,
   defaultApiBase,
-  displaySavedServer,
   normalizeApiBase,
   probeApiBase,
+  resetApiBase,
+  saveApiBase,
   usesCustomApiBase,
-} from "../lib/api/endpoint";
+} from "../lib/api/api";
+
+import { displaySavedServer, isManagedDistribution } from "../lib/api/endpoint";
+
 import type { SavedServer } from "../lib/api/saved-servers";
+
 import { removeSavedServer, savedServers } from "../lib/api/saved-servers";
+
 import { serverHeaders } from "../lib/api/server-headers";
+
 import { errorText } from "../lib/api/user-error";
+
 import { CallKeyboardContext } from "../lib/calls/call-keyboard-context";
+
 import { useSideInsets } from "../lib/layout/side-insets";
+
 import { announceToScreenReader } from "../lib/native/announce";
+
 import { useMobileTokens, useResolvedAppearance } from "../lib/native/native";
+
 import { confirmUnsentSendLoss } from "../lib/thread/send/unsent-send-warning";
 
 export default function ServerScreen() {
+  if (isManagedDistribution()) return <Redirect href="/sign-in" />;
+  return <CustomServerScreen />;
+}
+
+function CustomServerScreen() {
   const call = useContext(CallKeyboardContext);
   const sideInsets = useSideInsets();
   const { t } = useLingui();
@@ -38,9 +66,13 @@ export default function ServerScreen() {
   const router = useRouter();
   const current = currentApiBase();
   const [draft, setDraft] = useState(current);
-  const [headerRows, setHeaderRows] = useState<ModelHeaderRow[]>(() =>
-    Object.entries(serverHeaders(current)).map(([name, value]) => ({ name, value })),
-  );
+  const [headerRows, setHeaderRows] = useState<ModelHeaderRow[] | null>(null);
+  const parsedDraft = normalizeApiBase(draft);
+  const keepSaved =
+    headerRows === null &&
+    parsedDraft.ok &&
+    parsedDraft.url === current &&
+    Object.keys(serverHeaders(current)).length > 0;
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [saved, setSaved] = useState(savedServers);
@@ -48,29 +80,24 @@ export default function ServerScreen() {
   const active = useRef(true);
   const saving = useRef(false);
   const removing = useRef(new Set<string>());
-
   useEffect(() => {
+    active.current = true;
     return () => {
       active.current = false;
     };
   }, []);
-
   function close() {
     if (!active.current) return;
     active.current = false;
     if (router.canGoBack()) router.back();
     else router.replace("/sign-in");
   }
-
   // Save keeps focus while the check runs, so each failure is spoken as well as shown.
   function fail(message: string) {
     setError(message);
     announceToScreenReader(message);
   }
-
-  const parsedDraft = normalizeApiBase(draft);
   const warning = parsedDraft.ok ? apiBaseWarning(parsedDraft.url) : null;
-
   // A saved server brings the headers it was set up with; typing an address uses the rows.
   async function save(target?: SavedServer) {
     // A switch to a server whose removal is still running would list it again once it lands.
@@ -82,7 +109,11 @@ export default function ServerScreen() {
       setError(null);
       let headers: Record<string, string>;
       try {
-        headers = target ? target.headers : serverHeadersFromRows(headerRows);
+        headers = target
+          ? target.headers
+          : keepSaved
+            ? serverHeaders(current)
+            : serverHeadersFromRows(headerRows ?? []);
       } catch (headerError) {
         fail(errorText(headerError));
         return;
@@ -108,7 +139,6 @@ export default function ServerScreen() {
       setPending(false);
     }
   }
-
   async function forget(apiBase: string) {
     // A switch in progress records its server when it lands, which would bring this one back.
     if (saving.current) return;
@@ -127,7 +157,6 @@ export default function ServerScreen() {
       removing.current.delete(apiBase);
     }
   }
-
   async function restoreDefault() {
     if (saving.current) return;
     // Held across the confirmation, like save, so the two cannot run a switch in parallel.
@@ -148,7 +177,6 @@ export default function ServerScreen() {
       setPending(false);
     }
   }
-
   return (
     <SafeAreaView edges={["bottom"]} style={{ flex: 1, backgroundColor: tokens.background }}>
       <Stack.Screen
@@ -171,13 +199,15 @@ export default function ServerScreen() {
         >
           <TextInput
             testID="server-address"
-            accessibilityLabel={t`Server`}
+            accessibilityLabel={t`Server address`}
             autoCapitalize="none"
             autoComplete="off"
             autoCorrect={false}
             editable={!pending}
             keyboardType="url"
             onChangeText={(value) => {
+              const next = normalizeApiBase(value);
+              if (!next.ok || !parsedDraft.ok || next.url !== parsedDraft.url) setHeaderRows(null);
               setDraft(value);
               setError(null);
             }}
@@ -200,14 +230,25 @@ export default function ServerScreen() {
               {warning}
             </Text>
           ) : null}
-          <HeaderRowsEditor
-            rows={headerRows}
-            onChange={(rows) => {
-              setHeaderRows(rows);
-              setError(null);
-            }}
-            disabled={pending}
-          />
+          {keepSaved ? (
+            <SettingsGroup>
+              <SettingsRow
+                title={t`Replace headers`}
+                disabled={pending}
+                dimmed={pending}
+                onPress={() => setHeaderRows([{ name: "", value: "" }])}
+              />
+            </SettingsGroup>
+          ) : (
+            <HeaderRowsEditor
+              rows={headerRows ?? []}
+              onChange={(rows) => {
+                setHeaderRows(rows);
+                setError(null);
+              }}
+              disabled={pending}
+            />
+          )}
           {error ? (
             <Text accessibilityRole="alert" style={{ color: tokens.destructive, marginTop: 12 }}>
               {error}

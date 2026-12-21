@@ -1,11 +1,19 @@
 import { useLingui } from "@lingui/react/macro";
+
 import { useTimeout } from "@rakazo/chat-ui/hooks";
+
 import { chatMermaidConfig } from "@rakazo/chat-ui/mermaid";
+
 import type { MermaidDiagramProps } from "@rakazo/chat-ui/native";
+
 import { useMemo, useState, useSyncExternalStore } from "react";
+
 import { StyleSheet, View } from "react-native";
+
 import { WebView } from "react-native-webview";
+
 import { currentApiBase, subscribeApiBase } from "../../lib/api/api";
+
 import {
   DIAGRAM_TIMEOUT_MS,
   diagramBootScript,
@@ -15,9 +23,16 @@ import {
 } from "../../lib/messages/mermaid-webview";
 
 type DiagramState =
-  | { status: "drawing" }
-  | { status: "drawn"; height: number }
-  | { status: "failed" };
+  | {
+      status: "drawing";
+    }
+  | {
+      status: "drawn";
+      height: number;
+    }
+  | {
+      status: "failed";
+    };
 
 function isDiagramDocument(url: string): boolean {
   return url === "about:blank" || url === "about:blank/";
@@ -40,12 +55,14 @@ export function MermaidDiagram({ source, palette, colorScheme, fallback }: Merma
     [source, palette, colorScheme],
   );
   const page = `${html}\n${boot}`;
-  const [state, setState] = useState<{ page: string; diagram: DiagramState }>({
+  const [state, setState] = useState<{
+    page: string;
+    diagram: DiagramState;
+  }>({
     page,
     diagram: { status: "drawing" },
   });
   const diagram = state.page === page ? state.diagram : { status: "drawing" as const };
-
   useTimeout(
     () =>
       setState((current) =>
@@ -56,11 +73,9 @@ export function MermaidDiagram({ source, palette, colorScheme, fallback }: Merma
     DIAGRAM_TIMEOUT_MS,
     page,
   );
-
   if (diagram.status === "failed") return fallback;
   const drawn = diagram.status === "drawn";
   const fail = () => setState({ page, diagram: { status: "failed" } });
-
   return (
     <View style={styles.wrap}>
       {drawn ? null : fallback}

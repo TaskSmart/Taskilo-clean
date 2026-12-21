@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- SuperBot square avatar, copyright (c) 2026 David Ondrej. MIT, see LICENSE.txt.
+       Source https://github.com/davidondrej/superbot/blob/652e100fc3412239fd5a07ca7bb8566213c5b6fa/web/app.js -->
+  <g id="bot-body" transform="rotate(12 24 24)">
+    <rect x="22.7" y="5" width="2.6" height="6" rx="1.3" fill="#3b82f6"/>
+    <circle cx="24" cy="5" r="3" fill="#3b82f6"/>
+    <rect x="8" y="9" width="32" height="32" rx="12" fill="#3b82f6"/>
+    <rect x="13" y="19" width="22" height="12" rx="6" fill="#141414"/>
+  </g>
+  <g id="bot-eyes" transform="rotate(12 24 24)">
+    <rect x="17.66" y="22.1" width="3" height="5.8" rx="1.5" fill="#3b82f6"/>
+    <rect x="27.34" y="22.1" width="3" height="5.8" rx="1.5" fill="#3b82f6"/>
+  </g>
+</svg>

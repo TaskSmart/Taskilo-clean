@@ -80,6 +80,33 @@ describePostgres("memory commits (PostgreSQL)", () => {
     });
   }
 
+  it("keeps changed or inaccessible notes and removes history only with the matching note", () =>
+    runAsSystem(MEMORY_SAVE, async () => {
+      const first = await store.commit(request("remove.md", "initial"), context);
+      const removal = {
+        id: first.id,
+        scope: "user" as const,
+        path: "remove.md",
+        expectedRevision: first.revision,
+      };
+      expect(await store.remove(removal, { ...context, userId: "other-user" })).toEqual({
+        removed: false,
+      });
+      await store.commit(request("remove.md", "newer"), context);
+      await expect(store.remove(removal, context)).rejects.toThrow("Shared memory changed");
+      const live = await document("remove.md");
+      expect(live.revisions).toHaveLength(2);
+      expect(await store.remove({ ...removal, expectedRevision: live.revision }, context)).toEqual({
+        removed: true,
+      });
+      expect(await prisma.memoryRevision.count({ where: { documentId: first.id } })).toBe(0);
+      const recreated = await store.commit(request("remove.md", "replacement"), context);
+      expect(await store.remove({ ...removal, expectedRevision: undefined }, context)).toEqual({
+        removed: false,
+      });
+      expect((await document("remove.md")).id).toBe(recreated.id);
+    }));
+
   it.each(["user", "bot"] as const)(
     "retries overlapping %s saves with fresh revisions and matching history",
     (scope) =>

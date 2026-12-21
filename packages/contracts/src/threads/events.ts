@@ -1,4 +1,5 @@
 import * as z from "zod";
+
 import { Id } from "../ids.js";
 
 export const ProductEventType = z.enum([
@@ -23,6 +24,7 @@ export const ProductEventType = z.enum([
   "run.failed",
   "run.cancelled",
   "computer.status",
+  "computer.capabilities",
   "computer.takeover.requested",
   "computer.takeover.granted",
   "computer.takeover.released",
@@ -50,6 +52,7 @@ export const ProductEventType = z.enum([
   /** Liveness only: never persisted, never applied to a snapshot, always seq 0. */
   "heartbeat",
 ]);
+
 export type ProductEventType = z.infer<typeof ProductEventType>;
 
 /** Coarse live run state. Never accepts provider reasoning content or partial messages. */
@@ -61,7 +64,9 @@ export const ThreadActivityPayloadSchema = z
 
 /** Distinguish this live lifecycle subtype from unrelated thread metadata. */
 export function hasThinkingActivityMarker(payload: Record<string, unknown>): payload is {
-  activity: { thinking: unknown };
+  activity: {
+    thinking: unknown;
+  };
 } {
   const activity = payload.activity;
   return activity !== null && typeof activity === "object" && "thinking" in activity;
@@ -85,4 +90,5 @@ export const ProductEventSchema = z
       ctx.addIssue({ code: "custom", path: ["payload"], message: "Invalid run activity" });
     }
   });
+
 export type ProductEvent = z.infer<typeof ProductEventSchema>;

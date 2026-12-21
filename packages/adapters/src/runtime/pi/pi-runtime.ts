@@ -48,6 +48,7 @@ import { runToolCallIds, uniqueToolCallIdStream } from "../../runs/turn/tool-cal
 import type { ComputerModeCheckpoint } from "../../runs/turn/turn-checkpoint.js";
 import {
   restoreTurnCheckpoint,
+  sameModelIdentity,
   serializeTurnCheckpoint,
   unresolvedTurnCheckpointCalls,
   withoutSavedMeetingResult,
@@ -266,6 +267,15 @@ export class PiAgentRuntime implements AgentRuntime {
           const pinned = await restoreComputerModels(request, savedMode);
           request = { ...request, model: pinned.main, computerModel: pinned.computer };
         }
+        const pinnedMain = savedMode?.main ?? saved?.selection;
+        if (pinnedMain && !sameModelIdentity(pinnedMain, computerSelection(request.model)))
+          throw new Error("Pinned turn model is unavailable");
+        if (
+          savedMode &&
+          (!request.computerModel ||
+            !sameModelIdentity(savedMode.computer, computerSelection(request.computerModel)))
+        )
+          throw new Error("Pinned computer mode model is unavailable");
         const selectedModel = resolveRuntimeModel(request.model);
         if (!selectedModel.model) {
           queue.push({
@@ -555,7 +565,14 @@ export class PiAgentRuntime implements AgentRuntime {
             ...withLeadingUser(contextPolicyFor(target).prepareContext(ctx, target.model)),
           }),
           onSwitch: async (target) => {
-            await request.onModelChange?.(target.config.provider, target.config.id);
+            if (target.config.connectionId)
+              await request.onModelChange?.(
+                target.config.provider,
+                target.config.id,
+                false,
+                target.config.connectionId,
+              );
+            else await request.onModelChange?.(target.config.provider, target.config.id);
             activeStreamTarget = target;
             contextPolicy = contextPolicyFor(target);
             host.activeModel = target;

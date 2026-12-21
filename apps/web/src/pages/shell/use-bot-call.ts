@@ -15,7 +15,7 @@ export function useBotCall({
   /** Calls a bot, or opens voice settings first when no voice is connected. */
   function callBot(bot: Bot) {
     if (!phoneCallsEnabled) return;
-    if (!voiceStatus?.ready) {
+    if (!voiceStatus?.ready && !voiceStatus?.live) {
       openVoiceSettings();
       return;
     }
@@ -25,6 +25,7 @@ export function useBotCall({
       botColor: bot.color,
       botAvatarSet: bot.avatarSet,
       transcribe: voiceStatus ? Boolean(voiceStatus.transcribe) : undefined,
+      live: voiceStatus?.live,
     });
   }
   /** Returns to the call with this bot when there is one, or starts it. */

@@ -300,6 +300,15 @@ describe("OpenAI-compatible model probes", () => {
     expect(response).toEqual({ models: ["test-model"] });
   });
 
+  it("probes a new connection without reading a saved key at the same endpoint", async () => {
+    const { client, fetch, findCredentials, load } = fixture();
+    await client.models.probeOpenAiCompatible({ baseUrl, credentialId: null });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).has("authorization")).toBe(false);
+    expect(findCredentials).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it("never uses another user's credential id for probe secrets", async () => {
     const { client, fetch, credentials, load } = fixture();
     credentials.push({

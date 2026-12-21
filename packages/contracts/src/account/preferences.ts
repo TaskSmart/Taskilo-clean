@@ -65,4 +65,7 @@ export const AppLocaleSchema = z.enum([
   "ja",
   "pl",
   "th",
+  "am",
 ]);
+
+export type AvatarStyle = z.infer<typeof AvatarStyleSchema>;

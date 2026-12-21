@@ -1,18 +1,26 @@
 // @vitest-environment jsdom
-
 import { i18n } from "@lingui/core";
+
 import { deferred, flush } from "@rakazo/core/test-async";
+
 import type * as UiWeb from "@rakazo/ui-web";
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+// @vitest-environment jsdom
 import type { ComponentProps, ReactNode } from "react";
+
 import { act } from "react";
+
 import { createRoot } from "react-dom/client";
+
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 type UiWebModule = typeof UiWeb;
 
 /** Provider rows end with their "Connect" action; models show their name alone. */
 const optionName = (entry: Element) => entry.textContent?.replace(/Connect$/, "");
+
 const models = vi.hoisted(() => ({
   list: vi.fn(),
   role: vi.fn(),
@@ -54,10 +62,12 @@ vi.mock("../../lib/query/rpc", () => {
     createSpaceRpc: () => rpc,
   };
 });
+
 vi.mock("../../lib/models/localized-provider-hint", () => ({
   localizedProviderHint: () => "API key",
   providerRowHint: () => null,
 }));
+
 vi.mock("@lingui/react/macro", () => {
   const t = (parts: TemplateStringsArray, ...values: unknown[]) =>
     parts.reduce(
@@ -71,6 +81,7 @@ vi.mock("@lingui/react/macro", () => {
       (value === 1 ? one : other).replace("#", String(value)),
   };
 });
+
 vi.mock("@rakazo/ui-web", async (importOriginal) => {
   const actual = await importOriginal<UiWebModule>();
   const Pass = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
@@ -108,7 +119,10 @@ vi.mock("@rakazo/ui-web", async (importOriginal) => {
       variant: _variant,
       size: _size,
       ...props
-    }: ComponentProps<"button"> & { variant?: string; size?: string }) => (
+    }: ComponentProps<"button"> & {
+      variant?: string;
+      size?: string;
+    }) => (
       <button type="button" disabled={disabled} onClick={onClick} {...props}>
         {children}
       </button>
@@ -128,9 +142,11 @@ vi.mock("@rakazo/ui-web", async (importOriginal) => {
 });
 
 import { rpc } from "../../lib/query/rpc";
+
 import { ModelSettingsOverlay } from "./ModelSettingsOverlay";
 
 const STORED_PLACEHOLDER = "Paste a replacement key";
+
 const deepseekEntry = {
   provider: "deepseek",
   providerName: "DeepSeek",
@@ -140,6 +156,7 @@ const deepseekEntry = {
   auth: "api-key" as const,
   authHint: "API key",
 };
+
 const openrouterEntry = {
   provider: "openrouter",
   providerName: "OpenRouter",
@@ -149,6 +166,7 @@ const openrouterEntry = {
   auth: "api-key" as const,
   authHint: "API key",
 };
+
 const compatibleEntry = {
   provider: "openai-compatible",
   providerName: "OpenAI-compatible",
@@ -160,6 +178,7 @@ const compatibleEntry = {
   placeholder: true,
   endpointPresets: [{ name: "Ollama Cloud", baseUrl: "https://ollama.com/v1" }],
 };
+
 const deepseekCredential = {
   id: "cred-deepseek",
   provider: "deepseek",
@@ -178,6 +197,7 @@ function account(provider: string, modelId: string) {
     isDeploymentOwner: false,
     isAdmin: false,
     needsModel: false,
+    canManageModelCredentials: true,
     defaultProvider: provider,
     defaultModel: modelId,
     hostCredentialProvider: null,
@@ -345,6 +365,7 @@ async function renderSettings(
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -353,28 +374,41 @@ beforeEach(() => {
       disconnect() {}
     },
   );
+
   Element.prototype.scrollIntoView = () => undefined;
+
   i18n.loadAndActivate({ locale: "en", messages: {} });
+
   vi.mocked(rpc.me).mockResolvedValue(account("deepseek", "deepseek-chat"));
+
   models.list.mockResolvedValue([deepseekEntry]);
+
   models.credentials.mockResolvedValue([]);
+
   const noMedia = { options: [], selected: null };
+
   models.media.mockResolvedValue({ image: noMedia, video: noMedia });
+
   autoReview.get.mockResolvedValue({
     mode: "ask",
     enabled: false,
     skipApprovals: false,
     checkerAvailable: true,
   });
+
   models.connect.mockResolvedValue({});
+
   models.disconnect.mockResolvedValue(undefined);
+
   models.disconnectPreview.mockResolvedValue({
     mainModel: false,
     otherChoice: false,
     usedBy: [],
     usedByTotal: 0,
   });
+
   models.forRole.mockImplementation(() => models.list());
+
   models.setRole.mockImplementation(
     async ({ role: _role, expectedUserId: _user, ...patch }: Record<string, unknown>) => ({
       primary: null,
@@ -382,15 +416,18 @@ beforeEach(() => {
       ...patch,
     }),
   );
+
   // The main role's first slot is the space default once its provider is connected.
   models.role.mockImplementation(async ({ role }: { role: string }) => {
     if (role !== "main") return { primary: null, backups: [] };
     const [me, credentials] = await Promise.all([rpc.me(), models.credentials()]);
     const connected =
       !me.needsModel &&
-      (credentials as { provider: string }[]).some(
-        (entry) => entry.provider === me.defaultProvider,
-      );
+      (
+        credentials as {
+          provider: string;
+        }[]
+      ).some((entry) => entry.provider === me.defaultProvider);
     return {
       primary: connected ? { provider: me.defaultProvider, modelId: me.defaultModel } : null,
       backups: [],
@@ -411,7 +448,6 @@ it("reopens on cached models without a spinner and refreshes them behind it", as
   const first = await renderSettings(true, queryClient);
   expect(first.container.querySelector('[data-testid="model-role-row-1"]')).not.toBeNull();
   await first.unmount();
-
   const hold = new Promise<never>(() => undefined);
   models.list.mockReturnValue(hold);
   models.role.mockReturnValue(hold);
@@ -430,9 +466,19 @@ it("reopens on cached models without a spinner and refreshes them behind it", as
 });
 
 it("shows a stored BYOK key when provider settings reopen", async () => {
-  models.credentials.mockResolvedValue([deepseekCredential]);
+  models.credentials.mockResolvedValue([
+    {
+      id: "cred-deepseek",
+      provider: "deepseek",
+      label: "DeepSeek",
+      hasKey: true,
+      isDefault: true,
+      modelId: "deepseek-chat",
+    },
+  ]);
 
   const view = await renderSettings();
+
   try {
     expect(view.container.querySelector("#model-api-key")).toBeNull();
     await manage();
@@ -443,14 +489,11 @@ it("shows a stored BYOK key when provider settings reopen", async () => {
     expect(input.type).toBe("password");
     expect(view.container.textContent).not.toContain("sk-");
     expect(buttons(view.container, "Replace API key")[0]?.disabled).toBe(true);
-
     await typeInto(input, "sk-replacement-key");
     expect(keyField(view.container).value).toBe("sk-replacement-key");
-
     await typeInto(keyField(view.container), "");
     expect(keyField(view.container).value).toBe("");
     expect(keyField(view.container).placeholder).toBe(STORED_PLACEHOLDER);
-
     await typeInto(keyField(view.container), "sk-replacement-key");
     await click(buttons(view.container, "Replace API key")[0]);
     expect(models.connect).toHaveBeenCalledWith(
@@ -460,7 +503,6 @@ it("shows a stored BYOK key when provider settings reopen", async () => {
     expect(titles(view.container)).toEqual(["DeepSeek"]);
     expect(keyField(view.container).value).toBe("");
     expect(keyField(view.container).placeholder).toBe(STORED_PLACEHOLDER);
-
     models.credentials.mockResolvedValue([]);
     await confirmDisconnect(view.container);
     expect(models.disconnect).toHaveBeenCalledWith({
@@ -468,7 +510,6 @@ it("shows a stored BYOK key when provider settings reopen", async () => {
       credentialId: "cred-deepseek",
     });
     expect(view.container.querySelector("#model-api-key")).toBeNull();
-
     await pick("Change Main model", "DeepSeek");
     expect(titles(view.container)).toEqual(["Connect DeepSeek"]);
     expect(keyField(view.container).value).toBe("");
@@ -488,9 +529,8 @@ function labeled(container: HTMLElement, text: string) {
 }
 
 it("offers no model settings for a model the catalog describes", async () => {
-  models.list.mockResolvedValue([{ ...deepseekEntry, contextWindow: 128_000, maxTokens: 8_000 }]);
+  models.list.mockResolvedValue([{ ...deepseekEntry, contextWindow: 128000, maxTokens: 8000 }]);
   models.credentials.mockResolvedValue([deepseekCredential]);
-
   const view = await renderSettings();
   try {
     await rowMenu("Manage provider");
@@ -544,7 +584,6 @@ it("resets a customized model to its defaults", async () => {
   models.saveModelSettings
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValue({ ok: true });
-
   const view = await renderSettings();
   try {
     await rowMenu("Manage model");
@@ -574,7 +613,6 @@ it("lets a model the catalog cannot describe read images and think", async () =>
   models.list.mockResolvedValue([compatibleEntry]);
   models.credentials.mockResolvedValue([compatibleCredential]);
   models.saveModelSettings.mockResolvedValue({ ok: true });
-
   const view = await renderSettings();
   try {
     await rowMenu("Manage model");
@@ -596,7 +634,6 @@ it("lets a model the catalog cannot describe read images and think", async () =>
 it("renaming a connection keeps unsaved form fields", async () => {
   models.credentials.mockResolvedValue([deepseekCredential]);
   models.rename.mockResolvedValue(undefined);
-
   const view = await renderSettings();
   try {
     await manage();
@@ -635,6 +672,44 @@ it("leaves the key field empty until a key is saved", async () => {
   }
 });
 
+it("shows the active model only once a model is connected", async () => {
+  vi.mocked(rpc.me).mockResolvedValue({
+    ...account("deepseek", "deepseek-chat"),
+    needsModel: true,
+  });
+  const view = await renderSettings();
+  try {
+    expect(view.container.textContent).not.toContain("Main model");
+  } finally {
+    await view.unmount();
+  }
+  vi.mocked(rpc.me).mockResolvedValue(account("deepseek", "deepseek-chat"));
+  models.credentials.mockResolvedValue([deepseekCredential]);
+  const connected = await renderSettings();
+  try {
+    expect(connected.container.textContent).toContain("Main model");
+    expect(connected.container.textContent).toContain("DeepSeek Chat");
+  } finally {
+    await connected.unmount();
+  }
+});
+
+it("hides provider credentials when model access is managed by Taskilo", async () => {
+  vi.mocked(rpc.me).mockResolvedValue({
+    ...account("deepseek", "deepseek-chat"),
+    canManageModelCredentials: false,
+  });
+  const view = await renderSettings();
+  try {
+    expect(view.container.textContent).toContain("Your administrator manages model access");
+    expect(view.container.textContent).toContain("No API key is required");
+    expect(view.container.textContent).not.toContain("Providers");
+    expect(view.container.querySelector("#model-api-key")).toBeNull();
+  } finally {
+    await view.unmount();
+  }
+});
+
 it("shows just the connection action when no model is available", async () => {
   vi.mocked(rpc.me).mockResolvedValue({
     ...account("deepseek", "deepseek-chat"),
@@ -651,7 +726,6 @@ it("shows just the connection action when no model is available", async () => {
   } finally {
     await view.unmount();
   }
-
   vi.mocked(rpc.me).mockResolvedValue(account("deepseek", "deepseek-chat"));
   models.credentials.mockResolvedValue([deepseekCredential]);
   const connected = await renderSettings();
@@ -870,7 +944,6 @@ it("shows Cloudflare account and gateway fields for a new and a saved connection
   vi.mocked(rpc.me).mockResolvedValue(account(entry.provider, entry.id));
   models.list.mockResolvedValue([entry]);
   models.credentials.mockResolvedValue([]);
-
   const fresh = await renderSettings();
   try {
     await pick("Change Main model", "Cloudflare AI Gateway");
@@ -885,7 +958,6 @@ it("shows Cloudflare account and gateway fields for a new and a saved connection
   } finally {
     await fresh.unmount();
   }
-
   models.credentials.mockResolvedValue([
     {
       id: "cred-cf",
@@ -937,7 +1009,6 @@ it("offers zero data retention only where the provider supports it and saves it 
   models.list.mockResolvedValue([entry, plain]);
   models.credentials.mockResolvedValue([credential]);
   models.connect.mockResolvedValue({ ...credential, zeroDataRetention: true });
-
   const view = await renderSettings();
   try {
     await manage();
@@ -958,7 +1029,6 @@ it("offers zero data retention only where the provider supports it and saves it 
   } finally {
     await view.unmount();
   }
-
   models.credentials.mockResolvedValue([{ ...credential, zeroDataRetention: true }]);
   const saved = await renderSettings();
   try {
@@ -973,7 +1043,6 @@ it("offers zero data retention only where the provider supports it and saves it 
   } finally {
     await saved.unmount();
   }
-
   vi.mocked(rpc.me).mockResolvedValue(account(plain.provider, plain.id));
   models.credentials.mockResolvedValue([{ ...credential, provider: plain.provider }]);
   const unsupported = await renderSettings();
@@ -999,7 +1068,6 @@ it("shows a stored OpenAI-compatible key and stays empty when none is saved", as
       modelId: "deepseek-chat",
     },
   ]);
-
   const stored = await renderSettings();
   try {
     await manage();
@@ -1009,7 +1077,6 @@ it("shows a stored OpenAI-compatible key and stays empty when none is saved", as
   } finally {
     await stored.unmount();
   }
-
   models.credentials.mockResolvedValue([
     {
       id: "cred-compatible",
@@ -1032,6 +1099,144 @@ it("shows a stored OpenAI-compatible key and stays empty when none is saved", as
   }
 });
 
+function setupHeaderConnection() {
+  vi.mocked(rpc.me).mockResolvedValue(account("openai-compatible", "fixture"));
+  models.list.mockResolvedValue([compatibleEntry]);
+  models.credentials.mockResolvedValue([
+    {
+      id: "cred-compatible",
+      provider: "openai-compatible",
+      label: "Fixture",
+      hasKey: true,
+      isDefault: true,
+      baseUrl: "https://models.example.test/v1",
+      modelId: "fixture",
+      headerNames: ["x-subscription"],
+    },
+  ]);
+  models.probeOpenAiCompatible.mockResolvedValue({ models: ["fixture"] });
+}
+
+function field(container: HTMLElement, label: string) {
+  const found = container.querySelector(`input[aria-label="${label}"]`);
+  if (!(found instanceof HTMLInputElement)) throw new Error(`Missing field: ${label}`);
+  return found;
+}
+
+it("shows saved header names, masks replacement values and sends edits to probes and saves", async () => {
+  setupHeaderConnection();
+  const view = await renderSettings();
+  try {
+    await manage();
+    expect(field(view.container, "Header name").value).toBe("x-subscription");
+    expect(field(view.container, "Header value").value).toBe("");
+    const value = field(view.container, "Header value");
+    expect(value.type).toBe("password");
+    await typeInto(value, "fake-subscription-secret");
+    await act(async () =>
+      vi.waitFor(() => expect(models.probeOpenAiCompatible).toHaveBeenCalled()),
+    );
+    expect(models.probeOpenAiCompatible).toHaveBeenLastCalledWith(
+      expect.objectContaining({ headers: { "x-subscription": "fake-subscription-secret" } }),
+    );
+    await act(async () => buttons(view.container, "Save")[0]?.click());
+    expect(models.connect).toHaveBeenLastCalledWith(
+      expect.objectContaining({ headers: { "x-subscription": "fake-subscription-secret" } }),
+    );
+    expect(field(view.container, "Header value").value).toBe("");
+    expect(view.container.textContent).not.toContain("fake-subscription-secret");
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("blocks reserved headers before any network call and supports explicit clearing", async () => {
+  setupHeaderConnection();
+  const view = await renderSettings();
+  try {
+    await manage();
+    await typeInto(field(view.container, "Header name"), "Authorization");
+    await typeInto(field(view.container, "Header value"), "fake-subscription-secret");
+    await click(buttons(view.container, "Save")[0]);
+    expect(models.connect).not.toHaveBeenCalled();
+    expect(models.probeOpenAiCompatible).not.toHaveBeenCalled();
+    expect(buttons(view.container, "Save")[0]?.disabled).toBe(true);
+    await click(view.container.querySelector('button[aria-label="Remove header"]'));
+    await act(async () =>
+      vi.waitFor(() => expect(models.probeOpenAiCompatible).toHaveBeenCalled()),
+    );
+    expect(models.probeOpenAiCompatible).toHaveBeenLastCalledWith(
+      expect.objectContaining({ headers: {} }),
+    );
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("discards header drafts and saved names when the endpoint changes", async () => {
+  setupHeaderConnection();
+  const view = await renderSettings();
+  try {
+    await manage();
+    await typeInto(field(view.container, "Header value"), "fake-subscription-secret");
+    await typeInto(
+      field(view.container, "OpenAI-compatible server URL"),
+      "https://other.example.test/v1",
+    );
+    expect(view.container.textContent).not.toContain("x-subscription");
+    expect(view.container.querySelector('input[aria-label="Header value"]')).toBeNull();
+    await act(async () =>
+      vi.waitFor(() => expect(models.probeOpenAiCompatible).toHaveBeenCalled()),
+    );
+    expect(models.probeOpenAiCompatible).toHaveBeenLastCalledWith(
+      expect.objectContaining({ baseUrl: "https://other.example.test/v1" }),
+    );
+    expect(models.probeOpenAiCompatible.mock.calls.at(-1)?.[0].headers).toBeUndefined();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("ignores a probe response after headers change", async () => {
+  setupHeaderConnection();
+  let resolve!: (result: { models: string[] }) => void;
+  models.probeOpenAiCompatible.mockImplementationOnce(() => {
+    const pendingResult = deferred<{ models: string[] }>();
+    resolve = pendingResult.resolve;
+    return pendingResult.promise;
+  });
+  const view = await renderSettings();
+  try {
+    await manage();
+    await act(async () =>
+      vi.waitFor(() => expect(models.probeOpenAiCompatible).toHaveBeenCalled()),
+    );
+    await typeInto(field(view.container, "Header value"), "fake-new-value");
+    await act(async () => resolve({ models: ["stale-model"] }));
+    expect(view.container.textContent).not.toContain("stale-model");
+    expect(view.container.textContent).not.toMatch(/Found 1 model/);
+  } finally {
+    await view.unmount();
+  }
+});
+
+function setupEnabledConnection() {
+  setupHeaderConnection();
+  models.credentials.mockResolvedValue([
+    {
+      id: "cred-compatible",
+      provider: "openai-compatible",
+      label: "Fixture",
+      hasKey: true,
+      isDefault: true,
+      baseUrl: "https://models.example.test/v1",
+      modelId: "fixture",
+      enabledModelIds: ["fixture", "second"],
+    },
+  ]);
+  models.probeOpenAiCompatible.mockResolvedValue({ models: ["fixture", "second", "third"] });
+}
+
 /**
  * Accessible name per accname: aria-labelledby wins, and a labelling element's
  * text includes the control's own aria-label when the control sits inside it.
@@ -1049,23 +1254,188 @@ function accessibleName(element: Element) {
     .join(" ");
 }
 
-/** The checkbox whose accessible name is exactly `id`. */
 function modelCheckbox(container: HTMLElement, id: string) {
-  const found = [...container.querySelectorAll("[role='checkbox']")].find(
-    (entry) => accessibleName(entry) === id,
+  const label = [...container.querySelectorAll("label")].find(
+    (entry) => entry.textContent?.trim() === id,
   );
-  if (!(found instanceof HTMLElement)) throw new Error(`Missing model checkbox: ${id}`);
-  return {
-    element: found,
-    get checked() {
-      return found.getAttribute("aria-checked") === "true";
-    },
-    get disabled() {
-      return found.getAttribute("aria-disabled") === "true" || found.hasAttribute("data-disabled");
-    },
-    click: () => found.click(),
-  };
+  const input = label?.querySelector('input[type="checkbox"]');
+  if (!(input instanceof HTMLInputElement)) throw new Error(`Missing model checkbox: ${id}`);
+  return input;
 }
+
+it("shows saved enabled models before discovery and sends selected extras on save", async () => {
+  setupEnabledConnection();
+  const view = await renderSettings();
+  try {
+    await manage();
+    expect(modelCheckbox(view.container, "fixture").disabled).toBe(true);
+    expect(modelCheckbox(view.container, "fixture").checked).toBe(true);
+    expect(modelCheckbox(view.container, "second").checked).toBe(true);
+    expect(models.probeOpenAiCompatible).not.toHaveBeenCalled();
+    await act(async () =>
+      vi.waitFor(() => expect(models.probeOpenAiCompatible).toHaveBeenCalled()),
+    );
+    expect(modelCheckbox(view.container, "third").checked).toBe(false);
+    await click(modelCheckbox(view.container, "third"));
+    await act(async () => buttons(view.container, "Save")[0]?.click());
+    expect(models.connect).toHaveBeenLastCalledWith(
+      expect.objectContaining({ modelId: "fixture", enabledModelIds: ["second", "third"] }),
+    );
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("can clear extra enabled models while retaining the default", async () => {
+  setupEnabledConnection();
+  const view = await renderSettings();
+  try {
+    await manage();
+    await act(async () => modelCheckbox(view.container, "second").click());
+    await act(async () => buttons(view.container, "Save")[0]?.click());
+    expect(models.connect).toHaveBeenLastCalledWith(
+      expect.objectContaining({ modelId: "fixture", enabledModelIds: [] }),
+    );
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("preserves ticks for normalized URL edits and clears them for another endpoint", async () => {
+  setupEnabledConnection();
+  const view = await renderSettings();
+  try {
+    await manage();
+    await typeInto(
+      field(view.container, "OpenAI-compatible server URL"),
+      "https://models.example.test/v1/",
+    );
+    expect(modelCheckbox(view.container, "second").checked).toBe(true);
+    await typeInto(
+      field(view.container, "OpenAI-compatible server URL"),
+      "https://other.example.test/v1",
+    );
+    expect(
+      [...view.container.querySelectorAll("label")].filter(
+        (label) => label.textContent?.trim() === "second",
+      ),
+    ).toHaveLength(0);
+    await act(async () => buttons(view.container, "Save")[0]?.click());
+    expect(models.connect).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabledModelIds: [], baseUrl: "https://other.example.test/v1" }),
+    );
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("switches endpoints by exact connection and clears secrets when creating another", async () => {
+  setupEnabledConnection();
+  models.credentials.mockResolvedValue([
+    {
+      id: "work",
+      provider: "openai-compatible",
+      label: "Work",
+      hasKey: true,
+      isDefault: true,
+      baseUrl: "https://work.example.test/v1",
+      modelId: "fixture",
+      enabledModelIds: ["fixture"],
+      headerNames: ["x-work"],
+    },
+    {
+      id: "home",
+      provider: "openai-compatible",
+      label: "Home",
+      hasKey: true,
+      isDefault: false,
+      baseUrl: "https://home.example.test/v1",
+      modelId: "fixture",
+      enabledModelIds: ["fixture"],
+      headerNames: ["x-home"],
+    },
+  ]);
+  const view = await renderSettings();
+  try {
+    await openProvider("OpenAI-compatible (Home)");
+    expect(field(view.container, "OpenAI-compatible server URL").value).toBe(
+      "https://home.example.test/v1",
+    );
+    await act(async () =>
+      vi.waitFor(() => expect(models.probeOpenAiCompatible).toHaveBeenCalled()),
+    );
+    expect(models.probeOpenAiCompatible).toHaveBeenLastCalledWith(
+      expect.objectContaining({ credentialId: "home" }),
+    );
+    await typeInto(compatibleKeyField(view.container), "fake-unsaved-key");
+    await click(view.container.querySelector('button[aria-label="Back"]'));
+    await click(buttons(providersSection() as HTMLElement, "Add provider")[0]);
+    await choose("OpenAI-compatible");
+    expect(compatibleKeyField(view.container).value).toBe("");
+    expect(field(view.container, "OpenAI-compatible server URL").value).toBe("");
+    expect(view.container.textContent).not.toContain("x-home");
+    await typeInto(
+      field(view.container, "OpenAI-compatible server URL"),
+      "https://new.example.test/v1",
+    );
+    await act(async () =>
+      vi.waitFor(() =>
+        expect(models.probeOpenAiCompatible).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            baseUrl: "https://new.example.test/v1",
+            credentialId: null,
+            apiKey: undefined,
+            headers: undefined,
+          }),
+        ),
+      ),
+    );
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("renames only the selected connection without submitting credentials", async () => {
+  setupEnabledConnection();
+  models.rename.mockResolvedValue({ ok: true });
+  const view = await renderSettings();
+  try {
+    await manage();
+    const name = await renameField(view.container);
+    await typeInto(name, "New name");
+    await act(async () => name.form?.requestSubmit());
+    expect(models.rename).toHaveBeenLastCalledWith({
+      credentialId: "cred-compatible",
+      label: "New name",
+    });
+    expect(models.connect).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("sends the selected protocol to discovery and saves", async () => {
+  setupHeaderConnection();
+  const view = await renderSettings();
+  try {
+    await manage();
+    expect(protocolField(view.container).textContent).toBe("Chat Completions");
+    await click(protocolField(view.container));
+    await choose("Anthropic Messages");
+    await act(async () =>
+      vi.waitFor(() => expect(models.probeOpenAiCompatible).toHaveBeenCalled()),
+    );
+    expect(models.probeOpenAiCompatible).toHaveBeenLastCalledWith(
+      expect.objectContaining({ apiProtocol: "anthropic-messages" }),
+    );
+    await act(async () => buttons(view.container, "Save")[0]?.click());
+    expect(models.connect).toHaveBeenLastCalledWith(
+      expect.objectContaining({ apiProtocol: "anthropic-messages" }),
+    );
+  } finally {
+    await view.unmount();
+  }
+});
 
 const compatibleCredential = {
   id: "cred-compatible",
@@ -1326,7 +1696,6 @@ it("offers the three wire protocols only on a custom endpoint, keeping the saved
   } finally {
     await view.unmount();
   }
-
   // A catalog provider's connection has no protocol choice.
   vi.mocked(rpc.me).mockResolvedValue(account("deepseek", "deepseek-chat"));
   models.list.mockResolvedValue([deepseekEntry]);
@@ -1831,7 +2200,6 @@ it("replaces one connection's key and disconnects only that connection", async (
         credentialId: "cred-deepseek-work",
       }),
     );
-
     await confirmDisconnect(view.container);
     expect(models.disconnect).toHaveBeenCalledWith({
       provider: "deepseek",
@@ -1891,7 +2259,9 @@ it("renames a connection", async () => {
 });
 
 it("renames once, holds Save meanwhile, then reads the connections again", async () => {
-  const renaming = deferred<{ ok: true }>();
+  const renaming = deferred<{
+    ok: true;
+  }>();
   models.rename.mockReturnValue(renaming.promise);
   models.credentials.mockResolvedValue([deepseekCredential, workCredential]);
   const view = await renderSettings();
@@ -1907,7 +2277,6 @@ it("renames once, holds Save meanwhile, then reads the connections again", async
     expect(models.rename).toHaveBeenCalledTimes(1);
     expect(save()?.disabled).toBe(true);
     expect(save()?.textContent).toBe("Saving…");
-
     const reads = models.credentials.mock.calls.length;
     models.credentials.mockResolvedValue([
       deepseekCredential,
@@ -1949,7 +2318,6 @@ it("shows what a disconnect left, not a read sent before it", async () => {
   const queryClient = testQueryClient();
   const first = await renderSettings(true, queryClient);
   await first.unmount();
-
   // The revisit's background read still lists Work when the disconnect lands.
   let releaseStale: () => void = () => undefined;
   models.credentials
@@ -2085,8 +2453,9 @@ it("shows localized errorText guidance instead of raw error.message when saving 
 
   const view = await renderSettings();
   try {
-    const imageSection = view.container.querySelector('[data-testid="model-role-image"]');
-    expect(imageSection).not.toBeNull();
+    const imageSection = await vi.waitUntil(() =>
+      view.container.querySelector('[data-testid="model-role-image"]'),
+    );
     await click(imageSection!.querySelector('button[aria-label="Change Image model"]'));
     await choose("Image Two");
     await act(flush);

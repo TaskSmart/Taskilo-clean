@@ -34,11 +34,11 @@ async function compatibleModelPins(
       Promise.all([
         deps.prisma.bot.findMany({
           where: { ...where, archivedAt: null, modelProvider: provider },
-          select: { ...pin, name: true },
+          select: { ...pin, name: true, modelCredentialId: true },
         }),
         deps.prisma.routine.findMany({
           where: { ...where, modelProvider: provider, bot: { archivedAt: null } },
-          select: { ...pin, name: true },
+          select: { ...pin, name: true, modelCredentialId: true },
         }),
         deps.prisma.userModelRoleChoice.findMany({ where: { ...where, provider }, select: role }),
         deps.prisma.spaceModelRoleChoice.findMany({
@@ -52,7 +52,7 @@ async function compatibleModelPins(
       ]),
   );
   return {
-    named: [...bots, ...routines],
+    named: [...bots, ...routines].map((row) => ({ ...row, credentialId: row.modelCredentialId })),
     backups: [...accountRoles.map((row) => ({ ...row, spaceId: null })), ...spaceRoles],
   };
 }
@@ -217,10 +217,18 @@ export async function modelDisconnectPreview(
 export async function assertRoutineModel(
   deps: RouterDeps,
   actor: Actor,
-  model: { modelProvider?: string | null; modelId?: string | null },
+  model: {
+    modelProvider?: string | null;
+    modelId?: string | null;
+    modelCredentialId?: string | null;
+  },
   codexCatalog: CodexLiveCatalog,
 ) {
-  if (!model.modelProvider || !model.modelId) return;
+  if (!model.modelProvider || !model.modelId) {
+    if (model.modelCredentialId)
+      throw new ORPCError("BAD_REQUEST", { message: "Pick a model for this routine first" });
+    return;
+  }
   assertModelProviderAllowed(model.modelProvider);
   const message = await validateConnectedModelChoice(
     deps.prisma,
@@ -228,7 +236,7 @@ export async function assertRoutineModel(
     actor,
     model.modelProvider,
     model.modelId,
-    { codexCatalog },
+    { codexCatalog, credentialId: model.modelCredentialId ?? undefined },
   );
   if (message) throw new ORPCError("BAD_REQUEST", { message });
 }

@@ -1,42 +1,53 @@
 // @vitest-environment jsdom
-
 import { deferred, flush } from "@rakazo/core/test-async";
 import type { ReactNode } from "react";
-import { act } from "react";
-import type { Root } from "react-dom/client";
+import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { Alert } from "react-native";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import Server from "../../app/server";
+
 import type * as Endpoint from "../api/endpoint";
+
 import type * as ThreadFeedback from "../thread/send/thread-feedback";
+
 import { hasUnsentSends } from "../thread/send/thread-feedback";
 
 const server = vi.hoisted(() => ({
   base: "https://one.example.test",
   custom: false,
+  headers: {} as Record<string, string>,
+  back: vi.fn(),
   options: {} as Record<string, unknown>,
 }));
+
 const api = vi.hoisted(() => ({
   probe: vi.fn(),
   reset: vi.fn(),
   save: vi.fn(),
 }));
+
 const announce = vi.hoisted(() => vi.fn());
+
 const saved = vi.hoisted(() => ({
-  list: [] as Array<{ apiBase: string; headers: Record<string, string> }>,
+  list: [] as Array<{
+    apiBase: string;
+    headers: Record<string, string>;
+  }>,
   remove: vi.fn(),
 }));
 
 vi.mock("expo-router", () => ({
+  Redirect: () => null,
   Stack: {
     Screen: ({ options }: { options: Record<string, unknown> }) => {
       server.options = options;
       return null;
     },
   },
-  useRouter: () => ({ back: vi.fn(), canGoBack: () => false, replace: vi.fn() }),
+  useRouter: () => ({ canGoBack: () => true, back: server.back, replace: vi.fn() }),
 }));
+
 vi.mock("react-native", () => {
   const View = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
@@ -47,11 +58,13 @@ vi.mock("react-native", () => {
     StyleSheet: { create: <T,>(styles: T) => styles },
     Text: View,
     TextInput: ({
+      accessibilityLabel,
       editable,
       onChangeText,
       placeholder,
       value,
     }: {
+      accessibilityLabel?: string;
       editable?: boolean;
       onChangeText?: (value: string) => void;
       placeholder?: string;
@@ -59,6 +72,7 @@ vi.mock("react-native", () => {
     }) => (
       <input
         onChange={(event) => onChangeText?.(event.target.value)}
+        aria-label={accessibilityLabel}
         placeholder={placeholder}
         readOnly={editable === false}
         value={value}
@@ -67,14 +81,33 @@ vi.mock("react-native", () => {
     View,
   };
 });
+
 vi.mock("react-native-safe-area-context", () => ({
-  SafeAreaView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  SafeAreaView: ({ children }: { children: ReactNode }) => createElement("div", {}, children),
 }));
-vi.mock("../../components/integrations/header-rows-editor", () => ({
-  HeaderRowsEditor: () => null,
-}));
+
+vi.mock("../../components/native/native-symbol", () => ({ NativeSymbol: () => null }));
+
 vi.mock("../../components/settings/settings-group", () => ({
   SettingsGroup: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  SettingsInputRow: ({
+    accessibilityLabel,
+    secureTextEntry,
+    value,
+    onChangeText,
+  }: {
+    accessibilityLabel: string;
+    secureTextEntry?: boolean;
+    value: string;
+    onChangeText: (s: string) => void;
+  }) => (
+    <input
+      aria-label={accessibilityLabel}
+      type={secureTextEntry ? "password" : "text"}
+      value={value}
+      onChange={(event) => onChangeText(event.target.value)}
+    />
+  ),
   SettingsRow: ({
     title,
     onPress,
@@ -89,6 +122,7 @@ vi.mock("../../components/settings/settings-group", () => ({
     </button>
   ),
 }));
+
 // Shows the row's menu action as its own button, so a test can pick it.
 vi.mock("../../components/ui/long-press-menu", () => ({
   LongPressMenu: ({
@@ -97,7 +131,11 @@ vi.mock("../../components/ui/long-press-menu", () => ({
     title,
   }: {
     children: (onLongPress: undefined) => ReactNode;
-    onPressAction: (event: { nativeEvent: { event: string } }) => void;
+    onPressAction: (event: {
+      nativeEvent: {
+        event: string;
+      };
+    }) => void;
     title: string;
   }) => (
     <div>
@@ -109,6 +147,7 @@ vi.mock("../../components/ui/long-press-menu", () => ({
     </div>
   ),
 }));
+
 vi.mock("../../components/native/native-action-button", () => ({
   NativeActionButton: ({ label, onPress }: { label: string; onPress?: () => void }) => (
     <button onClick={onPress} type="button">
@@ -116,6 +155,7 @@ vi.mock("../../components/native/native-action-button", () => ({
     </button>
   ),
 }));
+
 // Plain markers, so the header actions can be called straight from the captured options.
 vi.mock("../../components/native/sheet-header", () => ({
   cancelHeaderOptions: (label: string, onPress: () => void) => ({ headerLeft: { label, onPress } }),
@@ -123,8 +163,16 @@ vi.mock("../../components/native/sheet-header", () => ({
     headerRight: { label, onPress, disabled },
   }),
 }));
-vi.mock("../api/api", () => ({ currentApiBase: () => server.base }));
+
+vi.mock("../api/api", async () => ({
+  ...(await import("../api/endpoint")),
+  saveApiBase: api.save,
+  resetApiBase: api.reset,
+  currentApiBase: () => server.base,
+}));
+
 vi.mock("../api/api-server", () => ({ resetApiBase: api.reset, saveApiBase: api.save }));
+
 vi.mock("../api/endpoint", async () => {
   const endpoint = await vi.importActual<typeof Endpoint>("../api/endpoint");
   return {
@@ -134,43 +182,114 @@ vi.mock("../api/endpoint", async () => {
     usesCustomApiBase: () => server.custom,
   };
 });
+
 vi.mock("../native/announce", () => ({ announceToScreenReader: announce }));
+
 vi.mock("../native/native", () => ({
+  useThemedStyles: () => ({}),
   useMobileTokens: () => ({}),
   useResolvedAppearance: () => "light",
 }));
+
 vi.mock("../api/saved-servers", () => ({
   removeSavedServer: saved.remove,
   savedServers: () => saved.list,
 }));
-vi.mock("../api/server-headers", () => ({ serverHeaders: () => ({}) }));
+
+vi.mock("../api/server-headers", () => ({ serverHeaders: () => server.headers }));
+
 vi.mock("../layout/side-insets", () => ({ useSideInsets: () => ({}) }));
+
 vi.mock("../api/user-error", () => ({ errorText: (_: unknown, fallback: string) => fallback }));
+
 vi.mock("../thread/send/unsent-sends", () => ({ unsentSendsRestored: vi.fn(async () => true) }));
+
 vi.mock("../thread/send/thread-feedback", async (importOriginal) => ({
   ...(await importOriginal<typeof ThreadFeedback>()),
   hasUnsentSends: vi.fn(() => false),
 }));
 
-let root: Root | undefined;
+let root: ReturnType<typeof createRoot>;
+
 let container: HTMLDivElement | undefined;
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
   vi.clearAllMocks();
+
+  server.headers = {};
+  server.options = {};
   server.custom = false;
+
   saved.list = [];
+
   saved.remove.mockResolvedValue(true);
+
   api.probe.mockImplementation(async (draft: string) => ({ ok: true, url: draft }));
+
   api.save.mockResolvedValue({ ok: true, url: "" });
+
   api.reset.mockResolvedValue({ ok: true, url: "" });
 });
 
-afterEach(() => {
-  act(() => root?.unmount());
+afterEach(async () => {
+  await act(async () => {
+    root.unmount();
+  });
   container?.remove();
-  root = undefined;
-  container = undefined;
   vi.unstubAllGlobals();
+});
+
+async function input(label: string, value: string) {
+  await act(async () => {
+    const element = document.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+it("keeps saved values masked and tests a replacement before persisting it", async () => {
+  server.headers = { "X-Access": "fake-saved-secret" };
+  await renderServer();
+  expect(document.querySelector("input[type=password]")).toBeNull();
+  expect(document.body.innerHTML).not.toContain("fake-saved-secret");
+  await pressButton("Replace headers");
+  await input("Header name", "X-New");
+  await input("Header value", "fake-new");
+  expect(document.querySelector<HTMLInputElement>('[aria-label="Header value"]')!.type).toBe(
+    "password",
+  );
+  await pressSave();
+  expect(api.probe).toHaveBeenCalledWith("https://one.example.test", expect.any(Function), {
+    "X-New": "fake-new",
+  });
+  expect(api.save).toHaveBeenCalledWith("https://one.example.test", { "X-New": "fake-new" });
+  expect(server.back).toHaveBeenCalledOnce();
+});
+
+it("does not carry saved or draft access credentials to a different origin", async () => {
+  server.headers = { "X-Access": "fake-saved-secret" };
+  await renderServer();
+  await pressButton("Replace headers");
+  await input("Header name", "X-New");
+  await input("Header value", "fake-new");
+  await input("Server address", "https://other.example.com");
+  expect(document.querySelector('[aria-label="Header value"]')).toBeNull();
+  await pressSave();
+  expect(api.probe).toHaveBeenCalledWith("https://other.example.com", expect.any(Function), {});
+  expect(api.save).toHaveBeenCalledWith("https://other.example.com", {});
+});
+
+it("keeps the saved profile when the connection check fails", async () => {
+  server.headers = { "X-Access": "fake-saved-secret" };
+  await renderServer();
+  api.probe.mockResolvedValue({ ok: false, error: "Could not reach that server" });
+  await pressSave();
+  expect(api.probe).toHaveBeenCalledWith(server.base, fetch, server.headers);
+  expect(api.save).not.toHaveBeenCalled();
+  expect(server.back).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain("Could not reach that server");
 });
 
 async function renderServer(draft?: string) {
@@ -192,7 +311,11 @@ async function editAddress(value: string) {
 }
 
 async function pressSave() {
-  const { headerRight } = server.options as { headerRight: { onPress: () => void } };
+  const { headerRight } = server.options as {
+    headerRight: {
+      onPress: () => void;
+    };
+  };
   await act(async () => headerRight.onPress());
 }
 
@@ -208,21 +331,21 @@ function alertButtons(index = 0) {
 }
 
 it("keeps the address read-only during a pending probe and accepts edits after it fails", async () => {
-  const checked = deferred<{ ok: false; error: string }>();
+  const checked = deferred<{
+    ok: false;
+    error: string;
+  }>();
   api.probe.mockReturnValueOnce(checked.promise);
   await renderServer("https://two.example.test");
   const address = container!.querySelector("input")!;
-
   expect(address.readOnly).toBe(false);
   await pressSave();
   expect(address.readOnly).toBe(true);
   expect(address.value).toBe("https://two.example.test");
-
   await act(async () => checked.resolve({ ok: false, error: "Could not reach this server" }));
   expect(api.save).not.toHaveBeenCalled();
   expect(container?.textContent).toContain("Could not reach this server");
   expect(address.readOnly).toBe(false);
-
   await editAddress("https://three.example.test");
   expect(address.value).toBe("https://three.example.test");
   await pressSave();
@@ -303,7 +426,6 @@ it("holds the save lock while the unsent-message confirmation is open", async ()
     expect(Alert.alert).toHaveBeenCalledOnce();
     const address = container!.querySelector("input")!;
     expect(address.readOnly).toBe(true);
-
     await act(async () => alertButtons()[0]!.onPress?.());
     expect(api.save).not.toHaveBeenCalled();
     expect(address.readOnly).toBe(false);

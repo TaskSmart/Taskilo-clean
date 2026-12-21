@@ -342,19 +342,17 @@ describe("links and legend", () => {
     const markup = html(
       <Legend names={["Daily visits", "7-day average", "Signups"]} comparison={[1]} />,
     );
-    const items = markup.match(/<li [\s\S]*?<\/li>/g)!;
-    expect(items.map((item) => item.replace(/<[^>]+>/g, ""))).toEqual([
+    const items = new DOMParser().parseFromString(markup, "text/html").querySelectorAll("li");
+    expect(Array.from(items, (item) => item.textContent)).toEqual([
       "Daily visits",
       "7-day average",
       "Signups",
     ]);
-    expect(items.map((item) => item.includes('stroke-dasharray="3 2"'))).toEqual([
-      false,
-      true,
-      false,
-    ]);
-    expect(items[1]).toContain("color:var(--rk-other)");
-    expect(items[2]).toContain("color:var(--rk-c3)");
+    expect(
+      Array.from(items, (item) => item.querySelector('[stroke-dasharray="3 2"]') !== null),
+    ).toEqual([false, true, false]);
+    expect(items[1]!.outerHTML).toContain("color:var(--rk-other)");
+    expect(items[2]!.outerHTML).toContain("color:var(--rk-c3)");
     expect(html(<Legend names={[]} />)).toBe("");
   });
 });

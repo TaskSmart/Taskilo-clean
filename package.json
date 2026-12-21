@@ -1,5 +1,5 @@
 {
-  "name": "rakazo",
+  "name": "taskilo",
   "private": true,
   "type": "module",
   "version": "0.1.0",
@@ -46,7 +46,8 @@
     "compose:up": "docker compose --env-file .env -f infra/compose/docker-compose.yml up --build",
     "compose:down": "docker compose --env-file .env -f infra/compose/docker-compose.yml down",
     "intl:extract": "lingui extract --clean",
-    "intl:compile": "lingui compile"
+    "intl:compile": "lingui compile",
+    "test:auth:server": "tsx packages/testkit/src/cli/auth-acceptance.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.6",
@@ -54,6 +55,7 @@
     "@lingui/conf": "6.12.0",
     "@lingui/format-po": "6.12.0",
     "@lingui/vite-plugin": "6.12.0",
+    "@rakazo/i18n": "workspace:*",
     "@types/node": "24.19.2",
     "cross-env": "10.1.0",
     "esbuild": "0.28.2",

@@ -1,6 +1,6 @@
 import { t } from "@lingui/core/macro";
 import type { ImperativeRouter, NativeStackNavigationOptions } from "expo-router";
-import { Pressable } from "react-native";
+import { Pressable, View } from "react-native";
 import { iosAtLeast } from "../../../lib/native/native-controls";
 import { NativeSymbol } from "../../native/native-symbol";
 
@@ -8,58 +8,99 @@ export function openInvite(router: ImperativeRouter) {
   router.push("/invite");
 }
 
+export function openBotMeetings(router: ImperativeRouter, botId: string) {
+  router.push({ pathname: "/meetings", params: { botId } });
+}
+
 /**
  * A chat header's right side: the group's settings button in a group, the invite gift in a bot
- * chat when the account can invite. The bot's own actions live in its profile, which the title
- * opens. The chat route declares it when the screen is created, so the title is centred against
- * it from the first frame; both use this one builder so the item never changes shape.
+ * chat when the account can invite, and Meetings in a bot chat. The chat route declares the
+ * actions when the screen is created so the title is centred from the first frame.
  */
 export function threadHeaderRight({
   inGroup,
   readOnly,
   color,
   onGroupSettings,
+  onToday,
+  onMeetings,
   onInvite,
 }: {
   inGroup: boolean;
   readOnly: boolean;
   color: string;
   onGroupSettings: () => void;
-  /** Opens the invite sheet; absent when the account cannot invite. */
+  onToday?: () => void;
+  onMeetings?: () => void;
   onInvite?: () => void;
 }): NativeStackNavigationOptions {
-  const label = inGroup ? t`Group settings` : t`Invite a friend`;
-  const onPress = inGroup ? onGroupSettings : onInvite;
+  const actions = inGroup
+    ? ([
+        {
+          label: t`Group settings`,
+          ios: "gearshape",
+          android: "settings-outline",
+          onPress: onGroupSettings,
+        },
+      ] as const)
+    : [
+        ...(onToday
+          ? ([
+              { label: t`Today`, ios: "calendar", android: "calendar-outline", onPress: onToday },
+            ] as const)
+          : []),
+        ...(onMeetings
+          ? ([
+              {
+                label: t`Meetings`,
+                ios: "video",
+                android: "videocam-outline",
+                onPress: onMeetings,
+              },
+            ] as const)
+          : []),
+        ...(onInvite
+          ? ([
+              {
+                label: t`Invite a friend`,
+                ios: "gift",
+                android: "gift-outline",
+                onPress: onInvite,
+              },
+            ] as const)
+          : []),
+      ];
   // Undefined, not an empty list, so an older iOS header keeps a Restore button set elsewhere.
-  if (readOnly || !onPress) return { headerRight: undefined, unstable_headerRightItems: undefined };
+  if (readOnly || !actions.length) {
+    return { headerRight: undefined, unstable_headerRightItems: undefined };
+  }
   return {
     ...(iosAtLeast(26)
       ? {
-          unstable_headerRightItems: () => [
-            {
+          unstable_headerRightItems: () =>
+            actions.map(({ label, ios, onPress }) => ({
               type: "button" as const,
               label,
               accessibilityLabel: label,
-              icon: { type: "sfSymbol" as const, name: inGroup ? "gearshape" : "gift" },
+              icon: { type: "sfSymbol" as const, name: ios },
               onPress,
-            },
-          ],
+            })),
         }
       : { unstable_headerRightItems: undefined }),
     headerRight: () => (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        hitSlop={8}
-        onPress={onPress}
-      >
-        <NativeSymbol
-          ios={inGroup ? "gearshape" : "gift"}
-          android={inGroup ? "settings-outline" : "gift-outline"}
-          size={21}
-          color={color}
-        />
-      </Pressable>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 18 }}>
+        {actions.map(({ label, ios, android, onPress }) => (
+          <Pressable
+            key={ios}
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            hitSlop={8}
+            onPress={onPress}
+          >
+            <NativeSymbol ios={ios} android={android} size={21} color={color} />
+          </Pressable>
+        ))}
+      </View>
     ),
   };
 }

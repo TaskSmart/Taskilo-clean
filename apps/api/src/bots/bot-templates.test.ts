@@ -1,8 +1,13 @@
 import type { ConnectionCatalogItem } from "@rakazo/contracts";
+
 import { AgentImportCreateInput } from "@rakazo/contracts";
+
 import { findBotTemplate } from "@rakazo/core";
+
 import { describe, expect, it } from "vitest";
+
 import { managedAppCatalog } from "../account/onboarding.js";
+
 import { templateAppCards } from "./bot-templates.js";
 
 const entry = (connectorId: string, slug: string, name: string, connected: boolean) =>
@@ -10,7 +15,6 @@ const entry = (connectorId: string, slug: string, name: string, connected: boole
 
 describe("templateAppCards", () => {
   const briefing = findBotTemplate("morning-briefing")!;
-
   it("asks only for apps no provider has connected, and skips apps the server lacks", () => {
     const cards = templateAppCards(briefing, [
       // One provider lists Gmail as not connected before another that has it connected.

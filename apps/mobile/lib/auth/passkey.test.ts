@@ -4,13 +4,13 @@ import { Alert } from "react-native";
 import { create, get, isSupported } from "react-native-passkeys";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authHeaders, currentApiBase, fetchMobileJson } from "../api/api";
-import { clearSpace } from "../api/api-server";
-import { currentSessionGeneration, replaceSessionTokenIfCurrent } from "../api/session";
+import { currentSessionGeneration } from "../api/session";
 import { passwordResetCapabilities } from "./api-auth";
 import {
   addPasskey,
   listPasskeys,
   offerPasskeyOnce,
+  passkeySignInAvailable,
   passkeysAvailable,
   resetPasskeysForTests,
   signInWithPasskey,
@@ -25,23 +25,34 @@ vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn
 const platform = vi.hoisted(() => ({ OS: "ios" }));
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() }, Platform: platform }));
 vi.mock("react-native-passkeys", () => ({ isSupported: vi.fn(), get: vi.fn(), create: vi.fn() }));
-vi.mock("../api/api", () => ({
-  authHeaders: vi.fn(async () => ({ authorization: "Bearer current-session" })),
-  currentApiBase: vi.fn(() => "https://rakazo.example.test"),
-  fetchMobileJson: vi.fn(),
-}));
-vi.mock("../api/api-server", () => ({
-  clearSpace: vi.fn(async () => true),
-}));
+const acceptSession = vi.hoisted(() => vi.fn());
+
+vi.mock("../api/api", () => {
+  const currentBase = vi.fn(() => "https://rakazo.example.test");
+  return {
+    authHeaders: vi.fn(async () => ({ authorization: "Bearer current-session" })),
+    currentApiBase: currentBase,
+    fetchMobileJson: vi.fn(),
+    beginMobileAuthentication: () => {
+      const apiBase = currentBase();
+      const generation = currentSessionGeneration();
+      return {
+        apiBase,
+        accept: acceptSession,
+        requireCurrent() {
+          if (apiBase !== currentBase() || generation !== currentSessionGeneration()) {
+            throw new Error("Could not continue");
+          }
+        },
+      };
+    },
+  };
+});
+
 vi.mock("./api-auth", () => ({
   passwordResetCapabilities: vi.fn(),
 }));
-vi.mock("../api/session", () => ({
-  currentSessionGeneration: vi.fn(() => 1),
-  replaceSessionTokenIfCurrent: vi.fn(async () => true),
-  tokenFromAuthResponse: (_response: Response, body: { session?: { token?: string } }) =>
-    body?.session?.token ?? "",
-}));
+vi.mock("../api/session", () => ({ currentSessionGeneration: vi.fn(() => 1) }));
 
 const CHALLENGE = "__Secure-better-auth.better-auth-passkey=token.c2lnbmF0dXJl%3D";
 const credential = { id: "cred", rawId: "cred", type: "public-key", response: {} };
@@ -81,8 +92,7 @@ beforeEach(() => {
   vi.mocked(isSupported).mockReturnValue(true);
   vi.mocked(currentApiBase).mockReturnValue("https://rakazo.example.test");
   vi.mocked(currentSessionGeneration).mockReturnValue(1);
-  vi.mocked(clearSpace).mockResolvedValue(true);
-  vi.mocked(replaceSessionTokenIfCurrent).mockResolvedValue(true);
+  acceptSession.mockResolvedValue({ verificationRequired: false });
   vi.mocked(fetchMobileJson).mockReset();
   vi.mocked(SecureStore.getItemAsync).mockResolvedValue(null);
   vi.mocked(SecureStore.setItemAsync).mockResolvedValue();
@@ -158,8 +168,10 @@ describe("passkey sign-in", () => {
     // iOS would otherwise merge the jar's copy of the cookie with ours (CHALLENGE_NOT_FOUND).
     expect([options?.credentials, verify?.credentials]).toEqual(["omit", "omit"]);
     expect(verify?.body).toEqual({ response: credential });
-    expect(clearSpace).toHaveBeenCalledOnce();
-    expect(replaceSessionTokenIfCurrent).toHaveBeenCalledWith(1, "new-session");
+    expect(acceptSession).toHaveBeenCalledWith(expect.any(Response), {
+      session: { token: "new-session" },
+      user: { id: "user-1" },
+    });
   });
 
   it.each([
@@ -170,7 +182,7 @@ describe("passkey sign-in", () => {
     vi.mocked(get).mockRejectedValue(error);
     await expect(signInWithPasskey()).resolves.toBe(false);
     expect(fetchMobileJson).toHaveBeenCalledOnce();
-    expect(replaceSessionTokenIfCurrent).not.toHaveBeenCalled();
+    expect(acceptSession).not.toHaveBeenCalled();
   });
 
   it("treats an empty native result as no sign-in", async () => {
@@ -182,7 +194,7 @@ describe("passkey sign-in", () => {
   it("explains other native failures without technical detail", async () => {
     vi.mocked(get).mockRejectedValue({ code: "ERR_NOT_CONFIGURED", message: "AASA" });
     await expect(signInWithPasskey()).rejects.toThrow("Could not continue");
-    expect(replaceSessionTokenIfCurrent).not.toHaveBeenCalled();
+    expect(acceptSession).not.toHaveBeenCalled();
   });
 
   it.each(["server", "session"])("drops the result when the %s changes", async (changed) => {
@@ -194,7 +206,7 @@ describe("passkey sign-in", () => {
     });
     await expect(signInWithPasskey()).rejects.toThrow();
     expect(fetchMobileJson).toHaveBeenCalledOnce();
-    expect(clearSpace).not.toHaveBeenCalled();
+    expect(acceptSession).not.toHaveBeenCalled();
   });
 
   it("fails before the sheet when the server sends no challenge cookie", async () => {
@@ -223,7 +235,7 @@ describe("passkey sign-in", () => {
     await expect(signInWithPasskey()).rejects.toThrow("Could not continue");
     expect(get).not.toHaveBeenCalled();
     expect(fetchMobileJson).toHaveBeenCalledOnce();
-    expect(replaceSessionTokenIfCurrent).not.toHaveBeenCalled();
+    expect(acceptSession).not.toHaveBeenCalled();
   });
 
   it.each([undefined, "other.example.test"])("rejects challenge RP %s", async (rpId) => {
@@ -268,7 +280,7 @@ describe("passkey registration", () => {
     });
     expect([options?.credentials, verify?.credentials]).toEqual(["omit", "omit"]);
     expect(verify?.body).toEqual({ response: credential });
-    expect(replaceSessionTokenIfCurrent).not.toHaveBeenCalled();
+    expect(acceptSession).not.toHaveBeenCalled();
   });
 
   it("asks for a fresh sign-in when the session is too old", async () => {
@@ -457,4 +469,61 @@ it("hides passkeys when the native module is missing from the binary", async () 
   });
   const fresh = await import("./passkey");
   await expect(fresh.passkeysAvailable(server("rakazo.example.test"))).resolves.toBe(false);
+});
+
+const openBrowser = vi.hoisted(() => vi.fn());
+vi.mock("expo-web-browser", () => ({ openAuthSessionAsync: openBrowser }));
+
+describe("browser passkey sign-in", () => {
+  const options = {
+    ...server("rakazo.example.test", { ios: false, android: false }),
+    passkeySignInUrl: "https://rakazo.example.test/api/auth/mobile-passkey",
+  };
+  const url = `${options.passkeySignInUrl}?challenge=${"A".repeat(43)}`;
+  const start = { response: new Response(), body: { url, verifier: "proof" } };
+  it("uses a one-time browser exchange without making browser sign-in a native registration method", async () => {
+    expect(await passkeysAvailable(options)).toBe(false);
+    expect(await passkeySignInAvailable(options)).toBe(true);
+    vi.mocked(fetchMobileJson)
+      .mockResolvedValueOnce(start)
+      .mockResolvedValueOnce({ response: new Response(), body: { token: "signed" } });
+    openBrowser.mockResolvedValueOnce({ type: "success", url: "taskilo://sign-in?code=once" });
+    expect(await signInWithPasskey(options)).toBe(true);
+    expect(openBrowser).toHaveBeenCalledWith(url, "taskilo://sign-in", {
+      preferEphemeralSession: true,
+    });
+    expect(requests()[1]).toMatchObject({
+      path: "/api/auth/mobile-passkey/exchange",
+      credentials: "omit",
+      body: { code: "once", verifier: "proof" },
+    });
+    expect(acceptSession).toHaveBeenCalledWith(expect.any(Response), { token: "signed" });
+    expect(get).not.toHaveBeenCalled();
+  });
+  it("rejects a redirected sign-in page even on another subdomain of the same relying party", async () => {
+    vi.mocked(fetchMobileJson).mockResolvedValueOnce({
+      ...start,
+      body: { ...start.body, url: url.replace("https://", "https://other.") },
+    });
+    await expect(signInWithPasskey(options)).rejects.toThrow();
+    expect(openBrowser).not.toHaveBeenCalled();
+  });
+  it("never redeems a callback meant for another app", async () => {
+    vi.mocked(fetchMobileJson).mockResolvedValueOnce(start);
+    openBrowser.mockResolvedValueOnce({
+      type: "success",
+      url: "taskilo-staging://sign-in?code=wrong",
+    });
+    await expect(signInWithPasskey(options)).rejects.toThrow();
+    expect(requests()).toHaveLength(1);
+  });
+  it("does not exchange a code after switching servers", async () => {
+    vi.mocked(fetchMobileJson).mockResolvedValueOnce(start);
+    openBrowser.mockImplementationOnce(async () => {
+      vi.mocked(currentApiBase).mockReturnValue("https://changed.example.test");
+      return { type: "success", url: "taskilo://sign-in?code=once" };
+    });
+    await expect(signInWithPasskey(options)).rejects.toThrow();
+    expect(requests()).toHaveLength(1);
+  });
 });

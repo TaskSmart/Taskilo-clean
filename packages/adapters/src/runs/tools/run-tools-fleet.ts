@@ -291,7 +291,7 @@ export const fleetTools: ToolHandlers = {
         await updateChildBot({ ...deps, runSecrets: ctx.secrets }, ctx.fleetRun, args),
       );
     }
-    // A held change (see prepareOwnBotUpdate) runs only once the owner or Auto Review approves it.
+    // A held instruction change runs only after owner approval.
     if (typeof args.previousInstructions === "string") {
       if ((call.nextApprovedTool !== call.name && !call.bypassApproval) || !call.claimedEffect)
         return call.finish({ error: "This instruction change needs the owner's approval." });

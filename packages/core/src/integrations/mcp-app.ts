@@ -241,7 +241,7 @@ export function createMcpAppHost(options: McpAppHostOptions) {
       case "ui/initialize":
         return reply(id, {
           protocolVersion: MCP_APP_PROTOCOL_VERSION,
-          hostInfo: { name: "rakazo", version: "1.0.0" },
+          hostInfo: { name: "taskilo", version: "1.0.0" },
           hostCapabilities: {
             openLinks: {},
             message: { text: {} },
@@ -293,7 +293,11 @@ export function createMcpAppHost(options: McpAppHostOptions) {
     /** A JSON-RPC message the view sent, as the shell passed it up. */
     receive(data: unknown) {
       if (!data || typeof data !== "object") return;
-      if (JSON.stringify(data).length > MAX_VIEW_MESSAGE_LENGTH) return;
+      try {
+        if (JSON.stringify(data).length > MAX_VIEW_MESSAGE_LENGTH) return;
+      } catch {
+        return;
+      }
       const { id, method, params } = data as ViewMessage;
       if (typeof method !== "string") return; // A response to our teardown, or noise.
       if (typeof id === "string" || typeof id === "number") request(id, method, params);

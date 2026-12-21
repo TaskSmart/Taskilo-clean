@@ -1,2 +1,2 @@
--- deferred
-ALTER TABLE "bots" DROP COLUMN "pendingInstructionsRunId";
+-- Taskilo still uses this column. Keep this migration name for existing installations.
+SELECT 1;

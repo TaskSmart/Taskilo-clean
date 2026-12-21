@@ -6,6 +6,7 @@ import { resolveConnectedModelKey } from "./run-model.js";
 const { validate } = vi.hoisted(() => ({
   validate: vi.fn(async (): Promise<string | undefined> => "stop-before-credentials"),
 }));
+
 vi.mock("../../models/model-selection.js", async (importOriginal) => ({
   ...(await importOriginal<typeof ModelSelectionModule>()),
   validateConnectedModelChoice: validate,
@@ -16,6 +17,7 @@ vi.mock("../../models/model-selection.js", async (importOriginal) => ({
     defaultModel: null,
   })),
 }));
+
 it("validates live-only models against the caller's account catalog before reading credentials", async () => {
   const catalog = { read: vi.fn() };
   const deps = {

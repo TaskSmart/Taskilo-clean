@@ -13,6 +13,7 @@ import {
   catalogWithOrganizationConnections,
   connectCatalogItem,
   connectedAppMarks,
+  isCatalogConnectionPending,
   isCatalogItemConnected,
 } from "@rakazo/core";
 import { fetchFresh, writeSaved } from "@rakazo/core/query";
@@ -63,6 +64,7 @@ export function usePluginConnections({
   const [labelDrafts, setLabelDrafts] = useState<Record<string, string>>({});
   const [sourcePending, setPending] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pendingSignIn, setPendingSignIn] = useState<{ id: string; name: string } | null>(null);
   const connectionAttempt = useRef<AbortController | null>(null);
   const queries = useSpaceQueries();
   const spaceRpc = useSpaceRpc();
@@ -205,13 +207,9 @@ export function usePluginConnections({
       }
     },
     stale,
-    onSaved: (result, { item, target }) => {
+    onSaved: (result, { item }) => {
       if (result.status === "pending")
-        setNotice(
-          target === "me"
-            ? t`Connection to ${item.name} is still pending. You can close this and check again.`
-            : t`Finish signing in to ${item.name} in the browser. If the connection stays pending, select Reconnect.`,
-        );
+        setPendingSignIn({ id: result.connectionId, name: item.name });
     },
   });
 
@@ -262,8 +260,13 @@ export function usePluginConnections({
         : revokeSave.error || uninstallSave.error
           ? errorText(revokeSave.error ?? uninstallSave.error, t`Could not revoke connection`)
           : null);
+  const signInNotice =
+    pendingSignIn && isCatalogConnectionPending(connections, pendingSignIn.id)
+      ? t`Finish signing in to ${pendingSignIn.name} in your browser.`
+      : null;
   function setCatalogError(message: string | null) {
     setNotice(message);
+    setPendingSignIn(null);
     connectSave.reset();
     revokeSave.reset();
     uninstallSave.reset();
@@ -320,6 +323,7 @@ export function usePluginConnections({
     pending,
     setPending,
     catalogError,
+    signInNotice,
     setCatalogError,
     itemConnected,
     connect,

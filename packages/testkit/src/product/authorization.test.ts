@@ -11,8 +11,10 @@ import type { createApp } from "@rakazo/api/app";
 import type { appContract, RpcOutput, Space, SpaceNavigation } from "@rakazo/contracts";
 import { APPROVAL_RULES_CHANGED } from "@rakazo/contracts";
 import {
+  claimEmptySpaceDeletionForMember,
   claimSpaceDeletionForMember,
   deleteClaimedSpaceForMember,
+  deleteEmptySpaceForMember,
   listClaimedSpaceComputers,
   pushSessionExpiresAt,
   releaseSpaceDeletionClaim,
@@ -22,43 +24,67 @@ import {
   setSpaceSettingOverride,
   withLease,
 } from "@rakazo/db";
+
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
 import type { BotIntroHarness } from "../discard-bot-intro.js";
+
 import { discardBotIntroFromCreate } from "../discard-bot-intro.js";
+
 import { sessionCookieHeader } from "../index.js";
+
 import { asSystem } from "../system-db.js";
 
-type App = { request: (input: string, init?: RequestInit) => Response | Promise<Response> };
+type App = {
+  request: (input: string, init?: RequestInit) => Response | Promise<Response>;
+};
+
 type AppHandles = Awaited<ReturnType<typeof createApp>>;
-type RpcPath<T, Prefix extends string = ""> = T extends { "~orpc": unknown }
+
+type RpcPath<T, Prefix extends string = ""> = T extends {
+  "~orpc": unknown;
+}
   ? Prefix
   : T extends object
     ? {
         [Key in keyof T & string]: RpcPath<T[Key], Prefix extends "" ? Key : `${Prefix}/${Key}`>;
       }[keyof T & string]
     : never;
+
 type ProtectedRpcPath = Exclude<RpcPath<typeof appContract>, "health">;
 
 process.env.WAKEUP_DRIVER = "memory";
+
 process.env.SANDBOX_PROVIDER = "fake";
+
 process.env.AGENT_RUNTIME = "scripted";
 
 const hasDb = process.env.VERIFY_DATABASE === "1" && Boolean(process.env.DATABASE_URL);
+
 const describeWithDatabase = hasDb ? describe : describe.skip;
+
 let botIntroHarness: BotIntroHarness | undefined;
 
 describeWithDatabase("API authorization and resource isolation", () => {
   let handles: AppHandles;
+
   let db: AppHandles["prisma"];
+
   let pushTokens: PrismaPushTokenStore;
+
   const encryptionKey = "offline-authorization-encryption-key";
+
   const loadPushToken = async (userId: string) => (await pushTokens.list(userId))[0]?.token;
+
   let app: App;
+
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
   const dataDir = mkdtempSync(path.join(tmpdir(), "rakazo-authz-"));
 
   beforeAll(async () => {
     const { createApp } = await import("@rakazo/api/app");
+
     handles = await createApp({
       databaseUrl: process.env.DATABASE_URL!,
       encryptionKey,
@@ -67,11 +93,16 @@ describeWithDatabase("API authorization and resource isolation", () => {
       agentRuntime: "scripted",
       wakeupDriver: "memory",
       signupsEnabled: "true",
+      adminDashboardEmail: `deployment-owner-${stamp}@rakazo.test`,
       composio: new ComposioConnector({ client: new FakeComposioClient() }),
     });
+
     pushTokens = new PrismaPushTokenStore(handles.prisma, encryptionKey);
+
     app = handles.app;
+
     db = asSystem(handles.prisma);
+
     botIntroHarness = handles;
   });
 
@@ -97,20 +128,12 @@ describeWithDatabase("API authorization and resource isolation", () => {
     });
     const ownBot = await rpc<Bot>(app, owner, "bots/create", botInput("Own"), space.id);
     const peerBot = await rpc<Bot>(app, peer, "bots/create", botInput("Peer"), space.id);
-    const own = await rpc<{ id: string }>(
-      app,
-      owner,
-      "routines/create",
-      routineInput(ownBot.id),
-      space.id,
-    );
-    const peers = await rpc<{ id: string }>(
-      app,
-      peer,
-      "routines/create",
-      routineInput(peerBot.id),
-      space.id,
-    );
+    const own = await rpc<{
+      id: string;
+    }>(app, owner, "routines/create", routineInput(ownBot.id), space.id);
+    const peers = await rpc<{
+      id: string;
+    }>(app, peer, "routines/create", routineInput(peerBot.id), space.id);
     const clientNonce = `routine-keys-${stamp}`;
     // The peer test-runs their own routine under the key the owner's send will use.
     await rpc(
@@ -120,21 +143,20 @@ describeWithDatabase("API authorization and resource isolation", () => {
       { routineId: peers.id, clientNonce: `routine-mention:${clientNonce}:${own.id}` },
       space.id,
     );
-
-    const sent = await rpc<{ routineRunIds: string[] }>(
+    const sent = await rpc<{
+      routineRunIds: string[];
+    }>(
       app,
       owner,
       "threads/sendWithRoutines",
       { botId: ownBot.id, clientNonce, routineIds: [own.id] },
       space.id,
     );
-
     expect(sent.routineRunIds).toHaveLength(1);
     expect(await db.run.findUniqueOrThrow({ where: { id: sent.routineRunIds[0] } })).toMatchObject({
       routineId: own.id,
       userId: ownerActor.userId,
     });
-
     // The previous release stored `routine-test:<client nonce>` as given, so the peer could write
     // a key shaped like the owner's. That run must not become the owner's receipt.
     const later = `routine-keys-legacy-${stamp}`;
@@ -162,7 +184,12 @@ describeWithDatabase("API authorization and resource isolation", () => {
         clientNonce: `routine-test:${ownerActor.userId}:routine-mention:${later}:${own.id}`,
       },
     });
-    const withText = await rpc<{ routineRunIds: string[]; send?: { runId: string } }>(
+    const withText = await rpc<{
+      routineRunIds: string[];
+      send?: {
+        runId: string;
+      };
+    }>(
       app,
       owner,
       "threads/sendWithRoutines",
@@ -226,9 +253,9 @@ describeWithDatabase("API authorization and resource isolation", () => {
     expect(await rpc(app, owner, "routines/listForMentions", { botIds }, space.id)).toEqual(
       ownerShared,
     );
-    expect(await rpc(app, peer, "routines/listForMentions", { botIds }, space.id)).toEqual(
-      peerShared,
-    );
+    expect(
+      await rpc(app, peer, "routines/listForMentions", { botIds: [other.id, ...botIds] }, space.id),
+    ).toEqual([...peerShared].reverse());
     const crossRows = await rpc<unknown[]>(
       app,
       owner,
@@ -244,6 +271,95 @@ describeWithDatabase("API authorization and resource isolation", () => {
   it("rejects unauthenticated calls to every protected RPC family", async () => {
     const calls = exhaustiveProtectedCalls([
       ["me"],
+      ["adminDashboard/accessSummary"],
+      ["adminDashboard/accountAction"],
+      ["adminDashboard/accountUsage"],
+      ["adminDashboard/accounts"],
+      ["adminDashboard/activity"],
+      ["adminDashboard/addAdministrator"],
+      ["adminDashboard/administrators"],
+      ["adminDashboard/adoption"],
+      ["adminDashboard/aiBilling"],
+      ["adminDashboard/connectors"],
+      ["adminDashboard/finance"],
+      ["adminDashboard/history"],
+      ["adminDashboard/inventory"],
+      ["adminDashboard/modelSettings"],
+      ["adminDashboard/operations"],
+      ["adminDashboard/overview"],
+      ["adminDashboard/presence"],
+      ["adminDashboard/profile"],
+      ["adminDashboard/removeAdministrator"],
+      ["adminDashboard/revenue"],
+      ["adminDashboard/saveConnector"],
+      ["adminDashboard/signupPolicy"],
+      ["adminDashboard/spend"],
+      ["adminDashboard/updateModelSettings"],
+      ["adminDashboard/updateSignupPolicy"],
+      ["billing/sandbox"],
+      ["billing/sandboxCheckout"],
+      ["coach/activePlan"],
+      ["coach/addRecipeShopping"],
+      ["coach/cancelDraft"],
+      ["coach/catalog"],
+      ["coach/drawExercise"],
+      ["coach/entries"],
+      ["coach/entry"],
+      ["coach/exerciseRecords"],
+      ["coach/foods"],
+      ["coach/generatePlan"],
+      ["coach/generateRecipe"],
+      ["coach/guide"],
+      ["coach/health/day"],
+      ["coach/health/forget"],
+      ["coach/health/import"],
+      ["coach/health/trends"],
+      ["coach/importHistory"],
+      ["coach/location"],
+      ["coach/mealEstimate"],
+      ["coach/scanIngredients"],
+      ["coach/nutrition/addShopping"],
+      ["coach/nutrition/catalogs"],
+      ["coach/nutrition/lookup"],
+      ["coach/nutrition/shoppingReminder"],
+      ["coach/nutrition/saveShoppingReminder"],
+      ["coach/nutrition/readReceipt"],
+      ["coach/nutrition/recipesShopping"],
+      ["coach/nutrition/reviewMenu"],
+      ["coach/nutrition/saveMenu"],
+      ["coach/nutrition/saveTemplate"],
+      ["coach/nutrition/saveTrip"],
+      ["coach/nutrition/stockTrip"],
+      ["coach/pantryRecipes"],
+      ["coach/preferences"],
+      ["coach/previewImport"],
+      ["coach/progress"],
+      ["coach/recipeShopping"],
+      ["coach/reminders"],
+      ["coach/remove"],
+      ["coach/reviewLog"],
+      ["coach/reviewPlan"],
+      ["coach/save"],
+      ["coach/saveGuide"],
+      ["coach/savePreferences"],
+      ["coach/saveReminders"],
+      ["coach/saveReport"],
+      ["coach/skipCheckIn"],
+      ["coach/starterPlan"],
+      ["coach/status"],
+      ["coach/today"],
+      ["coach/training/completeRun"],
+      ["coach/training/importProgram"],
+      ["coach/training/moveRun"],
+      ["coach/training/planRun"],
+      ["coach/training/renameRoute"],
+      ["coach/training/route"],
+      ["coach/training/routes"],
+      ["coach/training/runs"],
+      ["coach/training/saveRoute"],
+      ["coach/training/skipRun"],
+      ["coach/training/workoutTrends"],
+      ["voice/startLive"],
       ["apiKeys/list"],
       ["apiKeys/create", { name: "script" }],
       ["apiKeys/revoke", { id: "missing-key" }],
@@ -503,6 +619,8 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["memory/setDefaultScope"],
       ["memory/disconnectProvider"],
       ["routines/list", { botId: "missing-bot" }],
+      ["routines/mcpEventServers", { botId: "missing-bot" }],
+      ["routines/mcpEventTypes", { botId: "missing-bot", serverId: "missing-server" }],
       ["routines/listForMentions", { botIds: ["missing-bot"] }],
       ["routines/create", routineInput("missing-bot")],
       ["routines/update", { routineId: "missing-routine", name: "Nope" }],
@@ -587,6 +705,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["usage/breakdown", {}],
       ["export/bot", { botId: "missing-bot" }],
       ["export/accountToken"],
+      ["notifications/foreground"],
       ["notifications/subscribe"],
       ["notifications/subscribeCalls"],
       ["notifications/declineIncomingCall", { callId: "00000000-0000-4000-8000-000000000001" }],
@@ -728,14 +847,12 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["botSecrets/put"],
       ["botSecrets/remove"],
     ]);
-
     const results = await Promise.all(
       calls.map(async ([procedure, input]) => ({
         procedure,
         response: await raw(app, "", procedure, input),
       })),
     );
-
     for (const { procedure, response } of results) {
       expect(response.status, procedure).toBe(401);
     }
@@ -751,16 +868,14 @@ describeWithDatabase("API authorization and resource isolation", () => {
     const ownerActor = await rpc<Actor>(app, owner, "me");
     const intruderActor = await rpc<Actor>(app, intruder, "me");
     expect(ownerActor.spaceId).not.toBe(intruderActor.spaceId);
-
     const ownerBot = await rpc<Bot>(app, owner, "bots/create", botInput("Owner Bot"));
     const intruderBot = await rpc<Bot>(app, intruder, "bots/create", botInput("Intruder Bot"));
-    const ownerRoutine = await rpc<{ id: string }>(
-      app,
-      owner,
-      "routines/create",
-      routineInput(ownerBot.id),
-    );
-    const ownerScratchpad = await rpc<{ id: string }>(app, owner, "scratchpad/create", {
+    const ownerRoutine = await rpc<{
+      id: string;
+    }>(app, owner, "routines/create", routineInput(ownerBot.id));
+    const ownerScratchpad = await rpc<{
+      id: string;
+    }>(app, owner, "scratchpad/create", {
       botId: ownerBot.id,
       title: "Owner open work",
       notes: "private",
@@ -777,23 +892,19 @@ describeWithDatabase("API authorization and resource isolation", () => {
         recording: { events: [], snapshots: [] },
       },
     });
-    const ownerAgentSkill = await rpc<{ id: string }>(app, owner, "agentSkills/create", {
+    const ownerAgentSkill = await rpc<{
+      id: string;
+    }>(app, owner, "agentSkills/create", {
       name: "Owner Recipe",
       description: "Owner-only shared skill",
       body: "1. Do the private thing.",
     });
-    const ownerCapability = await rpc<{ id: string }>(
-      app,
-      owner,
-      "capabilities/install",
-      capabilityInput("Owner Capability"),
-    );
-    const ownerConnection = await rpc<{ connectionId: string }>(
-      app,
-      owner,
-      "connections/begin",
-      connectionInput("Owner Connection"),
-    );
+    const ownerCapability = await rpc<{
+      id: string;
+    }>(app, owner, "capabilities/install", capabilityInput("Owner Capability"));
+    const ownerConnection = await rpc<{
+      connectionId: string;
+    }>(app, owner, "connections/begin", connectionInput("Owner Connection"));
     const ownerMemory = await db.memoryDocument.create({
       data: {
         spaceId: ownerActor.spaceId,
@@ -840,7 +951,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
         trigger: "user",
       },
     });
-
     const botIdCalls: Array<[string, unknown]> = [
       ["bots/get", { botId: ownerBot.id }],
       ["bots/duplicate", { botId: ownerBot.id }],
@@ -888,6 +998,8 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["computer/preview", { botId: ownerBot.id }],
       ["computer/heartbeat", { botId: ownerBot.id }],
       ["routines/list", { botId: ownerBot.id }],
+      ["routines/mcpEventServers", { botId: ownerBot.id }],
+      ["routines/mcpEventTypes", { botId: ownerBot.id, serverId: "missing-server" }],
       ["routines/create", routineInput(ownerBot.id)],
       ["scratchpad/list", { botId: ownerBot.id }],
       ["scratchpad/create", { botId: ownerBot.id, title: "Stolen item" }],
@@ -910,9 +1022,10 @@ describeWithDatabase("API authorization and resource isolation", () => {
     await Promise.all(
       botIdCalls.map(([procedure, input]) => expectDenied(app, intruder, procedure, input)),
     );
-
     const ownerBot2 = await rpc<Bot>(app, owner, "bots/create", botInput("Owner Bot Two"));
-    const ownerGroup = await rpc<{ id: string }>(app, owner, "groups/create", {
+    const ownerGroup = await rpc<{
+      id: string;
+    }>(app, owner, "groups/create", {
       name: "Owner Group",
       botIds: [ownerBot.id, ownerBot2.id],
     });
@@ -934,7 +1047,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     await Promise.all(
       groupCalls.map(([procedure, input]) => expectDenied(app, intruder, procedure, input)),
     );
-
     // A caller cannot pair their own bot with another workspace's run ID.
     await expectDenied(app, intruder, "threads/answer", {
       botId: intruderBot.id,
@@ -942,7 +1054,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
       messageId: "missing-message",
       answer: "mixed-resource attack",
     });
-
     const resourceIdCalls = [
       ["routines/update", { routineId: ownerRoutine.id, name: "Stolen Routine" }],
       ["routines/remove", { routineId: ownerRoutine.id }],
@@ -982,24 +1093,36 @@ describeWithDatabase("API authorization and resource isolation", () => {
     await Promise.all(
       resourceIdCalls.map(([procedure, input]) => expectDenied(app, intruder, procedure, input)),
     );
-
     expect(await rpc<unknown[]>(app, intruder, "memory/list", { botId: ownerBot.id })).toEqual([]);
     expect(await rpc<string>(app, intruder, "memory/exportMarkdown", { botId: ownerBot.id })).toBe(
       "",
     );
-    expect(await rpc<Array<{ id: string }>>(app, intruder, "capabilities/list")).not.toContainEqual(
-      expect.objectContaining({ id: ownerCapability.id }),
-    );
-    expect(await rpc<Array<{ id: string }>>(app, intruder, "agentSkills/list")).not.toContainEqual(
-      expect.objectContaining({ id: ownerAgentSkill.id }),
-    );
-    expect(await rpc<Array<{ id: string }>>(app, intruder, "connections/list")).not.toContainEqual(
-      expect.objectContaining({ id: ownerConnection.connectionId }),
-    );
     expect(
-      await rpc<{ hits: unknown[] }>(app, intruder, "search/query", { q: ownerBot.name }),
+      await rpc<
+        Array<{
+          id: string;
+        }>
+      >(app, intruder, "capabilities/list"),
+    ).not.toContainEqual(expect.objectContaining({ id: ownerCapability.id }));
+    expect(
+      await rpc<
+        Array<{
+          id: string;
+        }>
+      >(app, intruder, "agentSkills/list"),
+    ).not.toContainEqual(expect.objectContaining({ id: ownerAgentSkill.id }));
+    expect(
+      await rpc<
+        Array<{
+          id: string;
+        }>
+      >(app, intruder, "connections/list"),
+    ).not.toContainEqual(expect.objectContaining({ id: ownerConnection.connectionId }));
+    expect(
+      await rpc<{
+        hits: unknown[];
+      }>(app, intruder, "search/query", { q: ownerBot.name }),
     ).toEqual({ hits: [] });
-
     // These endpoints are deliberately idempotent for unknown IDs. Success must not mutate
     // a row in a different workspace or disclose whether it exists.
     await rpc(app, intruder, "capabilities/remove", { id: ownerCapability.id });
@@ -1014,7 +1137,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
         where: { id: ownerConnection.connectionId },
       }),
     ).toMatchObject({ status: "connected", userId: ownerActor.userId });
-
     const ownerBotAfter = await asSystem(handles.prisma).bot.findUniqueOrThrow({
       where: { id: ownerBot.id },
     });
@@ -1030,7 +1152,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     expect(
       await db.memoryDocument.findUniqueOrThrow({ where: { id: ownerMemory.id } }),
     ).toMatchObject({ content: "owner-only-memory" });
-
     // Destructive bot removal is checked last so an authorization regression is unmistakable.
     await expectDenied(app, intruder, "bots/removePreview", { botId: ownerBot.id });
     await expectDenied(app, intruder, "bots/remove", {
@@ -1048,13 +1169,11 @@ describeWithDatabase("API authorization and resource isolation", () => {
     const firstUser = (await rpc<Actor>(app, first, "me")).userId;
     const secondUser = (await rpc<Actor>(app, second, "me")).userId;
     const device = "ExponentPushToken[shared-device]";
-
     await rpc(app, first, "notifications/registerPush", { token: device });
     // Another device, or unregistering, only ever touches the caller's own token.
     await rpc(app, second, "notifications/registerPush", { token: "ExponentPushToken[other]" });
     await rpc(app, second, "notifications/unregisterPush");
     await expect(loadPushToken(firstUser)).resolves.toBe(device);
-
     await rpc(app, second, "notifications/registerPush", { token: device });
     await expect(loadPushToken(secondUser)).resolves.toBe(device);
     await expect(loadPushToken(firstUser)).resolves.toBeUndefined();
@@ -1126,7 +1245,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
       signedOutMe: await rpc("me", { origin: "rakazo://" }),
       unknownProcedure: await rpc("not-a-procedure", phone.headers),
     };
-
     expect(
       Object.fromEntries(
         Object.entries(responses).map(([name, response]) => [
@@ -1151,11 +1269,9 @@ describeWithDatabase("API authorization and resource isolation", () => {
     const both = { ...b.headers, cookie: a.cookie, "content-type": "application/json" };
     const me = () =>
       app.request("/rpc/me", { method: "POST", headers: both, body: JSON.stringify({ json: {} }) });
-
     const signedIn = await me();
     expect(signedIn.status).toBe(200);
     expect(await signedIn.json()).toMatchObject({ json: { userId: b.userId } });
-
     const signedOut = await app.request("/api/auth/sign-out", {
       method: "POST",
       headers: both,
@@ -1192,11 +1308,12 @@ describeWithDatabase("API authorization and resource isolation", () => {
         body: JSON.stringify(body),
       });
       expect(response.status).toBe(200);
-      const json = (await response.json()) as { token: string };
+      const json = (await response.json()) as {
+        token: string;
+      };
       expect(json.token).toBe(decodeURIComponent(response.headers.get("set-auth-token") ?? ""));
       return json.token;
     };
-
     const stored = await handles.prisma.session.findFirstOrThrow({
       where: { userId: phone.userId },
       select: { token: true },
@@ -1205,7 +1322,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     expect(phone.token).toBe(decodeURIComponent(phone.setAuthToken));
     expect(await me(phone.token)).toBe(200);
     expect(await me(encodeURIComponent(phone.token))).toBe(200);
-
     // A token copied out of the session table, or given a forged signature, is not a session.
     expect(await me(stored.token)).toBe(401);
     expect(await me(`${stored.token}.${"A".repeat(43)}=`)).toBe(401);
@@ -1213,10 +1329,8 @@ describeWithDatabase("API authorization and resource isolation", () => {
       headers: { origin: "rakazo://", authorization: `Bearer ${stored.token}` },
     });
     expect(await rawSession.json()).toBeNull();
-
     const signedIn = await authJson("/sign-in/email", "", { email, password: "password12" });
     expect(await me(signedIn)).toBe(200);
-
     // Replacing the session on a password change hands the phone the signed replacement.
     const replaced = await authJson("/change-password", signedIn, {
       currentPassword: "password12",
@@ -1234,15 +1348,12 @@ describeWithDatabase("API authorization and resource isolation", () => {
     const userId = (await rpc<Actor>(app, phone, "me")).userId;
     const token = "ExponentPushToken[phone]";
     await rpc(app, phone, "notifications/registerPush", { token });
-
     // Signing out or revoking other sessions elsewhere keeps the phone's token.
     await authPost(app, await signin(app, email), "/sign-out");
     await authPost(app, phone, "/revoke-other-sessions");
     await expect(loadPushToken(userId)).resolves.toBe(token);
-
     await authPost(app, await signin(app, email), "/revoke-other-sessions");
     await expect(loadPushToken(userId)).resolves.toBeUndefined();
-
     const relogged = await signin(app, email);
     await rpc(app, relogged, "notifications/registerPush", { token });
     await authPost(app, await signin(app, email), "/change-password", {
@@ -1251,7 +1362,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
       revokeOtherSessions: true,
     });
     await expect(loadPushToken(userId)).resolves.toBeUndefined();
-
     // Changing the password on the phone itself replaces its session; the token follows it.
     const samePhone = await signin(app, email, "password34");
     await rpc(app, samePhone, "notifications/registerPush", { token });
@@ -1263,7 +1373,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     await expect(loadPushToken(userId)).resolves.toBe(token);
     await authPost(app, await signin(app, email, "password56"), "/revoke-other-sessions");
     await expect(loadPushToken(userId)).resolves.toBeUndefined();
-
     const signedIn = await signin(app, email, "password56");
     await rpc(app, signedIn, "notifications/registerPush", { token });
     await authPost(app, signedIn, "/revoke-sessions");
@@ -1278,7 +1387,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
     await rpc(app, phone, "notifications/registerPush", { token });
     await handles.prisma.session.updateMany({
       where: { userId },
-      data: { expiresAt: new Date(Date.now() - 60_000) },
+      data: { expiresAt: new Date(Date.now() - 60000) },
     });
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
@@ -1310,7 +1419,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     const member = await signup(app, `approval-member-${stamp}@rakazo.test`, "Approval Member");
     const ownerActor = await rpc<Actor>(app, owner, "me");
     const memberActor = await rpc<Actor>(app, member, "me");
-
     await handles.prisma.member.deleteMany({ where: { userId: memberActor.userId } });
     await handles.prisma.member.create({
       data: {
@@ -1321,25 +1429,35 @@ describeWithDatabase("API authorization and resource isolation", () => {
         createdAt: new Date(),
       },
     });
-    const ownerRule = await rpc<{ id: string }>(app, owner, "approvalRules/set", {
+    const ownerRule = await rpc<{
+      id: string;
+    }>(app, owner, "approvalRules/set", {
       effect: "always_allow",
       matchKind: "tool",
       matchValue: "destination.write",
     });
     expect(await rpc<unknown[]>(app, member, "approvalRules/list")).toEqual([]);
-
-    const memberRule = await rpc<{ id: string }>(app, member, "approvalRules/set", {
+    const memberRule = await rpc<{
+      id: string;
+    }>(app, member, "approvalRules/set", {
       effect: "deny",
       matchKind: "tool",
       matchValue: "gmail_send_email",
     });
-    expect(await rpc<Array<{ id: string }>>(app, owner, "approvalRules/list")).toEqual([
-      expect.objectContaining({ id: ownerRule.id }),
-    ]);
-    expect(await rpc<Array<{ id: string }>>(app, member, "approvalRules/list")).toEqual([
-      expect.objectContaining({ id: memberRule.id }),
-    ]);
-
+    expect(
+      await rpc<
+        Array<{
+          id: string;
+        }>
+      >(app, owner, "approvalRules/list"),
+    ).toEqual([expect.objectContaining({ id: ownerRule.id })]);
+    expect(
+      await rpc<
+        Array<{
+          id: string;
+        }>
+      >(app, member, "approvalRules/list"),
+    ).toEqual([expect.objectContaining({ id: memberRule.id })]);
     await rpc(app, member, "approvalRules/remove", { id: ownerRule.id });
     expect(
       await asSystem(handles.prisma).userActionApprovalRule.findUnique({
@@ -1369,7 +1487,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
       );
     const displayed = await read();
     expect(displayed.target).toEqual({ scope: "account", spaceId });
-
     await rpc(
       app,
       cookie,
@@ -1389,7 +1506,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
       },
       spaceId,
     );
-
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ json: { code: APPROVAL_RULES_CHANGED } });
     const current = await read();
@@ -1456,7 +1572,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
         },
       }),
     ]);
-
     // Owning a target in a different organization does not authorize a rename
     // from the active organization.
     await expect(
@@ -1468,20 +1583,25 @@ describeWithDatabase("API authorization and resource isolation", () => {
         select: { name: true },
       }),
     ).resolves.toEqual({ name: "Other company space" });
-
     const supportMe = await rpc<Actor>(app, cookie, "me", {}, support.id);
     expect(supportMe.spaceId).toBe(support.id);
     const supportBot = await rpc<Bot>(app, cookie, "bots/create", botInput("Support"), support.id);
-
-    expect(await rpc<Array<{ id: string }>>(app, cookie, "bots/list")).toEqual([
-      expect.objectContaining({ id: originalBot.id }),
-    ]);
-    expect(await rpc<Array<{ id: string }>>(app, cookie, "bots/list", {}, support.id)).toEqual([
-      expect.objectContaining({ id: supportBot.id }),
-    ]);
+    expect(
+      await rpc<
+        Array<{
+          id: string;
+        }>
+      >(app, cookie, "bots/list"),
+    ).toEqual([expect.objectContaining({ id: originalBot.id })]);
+    expect(
+      await rpc<
+        Array<{
+          id: string;
+        }>
+      >(app, cookie, "bots/list", {}, support.id),
+    ).toEqual([expect.objectContaining({ id: supportBot.id })]);
     await expectDenied(app, cookie, "bots/get", { botId: supportBot.id });
     await expectDenied(app, cookie, "bots/get", { botId: originalBot.id }, support.id);
-
     const navigation = await rpc<SpaceNavigation>(app, cookie, "spaces/list");
     expect(navigation.current).toEqual(
       expect.objectContaining({
@@ -1526,7 +1646,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
       otherWorkspaceId,
     );
     expect(otherOrganizationNavigation.spaces.map((space) => space.id)).toEqual([otherWorkspaceId]);
-
     const storedBots = await asSystem(handles.prisma).bot.findMany({
       where: { id: { in: [originalBot.id, supportBot.id] } },
       select: { id: true, spaceId: true, computerId: true },
@@ -1536,7 +1655,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     expect(storedOriginal?.spaceId).toBe(original.spaceId);
     expect(storedSupport?.spaceId).toBe(support.id);
     expect(storedOriginal?.computerId).not.toBe(storedSupport?.computerId);
-
     const intruder = await signup(app, `spaces-intruder-${stamp}@rakazo.test`, "Intruder");
     await expectDenied(app, intruder, "bots/list", {}, support.id);
   });
@@ -1564,12 +1682,10 @@ describeWithDatabase("API authorization and resource isolation", () => {
         createdAt: space.createdAt,
       })),
     });
-
     const results = await Promise.allSettled([
       rpc<Space>(app, cookie, "spaces/create", { name: "Concurrent A" }),
       rpc<Space>(app, cookie, "spaces/create", { name: "Concurrent B" }),
     ]);
-
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
     await expect(
@@ -1577,6 +1693,350 @@ describeWithDatabase("API authorization and resource isolation", () => {
         where: { userId: actor.userId, organizationId: currentSpace.organizationId },
       }),
     ).resolves.toBe(32);
+  });
+
+  it("isolates explicit model and voice overrides without duplicating provider credentials", async () => {
+    const cookie = await signup(
+      app,
+      `space-provider-copy-isolation-${stamp}@rakazo.test`,
+      "Provider Copy",
+    );
+    const actor = await rpc<Actor>(app, cookie, "me");
+    const model = await rpc<ModelCredential>(app, cookie, "models/connect", {
+      provider: "copy-provider",
+      apiKey: "fake-copy-model-key",
+      label: "Copy provider",
+      modelId: "copy/model",
+    });
+    const voice = await rpc<{
+      id: string;
+      voiceId: string;
+    }>(app, cookie, "voice/connect", {
+      provider: "scripted",
+      apiKey: "fake-copy-voice-key",
+    });
+    const created = await rpc<Space>(app, cookie, "spaces/create", { name: "Copied defaults" });
+    const target = { userId: actor.userId, spaceId: created.id };
+    await setSpaceSettingOverride(db, target, "voice", true);
+    await setSpaceSettingOverride(db, target, "models", true);
+    const [modelPreference, voicePreference] = await Promise.all([
+      rpc<ModelRoleSettings>(app, cookie, "models/role", { role: "main" }, created.id),
+      db.spaceVoicePreference.findUnique({
+        where: {
+          spaceId_userId_credentialId: {
+            spaceId: created.id,
+            userId: actor.userId,
+            credentialId: voice.id,
+          },
+        },
+      }),
+    ]);
+    expect(modelPreference.primary).toMatchObject({
+      modelId: "copy/model",
+      credentialId: model.id,
+    });
+    expect(voicePreference).toMatchObject({ voiceId: voice.voiceId, isDefault: true });
+    await rpc(
+      app,
+      cookie,
+      "voice/setVoice",
+      { provider: "scripted", voiceId: "space-specific-voice" },
+      created.id,
+    );
+    await expect(
+      db.userVoicePreference.findUniqueOrThrow({
+        where: { userId_credentialId: { userId: actor.userId, credentialId: voice.id } },
+      }),
+    ).resolves.toMatchObject({ voiceId: voice.voiceId, isDefault: true });
+    await expect(
+      db.spaceVoicePreference.findUniqueOrThrow({
+        where: {
+          spaceId_userId_credentialId: {
+            spaceId: created.id,
+            userId: actor.userId,
+            credentialId: voice.id,
+          },
+        },
+      }),
+    ).resolves.toMatchObject({ voiceId: "space-specific-voice", isDefault: true });
+    await expect(db.userModelCredential.count({ where: { userId: actor.userId } })).resolves.toBe(
+      1,
+    );
+    await expect(db.userVoiceCredential.count({ where: { userId: actor.userId } })).resolves.toBe(
+      1,
+    );
+  });
+
+  it("shares model credentials while keeping defaults private to each space", async () => {
+    const cookie = await signup(
+      app,
+      `model-defaults-isolation-${stamp}@rakazo.test`,
+      "Model Defaults",
+    );
+    const actor = await rpc<Actor>(app, cookie, "me");
+    const support = await rpc<Space>(app, cookie, "spaces/create", { name: "Support models" });
+    const expectSpaceModelDefault = async (spaceId: string, provider: string, modelId: string) => {
+      const role = await rpc<ModelRoleSettings>(
+        app,
+        cookie,
+        "models/role",
+        { role: "main" },
+        spaceId,
+      );
+      expect(role.primary).toMatchObject({ provider, modelId });
+    };
+    await setSpaceSettingOverride(
+      db,
+      { userId: actor.userId, spaceId: actor.spaceId },
+      "models",
+      true,
+    );
+    await setSpaceSettingOverride(
+      db,
+      { userId: actor.userId, spaceId: support.id },
+      "models",
+      true,
+    );
+    const connectedA = await rpc<ModelCredential>(app, cookie, "models/connect", {
+      provider: "provider-a",
+      apiKey: "fake-provider-a-key",
+      label: "Provider A",
+      modelId: "a/one",
+    });
+    expect(connectedA.isDefault).toBe(true);
+    const providerABeforeRotation = await db.userModelCredential.findUniqueOrThrow({
+      where: { id: connectedA.id },
+    });
+    const rotatedA = await rpc<ModelCredential>(app, cookie, "models/connect", {
+      provider: "provider-a",
+      apiKey: "fake-provider-a-replacement-key",
+      label: "Provider A rotated",
+      modelId: "a/rotated",
+    });
+    const providerAAfterRotation = await db.userModelCredential.findUniqueOrThrow({
+      where: { id: connectedA.id },
+    });
+    expect(rotatedA.id).toBe(connectedA.id);
+    expect(providerAAfterRotation.secretId).not.toBe(providerABeforeRotation.secretId);
+    expect(
+      await db.secret.findUnique({ where: { id: providerABeforeRotation.secretId } }),
+    ).toBeNull();
+    await expect(
+      db.secret.findUniqueOrThrow({ where: { id: providerAAfterRotation.secretId } }),
+    ).resolves.toMatchObject({ userId: actor.userId, spaceId: null, kind: "model" });
+    expect(
+      await db.userModelCredential.count({
+        where: { userId: actor.userId, provider: "provider-a" },
+      }),
+    ).toBe(1);
+    const supportCredentials = await rpc<ModelCredential[]>(
+      app,
+      cookie,
+      "models/credentials",
+      {},
+      support.id,
+    );
+    expect(supportCredentials).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: connectedA.id, provider: "provider-a", isDefault: false }),
+      ]),
+    );
+    await rpc(
+      app,
+      cookie,
+      "models/setDefault",
+      { provider: "provider-a", modelId: "a/support" },
+      support.id,
+    );
+    await expectSpaceModelDefault(support.id, "provider-a", "a/support");
+    await expectSpaceModelDefault(actor.spaceId, "provider-a", "a/rotated");
+    const connectedB = await rpc<ModelCredential>(app, cookie, "models/connect", {
+      provider: "provider-b",
+      apiKey: "fake-provider-b-key",
+      label: "Provider B",
+      modelId: "b/one",
+    });
+    expect(connectedB.isDefault).toBe(true);
+    await expectSpaceModelDefault(actor.spaceId, "provider-b", "b/one");
+    await rpc(app, cookie, "models/setDefault", { provider: "provider-a", modelId: "a/two" });
+    await expectSpaceModelDefault(actor.spaceId, "provider-a", "a/two");
+    await rpc(app, cookie, "models/setDefault", { provider: "provider-b", modelId: "b/two" });
+    await expectSpaceModelDefault(actor.spaceId, "provider-b", "b/two");
+    await rpc(app, cookie, "models/setDefault", { provider: "provider-a", modelId: "a/three" });
+    await expectSpaceModelDefault(actor.spaceId, "provider-a", "a/three");
+    await expectSpaceModelDefault(support.id, "provider-a", "a/support");
+    const listed = await rpc<ModelCredential[]>(app, cookie, "models/credentials");
+    expect(JSON.stringify(listed)).not.toContain("fake-provider-a-key");
+    expect(JSON.stringify(listed)).not.toContain("fake-provider-b-key");
+    const missing = await raw(app, cookie, "models/setDefault", {
+      provider: "missing-provider",
+      modelId: "missing/model",
+    });
+    expect(missing.status).toBeGreaterThanOrEqual(400);
+    expect(await missing.text()).toMatch(/credential/i);
+  });
+
+  it("protects populated Spaces from empty-only cleanup and enforces owner-only removal", async () => {
+    const cookie = await signup(app, `space-delete-isolation-${stamp}@rakazo.test`, "Space Delete");
+    const actor = await rpc<Actor>(app, cookie, "me");
+    const empty = await rpc<Space>(app, cookie, "spaces/create", { name: "Temporary" });
+    const busy = await rpc<Space>(app, cookie, "spaces/create", { name: "Busy" });
+    const busyBot = await rpc<Bot>(app, cookie, "bots/create", botInput("Busy bot"), busy.id);
+    const claimEmpty = () =>
+      claimEmptySpaceDeletionForMember(db, {
+        userId: actor.userId,
+        currentSpaceId: actor.spaceId,
+        spaceId: busy.id,
+      });
+    await expect(claimEmpty()).rejects.toMatchObject({ name: "SpaceNotEmptyError" });
+    await expect(
+      handles.prisma.space.findUnique({ where: { id: busy.id } }),
+    ).resolves.not.toBeNull();
+    await rpc(app, cookie, "bots/archive", { botId: busyBot.id }, busy.id);
+    expect(
+      (await rpc<SpaceNavigation>(app, cookie, "spaces/list", {}, busy.id)).spaces.find(
+        (space) => space.id === busy.id,
+      ),
+    ).toMatchObject({ hasContent: true, canDelete: true, canRename: true });
+    await expect(claimEmpty()).rejects.toMatchObject({ name: "SpaceNotEmptyError" });
+    await expect(
+      raw(app, cookie, "spaces/remove", { spaceId: actor.spaceId }),
+    ).resolves.toMatchObject({ status: 400 });
+    await expect(
+      raw(app, cookie, "spaces/remove", { spaceId: "missing-space" }),
+    ).resolves.toMatchObject({ status: 404 });
+    const removed = await rpc<{
+      ok: true;
+      activeSpaceId: string;
+    }>(app, cookie, "spaces/remove", {
+      spaceId: empty.id,
+    });
+    expect(removed).toEqual({ ok: true, activeSpaceId: actor.spaceId });
+    await expect(handles.prisma.space.findUnique({ where: { id: empty.id } })).resolves.toBeNull();
+    const navigation = await rpc<SpaceNavigation>(app, cookie, "spaces/list");
+    expect(navigation.spaces.map((space) => space.id)).not.toContain(empty.id);
+    const intruder = await signup(
+      app,
+      `space-delete-intruder-isolation-${stamp}@rakazo.test`,
+      "Intruder",
+    );
+    await expect(raw(app, intruder, "spaces/remove", { spaceId: busy.id })).resolves.toMatchObject({
+      status: 404,
+    });
+    await expect(
+      raw(app, intruder, "spaces/rename", { spaceId: busy.id, name: "Stolen" }),
+    ).resolves.toMatchObject({ status: 404 });
+    const renamedBusy = await rpc<{
+      id: string;
+      name: string;
+    }>(app, cookie, "spaces/rename", {
+      spaceId: busy.id,
+      name: "  Busy renamed  ",
+    });
+    expect(renamedBusy).toEqual({ id: busy.id, name: "Busy renamed" });
+    // Shared-space members must not delete; only the SpaceMember owner may.
+    const shared = await rpc<Space>(app, cookie, "spaces/create", { name: "Shared empty" });
+    expect(shared.canDelete).toBe(true);
+    const sharedRow = await handles.prisma.space.findUniqueOrThrow({
+      where: { id: shared.id },
+      select: { organizationId: true },
+    });
+    const memberCookie = await signup(
+      app,
+      `space-delete-member-isolation-${stamp}@rakazo.test`,
+      "Space Member",
+    );
+    const memberActor = await rpc<Actor>(app, memberCookie, "me");
+    await handles.prisma.member.deleteMany({ where: { userId: memberActor.userId } });
+    await handles.prisma.member.create({
+      data: {
+        id: `space-delete-org-member-${stamp}`,
+        organizationId: sharedRow.organizationId,
+        userId: memberActor.userId,
+        role: "member",
+        createdAt: new Date(),
+      },
+    });
+    await handles.prisma.spaceMember.create({
+      data: {
+        id: `space-delete-space-member-${stamp}`,
+        spaceId: shared.id,
+        organizationId: sharedRow.organizationId,
+        userId: memberActor.userId,
+        role: "member",
+        createdAt: new Date(),
+      },
+    });
+    await expect(
+      raw(app, memberCookie, "spaces/remove", { spaceId: shared.id }, shared.id),
+    ).resolves.toMatchObject({ status: 403 });
+    await expect(
+      raw(app, memberCookie, "spaces/rename", { spaceId: shared.id, name: "Stolen" }, shared.id),
+    ).resolves.toMatchObject({ status: 403 });
+    await expect(
+      handles.prisma.space.findUnique({ where: { id: shared.id }, select: { name: true } }),
+    ).resolves.toEqual({ name: "Shared empty" });
+    const renamedShared = await rpc<{
+      id: string;
+      name: string;
+    }>(app, cookie, "spaces/rename", {
+      spaceId: shared.id,
+      name: "Shared renamed",
+    });
+    expect(renamedShared).toEqual({ id: shared.id, name: "Shared renamed" });
+    await expect(
+      handles.prisma.space.findUnique({ where: { id: shared.id } }),
+    ).resolves.not.toBeNull();
+    // Another member's bot still counts as content for onboarding emptiness.
+    const ownerBot = await rpc<Bot>(
+      app,
+      cookie,
+      "bots/create",
+      botInput("Owner shared bot"),
+      shared.id,
+    );
+    const ownerNavigation = await rpc<SpaceNavigation>(app, cookie, "spaces/list", {}, shared.id);
+    expect(ownerNavigation.spaces).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: shared.id,
+          hasContent: true,
+          canDelete: true,
+          canRename: true,
+        }),
+      ]),
+    );
+    const memberNavigation = await rpc<SpaceNavigation>(
+      app,
+      memberCookie,
+      "spaces/list",
+      {},
+      shared.id,
+    );
+    expect(memberNavigation.spaces).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: shared.id,
+          hasContent: true,
+          canDelete: false,
+          canRename: false,
+        }),
+      ]),
+    );
+    await rpc(app, cookie, "bots/remove", { botId: ownerBot.id, deleteMemories: true }, shared.id);
+    expect(
+      (await rpc<SpaceNavigation>(app, cookie, "spaces/list", {}, shared.id)).spaces.find(
+        (space) => space.id === shared.id,
+      )?.canDelete,
+    ).toBe(true);
+    const ownerRemoved = await rpc<{
+      ok: true;
+      activeSpaceId: string;
+    }>(app, cookie, "spaces/remove", {
+      spaceId: shared.id,
+    });
+    expect(ownerRemoved.ok).toBe(true);
+    await expect(handles.prisma.space.findUnique({ where: { id: shared.id } })).resolves.toBeNull();
   });
 
   it("reuses provider credentials and selections in a new Space", async () => {
@@ -1588,11 +2048,13 @@ describeWithDatabase("API authorization and resource isolation", () => {
       label: "Copy provider",
       modelId: "copy/model",
     });
-    const voice = await rpc<{ id: string; voiceId: string }>(app, cookie, "voice/connect", {
+    const voice = await rpc<{
+      id: string;
+      voiceId: string;
+    }>(app, cookie, "voice/connect", {
       provider: "scripted",
       apiKey: "fake-copy-voice-key",
     });
-
     const created = await rpc<Space>(app, cookie, "spaces/create", { name: "Copied defaults" });
     const [modelPreference, voicePreference] = await Promise.all([
       db.userModelPreference.findUnique({
@@ -1608,7 +2070,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
         },
       }),
     ]);
-
     expect(modelPreference).toMatchObject({ modelId: "copy/model" });
     // The new Space follows the member's main model without a copy of its own.
     await expect(
@@ -1673,7 +2134,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
       );
       expect(main.primary).toMatchObject({ provider, modelId });
     };
-
     const connectedA = await rpc<ModelCredential>(app, cookie, "models/connect", {
       provider: "provider-a",
       apiKey: "fake-provider-a-key",
@@ -1684,7 +2144,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     const providerABeforeRotation = await db.userModelCredential.findUniqueOrThrow({
       where: { id: connectedA.id },
     });
-
     const rotatedA = await rpc<ModelCredential>(app, cookie, "models/connect", {
       provider: "provider-a",
       apiKey: "fake-provider-a-replacement-key",
@@ -1707,7 +2166,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
         where: { userId: actor.userId, provider: "provider-a" },
       }),
     ).toBe(1);
-
     const supportCredentials = await rpc<ModelCredential[]>(
       app,
       cookie,
@@ -1731,7 +2189,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     );
     await expectSpaceModelDefault(support.id, "provider-a", "a/shared");
     await expectSpaceModelDefault(actor.spaceId, "provider-a", "a/shared");
-
     // A customized Space starts from the account's models and then keeps its own.
     await expect(
       rpc(
@@ -1759,7 +2216,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
       support.id,
     );
     expect(accountFromSupport.primary).toMatchObject({ modelId: "a/shared" });
-
     const connectedB = await rpc<ModelCredential>(app, cookie, "models/connect", {
       provider: "provider-b",
       apiKey: "fake-provider-b-key",
@@ -1768,17 +2224,13 @@ describeWithDatabase("API authorization and resource isolation", () => {
     });
     expect(connectedB.isDefault).toBe(true);
     await expectSpaceModelDefault(actor.spaceId, "provider-b", "b/one");
-
     await rpc(app, cookie, "models/setDefault", { provider: "provider-a", modelId: "a/two" });
     await expectSpaceModelDefault(actor.spaceId, "provider-a", "a/two");
-
     await rpc(app, cookie, "models/setDefault", { provider: "provider-b", modelId: "b/two" });
     await expectSpaceModelDefault(actor.spaceId, "provider-b", "b/two");
-
     await rpc(app, cookie, "models/setDefault", { provider: "provider-a", modelId: "a/three" });
     await expectSpaceModelDefault(actor.spaceId, "provider-a", "a/three");
     await expectSpaceModelDefault(support.id, "provider-a", "a/support");
-
     // Using the defaults again drops the Space's copy.
     await expect(
       rpc(
@@ -1793,7 +2245,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     const listed = await rpc<ModelCredential[]>(app, cookie, "models/credentials");
     expect(JSON.stringify(listed)).not.toContain("fake-provider-a-key");
     expect(JSON.stringify(listed)).not.toContain("fake-provider-b-key");
-
     const missing = await raw(app, cookie, "models/setDefault", {
       provider: "missing-provider",
       modelId: "missing/model",
@@ -1806,24 +2257,17 @@ describeWithDatabase("API authorization and resource isolation", () => {
     const cookie = await signup(app, `space-delete-${stamp}@rakazo.test`, "Space Delete");
     const actor = await rpc<Actor>(app, cookie, "me");
     const keepBot = await rpc<Bot>(app, cookie, "bots/create", botInput("Keep bot"));
-    const keepRoutine = await rpc<{ id: string }>(
-      app,
-      cookie,
-      "routines/create",
-      routineInput(keepBot.id),
-    );
+    const keepRoutine = await rpc<{
+      id: string;
+    }>(app, cookie, "routines/create", routineInput(keepBot.id));
     const busy = await rpc<Space>(app, cookie, "spaces/create", { name: "Busy" });
     const botA = await rpc<Bot>(app, cookie, "bots/create", botInput("Busy A"), busy.id);
     const botB = await rpc<Bot>(app, cookie, "bots/create", botInput("Busy B"), busy.id);
     const archived = await rpc<Bot>(app, cookie, "bots/create", botInput("Busy old"), busy.id);
     await rpc(app, cookie, "bots/archive", { botId: archived.id }, busy.id);
-    const busyGroup = await rpc<{ id: string }>(
-      app,
-      cookie,
-      "groups/create",
-      { name: "Busy group", botIds: [botA.id, botB.id] },
-      busy.id,
-    );
+    const busyGroup = await rpc<{
+      id: string;
+    }>(app, cookie, "groups/create", { name: "Busy group", botIds: [botA.id, botB.id] }, busy.id);
     await rpc(app, cookie, "routines/create", routineInput(botA.id), busy.id);
     await db.memoryDocument.create({
       data: {
@@ -1847,7 +2291,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
         storageKey: `test/space-delete-${stamp}.txt`,
       },
     });
-
     const listed = await rpc<SpaceNavigation>(app, cookie, "spaces/list", {}, busy.id);
     expect(listed.spaces.find((space) => space.id === busy.id)).toMatchObject({
       hasContent: true,
@@ -1863,7 +2306,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     await expect(
       raw(app, cookie, "spaces/remove", { spaceId: "missing-space" }),
     ).resolves.toMatchObject({ status: 404 });
-
     const intruder = await signup(app, `space-delete-intruder-${stamp}@rakazo.test`, "Intruder");
     await expect(raw(app, intruder, "spaces/remove", { spaceId: busy.id })).resolves.toMatchObject({
       status: 404,
@@ -1872,8 +2314,10 @@ describeWithDatabase("API authorization and resource isolation", () => {
       raw(app, intruder, "spaces/rename", { spaceId: busy.id, name: "Stolen" }),
     ).resolves.toMatchObject({ status: 404 });
     expect(await db.bot.count({ where: { spaceId: busy.id } })).toBe(3);
-
-    const removed = await rpc<{ ok: true; activeSpaceId: string }>(app, cookie, "spaces/remove", {
+    const removed = await rpc<{
+      ok: true;
+      activeSpaceId: string;
+    }>(app, cookie, "spaces/remove", {
       spaceId: busy.id,
     });
     expect(removed).toEqual({ ok: true, activeSpaceId: actor.spaceId });
@@ -1961,7 +2405,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
       handles.prisma.space.findUnique({ where: { id: shared.id }, select: { name: true } }),
     ).resolves.toEqual({ name: "Shared" });
     await expect(db.bot.findUnique({ where: { id: ownerBot.id } })).resolves.not.toBeNull();
-
     // A member's only space stays even when they own it.
     await handles.prisma.spaceMember.deleteMany({
       where: { userId: memberActor.userId, spaceId: { not: shared.id } },
@@ -1979,18 +2422,18 @@ describeWithDatabase("API authorization and resource isolation", () => {
       raw(app, memberCookie, "spaces/remove", { spaceId: shared.id }, shared.id),
     ).resolves.toMatchObject({ status: 400 });
     await expect(db.bot.findUnique({ where: { id: ownerBot.id } })).resolves.not.toBeNull();
-
-    const renamed = await rpc<{ id: string; name: string }>(app, cookie, "spaces/rename", {
+    const renamed = await rpc<{
+      id: string;
+      name: string;
+    }>(app, cookie, "spaces/rename", {
       spaceId: shared.id,
       name: "  Shared renamed  ",
     });
     expect(renamed).toEqual({ id: shared.id, name: "Shared renamed" });
-    const ownerRemoved = await rpc<{ ok: true; activeSpaceId: string }>(
-      app,
-      cookie,
-      "spaces/remove",
-      { spaceId: shared.id },
-    );
+    const ownerRemoved = await rpc<{
+      ok: true;
+      activeSpaceId: string;
+    }>(app, cookie, "spaces/remove", { spaceId: shared.id });
     expect(ownerRemoved.ok).toBe(true);
     await expect(handles.prisma.space.findUnique({ where: { id: shared.id } })).resolves.toBeNull();
     await expect(db.bot.findUnique({ where: { id: ownerBot.id } })).resolves.toBeNull();
@@ -2043,12 +2486,14 @@ describeWithDatabase("API authorization and resource isolation", () => {
     } finally {
       destroy.mockRestore();
     }
-
     await db.space.update({
       where: { id: space.id },
-      data: { deletingAt: new Date(Date.now() - 6 * 60_000) },
+      data: { deletingAt: new Date(Date.now() - 6 * 60000) },
     });
-    const retried = await rpc<{ ok: true; activeSpaceId: string }>(app, cookie, "spaces/remove", {
+    const retried = await rpc<{
+      ok: true;
+      activeSpaceId: string;
+    }>(app, cookie, "spaces/remove", {
       spaceId: space.id,
     });
     expect(retried).toEqual({ ok: true, activeSpaceId: actor.spaceId });
@@ -2073,12 +2518,14 @@ describeWithDatabase("API authorization and resource isolation", () => {
       status: 409,
     });
     await expect(db.bot.findUnique({ where: { id: bot.id } })).resolves.not.toBeNull();
-
     await handles.prisma.space.update({
       where: { id: space.id },
-      data: { deletingAt: new Date(Date.now() - 6 * 60_000) },
+      data: { deletingAt: new Date(Date.now() - 6 * 60000) },
     });
-    const removed = await rpc<{ ok: true; activeSpaceId: string }>(app, cookie, "spaces/remove", {
+    const removed = await rpc<{
+      ok: true;
+      activeSpaceId: string;
+    }>(app, cookie, "spaces/remove", {
       spaceId: space.id,
     });
     expect(removed).toEqual({ ok: true, activeSpaceId: actor.spaceId });
@@ -2090,7 +2537,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     const cookie = await signup(app, `org-routes-${stamp}@rakazo.test`, "Org Routes");
     const actor = await rpc<Actor>(app, cookie, "me");
     const marker = await rpc<Space>(app, cookie, "spaces/create", { name: "Marker" });
-
     for (const route of ["delete", "leave", "update", "list"]) {
       const res = await app.request(`/api/auth/organization/${route}`, {
         method: route === "list" ? "GET" : "POST",
@@ -2106,7 +2552,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
       });
       expect(res.status, route).toBe(404);
     }
-
     await expect(
       handles.prisma.space.findMany({
         where: { id: { in: [actor.spaceId, marker.id] } },
@@ -2117,6 +2562,89 @@ describeWithDatabase("API authorization and resource isolation", () => {
       handles.prisma.member.count({ where: { userId: actor.userId } }),
     ).resolves.toBeGreaterThan(0);
     expect((await raw(app, cookie, "me")).status).toBe(200);
+  });
+
+  it("blocks bot creation after empty space deletion is claimed", async () => {
+    const cookie = await signup(app, `space-empty-race-${stamp}@rakazo.test`, "Space Race");
+    const actor = await rpc<Actor>(app, cookie, "me");
+    const space = await rpc<Space>(app, cookie, "spaces/create", { name: "Concurrent" });
+    await db.computer.create({
+      data: {
+        spaceId: space.id,
+        userId: actor.userId,
+        scopeKey: `space-empty-race-scope-${stamp}`,
+        homeKey: `space-empty-race-home-${stamp}`,
+        kind: "fake",
+        providerRef: `space-empty-race-provider-${stamp}`,
+      },
+    });
+    const deleteInput = {
+      currentSpaceId: space.id,
+      userId: actor.userId,
+      spaceId: space.id,
+    };
+    const firstClaim = await claimEmptySpaceDeletionForMember(handles.prisma, deleteInput);
+    expect(firstClaim.recovered).toBe(false);
+    expect(firstClaim.computers).toEqual([
+      expect.objectContaining({ providerRef: `space-empty-race-provider-${stamp}` }),
+    ]);
+    await expect(
+      renewSpaceDeletionClaim(handles.prisma, { ...deleteInput, claimId: firstClaim.claimId }),
+    ).resolves.toBe(true);
+    const claimedNavigation = await rpc<SpaceNavigation>(app, cookie, "spaces/list", {}, space.id);
+    expect(claimedNavigation.spaces.find((item) => item.id === space.id)).toMatchObject({
+      canDelete: false,
+      canRename: false,
+    });
+    await expect(
+      raw(app, cookie, "spaces/rename", { spaceId: space.id, name: "Blocked" }, space.id),
+    ).resolves.toMatchObject({ status: 409 });
+    const blockedCreate = await raw(app, cookie, "bots/create", botInput("Racing bot"), space.id);
+    expect(blockedCreate.ok).toBe(false);
+    expect(blockedCreate.status).toBe(409);
+    expect(await db.bot.count({ where: { spaceId: space.id } })).toBe(0);
+    expect(
+      await db.computer.findFirst({
+        where: { spaceId: space.id },
+        select: { providerRef: true },
+      }),
+    ).toEqual({ providerRef: `space-empty-race-provider-${stamp}` });
+    await handles.prisma.space.update({
+      where: { id: space.id },
+      data: { deletingAt: new Date(Date.now() - 6 * 60000) },
+    });
+    const staleNavigation = await rpc<SpaceNavigation>(app, cookie, "spaces/list", {}, space.id);
+    expect(staleNavigation.spaces.find((item) => item.id === space.id)).toMatchObject({
+      canDelete: true,
+      canRename: false,
+    });
+    await expect(
+      raw(app, cookie, "spaces/rename", { spaceId: space.id, name: "Still blocked" }, space.id),
+    ).resolves.toMatchObject({ status: 409 });
+    await expect(
+      handles.prisma.space.findUniqueOrThrow({ where: { id: space.id }, select: { name: true } }),
+    ).resolves.toEqual({ name: "Concurrent" });
+    const replacementClaim = await claimEmptySpaceDeletionForMember(handles.prisma, deleteInput);
+    expect(replacementClaim.recovered).toBe(true);
+    await expect(
+      deleteEmptySpaceForMember(handles.prisma, { ...deleteInput, claimId: firstClaim.claimId }),
+    ).rejects.toThrow("Space deletion is already in progress");
+    await releaseSpaceDeletionClaim(handles.prisma, {
+      ...deleteInput,
+      claimId: firstClaim.claimId,
+    });
+    expect(
+      await handles.prisma.space.findUnique({
+        where: { id: space.id },
+        select: { deletionClaimId: true },
+      }),
+    ).toEqual({ deletionClaimId: replacementClaim.claimId });
+    await releaseSpaceDeletionClaim(handles.prisma, {
+      ...deleteInput,
+      claimId: replacementClaim.claimId,
+    });
+    const created = await raw(app, cookie, "bots/create", botInput("After retry"), space.id);
+    expect(created.ok).toBe(true);
   });
 
   it("blocks bot creation after space deletion is claimed", async () => {
@@ -2141,7 +2669,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     // The procedures run these as a member of the Space being deleted.
     const asMember = <T>(fn: () => Promise<T>) =>
       runAsTenant({ spaceId: space.id, userId: actor.userId }, fn);
-
     const firstClaim = await asMember(() =>
       claimSpaceDeletionForMember(handles.prisma, deleteInput),
     );
@@ -2174,10 +2701,9 @@ describeWithDatabase("API authorization and resource isolation", () => {
         select: { providerRef: true },
       }),
     ).toEqual({ providerRef: `space-race-provider-${stamp}` });
-
     await handles.prisma.space.update({
       where: { id: space.id },
-      data: { deletingAt: new Date(Date.now() - 6 * 60_000) },
+      data: { deletingAt: new Date(Date.now() - 6 * 60000) },
     });
     const staleNavigation = await rpc<SpaceNavigation>(app, cookie, "spaces/list", {}, space.id);
     expect(staleNavigation.spaces.find((item) => item.id === space.id)).toMatchObject({
@@ -2197,7 +2723,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
     // Even while holding the Space's lease, a replaced claim deletes nothing.
     await expect(
       asMember(() =>
-        withLease(handles.prisma, `space-deletion:${space.id}`, { ttlMs: 60_000 }, (lease) =>
+        withLease(handles.prisma, `space-deletion:${space.id}`, { ttlMs: 60000 }, (lease) =>
           deleteClaimedSpaceForMember(handles.prisma, {
             ...deleteInput,
             claimId: firstClaim.claimId,
@@ -2242,7 +2768,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     const destroy = vi
       .spyOn(handles.sandbox, "destroy")
       .mockRejectedValueOnce(new Error("ambiguous provider failure"));
-
     try {
       const removed = await raw(app, cookie, "spaces/remove", { spaceId: space.id }, space.id);
       expect(removed.status).toBe(500);
@@ -2301,7 +2826,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     const destroy = vi
       .spyOn(handles.sandbox, "destroy")
       .mockImplementation(() => new Promise(() => undefined));
-
     try {
       const removed = await raw(app, cookie, "spaces/remove", { spaceId: space.id }, space.id);
       expect(removed.status).toBe(500);
@@ -2343,7 +2867,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
     const connection = {
       provider: "openai-compatible",
       modelId: "arbitrary-model",
-      baseUrl: "http://localhost:8000/v1",
+      baseUrl: "https://models.example.test/v1",
     };
     const connected = await rpc<ModelCredential>(app, cookie, "models/connect", {
       ...connection,
@@ -2383,7 +2907,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
     const connection = {
       provider: "openai-compatible",
       modelId: "arbitrary-model",
-      baseUrl: "http://localhost:8000/v1",
+      baseUrl: "https://models.example.test/v1",
     };
     await rpc(app, cookie, "models/connect", {
       ...connection,
@@ -2442,7 +2966,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
       label: "xAI",
       modelId: "grok-4.6",
     });
-
     const updated = await rpc<
       Bot & {
         modelProvider: string | null;
@@ -2460,7 +2983,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
       modelId: "grok-4.6",
       thinkingLevel: "high",
     });
-
     const unknown = await raw(app, cookie, "bots/update", {
       botId: bot.id,
       modelProvider: "xai",
@@ -2468,7 +2990,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     });
     expect(unknown.status).toBeGreaterThanOrEqual(400);
     expect(await unknown.text()).toMatch(/unknown model/i);
-
     const disconnected = await raw(app, cookie, "bots/update", {
       botId: bot.id,
       modelProvider: "anthropic",
@@ -2476,7 +2997,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     });
     expect(disconnected.status).toBeGreaterThanOrEqual(400);
     expect(await disconnected.text()).toMatch(/connect/i);
-
     const partialClear = await raw(app, cookie, "bots/update", {
       botId: bot.id,
       modelId: null,
@@ -2527,12 +3047,10 @@ describeWithDatabase("API authorization and resource isolation", () => {
     await db.userModelPreference.create({
       data: { userId: actor.userId, credentialId: older.id, modelId: "older/model" },
     });
-
     await rpc(app, cookie, "models/setDefault", {
       provider: "duplicate-provider",
       modelId: "newer/selected",
     });
-
     const preferences = await db.userModelPreference.findMany({
       where: { userId: actor.userId },
     });
@@ -2556,9 +3074,10 @@ describeWithDatabase("API authorization and resource isolation", () => {
       headers: { "content-type": "application/json", origin: "http://127.0.0.1:5173" },
       body: JSON.stringify({ email, password: "password12" }),
     });
-    const { token } = (await second.json()) as { token: string };
+    const { token } = (await second.json()) as {
+      token: string;
+    };
     expect(token).toEqual(expect.any(String));
-
     const listed = await app.request("/api/auth/list-sessions", { headers: { cookie } });
     expect(listed.status).toBe(200);
     const text = await listed.text();
@@ -2568,9 +3087,10 @@ describeWithDatabase("API authorization and resource isolation", () => {
     expect(text).not.toContain(token);
     const current = (await (
       await app.request("/api/auth/get-session", { headers: { cookie } })
-    ).json()) as { session: Record<string, unknown> };
+    ).json()) as {
+      session: Record<string, unknown>;
+    };
     expect(current.session).not.toHaveProperty("token");
-
     const deleted = await app.request("/api/auth/delete-user", {
       method: "POST",
       headers: { "content-type": "application/json", cookie, origin: "http://127.0.0.1:5173" },
@@ -2580,15 +3100,108 @@ describeWithDatabase("API authorization and resource isolation", () => {
     expect(await handles.prisma.user.findUnique({ where: { email } })).not.toBeNull();
   });
 
+  it("restricts deployment settings to the deployment owner", async () => {
+    const owner = await signup(app, `deployment-owner-${stamp}@rakazo.test`, "Deployment Owner");
+    const other = await signup(app, `deployment-other-${stamp}@rakazo.test`, "Deployment Other");
+    const ownerActor = await rpc<Actor>(app, owner, "me");
+    const otherActor = await rpc<Actor>(app, other, "me");
+    // This test changes a live allowlist; the operator has already proved
+    // ownership of the mailbox. Endpoint verification has offline auth tests.
+    await handles.prisma.user.update({
+      where: { id: ownerActor.userId },
+      data: { emailVerified: true },
+    });
+    await handles.prisma.deploymentSettings.update({
+      where: { id: "default" },
+      data: { ownerUserId: ownerActor.userId },
+    });
+    await rpc(app, owner, "deployment/update", { signupsEnabled: true, signupAllowlist: [] });
+    expect(otherActor.userId).not.toBe(ownerActor.userId);
+    await rpc(app, owner, "deployment/get");
+    await rpc(app, owner, "security/events", { limit: 5 });
+    await expectDenied(app, other, "deployment/get", {});
+    await expectDenied(app, other, "deployment/update", {
+      signupsEnabled: false,
+      signupAllowlist: ["attacker@example.test"],
+    });
+    await expectForbidden(app, other, "updater/status", {});
+    await expectForbidden(app, other, "updater/check", {});
+    await expectForbidden(app, other, "updater/apply", {});
+    expect(
+      await handles.prisma.signupPolicy.findUniqueOrThrow({ where: { id: "default" } }),
+    ).toMatchObject({ signupsEnabled: true, signupAllowlist: "" });
+    try {
+      await rpc(app, owner, "deployment/update", { signupsEnabled: false });
+      const closedSignup = await app.request("/api/auth/sign-up/email", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          email: `closed-${stamp}@rakazo.test`,
+          password: "password123",
+          name: "Closed Signup",
+        }),
+      });
+      expect(closedSignup.status).toBe(400);
+      expect(await closedSignup.text()).toContain("Registration is closed");
+      const approvedEmail = `approved-${stamp}@example.test`;
+      await rpc(app, owner, "deployment/update", {
+        signupsEnabled: true,
+        signupAllowlist: [approvedEmail],
+      });
+      const disallowedSignup = await app.request("/api/auth/sign-up/email", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          email: `not-approved-${stamp}@rakazo.test`,
+          password: "password123",
+          name: "Disallowed Signup",
+        }),
+      });
+      expect(disallowedSignup.status).toBe(400);
+      expect(await disallowedSignup.text()).toContain("Email is not allowed to register");
+      const unverifiedSignup = await app.request("/api/auth/sign-up/email", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          email: approvedEmail,
+          password: "password123",
+          name: "Approved Signup",
+        }),
+      });
+      expect(unverifiedSignup.status).toBe(400);
+      expect(await unverifiedSignup.text()).toContain("Registration requires email delivery");
+    } finally {
+      await rpc(app, owner, "deployment/update", {
+        signupsEnabled: true,
+        signupAllowlist: [],
+      });
+      await handles.prisma.deploymentSettings.update({
+        where: { id: "default" },
+        data: { ownerUserId: otherActor.userId },
+      });
+      await expectForbidden(app, owner, "deployment/get", {});
+      await expectForbidden(app, owner, "security/events", {});
+      await expectForbidden(app, other, "deployment/get", {});
+      await handles.prisma.deploymentSettings.update({
+        where: { id: "default" },
+        data: { ownerUserId: null },
+      });
+      expect((await rpc<Actor>(app, owner, "me")).isDeploymentOwner).toBe(false);
+    }
+  });
+
   it("shows an organization's whole audit log to its owners and admins, a member only their own, past deleted spaces", async () => {
     const owner = await signup(app, `audit-owner-${stamp}@rakazo.test`, "Audit Owner");
     const outsider = await signup(app, `audit-outsider-${stamp}@rakazo.test`, "Audit Outsider");
     const account = await rpc<Actor>(app, owner, "me");
     const space = await rpc<Space>(app, owner, "spaces/create", { name: "Client A" });
     await rpc(app, owner, "spaces/remove", { spaceId: space.id });
-
     type Page = {
-      events: Array<{ action: string; spaceName: string | null; organizationId: string }>;
+      events: Array<{
+        action: string;
+        spaceName: string | null;
+        organizationId: string;
+      }>;
     };
     const actions = (page: Page) => page.events.map((event) => event.action);
     const ownLog = await rpc<Page>(app, owner, "audit/events", { spaceId: space.id });
@@ -2600,7 +3213,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     const exported = await app.request("/api/audit-events/export", { headers: { cookie: owner } });
     expect(exported.status).toBe(200);
     expect(await exported.text()).toContain('"action":"space.created"');
-
     // Another person's event in the same organization, which a plain member must not see.
     const organizationId = ownLog.events[0]!.organizationId;
     await db.auditEvent.create({
@@ -2615,7 +3227,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     expect(actions(await rpc<Page>(app, owner, "audit/events", {}))).toContain(
       "credential.created",
     );
-
     await db.member.updateMany({ where: { userId: account.userId }, data: { role: "member" } });
     const memberLog = await rpc<Page>(app, owner, "audit/events", { spaceId: space.id });
     expect(actions(memberLog)).toEqual(["space.deleted", "space.created"]);
@@ -2624,7 +3235,6 @@ describeWithDatabase("API authorization and resource isolation", () => {
     });
     expect(memberExport.status).toBe(200);
     expect(await memberExport.text()).not.toContain("credential.created");
-
     // A guest is not a member, so they read nothing.
     await db.member.updateMany({ where: { userId: account.userId }, data: { role: "guest" } });
     await expectForbidden(app, owner, "audit/events", {});
@@ -2633,7 +3243,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
     ).toBe(403);
   });
 
-  it("denies server administration to every app account, including a stored former owner", async () => {
+  it("denies server administration to ordinary accounts and a stale stored owner", async () => {
     const formerOwner = await signup(app, `former-owner-${stamp}@rakazo.test`, "Test Account");
     const other = await signup(app, `ordinary-${stamp}@rakazo.test`, "Other Account");
     const account = await rpc<Actor>(app, formerOwner, "me");
@@ -2723,7 +3333,12 @@ async function phoneSession(app: App, email: string) {
     headers: { "content-type": "application/json", origin: "rakazo://" },
     body: JSON.stringify({ email, password: "password12", name: "Phone" }),
   });
-  const { token, user } = (await response.json()) as { token: string; user: { id: string } };
+  const { token, user } = (await response.json()) as {
+    token: string;
+    user: {
+      id: string;
+    };
+  };
   const cookie = sessionCookieHeader(response);
   const headers = { origin: "rakazo://", authorization: `Bearer ${token}` };
   const me = async () =>
@@ -2786,7 +3401,12 @@ async function rpc<T>(
 ): Promise<T> {
   const response = await raw(app, cookie, procedure, body, spaceId);
   const text = await response.text();
-  const payload = JSON.parse(text) as { json?: T; error?: { message?: string } };
+  const payload = JSON.parse(text) as {
+    json?: T;
+    error?: {
+      message?: string;
+    };
+  };
   if (response.status >= 400 || payload.error) {
     throw new Error(`${procedure} ${response.status}: ${payload.error?.message ?? text}`);
   }
@@ -2823,7 +3443,11 @@ interface Actor {
 }
 
 interface ModelRoleSettings {
-  primary: { provider: string; modelId: string; credentialId?: string } | null;
+  primary: {
+    provider: string;
+    modelId: string;
+    credentialId?: string;
+  } | null;
 }
 
 interface ModelCredential {

@@ -4,7 +4,6 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
-import { addNotificationExtension } from "./with-agent-notifications.js";
 import { renameShareExtension, separateShareExtensionFiles } from "./with-share-extension.js";
 
 const require = createRequire(import.meta.url);
@@ -26,7 +25,7 @@ it("clears iOS share metadata without clearing staged attachments", () => {
 });
 
 function withTemplateProject(run) {
-  const directory = mkdtempSync(join(tmpdir(), "rakazo-share-extension-"));
+  const directory = mkdtempSync(join(tmpdir(), "taskilo-share-extension-"));
   try {
     const file = join(directory, "project.pbxproj");
     writeFileSync(
@@ -52,10 +51,10 @@ it("names the pinned expo-sharing extension after the app", () => {
     });
     const original = readFileSync(join(directory, "Info.plist"), "utf8");
     expect(original).toContain("<string>$(PRODUCT_NAME)</string>");
-    const renamed = renameShareExtension(original, "Rakazo");
-    expect(renamed).toMatch(/<key>CFBundleDisplayName<\/key>\s*<string>Rakazo<\/string>/);
+    const renamed = renameShareExtension(original, "Taskilo");
+    expect(renamed).toMatch(/<key>CFBundleDisplayName<\/key>\s*<string>Taskilo<\/string>/);
     // The bundle name and everything else are untouched.
-    expect(renamed.replace("Rakazo", "$(PRODUCT_NAME)")).toBe(original);
+    expect(renamed.replace("Taskilo", "$(PRODUCT_NAME)")).toBe(original);
   });
 });
 
@@ -79,7 +78,7 @@ it.each([
 it("keeps the share extension's Info.plist out of the other extensions' groups", () => {
   withTemplateProject((project, directory, file) => {
     // Mods run in reverse order, so the app's own extensions are already in the project.
-    addNotificationExtension(project, directory, { ios: { bundleIdentifier: "test.example.app" } });
+    project.addPbxGroup(["Info.plist"], "OtherExtension", "OtherExtension");
     const files = sharing("setupShareExtensionFiles").parseDirectoryFiles(
       dirname(
         require.resolve("expo-sharing/plugin/template-files/ios/ShareIntoViewController.swift"),

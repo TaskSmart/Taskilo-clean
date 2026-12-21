@@ -1,4 +1,5 @@
 import { ConnectionSetupError } from "@rakazo/contracts";
+import { bestEffort } from "@rakazo/logging";
 import { z } from "zod";
 
 /** Tab and printable Latin-1: what `Headers` accepts, without other control characters. */
@@ -111,19 +112,32 @@ export async function readBoundedText(
   const decoder = new TextDecoder();
   let bytes = 0;
   let text = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) return { text: text + decoder.decode(), truncated: false };
-    const remaining = maximumBytes - bytes;
-    if (value.byteLength > remaining) {
-      if (remaining > 0) text += decoder.decode(value.subarray(0, remaining), { stream: true });
-      await reader.cancel().catch(() => undefined);
-      // Do not flush an incomplete sequence at the byte boundary: TextDecoder
-      // would turn it into U+FFFD instead of returning the valid UTF-8 prefix.
-      return { text, truncated: true };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return { text: text + decoder.decode(), truncated: false };
+      const remaining = maximumBytes - bytes;
+      if (value.byteLength > remaining) {
+        if (remaining > 0) text += decoder.decode(value.subarray(0, remaining), { stream: true });
+        await bestEffort("cancel truncated connector response", reader.cancel());
+        // Do not flush an incomplete sequence at the byte boundary: TextDecoder
+        // would turn it into U+FFFD instead of returning the valid UTF-8 prefix.
+        return { text, truncated: true };
+      }
+      bytes += value.byteLength;
+      text += decoder.decode(value, { stream: true });
     }
-    bytes += value.byteLength;
-    text += decoder.decode(value, { stream: true });
+  } catch (error) {
+    void bestEffort(
+      "cancel failed connector response",
+      reader.cancel().catch((cancelError: unknown) => {
+        // An errored stream rejects cancellation with the original read error.
+        if (cancelError !== error) throw cancelError;
+      }),
+    );
+    throw error;
+  } finally {
+    reader.releaseLock();
   }
 }
 

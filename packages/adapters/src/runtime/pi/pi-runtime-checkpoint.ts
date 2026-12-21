@@ -90,6 +90,10 @@ export function buildTurnCheckpoint(input: {
           },
         }
       : {}),
+    selection:
+      input.computerMode?.mode === "computer"
+        ? input.computerMode.computer
+        : computerSelection(input.mainModelConfig),
     provider: input.provider,
     model: input.modelId,
     systemPrompt: input.systemPrompt,

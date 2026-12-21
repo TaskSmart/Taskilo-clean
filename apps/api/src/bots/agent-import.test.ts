@@ -1,5 +1,6 @@
 import type { Actor, Bot } from "@rakazo/contracts";
 import { AgentImportCreateInput, GROK_BOT_EXPORT_PATH } from "@rakazo/contracts";
+import type * as ThreadReads from "@rakazo/db";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentImportServices } from "./agent-import.js";
 import {
@@ -408,21 +409,25 @@ describe("an imported server asked for twice", () => {
   });
 });
 
-describe("portable avatar appearance on import", () => {
-  it.each([undefined, "organic", "rakazo"] as const)(
-    "preserves explicit sets and leaves the rest to the owner's default (set=%s)",
-    async (avatarSet) => {
-      const createBot = vi.fn<AgentImportServices["createBot"]>(async (_actor, request) => {
-        await request.seed(fakeDb(), bot.id);
-        return bot;
-      });
-      await createImportedBot(services({ createBot }), actor, {
-        ...input,
-        color: "#8B5CF6::shape_3",
-        avatarSet,
-      });
-      expect(createBot.mock.calls[0]![1]).toMatchObject({ color: "#8B5CF6::shape_3" });
-      expect(createBot.mock.calls[0]![1].avatarSet).toBe(avatarSet);
-    },
-  );
+describe("portable Taskilo avatar appearance", () => {
+  it.each(["#8B5CF6::shape_3", "companion:cloud"])("preserves %s", async (color) => {
+    const createBot = vi.fn<AgentImportServices["createBot"]>(async (_actor, request) => {
+      await request.seed(fakeDb(), bot.id);
+      return bot;
+    });
+    await createImportedBot(services({ createBot }), actor, { ...input, color });
+    expect(createBot.mock.calls[0]![1]).toMatchObject({ color });
+  });
+  it("refuses an unsupported avatar set in a portable profile", () => {
+    expect(AgentImportCreateInput.safeParse({ ...input, avatarSet: "classic" }).success).toBe(
+      false,
+    );
+  });
 });
+
+// Personal read fanout and clear use the real restricted database in the PostgreSQL suites.
+vi.mock("@rakazo/db", async (importOriginal) => ({
+  ...(await importOriginal<typeof ThreadReads>()),
+  markThreadUnreadForMembers: vi.fn(),
+  clearThreadReads: vi.fn(),
+}));

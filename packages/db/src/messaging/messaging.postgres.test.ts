@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import type { PrismaClient } from "../database/client.js";
 import { createDb } from "../database/client.js";
-import { asSystem, runAsSystem } from "../database/row-security.js";
+import { asSystem, runAsSystem, runAsTenant } from "../database/row-security.js";
 import { issueMessagingLinkCode, provisionMessagingIdentity } from "./messaging.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -195,7 +195,11 @@ describePostgres("provisionMessagingIdentity (PostgreSQL)", () => {
   it("keeps one active link code per user when codes are issued concurrently", async () => {
     const request = { userId: `linkrace${Date.now()}`, spaceId: "space", botId: "bot" };
     try {
-      await Promise.all(Array.from({ length: 8 }, () => issueMessagingLinkCode(prisma, request)));
+      await Promise.all(
+        Array.from({ length: 8 }, () =>
+          runAsTenant(request, () => issueMessagingLinkCode(prisma, request)),
+        ),
+      );
       const codes = await asSystem(prisma).messagingLinkCode.findMany({
         where: { userId: request.userId },
       });

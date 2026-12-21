@@ -116,6 +116,6 @@ export function createIntegrationsStyles() {
     toolSummary: { flex: 1, minWidth: 0 },
     toolPicker: { width: 100 },
     toolName: { color: native.label, fontSize: 14 },
-    addCustom: { padding: 12 },
+    sourceIcon: { width: 28, height: 28, alignItems: "center", justifyContent: "center" },
   });
 }

@@ -13,6 +13,7 @@ import {
 } from "@rakazo/ui-web";
 import { ChevronDown } from "lucide-react";
 import { useRef, useState } from "react";
+import { ModelIdentityLogo } from "./ModelMarkIcon";
 
 export function FoundModelPicker({
   models,
@@ -46,7 +47,10 @@ export function FoundModelPicker({
         render={<Button variant="outline" className="mt-2 w-full justify-between" />}
         aria-label={t`Models from server`}
       >
-        <span className="min-w-0 truncate">{value}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          {value && value !== otherValue ? <ModelIdentityLogo model={{ modelId: value }} /> : null}
+          <span className="truncate">{value}</span>
+        </span>
         <ChevronDown aria-hidden="true" className="size-4 text-muted-foreground" />
       </PopoverTrigger>
       <PopoverContent
@@ -73,6 +77,7 @@ export function FoundModelPicker({
             <CommandGroup>
               {visible.map((id) => (
                 <CommandItem key={id} value={id} onSelect={() => pick(id)}>
+                  <ModelIdentityLogo model={{ modelId: id }} />
                   {id}
                 </CommandItem>
               ))}

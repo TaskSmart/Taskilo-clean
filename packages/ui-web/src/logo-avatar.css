@@ -100,8 +100,50 @@
   .logo-avatar-scan {
   animation-name: logo-avatar-computer;
 }
-/* Idle avatars hold still: SVG motion repaints on the main thread. */
+.rakazo-logo-avatar[data-taskilo-type][data-motion="true"]
+  :where(.logo-avatar-layer)
+  .logo-avatar-body {
+  animation-name: none;
+}
+.rakazo-logo-avatar[data-motion="true"]
+  :where(.logo-avatar-layer[data-activity="reading"])
+  .taskilo-avatar-gaze {
+  animation: taskilo-avatar-read var(--logo-move-duration) cubic-bezier(0.45, 0, 0.25, 1)
+    var(--logo-move-delay) infinite;
+}
+@keyframes taskilo-avatar-read {
+  0%,
+  49%,
+  100% {
+    transform: translateX(-1.5px);
+  }
+  38%,
+  87% {
+    transform: translateX(1.5px);
+  }
+}
+.rakazo-logo-avatar[data-motion="true"] .taskilo-avatar-eye {
+  transform-origin: 0 0;
+  animation: taskilo-avatar-blink var(--taskilo-blink-duration) ease-in-out var(--logo-blink-delay)
+    infinite;
+}
+@keyframes taskilo-avatar-blink {
+  0%,
+  17%,
+  21%,
+  100% {
+    transform: scaleY(1);
+  }
+  18.3%,
+  19.1% {
+    transform: scaleY(0.08);
+  }
+}
+/* Keep idle eyes still: SVG motion repaints on the main thread. */
 .rakazo-logo-avatar .logo-avatar-layer:where([data-activity="idle"]) .logo-avatar-eye,
+.rakazo-logo-avatar:where(:not([data-taskilo-type^="echo-"]))
+  .logo-avatar-layer:where([data-activity="idle"])
+  .taskilo-avatar-eye,
 .rakazo-logo-avatar .logo-avatar-layer:where([data-activity="error"]) .logo-avatar-eye,
 .rakazo-logo-avatar .logo-avatar-layer:where([data-activity="waiting"]) .logo-avatar-eye {
   animation: none;
@@ -112,7 +154,9 @@
 .rakazo-logo-avatar[data-paused="true"][data-motion] .logo-avatar-scan,
 .rakazo-logo-avatar[data-paused="true"][data-motion] .logo-avatar-eye,
 .rakazo-logo-avatar[data-paused="true"][data-motion] .logo-avatar-eye-lid,
-.rakazo-logo-avatar[data-paused="true"][data-motion] .logo-avatar-action {
+.rakazo-logo-avatar[data-paused="true"][data-motion] .logo-avatar-action,
+.rakazo-logo-avatar[data-paused="true"][data-motion] .taskilo-avatar-eye,
+.rakazo-logo-avatar[data-paused="true"][data-motion] .taskilo-avatar-gaze {
   animation-play-state: paused;
 }
 
@@ -493,7 +537,9 @@
   .rakazo-logo-avatar[data-motion][data-activity] .logo-avatar-eye,
   .rakazo-logo-avatar[data-motion][data-activity] .logo-avatar-scan,
   .rakazo-logo-avatar[data-motion][data-activity] .logo-avatar-action,
-  .rakazo-logo-avatar[data-motion][data-activity] .logo-avatar-eye-lid {
+  .rakazo-logo-avatar[data-motion][data-activity] .logo-avatar-eye-lid,
+  .rakazo-logo-avatar[data-motion][data-activity] .taskilo-avatar-eye,
+  .rakazo-logo-avatar[data-motion][data-activity] .taskilo-avatar-gaze {
     animation: none;
   }
   .rakazo-logo-avatar[data-motion][data-activity] .logo-avatar-gaze,

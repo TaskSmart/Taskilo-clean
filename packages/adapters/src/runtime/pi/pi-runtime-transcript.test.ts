@@ -244,6 +244,7 @@ describe("stored turn safety", () => {
     });
 
   it("keeps no turn that read a secret, and cleans credentials out of the rest", () => {
+    expect(keptTurnTranscript(turn("show_coach_summary", "private data"), [])).toBeUndefined();
     expect(keptTurnTranscript(turn("read_secret", "value"), [])).toBeUndefined();
     const bridged = turn("use_tool", "value").replace('{"token":"abc"}', '{"name":"list_secrets"}');
     expect(keptTurnTranscript(bridged, [])).toBeUndefined();

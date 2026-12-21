@@ -36,6 +36,28 @@ function logicalHref(input: string | URL | Request, init?: RequestInit): string 
 }
 
 describe("MCP transport seam", () => {
+  it("rejects oversized responses before the SDK can buffer them", async () => {
+    const safe = secureFetch(
+      new URL("http://127.0.0.1/mcp"),
+      { allowHttpLocalhost: true, allowPrivateEndpoint: true },
+      {},
+      {
+        fetch: async () =>
+          new Response("small body", {
+            headers: {
+              "content-type": "application/json",
+              "content-length": String(16 * 1024 * 1024 + 1),
+            },
+          }),
+      },
+    );
+    try {
+      await expect(safe("http://127.0.0.1/mcp")).rejects.toThrow("response exceeds 16 MB");
+    } finally {
+      await safe.close();
+    }
+  });
+
   it.each(["init", "request"] as const)(
     "keeps the %s abort signal connected after GC while an SSE body is open",
     async (kind) => {
@@ -167,7 +189,7 @@ describe("MCP transport seam", () => {
   it("rejects unsafe URLs and oversized URLs before network access", () => {
     expect(() => validateUrl("http://remote.example/mcp")).toThrow("HTTPS");
     expect(() => validateUrl("https://user:pass@example.com/mcp")).toThrow("credentials");
-    expect(() => validateUrl(`https://example.com/${"x".repeat(2_100)}`)).toThrow("exceeds");
+    expect(() => validateUrl(`https://example.com/${"x".repeat(2100)}`)).toThrow("exceeds");
     expect(() => validateUrl("http://127.0.0.1:1234/mcp")).toThrow("HTTPS");
     expect(() => validateUrl("http://10.0.0.8:3927/mcp")).toThrow("HTTPS");
     expect(validateUrl("http://10.0.0.8:3927/mcp", { allowPrivateEndpoint: true }).hostname).toBe(
@@ -208,11 +230,11 @@ describe("MCP transport seam", () => {
       /Connection closed[\s\S]*stderr: [\s\S]*sh: gmail-mcp: not found$/,
     );
     expect(launch.stderr).not.toContain("\u001b");
-    expect(launch.stderr.length).toBeLessThanOrEqual(4_096);
+    expect(launch.stderr.length).toBeLessThanOrEqual(4096);
     await session.close();
   });
 
-  it("launches only package bins that Rakazo installed", async () => {
+  it("launches only package bins that Taskilo installed", async () => {
     const session = new McpSession();
     await expect(
       session.connectStdio({
@@ -220,7 +242,7 @@ describe("MCP transport seam", () => {
         allowedCommands: ["npx"],
         installedBin: { binPath: process.execPath },
       }),
-    ).rejects.toThrow("not installed by Rakazo");
+    ).rejects.toThrow("not installed by Taskilo");
     await expect(
       session.connectStdio({ command: "npx", args: ["-c", "echo hi"], allowedCommands: ["npx"] }),
     ).rejects.toThrow("npx only launches");
@@ -322,7 +344,7 @@ describe("MCP transport seam", () => {
     });
     try {
       // Answers after 1.5 s, past the 1 s timeout, with progress every 100 ms keeping it alive.
-      await expect(session.callTool("slow", {}, { timeoutMs: 1_000 })).resolves.toMatchObject({
+      await expect(session.callTool("slow", {}, { timeoutMs: 1000 })).resolves.toMatchObject({
         content: [{ type: "text", text: "slow" }],
       });
       await expect(session.callTool("silent", {}, { timeoutMs: 200 })).rejects.toMatchObject({
@@ -397,9 +419,7 @@ describe("MCP transport seam", () => {
             }),
           },
         });
-
         const names = (await session.listTools()).tools.map((tool) => tool.name);
-
         if (typeof expected === "number") expect(names).toHaveLength(expected);
         else expect(names).toEqual(expected);
         expect(cursors).toHaveLength(requestedPages);
@@ -451,7 +471,6 @@ describe("MCP transport seam", () => {
           }),
         },
       });
-
       await expect(session.listTools()).resolves.toEqual({ tools: [] });
       expect(requests[0]?.headers.has("mcp-session-id")).toBe(false);
       expect(requests.length).toBeGreaterThanOrEqual(3);
@@ -650,7 +669,10 @@ describe("MCP transport seam", () => {
           if (authorization === "Bearer stale-access") {
             return new Response(null, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
           }
-          const message = JSON.parse(await request.text()) as { id?: number; method?: string };
+          const message = JSON.parse(await request.text()) as {
+            id?: number;
+            method?: string;
+          };
           if (message.method === "initialize") {
             return Response.json({
               jsonrpc: "2.0",
@@ -695,30 +717,35 @@ describe("MCP transport seam", () => {
       },
     );
     const session = new McpSession();
-
     await session.connectRemote({
       url: "https://mcp.example.test/mcp",
       authProvider: provider,
       fallbackToSse: false,
       network: TEST_NETWORK,
     });
-
     expect(resourceHeaders[0]).toBe("Bearer stale-access");
     expect(resourceHeaders.slice(1)).not.toHaveLength(0);
     expect(resourceHeaders.slice(1).every((value) => value === "Bearer fresh-access")).toBe(true);
     expect(await provider.tokens()).toMatchObject({
       access_token: "fresh-access",
       refresh_token: "rotated-refresh",
+      issuer: "https://auth.example.test",
     });
-    // The SDK records the issuer on the stored client first, then the rotation lands once.
-    expect(persisted).toMatchObject([
-      { oauth: { clientInformation: { issuer: "https://auth.example.test" } } },
-      {
-        oauth: {
-          tokens: { refresh_token: "rotated-refresh", issuer: "https://auth.example.test" },
+    // The patched SDK binds both client metadata and rotated tokens to the
+    // authorization server; retaining that issuer is part of the security fix.
+    expect(persisted).toHaveLength(2);
+    expect(persisted[0]).toMatchObject({
+      oauth: { clientInformation: { client_id: "client-1", issuer: "https://auth.example.test" } },
+    });
+    expect(persisted[1]).toMatchObject({
+      oauth: {
+        tokens: {
+          access_token: "fresh-access",
+          refresh_token: "rotated-refresh",
+          issuer: "https://auth.example.test",
         },
       },
-    ]);
+    });
     await session.close();
   });
 
@@ -773,7 +800,6 @@ describe("MCP transport seam", () => {
       },
     );
     const session = new McpSession();
-
     await expect(
       session.connectRemote({
         url: "https://mcp.example.test/mcp",
@@ -782,7 +808,6 @@ describe("MCP transport seam", () => {
         network: TEST_NETWORK,
       }),
     ).rejects.toThrow("Reconnect this server");
-
     expect(await provider.tokens()).toBeUndefined();
     expect(persisted.length).toBeGreaterThanOrEqual(1);
   });
@@ -851,11 +876,9 @@ describe("MCP transport seam", () => {
       "https://endpoint.example.test",
       inner as typeof fetch,
     );
-
     const response = await fallback("https://private.example.test/data", {
       headers: { authorization: "Bearer secret", "x-custom": "keep-me" },
     });
-
     expect(response.ok).toBe(true);
     const retry = seen[0] ?? {};
     expect(retry.authorization).toBeUndefined();
@@ -872,11 +895,64 @@ describe("MCP transport seam", () => {
       "https://endpoint.example.test",
       inner as typeof fetch,
     );
-
     const direct = await fallback("https://endpoint.example.test/api", {
       headers: { authorization: "Bearer secret" },
     });
     await expect(direct.json()).resolves.toEqual({ authorization: "Bearer secret" });
+  });
+
+  it("strips configured credentials from localhost HTTP requests", async () => {
+    let seen: Record<string, string> = {};
+    const safeFetch = secureFetch(
+      new URL("http://localhost:8123/mcp"),
+      { allowHttpLocalhost: true, allowPrivateEndpoint: true },
+      {
+        allowedHeaders: ["authorization", "x-api-key"],
+        headers: { Authorization: "Bearer stored", "X-Api-Key": "stored-key" },
+      },
+      {
+        fetch: vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+          const request = input instanceof Request ? input : new Request(input, init);
+          seen = Object.fromEntries(request.headers.entries());
+          return Response.json({ ok: true });
+        }),
+      },
+    );
+    await safeFetch("http://localhost:8123/mcp", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer sdk",
+        "X-Api-Key": "sdk-key",
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+    });
+    expect(seen.authorization).toBeUndefined();
+    expect(seen["x-api-key"]).toBeUndefined();
+    expect(seen["content-type"]).toBe("application/json");
+  });
+
+  it("keeps configured credentials for HTTPS requests", async () => {
+    let seen: Record<string, string> = {};
+    const safeFetch = secureFetch(
+      new URL("https://mcp.example.test/mcp"),
+      {},
+      {
+        allowedHeaders: ["authorization", "x-api-key"],
+        headers: { Authorization: "Bearer stored", "X-Api-Key": "stored-key" },
+      },
+      {
+        resolveHostname: TEST_NETWORK.resolveHostname,
+        fetch: vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+          const request = input instanceof Request ? input : new Request(input, init);
+          seen = Object.fromEntries(request.headers.entries());
+          return Response.json({ ok: true });
+        }),
+      },
+    );
+    await safeFetch("https://mcp.example.test/mcp", { method: "POST", body: "{}" });
+    expect(seen.authorization).toBe("Bearer stored");
+    expect(seen["x-api-key"]).toBe("stored-key");
   });
 
   it.each(["X-Api-Key", "X_API_KEY"])(
@@ -898,7 +974,6 @@ describe("MCP transport seam", () => {
           }),
         },
       );
-
       await safeFetch("http://localhost:8123/mcp", {
         method: "POST",
         headers: {
@@ -908,7 +983,6 @@ describe("MCP transport seam", () => {
         },
         body: "{}",
       });
-
       expect(seen.authorization).toBeUndefined();
       expect(seen[headerName.toLowerCase()]).toBeUndefined();
       expect(seen["content-type"]).toBe("application/json");
@@ -935,9 +1009,7 @@ describe("MCP transport seam", () => {
           }),
         },
       );
-
       await safeFetch("https://mcp.example.test/mcp", { method: "POST", body: "{}" });
-
       expect(seen.authorization).toBe("Bearer stored");
       expect(seen[headerName.toLowerCase()]).toBe("stored-key");
     },
@@ -958,11 +1030,9 @@ describe("MCP transport seam", () => {
         }),
       },
     );
-
     await safeFetch("https://mcp.example.test/mcp", {
       headers: { Accept: "application/json", "X-Untrusted": "drop-me" },
     });
-
     expect(seen.accept).toBe("application/json");
     expect(seen["x-untrusted"]).toBeUndefined();
   });
@@ -985,12 +1055,32 @@ describe("MCP transport seam", () => {
     const request = new Request("https://mcp.example.test/mcp", {
       headers: { Authorization: "Bearer stale", "Content-Type": "application/json" },
     });
-
     await safeFetch(request, { headers: { Accept: "application/json" } });
-
     expect(seen.accept).toBe("application/json");
     expect(seen.authorization).toBeUndefined();
     expect(seen["content-type"]).toBeUndefined();
+  });
+
+  it("does not forward configured resource credentials to another origin", async () => {
+    let seen: Record<string, string> = {};
+    const safeFetch = secureFetch(
+      new URL("https://mcp.example.test/mcp"),
+      {},
+      { headers: { Authorization: "Bearer stored", "X-Api-Key": "stored-key" } },
+      {
+        resolveHostname: TEST_NETWORK.resolveHostname,
+        fetch: vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+          const request = input instanceof Request ? input : new Request(input, init);
+          seen = Object.fromEntries(request.headers.entries());
+          return Response.json({ ok: true });
+        }),
+      },
+    );
+    await safeFetch("https://auth.example.test/token", {
+      headers: { Authorization: "Bearer stored", "X-Api-Key": "stored-key" },
+    });
+    expect(seen.authorization).toBeUndefined();
+    expect(seen["x-api-key"]).toBeUndefined();
   });
 
   it.each(["X-Api-Key", "X_API_KEY"])(
@@ -1010,11 +1100,9 @@ describe("MCP transport seam", () => {
           }),
         },
       );
-
       await safeFetch("https://auth.example.test/token", {
         headers: { Authorization: "Bearer stored", [headerName]: "stored-key" },
       });
-
       expect(seen.authorization).toBeUndefined();
       expect(seen[headerName.toLowerCase()]).toBeUndefined();
     },
@@ -1035,11 +1123,9 @@ describe("MCP transport seam", () => {
         }),
       },
     );
-
     await safeFetch("https://auth.example.test/token", {
       headers: { Authorization: "stored-key" },
     });
-
     expect(seen.authorization).toBeUndefined();
   });
 
@@ -1051,7 +1137,6 @@ describe("MCP transport seam", () => {
       "https://endpoint.example.test",
       inner as typeof fetch,
     );
-
     await expect(
       fallback("https://private.example.test/register", {
         method: "POST",

@@ -74,10 +74,11 @@ test("A change asks without an approval model, and approvals settings shape what
   await settings.getByTestId("settings-nav-confirmations").click();
   await expect(settings.getByRole("heading", { name: "Approvals", exact: true })).toBeVisible();
   const mode = settings.getByTestId("approval-mode");
-  await expect(mode.getByRole("button", { name: "Auto", exact: true })).toHaveAttribute(
+  await expect(mode.getByRole("button", { name: "Ask", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
+  await expect(mode.getByRole("button", { name: "Auto", exact: true })).toHaveCount(0);
   const allowed = settings.getByTestId("approval-rules-always_allow");
   await expect(allowed.getByText("Destination.write", { exact: true })).toBeVisible();
   await captureScreenshot(page, testInfo, "52-approvals-settings");

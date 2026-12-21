@@ -1,5 +1,13 @@
 import type { ConnectorTool, ToolSearchHit, ToolSearchRequest } from "@rakazo/adapter-kit";
 import { FLEET_TOOL_NAMES } from "@rakazo/contracts";
+import {
+  PROPOSE_COACH_MEAL,
+  PROPOSE_COACH_WATER,
+  PROPOSE_COACH_WORKOUT,
+} from "../coach/coach-log.tool-definition.js";
+import { PROPOSE_COACH_PLAN } from "../coach/coach-plan.tool-definition.js";
+import { PROPOSE_COACH_MENU, PROPOSE_COACH_RECIPE } from "../coach/coach-recipe.tool-definition.js";
+import { SHOW_COACH_SUMMARY } from "../coach/coach-summary.tool-definition.js";
 import { READ_MEETING_TRANSCRIPT } from "../meetings/meeting-chat.tool-definition.js";
 import { BUILTIN_AGENT_TOOL_NAMES } from "../runs/tools/run-tool-selection.js";
 import { bridgeToolDefinitions } from "./builtin.tool-definition.js";
@@ -60,6 +68,13 @@ export const CORE_BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
   "search_history",
   "read_history",
   READ_MEETING_TRANSCRIPT,
+  PROPOSE_COACH_PLAN,
+  PROPOSE_COACH_MEAL,
+  PROPOSE_COACH_WATER,
+  PROPOSE_COACH_WORKOUT,
+  PROPOSE_COACH_RECIPE,
+  PROPOSE_COACH_MENU,
+  SHOW_COACH_SUMMARY,
   "read_email",
   "send_email",
   "end_call",
@@ -81,7 +96,8 @@ const AREAS: Array<[area: string, matches: (name: string) => boolean]> = [
   ["memory", (name) => name.includes("memory")],
   [
     "media",
-    (name) => name.startsWith("generate_") || name === "render_plot" || name === "save_page",
+    (name) =>
+      name.startsWith("generate_") || ["render_plot", "show_products", "save_page"].includes(name),
   ],
   ["cloud agents", (name) => name.startsWith("cloud_agent_")],
   ["purchases", (name) => name.includes("purchase") || name === "paid_request"],

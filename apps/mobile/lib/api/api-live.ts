@@ -3,11 +3,14 @@ import { IncomingBotCallSchema, SpaceChangeKind } from "@rakazo/contracts";
 import {
   cancelResponseBody,
   displayIdentityEvent,
+  errorStatus,
   IDLE_TIMEOUT_MS,
   isServerUnreachable,
   isUnreachableStatus,
 } from "@rakazo/core";
 import { identityLabels } from "@rakazo/i18n/identity-display";
+import { bestEffort } from "@rakazo/logging/best-effort";
+import { AppState } from "react-native";
 import {
   beginMobileAvatarFeed,
   mobileLogoAvatarActivity,
@@ -20,6 +23,7 @@ import {
   httpError,
   MAX_MOBILE_RPC_RESPONSE_BYTES,
   noteServerReachable,
+  rpc,
 } from "./api";
 import { fetchServer } from "./server-headers";
 import { currentSessionGeneration } from "./session";
@@ -169,15 +173,42 @@ async function subscribeRpcEvents(
       used = required;
     };
     const emitFrame = (bytes: Uint8Array) => {
-      const data = decoder
-        .decode(bytes)
-        .split("\n")
+      const lines = decoder.decode(bytes).split("\n");
+      const data = lines
         .filter((line) => line.startsWith("data:"))
         .map((line) => line.slice(5).trim())
         .join("");
       if (!data || data === "[DONE]") return;
+      let parsed: { json?: ThreadEvent };
       try {
-        const parsed = JSON.parse(data) as { json?: ThreadEvent; error?: { message?: string } };
+        parsed = JSON.parse(data);
+      } catch {
+        return;
+      }
+      // A subscription can fail after HTTP 200. Preserve the RPC status so the
+      // caller stops retrying a disabled feature or a refused session.
+      if (lines.some((line) => line.startsWith("event:") && line.slice(6).trim() === "error")) {
+        if (!current() || signal.aborted) return;
+        const status = errorStatus(parsed?.json);
+        if (status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599) {
+          throw httpError(`rpc ${procedure} failed (${status})`, { status, headers: res.headers });
+        }
+        throw new Error(`rpc ${procedure} stream failed`);
+      }
+      try {
+        const signalType: string | undefined = parsed.json?.type;
+        if (
+          procedure === "notifications/subscribe" &&
+          (signalType === "heartbeat" || signalType === "roster") &&
+          current() &&
+          !signal.aborted &&
+          AppState.currentState === "active"
+        ) {
+          bestEffort(
+            "record foreground session",
+            rpc("notifications/foreground", undefined, { requestContext: context, signal }),
+          );
+        }
         // Heartbeats prove liveness only; forwarding one would advance the caller's cursor.
         if (parsed.json?.type && parsed.json.type !== "heartbeat") {
           if (!current()) {
@@ -188,7 +219,7 @@ async function subscribeRpcEvents(
           onEvent(event);
         }
       } catch {
-        // Malformed frames and callback errors do not interrupt the subscription.
+        // A callback error does not interrupt the subscription.
       }
     };
     while (!signal.aborted) {

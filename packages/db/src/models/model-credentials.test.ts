@@ -34,6 +34,7 @@ describe("findModelCredential", () => {
     const matching = {
       credential: {
         id: "credential-other",
+        isDefault: false,
         userId: "user",
         provider: "openai-compatible",
         label: "Other",
@@ -53,6 +54,8 @@ describe("findModelCredential", () => {
       findModelCredential(prisma, { userId: "user" }, "openai-compatible", "other-model"),
     ).resolves.toEqual({
       ...matching.credential,
+      isDefault: false,
+      thinkingLevel: undefined,
       defaultModel: "other-model",
     });
     expect(preferenceFindFirst).toHaveBeenCalledWith({
@@ -70,6 +73,7 @@ describe("findModelCredential", () => {
   it("uses chooseModelCredential when the client can list every candidate", async () => {
     const older = {
       id: "credential-older",
+      isDefault: false,
       userId: "user",
       provider: "openai-codex",
       label: "Older",
@@ -79,6 +83,7 @@ describe("findModelCredential", () => {
     };
     const newer = {
       id: "credential-newer",
+      isDefault: false,
       userId: "user",
       provider: "openai-codex",
       label: "Newer",
@@ -109,6 +114,7 @@ describe("findModelCredential", () => {
       findModelCredential(prisma, { userId: "user" }, "openai-codex", "gpt-5.3-codex-spark"),
     ).resolves.toEqual({
       ...older,
+      isDefault: false,
       defaultModel: "gpt-5.3-codex-spark",
       thinkingLevel: null,
     });
@@ -116,6 +122,7 @@ describe("findModelCredential", () => {
       findModelCredential(prisma, { userId: "user" }, "openai-codex", "gpt-6-luna"),
     ).resolves.toEqual({
       ...newer,
+      isDefault: false,
       defaultModel: "gpt-6-luna",
       thinkingLevel: null,
     });

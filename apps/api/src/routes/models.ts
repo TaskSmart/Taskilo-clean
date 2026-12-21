@@ -290,7 +290,11 @@ export function modelsRoutes(ctx: RouterContext) {
           const preset = compatibleEndpointPreset(input.baseUrl);
           let apiKey = input.apiKey;
           let headers = input.headers;
-          if (!preset?.publicModels && (!apiKey?.trim() || headers === undefined)) {
+          if (
+            input.credentialId !== null &&
+            !preset?.publicModels &&
+            (!apiKey?.trim() || headers === undefined)
+          ) {
             try {
               const preferred = await findModelCredential(
                 deps.prisma,

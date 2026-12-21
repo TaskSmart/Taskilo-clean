@@ -3,14 +3,14 @@ import { ph } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import type { BillingStatus, ByokInterval } from "@rakazo/contracts";
 import {
-  AI_PRIVACY_URL,
   DEFAULT_MONTHLY_CREDIT_AMOUNT,
+  echoType,
   MODEL_CREDIT_AMOUNTS,
   ModelCreditAmountSchema,
   paymentOverdue,
-  SELF_HOST_URL,
+  taskiloWebsiteOrigin,
 } from "@rakazo/contracts";
-import { canDeleteOrganization } from "@rakazo/core";
+import { botLookWithTaskiloType, canDeleteOrganization } from "@rakazo/core";
 import { writeSaved } from "@rakazo/core/query";
 import { formatBillingAmount } from "@rakazo/i18n/billing";
 import { botColors, botEyeColor, typeScale } from "@rakazo/ui-tokens";
@@ -35,6 +35,7 @@ import { NativeActionButton } from "../components/native/native-action-button";
 import { NativeSegmentedControl } from "../components/native/native-segmented-control";
 import { NativeSymbol } from "../components/native/native-symbol";
 import { useAccountDeletion } from "../components/settings/account-deletion";
+import { currentApiBase } from "../lib/api/api";
 import { errorText } from "../lib/api/user-error";
 import { translucentColor } from "../lib/appearance/color";
 import { signOut } from "../lib/auth/api-auth";
@@ -67,15 +68,13 @@ import { confirmUnsentSendLoss } from "../lib/thread/send/unsent-send-warning";
 type Amount = (typeof MODEL_CREDIT_AMOUNTS)[number];
 type SymbolName = ComponentProps<typeof NativeSymbol>["android"];
 
-const TERMS_URL = "https://rakazo.com/terms/";
-
 // Bots carry the app's only colour, so the paywall's colour is a small crew of them.
 const CREW = [
-  { color: botColors[4], shape: 1, size: 40 },
-  { color: botColors[0], shape: 3, size: 52 },
-  { color: botColors[1], shape: 0, size: 64 },
-  { color: botColors[3], shape: 2, size: 52 },
-  { color: botColors[6], shape: 4, size: 40 },
+  { color: botLookWithTaskiloType(botColors[4], echoType({ accessory: "headband" })), size: 40 },
+  { color: botLookWithTaskiloType(botColors[0], echoType({ accessory: "headphones" })), size: 52 },
+  { color: botLookWithTaskiloType(), size: 64 },
+  { color: botLookWithTaskiloType(botColors[3], echoType({ accessory: "glasses" })), size: 52 },
+  { color: botLookWithTaskiloType(botColors[6], echoType({ accessory: "crown" })), size: 40 },
 ];
 
 /**
@@ -320,7 +319,7 @@ export default function Paywall() {
         </View>
         <View style={styles.footer}>
           <NativeActionButton
-            label={started === "byok" ? t`Connect your AI` : t`Start using Rakazo`}
+            label={started === "byok" ? t`Connect your AI` : t`Start using Taskilo`}
             onPress={() => {
               router.back();
               if (started === "byok") router.push("/models");
@@ -426,7 +425,8 @@ export default function Paywall() {
                 style={[styles.crewBot, { zIndex: index === 2 ? 2 : index % 2 }]}
               >
                 <BotAvatar
-                  color={`${bot.color}::shape_${bot.shape}`}
+                  color={bot.color}
+                  avatarSet="rakazo"
                   size={bot.size}
                   motion={index === 2 ? "live" : "static"}
                 />
@@ -439,9 +439,12 @@ export default function Paywall() {
           {status.freePeriodEnded ? (
             <>
               <Text style={[styles.lead, { color: tokens.mutedForeground }]}>
-                {t`Thanks for being an early user. Running Rakazo in the cloud has real costs, so it's now paid. It's still free if you self-host.`}
+                {t`Thanks for being an early user. Running Taskilo in the cloud has real costs, so it's now paid. It's still free if you self-host.`}
               </Text>
-              <LegalLink label={t`Self-hosting guide`} url={SELF_HOST_URL} />
+              <LegalLink
+                label={t`Self-hosting guide`}
+                url={`${taskiloWebsiteOrigin(currentApiBase())}/docs/self-host/`}
+              />
             </>
           ) : null}
         </View>
@@ -600,8 +603,11 @@ export default function Paywall() {
             </Text>
           )}
           <View style={styles.legal}>
-            <LegalLink label={t`Terms`} url={TERMS_URL} />
-            <LegalLink label={t`Privacy`} url={AI_PRIVACY_URL} />
+            <LegalLink label={t`Terms`} url={`${taskiloWebsiteOrigin(currentApiBase())}/terms/`} />
+            <LegalLink
+              label={t`Privacy`}
+              url={`${taskiloWebsiteOrigin(currentApiBase())}/privacy/`}
+            />
           </View>
         </View>
       </View>

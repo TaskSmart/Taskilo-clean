@@ -1,6 +1,11 @@
 import type { Routine } from "@rakazo/contracts";
 import { describe, expect, it } from "vitest";
-import { routineRowDetail, routineTriggerRows } from "./routine.js";
+import {
+  routineRowDetail,
+  routineStatusLine,
+  routineTriggerRows,
+  routineWebTriggers,
+} from "./routine.js";
 
 function routine(partial: Partial<Routine>): Routine {
   return {
@@ -14,9 +19,11 @@ function routine(partial: Partial<Routine>): Routine {
     notify: true,
     inChat: false,
     webhookEnabled: false,
+    builtIn: false,
     githubEnabled: false,
     messageProvider: null,
     emailSenders: null,
+    eventFilters: {},
     modelProvider: null,
     modelId: null,
     thinkingLevel: null,
@@ -29,6 +36,61 @@ function routine(partial: Partial<Routine>): Routine {
     ...partial,
   };
 }
+
+describe("routineStatusLine", () => {
+  it("shows readable schedules instead of cron expressions", () => {
+    expect(routineStatusLine(routine({ crons: ["0 6 * * *"] }))).toBe(
+      "Active\nEvery day at 6:00 AM\nUTC",
+    );
+    expect(routineStatusLine(routine({ crons: ["0 6 * * 0"] }))).toBe(
+      "Active\nEvery Sunday at 6:00 AM\nUTC",
+    );
+    expect(routineStatusLine(routine({ crons: ["30 8 * * 1-5"] }))).toBe(
+      "Active\nWeekdays at 8:30 AM\nUTC",
+    );
+    expect(routineStatusLine(routine({ crons: ["0 * * * *"] }))).toBe("Active\nEvery hour\nUTC");
+  });
+  it("keeps the routine's time zone and other triggers", () => {
+    expect(
+      routineStatusLine(
+        routine({
+          active: false,
+          crons: ["0 9 * * 1"],
+          timezone: "Europe/Berlin",
+          webhookEnabled: true,
+        }),
+      ),
+    ).toBe("Paused\nEvery Monday at 9:00 AM, Webhook\nEurope/Berlin");
+  });
+  it("omits the trigger segment when there are no triggers", () => {
+    expect(routineStatusLine(routine({}))).toBe("Active\nUTC");
+  });
+  it("lists each saved web-only trigger with a removable key", () => {
+    expect(
+      routineWebTriggers(
+        routine({ webhookEnabled: true, githubEnabled: true, messageProvider: "slack" }),
+      ),
+    ).toEqual([
+      { key: "webhookEnabled", label: "Webhook" },
+      { key: "githubEnabled", label: "Git event" },
+      { key: "messageProvider", label: "Slack message" },
+    ]);
+    expect(routineWebTriggers(routine({ messageProvider: "teams" }))).toEqual([
+      { key: "messageProvider", label: "Teams message" },
+    ]);
+    expect(routineWebTriggers(routine({ messageProvider: "custom" }))).toEqual([
+      { key: "messageProvider", label: "Message event" },
+    ]);
+    expect(
+      routineWebTriggers(
+        routine({
+          watch: { kind: "http", url: "https://example.com", everyMinutes: 15, loud: false },
+        }),
+      ),
+    ).toEqual([{ key: "watch", label: "When something changes" }]);
+    expect(routineWebTriggers(routine({}))).toEqual([]);
+  });
+});
 
 describe("routineTriggerRows", () => {
   it("shows readable schedules, then the other triggers", () => {
@@ -49,12 +111,26 @@ describe("routineTriggerRows", () => {
     ]);
   });
 
+  it("says what each event trigger waits for", () => {
+    expect(
+      routineTriggerRows(
+        routine({
+          webhookEnabled: true,
+          githubEnabled: true,
+          eventFilters: {
+            webhook: { contains: ["invoice", "past due"], where: { "data.status": ["open"] } },
+          },
+        }),
+        "UTC",
+      ),
+    ).toEqual(['Webhook with "invoice" or "past due"; data.status has "open"', "Git event"]);
+  });
+
   it("names the routine's zone on schedules when it isn't the device's", () => {
     expect(
       routineTriggerRows(routine({ crons: ["0 9 * * 1"], timezone: "Europe/Berlin" }), "UTC"),
     ).toEqual(["Every Monday at 9:00 AM (Europe/Berlin)"]);
   });
-
   it("uses the server's delay status, without diagnosing worker health", () => {
     expect(routineRowDetail(routine({ scheduleDelayed: true }), "UTC")).toBe("Schedule delayed");
     expect(routineRowDetail(routine({ active: false, scheduleDelayed: true }), "UTC")).toBe(
@@ -73,13 +149,11 @@ describe("routineRowDetail", () => {
       ),
     ).toBe("Weekdays at 8:30 AM, until Nov 30");
   });
-
   it("shows the schedule without Active or the device's own time zone", () => {
     expect(routineRowDetail(routine({ crons: ["30 8 * * 1-5"] }), "UTC")).toBe(
       "Weekdays at 8:30 AM",
     );
   });
-
   it("joins several triggers and names a time zone other than the device's", () => {
     expect(
       routineRowDetail(
@@ -92,7 +166,6 @@ describe("routineRowDetail", () => {
       ),
     ).toBe("Every day at 6:00 AM, Every Monday at 9:00 AM, Webhook (Europe/Berlin)");
   });
-
   it("ends with Paused only when paused", () => {
     expect(routineRowDetail(routine({ active: false, crons: ["0 * * * *"] }), "UTC")).toBe(
       "Every hour, Paused",
@@ -101,13 +174,11 @@ describe("routineRowDetail", () => {
       "Asia/Tokyo, Paused",
     );
   });
-
   it("keeps the time zone when the device's is unknown", () => {
     expect(routineRowDetail(routine({ crons: ["0 6 * * *"] }), undefined)).toBe(
       "Every day at 6:00 AM (UTC)",
     );
   });
-
   it("names another member a routine runs as, and stays quiet about the viewer's own", () => {
     const row = (runsAs: Routine["runsAs"]) =>
       routineRowDetail(routine({ crons: ["30 8 * * 1-5"], runsAs }), "UTC");

@@ -44,11 +44,10 @@ jobs:
       - id: areas
         run: bash .github/scripts/changed-areas.sh >> "$GITHUB_OUTPUT"
 
-  # Pull requests run these on Depot (.depot/workflows/ci.yml calls the same file), which leaves
-  # GitHub's runners for Web E2E, native computer, publishing and deploys.
+  # Run the shared suites here unless a separate pull request runner is configured.
   tests:
     name: Tests
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || vars.USE_DEPOT_FOR_PULL_REQUESTS != 'true'
     uses: ./.github/workflows/test-suites.yml
     with:
       runner: ubuntu-latest
@@ -127,9 +126,15 @@ jobs:
 
   publish-mobile-update:
     name: Publish compatible mobile update
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      vars.PRODUCTION_MOBILE_OTA_ENABLED == 'true'
     needs: tests
     runs-on: ubuntu-latest
+    environment: production
+    env:
+      RAKAZO_EXPO_PROJECT_ID: ${{ vars.RAKAZO_EXPO_PROJECT_ID }}
     timeout-minutes: 20
     concurrency:
       group: mobile-production-update
@@ -153,7 +158,7 @@ jobs:
           # a published update for the current runtime, the commit that introduced the runtime
           # version anchors the diff, so a native change from an earlier push cannot escape it.
           runtime="$(jq -r .expo.version apps/mobile/app.json)"
-          project="$(jq -r .expo.extra.eas.projectId apps/mobile/app.json)"
+          project="${RAKAZO_EXPO_PROJECT_ID:?Set the mobile update project in production}"
           # The GraphQL API reports failures inside an HTTP 200 body, and transport failures
           # leave no body; ota-base.sh must not read either as "no published update".
           # Filter before limiting: updates for other runtimes must not hide this runtime's base.
@@ -215,7 +220,7 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
           if [[ -z "$EXPO_TOKEN" ]]; then
-            echo "Add an EXPO_TOKEN repository secret with access to the inbox-zero/rakazo Expo project." >&2
+            echo "Add an EXPO_TOKEN repository secret with access to the configured Expo project." >&2
             exit 1
           fi
 
@@ -238,6 +243,8 @@ jobs:
         working-directory: apps/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EAS_BUILD_PROFILE: production
+          EXPO_PUBLIC_TASKILO_DISTRIBUTION: managed
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
@@ -354,3 +361,45 @@ jobs:
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
             "$SSH_USER@$SSH_HOST" "deploy-main $GITHUB_SHA"
+
+  deploy-staging:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.STAGING_DEPLOY_ENABLED == 'true'
+    needs: [tests, publish-server-image]
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 140
+    concurrency:
+      group: taskilo-staging
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Package the tested revision
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git bundle create "$RUNNER_TEMP/taskilo-staging.bundle" HEAD
+      - name: Stream the bundle to the staging launcher
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.STAGING_SSH_HOST }}
+          SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.STAGING_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.STAGING_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$SSH_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && "$SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          key="$(mktemp)"
+          hosts="$(mktemp)"
+          trap 'rm -f -- "$key" "$hosts" "$RUNNER_TEMP/taskilo-staging.bundle"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$hosts"
+          unset SSH_PRIVATE_KEY SSH_KNOWN_HOSTS
+          dd if="$RUNNER_TEMP/taskilo-staging.bundle" bs=1M status=none |
+            ssh -T -F /dev/null -i "$key" -o BatchMode=yes -o ConnectTimeout=15 \
+              -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts" \
+              "$SSH_USER@$SSH_HOST" "deploy-staging $GITHUB_SHA"

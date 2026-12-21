@@ -2,10 +2,11 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useTimeout } from "@rakazo/chat-ui/hooks";
 import type { LinkFavicons } from "@rakazo/chat-ui/web";
 import { LinkFaviconsContext, RemoteImagesContext } from "@rakazo/chat-ui/web";
-import { mobileMcpOAuthReturnUrl } from "@rakazo/contracts";
+import { mobileMcpOAuthReturnUrl, PAGE_WEB_APP_SPACE_PARAM } from "@rakazo/contracts";
 import { analyticsScreen } from "@rakazo/core";
 import { Button } from "@rakazo/ui-web";
 import {
+  lazy,
   Suspense,
   useEffect,
   useLayoutEffect,
@@ -30,67 +31,102 @@ import {
   sessionRetryDelayMs,
   showSessionUnavailable,
 } from "./lib/auth/session-gate";
+
 import {
   MCP_OAUTH_CALLBACK_PATH,
   newAccountDestination,
+  PAGE_APP_SPACE_ID,
   SLACK_INSTALL_CALLBACK_PATH,
   signInNext,
 } from "./lib/auth/sign-in-next";
+
 import { syncLogOutFailure } from "./lib/auth/sign-out";
+
 import { releaseSsoAutoStart } from "./lib/auth/sso-auto-start";
+
 import { completeSsoCallback, SSO_CALLBACK_PATH } from "./lib/auth/sso-flow";
+
 import { getLabs, subscribeLabs } from "./lib/bootstrap";
+
 import { syncWebLogoAvatarIdentity } from "./lib/bots/logo-avatar-activity";
+
 import { syncCallIdentity } from "./lib/calls/call-session";
+import { adminOrigin } from "./lib/platform/admin-origin";
 import { analyticsSurface } from "./lib/platform/desktop";
 import { identifyMonitoringUser } from "./lib/platform/monitoring";
 import { markAfterPaint, markOnce } from "./lib/platform/performance";
 import { lazyComponent } from "./lib/platform/preload-recovery";
 import { remoteImagesPreference } from "./lib/preferences/remote-images-preference";
+
 import { QueryUserProvider, setQueryUser } from "./lib/query/query";
+
 import { rpc } from "./lib/query/rpc";
+
 import { IntegrationCallbackPage } from "./pages/integrations/IntegrationCallback";
+
 import { IntegrationSetupPage } from "./pages/integrations/IntegrationSetup";
+
 import { McpOAuthCallbackPage } from "./pages/integrations/McpOAuthCallback";
+
 import { SlackInstallCallbackPage } from "./pages/integrations/SlackInstallCallback";
+
 import { SharedPagePage } from "./pages/SharedPage";
+
 import { ShellPage } from "./pages/Shell";
+
 import { AppRailLayout } from "./pages/shell/app-rail";
 
+const PageAppPage = lazyComponent(() =>
+  import("./pages/PageAppPage").then((module) => module.default),
+);
 const PageReviewHost = lazyComponent(() =>
   import("./components/pages/PageReviewHost").then((module) => module.default),
 );
-const AuthPage = lazyComponent(() => import("./pages/auth/Auth").then((module) => module.AuthPage));
-const PasswordResetPage = lazyComponent(() =>
-  import("./pages/auth/Auth").then((module) => module.PasswordResetPage),
+
+const AuthPage = lazy(() =>
+  import("./pages/auth/Auth").then((module) => ({ default: module.AuthPage })),
 );
-const OnboardingPage = lazyComponent(() =>
-  import("./pages/onboarding/Onboarding").then((module) => module.OnboardingPage),
+
+const WelcomePage = lazy(() =>
+  import("./pages/Welcome").then((module) => ({ default: module.WelcomePage })),
 );
+
+const PluginSubmissionsPage = lazy(() =>
+  import("./pages/PluginSubmissions").then((module) => ({ default: module.PluginSubmissionsPage })),
+);
+
+const PasswordResetPage = lazy(() =>
+  import("./pages/auth/Auth").then((module) => ({ default: module.PasswordResetPage })),
+);
+
+const OnboardingPage = lazy(() =>
+  import("./pages/onboarding/Onboarding").then((module) => ({ default: module.OnboardingPage })),
+);
+
 const NotFoundPage = lazyComponent(() =>
   import("./pages/NotFound").then((module) => module.NotFoundPage),
 );
-const ArtifactsPage = lazyComponent(() =>
-  import("./pages/space/Artifacts").then((module) => module.ArtifactsPage),
+
+const ArtifactsPage = lazy(() =>
+  import("./pages/space/Artifacts").then((module) => ({ default: module.ArtifactsPage })),
 );
-const BoardPage = lazyComponent(() =>
-  import("./pages/space/Board").then((module) => module.BoardPage),
+
+const BoardPage = lazy(() =>
+  import("./pages/space/Board").then((module) => ({ default: module.BoardPage })),
 );
-const AdminPluginsPage = lazyComponent(() =>
-  import("./pages/plugins/AdminPluginsPage").then((module) => module.AdminPluginsPage),
-);
-const AdminAccessPage = lazyComponent(() =>
-  import("./pages/auth/AdminAccessPage").then((module) => module.AdminAccessPage),
-);
+
 const NavLinkPage = lazyComponent(() =>
   import("./pages/NavLinkPage").then((module) => module.NavLinkPage),
 );
+
 const RedeemPage = lazyComponent(() =>
   import("./pages/auth/Redeem").then((module) => module.RedeemPage),
 );
+
 const InvitePage = lazyComponent(() =>
   import("./pages/auth/Invite").then((module) => module.InvitePage),
 );
+
 const JoinOrganizationPage = lazyComponent(() =>
   import("./pages/auth/JoinOrganization").then((module) => module.JoinOrganizationPage),
 );
@@ -107,8 +143,32 @@ const linkFavicons: LinkFavicons = {
   load: (origin) => rpc.links.favicon({ origin }),
 };
 
+/** A page app's own address, whichever of its sign-in steps is showing. */
+function pageAppPath(pathname: string): string {
+  return pathname.replace(/^(\/page\/[^/]+)\/email$/, "$1");
+}
+
+/** Where sign-in returns a page app: its own address, with the Space it is pinned to. */
+function pageAppNext(pathname: string, search: string): string {
+  const pinned = new URLSearchParams(search).get(PAGE_WEB_APP_SPACE_PARAM);
+  // Only a Space id sign-in will hand back, so the redirect never loops on a malformed one.
+  const space = pinned && PAGE_APP_SPACE_ID.test(pinned) ? pinned : null;
+  return `${pageAppPath(pathname)}${space ? `?${PAGE_WEB_APP_SPACE_PARAM}=${space}` : ""}`;
+}
+
+/** The page app's own address with itself as where sign-in returns, keeping its Space. */
+function pageAppSignIn(pathname: string, search: string): string {
+  const params = new URLSearchParams(search);
+  params.set("next", pageAppNext(pathname, search));
+  return `${pathname}?${params}`;
+}
+
 export function App() {
-  const loadRemoteImages = remoteImagesPreference.use();
+  const loadRemoteImages = useSyncExternalStore(
+    remoteImagesPreference.subscribe,
+    remoteImagesPreference.get,
+    () => false,
+  );
   return (
     <RemoteImagesContext.Provider value={loadRemoteImages}>
       <LinkFaviconsContext.Provider value={linkFavicons}>
@@ -117,6 +177,10 @@ export function App() {
             <SsoCallbackPage />
           ) : window.location.pathname === "/integrations/callback" ? (
             <IntegrationCallbackPage />
+          ) : window.location.pathname.startsWith("/p/") ? (
+            <Routes>
+              <Route path="/p/:slugToken" element={<SharedPagePage />} />
+            </Routes>
           ) : (
             <SessionApp />
           )}
@@ -124,6 +188,18 @@ export function App() {
       </LinkFaviconsContext.Provider>
     </RemoteImagesContext.Provider>
   );
+}
+
+function AdminRedirect() {
+  const { pathname, search } = useLocation();
+  useEffect(() => {
+    if (!adminOrigin) return;
+    const destination = new URL(adminOrigin);
+    destination.pathname = pathname;
+    destination.search = search;
+    window.location.replace(destination);
+  }, [pathname, search]);
+  return adminOrigin ? <PageLoading /> : <NotFoundPage />;
 }
 
 function SessionApp() {
@@ -178,20 +254,17 @@ function SessionApp() {
   const [holdingAnonymous, setHoldingAnonymous] = useState(false);
   const nextHoldingAnonymous = holdAnonymousGate(gate, holdingAnonymous);
   if (nextHoldingAnonymous !== holdingAnonymous) setHoldingAnonymous(nextHoldingAnonymous);
-
   useLayoutEffect(() => {
     if (session.isPending) return;
     markOnce("rk:renderer:session-committed");
     markAfterPaint("rk:renderer:session-painted");
   }, [session.isPending]);
-
   if (showSessionUnavailable(gate, nextHolding)) {
     return <SessionUnavailable refetch={session.refetch} />;
   }
   if (gate === "loading" && !nextHoldingAnonymous) {
     return <PageLoading data-rakazo-app-state="session-pending" />;
   }
-
   const user = session.data?.user;
   return (
     <QueryUserProvider value={user?.id ?? null}>
@@ -204,9 +277,21 @@ function SessionApp() {
                 path="/"
                 element={
                   <Navigate
-                    to={user ? "/app" : hasSignedInBefore() ? "/sign-in" : "/sign-up"}
+                    to={user ? "/app" : hasSignedInBefore() ? "/sign-in" : "/welcome"}
                     replace
                   />
+                }
+              />
+              <Route
+                path="/welcome"
+                element={
+                  user ? (
+                    <Navigate to="/app" replace />
+                  ) : hasSignedInBefore() ? (
+                    <Navigate to="/sign-in" replace />
+                  ) : (
+                    <WelcomePage />
+                  )
                 }
               />
               {["/sign-in", "/sign-in/email"].map((path) => (
@@ -243,6 +328,30 @@ function SessionApp() {
               />
               <Route path="/reset-password" element={<PasswordResetPage />} />
               <Route path="/p/:slugToken" element={<SharedPagePage />} />
+              {["/page/:pageId", "/page/:pageId/email"].map((path) => (
+                <Route
+                  key={path}
+                  path={path}
+                  element={
+                    user ? (
+                      pathname !== pageAppPath(pathname) ? (
+                        <Navigate to={`${pageAppPath(pathname)}${search}`} replace />
+                      ) : (
+                        <PageAppPage />
+                      )
+                    ) : !signInNext(pageAppNext(pathname, search)) ? (
+                      // An address sign-in cannot return to is signed in to the ordinary way.
+                      <Navigate to="/sign-in" replace />
+                    ) : next === pageAppNext(pathname, search) ? (
+                      // Signed out, sign-in happens right here: an installed page app's window
+                      // keeps only its own page in scope, and the sign-in page is outside it.
+                      <AuthPage key="page-app" mode="in" at={pageAppPath(pathname)} />
+                    ) : (
+                      <Navigate to={pageAppSignIn(pathname, search)} replace />
+                    )
+                  }
+                />
+              ))}
               <Route
                 path="/review/:pageId?"
                 element={
@@ -290,16 +399,7 @@ function SessionApp() {
                   )
                 }
               />
-              <Route
-                path="/admin/plugins"
-                element={
-                  user ? (
-                    <AdminPluginsPage />
-                  ) : (
-                    <Navigate to="/sign-in?next=/admin/plugins" replace />
-                  )
-                }
-              />
+              <Route path="/admin/plugins" element={<AdminRedirect />} />
               <Route
                 path="/join/:invitationId"
                 element={
@@ -333,12 +433,8 @@ function SessionApp() {
                   )
                 }
               />
-              <Route
-                path="/admin/access"
-                element={
-                  user ? <AdminAccessPage /> : <Navigate to="/sign-in?next=/admin/access" replace />
-                }
-              />
+              <Route path="/admin" element={<AdminRedirect />} />
+              <Route path="/admin/access" element={<AdminRedirect />} />
               <Route
                 element={
                   user ? (
@@ -399,7 +495,6 @@ function SessionUnavailable({ refetch }: { refetch: () => Promise<void> }) {
     retry.delay,
     retry,
   );
-
   return (
     <div className="grid h-full place-items-center bg-background px-6 text-center">
       <div className="flex flex-col items-center">
@@ -417,6 +512,7 @@ function SessionUnavailable({ refetch }: { refetch: () => Promise<void> }) {
   );
 }
 
+/** Last resort for a render failure no inner boundary caught: offer a reload instead of a blank page. */
 /** Last resort for a render failure no inner boundary caught: offer a reload instead of a blank page. */
 function AppFailed() {
   return (

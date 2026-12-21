@@ -65,6 +65,11 @@ const { element, account } = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("../../components/models/provider-logo", () => ({
+  ModelIdentityLogo: () => null,
+  ProviderLogo: () => null,
+  providerLogoSource: () => undefined,
+}));
 vi.mock("../layout/side-insets", () => ({ useSideInsets: () => ({}) }));
 vi.mock("../thread/send/unsent-sends", () => ({ unsentSendsRestored: vi.fn(async () => true) }));
 // The unsent-message warning reads this without a screen subscription; tests flip it per case.
@@ -161,6 +166,10 @@ vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 vi.mock("../api/roster-signals", () => ({ useLiveStream: vi.fn() }));
+vi.mock("../../components/bots/bot-avatar", () => ({
+  BotAvatar: ({ avatarSet }: { avatarSet?: string }) =>
+    createElement("span", { "data-avatar-preview": avatarSet }),
+}));
 vi.mock("../../components/ui/app-mark", () => ({ AppMark: () => null }));
 vi.mock("../../components/native/native-symbol", () => ({ NativeSymbol: () => null }));
 vi.mock("../../components/native/native-action-button", () => ({
@@ -350,6 +359,11 @@ vi.mock("../native/haptics", () => ({
     return () => haptics.listeners.delete(listener);
   },
 }));
+vi.mock("../notifications/delivery", () => ({
+  localOnly: () => true,
+  remotePushAvailable: () => true,
+}));
+vi.mock("../notifications/work-activity", () => ({ syncWorkActivityDelivery: vi.fn() }));
 vi.mock("../notifications/live-notifications", () => ({
   canPostPromotedNotifications: vi.fn(async () => false),
   DEFAULT_LIVE_NOTIFICATION_SETTINGS: {},
@@ -469,6 +483,29 @@ it("keeps bot style visible when the account has no saved style", async () => {
   expect(container.textContent).not.toContain("Organic");
 });
 
+it("offers alert categories on iOS without the Android background service", async () => {
+  const { screen } = await renderAccount(General);
+  const names = [...screen.querySelectorAll('[role="switch"]')].map((toggle) =>
+    toggle.getAttribute("aria-label"),
+  );
+  expect(names).toEqual(
+    expect.arrayContaining(["Agent messages", "Scheduled tasks", "Needs attention"]),
+  );
+  expect(names).not.toContain("Live working status");
+  expect(screen.textContent).toContain("Notification settings");
+});
+
+it("puts Language at the top of General and opens its picker", async () => {
+  const view = await renderAccount(General);
+  const language = [...view.screen.querySelectorAll("button")].find((button) =>
+    button.textContent?.startsWith("Language"),
+  );
+  const appearance = view.screen.querySelector('[aria-label="Appearance"]');
+  expect(language?.compareDocumentPosition(appearance!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  await view.press("Language");
+  expect(account.push).toHaveBeenCalledWith("/language");
+});
+
 it("reads and saves the account's model picker preference", async () => {
   account.me = { ...account.me, chatPreferences: { composerModelPicker: true } };
   const { screen } = await renderAccount(General);
@@ -542,16 +579,19 @@ it("saves an Original choice even when the saved style is absent", async () => {
 it("puts the bot style back and releases it when the save fails", async () => {
   account.me = { ...account.me, botAvatarSet: "rakazo" };
   const { screen } = await renderAccount(General);
+  expect(screen.querySelectorAll('[data-avatar-preview="rakazo"]')).toHaveLength(3);
   const { saving } = holdPreferenceSave();
   await act(async () => botStyleButton(screen, "Original").click());
-  await act(async () => botStyleButton(screen, "Rakazo").click());
+  expect(screen.querySelectorAll('[data-avatar-preview="organic"]')).toHaveLength(3);
+  await act(async () => botStyleButton(screen, "Taskilo").click());
   expect(
     vi.mocked(rpc).mock.calls.filter(([method]) => method === "preferences/update"),
   ).toHaveLength(1);
   await act(async () => saving.reject(new Error("offline")));
   await act(flush);
   expect(Alert.alert).toHaveBeenCalledWith("Couldn't update bot style");
-  expect(botStyleButton(screen, "Rakazo").getAttribute("aria-pressed")).toBe("true");
+  expect(botStyleButton(screen, "Taskilo").getAttribute("aria-pressed")).toBe("true");
+  expect(screen.querySelectorAll('[data-avatar-preview="rakazo"]')).toHaveLength(3);
   expect(
     screen.querySelector('[aria-label="Bot style"][data-disabled]')?.getAttribute("data-disabled"),
   ).toBe("false");
@@ -637,12 +677,12 @@ it("offers a store update beside the version only when one is available", async 
 
 it("offers rating the app only on store builds", async () => {
   const view = await renderAccount();
-  expect(view.button("Rate Rakazo")).toBeUndefined();
+  expect(view.button("Rate Taskilo")).toBeUndefined();
   act(() => root?.unmount());
 
   storeReview.url = "https://apps.apple.com/app/rakazo/id6801531099?action=write-review";
   const rateable = await renderAccount();
-  await rateable.press("Rate Rakazo");
+  await rateable.press("Rate Taskilo");
   expect(storeReview.open).toHaveBeenCalled();
 });
 
@@ -909,6 +949,7 @@ it.each([false, true])(
         "Messaging",
         "Labs",
         "Spaces",
+        "Billing",
       ];
       expect(titles).toEqual(["tester@example.test", "Usage", ...links]);
       const artifacts = view.button("Artifacts")!;
@@ -993,12 +1034,11 @@ it("shows the approval mode as the Approvals row's value, with Rules only once t
   expect(account.push).toHaveBeenCalledWith("/approvals");
 });
 
-it("hides Messaging when no chat app is connected to the server", async () => {
+it("keeps Messaging in settings when no chat app is connected to the server", async () => {
   account.messaging = { enabled: false };
   const view = await renderAccount();
-  const titles = Array.from(view.screen.querySelectorAll("[data-row]"), (row) => row.textContent);
-  expect(titles).toContain("Skills");
-  expect(titles).not.toContain("Messaging");
+  await view.press("Messaging");
+  expect(account.push).toHaveBeenCalledWith("/messaging");
 });
 
 it("shows the spending limit only once its read says so, and leaves it out when the read fails", async () => {

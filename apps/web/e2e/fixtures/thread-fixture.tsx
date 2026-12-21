@@ -72,6 +72,7 @@ export function FixtureTranscript({
     <main className="flex h-dvh flex-col bg-background text-foreground">
       {header}
       <Transcript
+        composingBots=""
         rpc={rpc}
         scrollRef={scrollRef}
         scrollRequest={null}

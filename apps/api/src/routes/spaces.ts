@@ -393,7 +393,10 @@ async function memberSpaceNavigation(
     },
     orderBy: { createdAt: "asc" },
   });
-  const spaceIds = memberships.map((membership) => membership.spaceId);
+  const spaceIds = memberships
+    .filter(({ space }) => !space.deletingAt)
+    .map(({ spaceId }) => spaceId);
+  const currentActive = spaceIds.includes(actor.spaceId);
   const inactiveSpaceIds = spaceIds.filter((spaceId) => spaceId !== actor.spaceId);
   const [
     currentBots,
@@ -407,12 +410,12 @@ async function memberSpaceNavigation(
     deletedBots,
     guestSpaces,
   ] = await Promise.all([
-    repos.listBots(actor),
-    groupRepos.listGroups(actor),
+    currentActive ? repos.listBots(actor) : [],
+    currentActive ? groupRepos.listGroups(actor) : [],
     repos.listSpaceBotsForSpaces(inactiveSpaceIds, actor.userId),
     groupRepos.listSpaceGroupsForSpaces(inactiveSpaceIds, actor.userId),
     repos.listBotSectionsForSpaces(spaceIds),
-    createExternalConversationRepos(deps.prisma).listForSpaces(spaceIds, actor.userId),
+    createExternalConversationRepos(deps.prisma).listForSpaces(actor, spaceIds),
     // Active-only navigation lists miss archived content in other spaces; count any
     // bot/group in the actor's spaces (including another member's) so a shared
     // non-empty space cannot look empty for onboarding redirects.

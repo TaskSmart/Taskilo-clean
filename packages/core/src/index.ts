@@ -1,21 +1,40 @@
 export * from "./account/ai-consent.js";
+
 export * from "./account/email-typo.js";
+
 export * from "./account/organizations.js";
+
 export * from "./account/passkey-offer.js";
+
 export * from "./account/password-policy.js";
+
 export * from "./account/product-analytics.js";
+
 export * from "./account/signup-attribution.js";
+
 export * from "./account/signup-policy.js";
+
 export * from "./account/space-availability.js";
+
 export * from "./account/user-device-client.js";
+
 export * from "./agent-import/index.js";
+
 export * from "./agent-import/setup.js";
+
 export * from "./asks/answerable-ask.js";
+export { approvalReviewDetail } from "./asks/ask-kind.js";
+
 export * from "./asks/ask-replies.js";
+
 export * from "./asks/chat-app-asks.js";
+
 export * from "./avatars/avatar-clips.js";
+
 export * from "./avatars/avatar-life.js";
+
 export * from "./avatars/avatar-shape.js";
+
 export * from "./avatars/bot-avatar-colors.js";
 export * from "./avatars/bot-avatar-shapes.js";
 export * from "./avatars/logo-avatar-activity.js";
@@ -24,6 +43,9 @@ export * from "./avatars/logo-avatar-art.js";
 export * from "./avatars/logo-avatar-motion.js";
 export * from "./avatars/logo-avatar-traits.js";
 export * from "./avatars/notification-avatar.js";
+export * from "./avatars/superbot-avatar.js";
+export * from "./avatars/taskilo-bot-avatar.js";
+export * from "./avatars/working-avatar-motion.js";
 export * from "./billing/spending.js";
 export * from "./billing/subscription.js";
 export * from "./bots/bot-chat-route.js";
@@ -48,11 +70,38 @@ export * from "./calls/call-request.js";
 export * from "./calls/call-session.js";
 export * from "./calls/echo.js";
 export * from "./calls/farewell.js";
+export * from "./calls/live-voice.js";
 export * from "./calls/speech-feed.js";
 export * from "./calls/speech-locale.js";
 export * from "./calls/speech-text.js";
 export * from "./calls/voice-chat-groups.js";
 export * from "./calls/voice-response.js";
+export * from "./coach/activity.js";
+export * from "./coach/chat-summary.js";
+export * from "./coach/coach.js";
+export * from "./coach/exercise-diagram.js";
+export * from "./coach/exercise-records.js";
+export * from "./coach/food-barcode.js";
+export * from "./coach/health-day.js";
+export * from "./coach/health-import.js";
+export * from "./coach/health-trends.js";
+export * from "./coach/import-history.js";
+export * from "./coach/meal-day.js";
+export * from "./coach/meal-template.js";
+export * from "./coach/pantry-recipes.js";
+export * from "./coach/plan-schedule.js";
+export * from "./coach/program-import.js";
+export * from "./coach/recipe-library.js";
+export * from "./coach/reminders.js";
+export * from "./coach/run-route.js";
+export * from "./coach/run-schedule.js";
+export * from "./coach/shopping-trip.js";
+export * from "./coach/substitution.js";
+export * from "./coach/training-guided.js";
+export * from "./coach/training-trends.js";
+export * from "./coach/units.js";
+export * from "./coach/workout-resume.js";
+export * from "./coach/workout-session.js";
 export * from "./composer/composer-mention-bindings.js";
 export * from "./composer/composer-mention-picker.js";
 export * from "./composer/composer-mentions.js";
@@ -62,6 +111,7 @@ export * from "./computers/artifact-sandbox.js";
 export * from "./computers/computer-updates.js";
 export * from "./computers/home-versions.js";
 export * from "./computers/screen-reconnect.js";
+export * from "./computers/user-devices-controller.js";
 export * from "./deployment/compose-update.js";
 export * from "./deployment/env-flag.js";
 export * from "./deployment/self-update.js";
@@ -75,14 +125,23 @@ export * from "./integrations/mcp.js";
 export * from "./integrations/mcp-app.js";
 export * from "./integrations/mcp-server-update.js";
 export * from "./integrations/plugin-catalog.js";
+
 export * from "./integrations/vault.js";
+
 export * from "./locale/device-timezone.js";
+
 export * from "./locale/text-direction.js";
+
 export * from "./locale/translate.js";
+
 export * from "./locale/ui-locale.js";
+
 export * from "./meetings/calendar-availability.js";
+
 export * from "./meetings/meeting-platforms.js";
+
 export * from "./messages/attachments.js";
+export * from "./messages/composer-offer.js";
 export * from "./messages/events.js";
 export * from "./messages/markdown-plain.js";
 export * from "./messages/message-pages.js";
@@ -91,6 +150,7 @@ export * from "./messages/message-replies.js";
 export * from "./messages/message-text.js";
 export * from "./messages/message-visibility.js";
 export * from "./messages/page-links.js";
+export * from "./messages/product-text.js";
 export * from "./messages/remote-images.js";
 export * from "./messages/text-safety.js";
 export * from "./messages/time-separators.js";
@@ -121,8 +181,11 @@ export * from "./primitives/format-time-until.js";
 export * from "./primitives/http-response.js";
 export * from "./primitives/keyed-listeners.js";
 export * from "./primitives/list-search.js";
+
 export * from "./primitives/prompt-data.js";
+
 export * from "./primitives/query-refresh.js";
+export { createQueuedSave } from "./primitives/queued-save.js";
 export * from "./primitives/records.js";
 export * from "./primitives/refresh-coalescer.js";
 export * from "./primitives/response-bytes.js";
@@ -153,6 +216,8 @@ export * from "./runs/stuck-work.js";
 export * from "./runs/tool-activity.js";
 export * from "./skills/agent-skill.js";
 export * from "./skills/agent-skill.prompt.js";
+export * from "./skills/agent-skill-template.js";
+export * from "./skills/skill-reference-files.js";
 export * from "./skills/teach-playbook.js";
 export * from "./skills/teach-recording.js";
 export * from "./threads/chat-snooze.js";

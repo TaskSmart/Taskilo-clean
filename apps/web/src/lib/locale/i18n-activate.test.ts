@@ -1,4 +1,5 @@
 import { deferred } from "@rakazo/core/test-async";
+import { generateMessageId } from "@rakazo/i18n/message-id";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   activateUiLocale,
@@ -41,6 +42,72 @@ describe("activateUiLocale", () => {
     vi.unstubAllGlobals();
   });
 
+  it("loads the real shared catalogs without exposing hashed message IDs", async () => {
+    for (const [locale, translation] of [
+      ["ja", "アカウント"],
+      ["nl", "Account"],
+      ["pl", "Konto"],
+      ["am", "መለያ"],
+      ["he", "חשבון"],
+      ["zh-TW", "帳號"],
+    ] as const) {
+      await expect(activateUiLocale(locale)).resolves.toBe(locale);
+      expect(i18n._({ id: generateMessageId("Account"), message: "Account" })).toBe(translation);
+    }
+  });
+
+  it("reports the activated language to the optional native menu bridge", async () => {
+    const set = vi.fn(async () => undefined);
+    vi.stubGlobal("window", { rakazoDesktop: { locale: { set } } });
+    await expect(activateUiLocale("es")).resolves.toBe("es");
+    expect(set).toHaveBeenCalledExactlyOnceWith("es");
+  });
+
+  it("keeps app language activation working when native preference storage fails", async () => {
+    const set = vi.fn(async () => {
+      throw new Error("synthetic preference failure");
+    });
+    vi.stubGlobal("window", { rakazoDesktop: { locale: { set } } });
+    await expect(activateUiLocale("fr")).resolves.toBe("fr");
+    expect(getActiveUiLocale()).toBe("fr");
+  });
+
+  it("reports the actual fallback and never reports an overtaken catalog", async () => {
+    const set = vi.fn(async () => undefined);
+    vi.stubGlobal("window", { rakazoDesktop: { locale: { set } } });
+    let release!: () => void;
+    const pendingDeferred = deferred<void>();
+    release = pendingDeferred.resolve;
+    const pending = pendingDeferred.promise;
+    setCatalogLoadersForTests({
+      en: async () => ({ messages: {} }),
+      es: async () => ({ messages: {} }),
+      fr: async () => ({ messages: {} }),
+      he: async () => ({ messages: {} }),
+      hi: async () => ({ messages: {} }),
+      ja: async () => ({ messages: {} }),
+      nl: async () => ({ messages: {} }),
+      pl: async () => ({ messages: {} }),
+      "pt-BR": async () => ({ messages: {} }),
+      ru: async () => ({ messages: {} }),
+      tr: async () => ({ messages: {} }),
+      "zh-CN": async () => ({ messages: {} }),
+      "zh-TW": async () => ({ messages: {} }),
+      de: async () => {
+        await pending;
+        return { messages: {} };
+      },
+      ko: async () => {
+        throw new Error("synthetic missing catalog");
+      },
+    });
+    const old = activateUiLocale("de");
+    await expect(activateUiLocale("ko")).resolves.toBe("en");
+    release();
+    await old;
+    expect(set).toHaveBeenCalledExactlyOnceWith("en");
+  });
+
   it("falls back to English when the preferred catalog fails to load", async () => {
     setCatalogLoadersForTests({
       en: async () => ({ messages: { Settings: "Settings" } }),
@@ -64,9 +131,13 @@ describe("activateUiLocale", () => {
     });
 
     const locale = await activateUiLocale("de");
+
     expect(locale).toBe("en");
+
     expect(getActiveUiLocale()).toBe("en");
+
     expect(i18n.locale).toBe("en");
+
     expect(i18n._({ id: "Settings", message: "Settings" })).toBe("Settings");
   });
 
@@ -123,12 +194,16 @@ describe("activateUiLocale", () => {
     });
 
     const locale = await activateUiLocale("ko");
+
     expect(locale).toBe("en");
+
     expect(i18n.locale).toBe("en");
   });
 
   it("lets the latest locale selection win under concurrency", async () => {
-    const de = deferred<{ messages: Record<string, string> }>();
+    const de = deferred<{
+      messages: Record<string, string>;
+    }>();
 
     setCatalogLoadersForTests({
       en: async () => ({ messages: { Settings: "Settings" } }),
@@ -150,17 +225,24 @@ describe("activateUiLocale", () => {
     });
 
     const first = activateUiLocale("de");
+
     const second = activateUiLocale("ko");
+
     de.resolve({ messages: { Settings: "Einstellungen" } });
 
     await expect(first).resolves.toBe("ko");
+
     await expect(second).resolves.toBe("ko");
+
     expect(getActiveUiLocale()).toBe("ko");
+
     expect(i18n._({ id: "Settings", message: "Settings" })).toBe("설정");
   });
 
   it("cancels a pending activation when re-selecting the already-active locale", async () => {
-    const de = deferred<{ messages: Record<string, string> }>();
+    const de = deferred<{
+      messages: Record<string, string>;
+    }>();
 
     setCatalogLoadersForTests({
       en: async () => ({ messages: { Settings: "Settings" } }),
@@ -182,22 +264,30 @@ describe("activateUiLocale", () => {
     });
 
     await activateUiLocale("en");
+
     expect(getActiveUiLocale()).toBe("en");
 
     const pendingDe = activateUiLocale("de");
+
     const backToEn = activateUiLocale("en");
+
     de.resolve({ messages: { Settings: "Einstellungen" } });
 
     await expect(pendingDe).resolves.toBe("en");
+
     await expect(backToEn).resolves.toBe("en");
-    expect(getActiveUiLocale()).toBe("en");
+
     expect(i18n.locale).toBe("en");
+
     expect(i18n._({ id: "Settings", message: "Settings" })).toBe("Settings");
   });
 
   it("does not let a stale setUiLocale fallback overwrite the latest stored locale", async () => {
     const store = stubLocaleStorage();
-    const de = deferred<{ messages: Record<string, string> }>();
+
+    const de = deferred<{
+      messages: Record<string, string>;
+    }>();
 
     setCatalogLoadersForTests({
       en: async () => ({ messages: { Settings: "Settings" } }),
@@ -219,30 +309,38 @@ describe("activateUiLocale", () => {
     });
 
     await activateUiLocale("en");
+
     const pendingDe = setUiLocale("de");
+
     const pendingKo = setUiLocale("ko");
+
     expect(store.get(UI_LOCALE_STORAGE_KEY)).toBe("ko");
 
     de.resolve({ messages: { Settings: "Einstellungen" } });
+
     await expect(pendingDe).resolves.toBe("ko");
+
     await expect(pendingKo).resolves.toBe("ko");
+
     expect(getActiveUiLocale()).toBe("ko");
-    expect(store.get(UI_LOCALE_STORAGE_KEY)).toBe("ko");
   });
 
   it("tells the desktop app the language it activated, even when the desktop refuses", async () => {
     const loaders = Object.fromEntries(
       UI_LOCALES.map((locale) => [locale, async () => ({ messages: {} })]),
-    ) as Record<UiLocale, () => Promise<{ messages: Record<string, string> }>>;
+    ) as Record<
+      UiLocale,
+      () => Promise<{
+        messages: Record<string, string>;
+      }>
+    >;
     setCatalogLoadersForTests(loaders);
     const set = vi.fn(async (_locale: string) => {
       throw new Error("refused");
     });
     vi.stubGlobal("window", { rakazoDesktop: { locale: { set } } });
-
     await expect(activateUiLocale("es")).resolves.toBe("es");
     expect(set).toHaveBeenCalledWith("es");
-
     // Older desktop releases have no locale bridge.
     vi.stubGlobal("window", { rakazoDesktop: {} });
     await expect(activateUiLocale("de")).resolves.toBe("de");

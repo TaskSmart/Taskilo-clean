@@ -40,10 +40,9 @@ function syncTarget() {
 
 // One window, one drop target: the most recently mounted screen receives drops.
 const targets: DropTarget[] = [];
-// The chat key for each started drop, in native copy order. Copying takes a
-// while, so the chat the files were dropped over owns them even if another chat
-// is opened before they arrive.
-const pending: Array<string | null> = [];
+// Capture the exact registration for each native copy. A later mount of the same
+// chat cannot inherit a copy whose original screen has gone away.
+const pending: Array<DropTarget | null> = [];
 let listeners: Array<{ remove(): void }> = [];
 
 function attach(): void {
@@ -52,11 +51,11 @@ function attach(): void {
   listeners = [
     native.addListener("onDropStarted", () => {
       const target = targets.at(-1);
-      pending.push(target?.limits.enabled ? target.key : null);
+      pending.push(target?.limits.enabled ? target : null);
     }),
     native.addListener("onFilesDropped", (payload) => {
-      const key = pending.shift();
-      const owner = key == null ? undefined : targets.findLast((target) => target.key === key);
+      const started = pending.shift();
+      const owner = started && targets.includes(started) ? started : undefined;
       // A drop whose chat is gone is discarded rather than handed to another chat.
       if (!owner?.limits.enabled) {
         for (const file of payload.files) {

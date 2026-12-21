@@ -1,4 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+
 import type {
   AgentImportMemoryDestination,
   AgentImportPlan,
@@ -6,17 +7,25 @@ import type {
   AgentImportStatus,
   AgentImportWarning,
 } from "@rakazo/contracts";
+
 import { BOT_NAME_MAX_LENGTH } from "@rakazo/contracts";
+
 import { looksLikeCredential } from "@rakazo/core";
+
 import { Checkbox, Input, Label, OptionSelect } from "@rakazo/ui-web";
+
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@rakazo/ui-web/components/ui/collapsible";
+
 import { ChevronDown } from "lucide-react";
+
 import type { ReactNode } from "react";
+
 import { useImportStatusText } from "./import-status";
+
 import type { AgentImportSource } from "./use-agent-import-source";
 
 /** Warnings the status label already says. */
@@ -28,7 +37,9 @@ const STATUS_WARNINGS: ReadonlySet<AgentImportWarning> = new Set([
 ]);
 
 const headingClass = "text-body text-foreground";
+
 const sectionClass = "border-b border-border/60";
+
 const triggerClass =
   "group flex min-h-11 w-full cursor-pointer items-center gap-1 rounded-sm text-start outline-none focus-visible:ring-3 focus-visible:ring-ring/50";
 
@@ -61,7 +72,6 @@ export function AgentImportPlanReview({
     modelUsable,
     tooLong,
   } = source;
-
   const item = (
     id: string,
     title: string,
@@ -108,7 +118,6 @@ export function AgentImportPlanReview({
       </Collapsible>
     </li>
   );
-
   const defaultNote = plan.source === "hermes" ? t`Default from Hermes` : t`Default from OpenClaw`;
   // Never the matched text: the expanded item shows the user's own text, unchanged.
   const keyNote = t`Looks like it contains a key`;
@@ -130,10 +139,10 @@ export function AgentImportPlanReview({
   };
   const skipReason = (reason: AgentImportSkipReason) =>
     ({
-      runtime: t`Not used by Rakazo`,
+      runtime: t`Not used by Taskilo`,
       invalid_skill: t`Not a valid skill`,
       builtin: t`Built-in`,
-      unsupported: t`Not supported in Rakazo`,
+      unsupported: t`Not supported in Taskilo`,
       connected: t`Already connected`,
       invalid_file: t`Could not read these files`,
       default: defaultNote,
@@ -169,9 +178,12 @@ export function AgentImportPlanReview({
       {text}
     </span>
   );
-
   // Comes over differently than it was: its row starts open so that is seen before Create.
-  const changed = (entries: readonly { warnings: AgentImportWarning[] }[]) =>
+  const changed = (
+    entries: readonly {
+      warnings: AgentImportWarning[];
+    }[],
+  ) =>
     entries.some((entry) =>
       entry.warnings.some(
         (warning) => warning === "dropped_settings" || warning === "changed_schedule",
@@ -180,7 +192,10 @@ export function AgentImportPlanReview({
   const section = (
     testId: string,
     title: ReactNode,
-    entries: readonly { id: string; off?: boolean }[],
+    entries: readonly {
+      id: string;
+      off?: boolean;
+    }[],
     body: ReactNode,
     needsChange = false,
   ) => {
@@ -212,7 +227,6 @@ export function AgentImportPlanReview({
       </Collapsible>
     );
   };
-
   return (
     <div data-testid="agent-import-preview">
       <label htmlFor={`${ids}-name`} className={`block ${headingClass}`}>

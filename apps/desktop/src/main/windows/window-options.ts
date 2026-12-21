@@ -104,8 +104,12 @@ export function developmentIconFile(platform: NodeJS.Platform) {
   return platform === "darwin" ? "icon-macos.png" : "icon.png";
 }
 
-/** The first-run setup window is smaller and keeps the same platform chrome. Its page is always dark. */
-export function setupWindowOptions(platform: NodeJS.Platform, workArea: WorkArea) {
+/** The first-run setup window keeps the app's platform chrome and follows system appearance. */
+export function setupWindowOptions(
+  platform: NodeJS.Platform,
+  workArea: WorkArea,
+  systemUsesDarkColors: boolean,
+) {
   const width = Math.min(720, workArea.width);
   const height = Math.min(700, workArea.height);
   return {
@@ -113,7 +117,7 @@ export function setupWindowOptions(platform: NodeJS.Platform, workArea: WorkArea
     height,
     minWidth: Math.min(480, width),
     minHeight: Math.min(560, height),
-    backgroundColor: DARK_BACKGROUND,
+    backgroundColor: systemWindowBackground(systemUsesDarkColors),
     ...windowChrome(platform),
   };
 }

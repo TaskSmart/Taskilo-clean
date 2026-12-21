@@ -1,0 +1,4 @@
+<resources>
+  <string name="coach_health_title">Coach health access</string>
+  <string name="coach_health_disclosure">Coach reads only the measurements you turn on in Coach: steps, distance, active calories, workouts, sleep, weight, body fat, drinks and resting heart rate. Coach shows readings on this phone in Today and private Coach chats. When you tap Import, it saves that day’s readings to your Personal Space for your other signed-in devices. You can turn each measurement off or delete what was imported in Coach, and withdraw access in Health Connect.</string>
+</resources>

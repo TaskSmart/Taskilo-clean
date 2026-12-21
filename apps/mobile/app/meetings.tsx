@@ -94,7 +94,11 @@ export default function MeetingsScreen() {
       ) : list.isFetching ? (
         <ActivityIndicator accessibilityLabel={t`Loading meetings…`} />
       ) : list.data || !botId ? (
-        <Text style={styles.note}>{t`Meeting joins are unavailable.`}</Text>
+        <Text style={styles.note}>
+          {botId
+            ? t`Meeting joins aren’t enabled for this Space.`
+            : t`Meeting joins are unavailable.`}
+        </Text>
       ) : null}
       {list.error && !list.data ? (
         <LoadFailure

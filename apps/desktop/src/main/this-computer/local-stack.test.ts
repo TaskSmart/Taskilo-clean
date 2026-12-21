@@ -1,11 +1,19 @@
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+
 import { tmpdir } from "node:os";
+
 import path from "node:path";
+
 import type { Deferred } from "@rakazo/core/test-async";
+
 import { deferred } from "@rakazo/core/test-async";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
 import type { RunDocker, RunDockerResult } from "./docker-cli.js";
+
 import type { LocalStackDeps } from "./local-stack.js";
+
 import {
   COMPOSE_WAIT_TIMEOUT_S,
   defaultSleep,
@@ -29,6 +37,7 @@ import {
   stackFailureMessage,
   stackResourceDir,
 } from "./local-stack.js";
+import { writePhoneAccessConfig } from "./phone-access.js";
 
 const COMPOSE_DIR = path.resolve(
   import.meta.dirname,
@@ -40,37 +49,35 @@ const COMPOSE_DIR = path.resolve(
   "infra",
   "compose",
 );
+
 const fakeHex = (bytes: number) => "ab".repeat(bytes);
 
 describe("defaultSleep", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
-
   it("resolves immediately without scheduling a timer when already aborted", async () => {
     const controller = new AbortController();
     controller.abort();
     const done = vi.fn();
-    const sleeping = defaultSleep(2_000, controller.signal).then(done);
+    const sleeping = defaultSleep(2000, controller.signal).then(done);
     await Promise.resolve();
     expect(done).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
     await sleeping;
   });
-
   it("waits the requested duration without an abort", async () => {
     const done = vi.fn();
-    const sleeping = defaultSleep(2_000, new AbortController().signal).then(done);
-    await vi.advanceTimersByTimeAsync(1_999);
+    const sleeping = defaultSleep(2000, new AbortController().signal).then(done);
+    await vi.advanceTimersByTimeAsync(1999);
     expect(done).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     await sleeping;
     expect(done).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
-
   it("clears the timer when aborted during the wait", async () => {
     const controller = new AbortController();
-    const sleeping = defaultSleep(2_000, controller.signal);
+    const sleeping = defaultSleep(2000, controller.signal);
     await vi.advanceTimersByTimeAsync(100);
     controller.abort();
     await sleeping;
@@ -82,7 +89,6 @@ describe("stack locations", () => {
   it("keeps the compose project under user data", () => {
     expect(stackDir("/data/rakazo")).toBe(path.join("/data/rakazo", "stack"));
   });
-
   it("reads resources from the bundle when packaged and from the repo otherwise", () => {
     expect(
       stackResourceDir({ packaged: true, resourcesPath: "/App/Resources", appPath: "/x" }),
@@ -97,12 +103,10 @@ describe("resolveImageTag", () => {
   it("pins installed builds to their own version", () => {
     expect(resolveImageTag({ version: "0.2.0", packaged: true })).toBe("v0.2.0");
   });
-
   it("follows edge for development builds and prereleases", () => {
     expect(resolveImageTag({ version: "0.2.0", packaged: false })).toBe("edge");
     expect(resolveImageTag({ version: "0.2.0-beta.1", packaged: true })).toBe("edge");
   });
-
   it("lets RAKAZO_IMAGE_TAG override everything", () => {
     expect(resolveImageTag({ version: "0.2.0", packaged: true, override: " v9.9.9 " })).toBe(
       "v9.9.9",
@@ -112,11 +116,37 @@ describe("resolveImageTag", () => {
 });
 
 describe("renderStackEnv", () => {
+  it("fills the five secrets and drops the image tag lines of the shipped template", async () => {
+    const template = await readFile(path.join(COMPOSE_DIR, STACK_ENV_TEMPLATE), "utf8");
+    const rendered = renderStackEnv(template, fakeHex);
+    const lines = rendered.split("\n");
+    expect(lines).toContain(`POSTGRES_PASSWORD=${"ab".repeat(16)}`);
+    for (const name of [
+      "BETTER_AUTH_SECRET",
+      "ENCRYPTION_KEY",
+      "SCREEN_PROXY_SECRET",
+      "SANDBOX_SUPERVISOR_TOKEN",
+    ]) {
+      expect(lines).toContain(`${name}=${"ab".repeat(32)}`);
+    }
+    expect(lines.some((line) => line.startsWith("RAKAZO_IMAGE_TAG="))).toBe(false);
+    expect(lines.some((line) => line.startsWith("RAKAZO_COMPUTER_IMAGE_TAG="))).toBe(false);
+    // Everything else, including the image names and empty optional keys, stays verbatim.
+    expect(lines).toContain("RAKAZO_IMAGE=ghcr.io/tasksmart/taskilo/app");
+    expect(lines).toContain("SANDBOX_PROVIDER=docker");
+    expect(lines).toContain("OPENROUTER_API_KEY=");
+    expect(rendered.endsWith("\n")).toBe(template.endsWith("\n"));
+  });
+  it("leaves a secret that already has a value alone", () => {
+    expect(renderStackEnv("POSTGRES_PASSWORD=keep\n# note=\n", fakeHex)).toBe(
+      "POSTGRES_PASSWORD=keep\n# note=\n",
+    );
+  });
+
   it("fills the generated secrets and drops the image tag lines of the shipped template", async () => {
     const template = await readFile(path.join(COMPOSE_DIR, STACK_ENV_TEMPLATE), "utf8");
     const rendered = renderStackEnv(template, fakeHex);
     const lines = rendered.split("\n");
-
     expect(lines).toContain(`POSTGRES_PASSWORD=${"ab".repeat(16)}`);
     expect(lines).toContain(`POSTGRES_APP_PASSWORD=${"ab".repeat(16)}`);
     for (const name of [
@@ -130,24 +160,20 @@ describe("renderStackEnv", () => {
     expect(lines.some((line) => line.startsWith("RAKAZO_IMAGE_TAG="))).toBe(false);
     expect(lines.some((line) => line.startsWith("RAKAZO_COMPUTER_IMAGE_TAG="))).toBe(false);
     // Everything else, including the image names and empty optional keys, stays verbatim.
-    expect(lines).toContain("RAKAZO_IMAGE=ghcr.io/elie222/rakazo/app");
+    expect(lines).toContain("RAKAZO_IMAGE=ghcr.io/tasksmart/taskilo/app");
     expect(lines).toContain("SANDBOX_PROVIDER=docker");
     expect(lines).toContain("OPENROUTER_API_KEY=");
     expect(rendered.endsWith("\n")).toBe(template.endsWith("\n"));
-  });
-
-  it("leaves a secret that already has a value alone", () => {
-    expect(renderStackEnv("POSTGRES_PASSWORD=keep\n# note=\n", fakeHex)).toBe(
-      "POSTGRES_PASSWORD=keep\n# note=\n",
-    );
   });
 });
 
 describe("ensureStackEnv", () => {
   let dir: string;
+
   beforeEach(async () => {
     dir = await mkdtemp(path.join(tmpdir(), "rakazo-stack-env-"));
   });
+
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
   });
@@ -159,12 +185,18 @@ describe("ensureStackEnv", () => {
     if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600);
   });
 
+  it("preserves an existing .env once its secrets are configured", async () => {
+    const original = "sentinel\nPOSTGRES_APP_PASSWORD=configured\n";
+    await writeFile(path.join(dir, STACK_ENV_FILE), original, "utf8");
+    await expect(ensureStackEnv(dir, "POSTGRES_PASSWORD=\n", fakeHex)).resolves.toBe("kept");
+    await expect(readFile(path.join(dir, STACK_ENV_FILE), "utf8")).resolves.toBe(original);
+  });
+
   it("keeps an existing .env, appending only secrets added since it was created", async () => {
     await writeFile(path.join(dir, STACK_ENV_FILE), "sentinel", "utf8");
     await expect(ensureStackEnv(dir, "POSTGRES_PASSWORD=\n", fakeHex)).resolves.toBe("kept");
     const updated = `sentinel\nPOSTGRES_APP_PASSWORD=${"ab".repeat(16)}\n`;
     await expect(readFile(path.join(dir, STACK_ENV_FILE), "utf8")).resolves.toBe(updated);
-
     await expect(ensureStackEnv(dir, "POSTGRES_PASSWORD=\n", fakeHex)).resolves.toBe("kept");
     await expect(readFile(path.join(dir, STACK_ENV_FILE), "utf8")).resolves.toBe(updated);
   });
@@ -218,7 +250,6 @@ describe("ensureStackEnv", () => {
       const target = path.join(dir, "outside.env");
       await writeFile(target, "sentinel\n", "utf8");
       await symlink(target, path.join(dir, STACK_ENV_FILE));
-
       await expect(ensureStackEnv(dir, "POSTGRES_PASSWORD=\n", fakeHex)).resolves.toBe("created");
       await expect(readFile(path.join(dir, STACK_ENV_FILE), "utf8")).resolves.toBe(
         `POSTGRES_PASSWORD=${"ab".repeat(16)}\n`,
@@ -242,7 +273,6 @@ describe("parseStackEnv", () => {
   ])("reads %j as %j", (line, value) => {
     expect(parseStackEnv(line).get("KEY")).toBe(value);
   });
-
   it("keeps the last assignment of a name, as Compose does", () => {
     expect(parseStackEnv("KEY=first # c\nKEY= # later\n").get("KEY")).toBe("");
   });
@@ -256,7 +286,6 @@ describe("stack identity", () => {
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
   });
-
   it("creates one private token and reuses it", async () => {
     const token = await ensureStackToken(dir, fakeHex);
     await expect(ensureStackToken(dir, () => "cd".repeat(32))).resolves.toBe(token);
@@ -265,24 +294,20 @@ describe("stack identity", () => {
       expect((await stat(path.join(dir, STACK_TOKEN_FILE))).mode & 0o777).toBe(0o600);
     }
   });
-
   it("replaces an invalid legacy token", async () => {
     await writeFile(path.join(dir, STACK_TOKEN_FILE), "not-a-token\n", "utf8");
     await expect(ensureStackToken(dir, fakeHex)).resolves.toBe("ab".repeat(32));
   });
-
   it("does not buffer an oversized stack token", async () => {
     await writeFile(path.join(dir, STACK_TOKEN_FILE), "a".repeat(1025), "utf8");
     await expect(readStackToken(dir)).resolves.toBeNull();
   });
-
   it.runIf(process.platform !== "win32")(
     "does not reuse a stack token through a final symlink",
     async () => {
       const target = path.join(dir, "outside-token");
       await writeFile(target, `${"cd".repeat(32)}\n`, "utf8");
       await symlink(target, path.join(dir, STACK_TOKEN_FILE));
-
       await expect(readStackToken(dir)).resolves.toBeNull();
       await expect(ensureStackToken(dir, fakeHex)).resolves.toBe("ab".repeat(32));
       await expect(readFile(target, "utf8")).resolves.toBe(`${"cd".repeat(32)}\n`);
@@ -328,8 +353,7 @@ describe("reduceStackState", () => {
     ]) {
       state = reduceStackState(state, { type: "output", line });
     }
-    expect(state.layerBytes).toEqual({ a235d761c5d1: 1.02e9, "37d39b5cad9d": 491_500 });
-
+    expect(state.layerBytes).toEqual({ a235d761c5d1: 1.02e9, "37d39b5cad9d": 491500 });
     expect(reduceStackState(state, { type: "check-start" }).layerBytes).toEqual({});
   });
 
@@ -376,7 +400,6 @@ describe("reduceStackState", () => {
     expect(state).toMatchObject({ phase: "failed", message: "Pull failed." });
     expect(reduceStackState(state, { type: "ready" })).toBe(state);
     expect(reduceStackState(state, { type: "output", line: "late" })).toBe(state);
-
     state = reduceStackState(state, { type: "check-start" });
     expect(state).toMatchObject({ phase: "checking-docker", message: null, output: [] });
   });
@@ -384,11 +407,11 @@ describe("reduceStackState", () => {
   it("records why Docker is unavailable", () => {
     const state = reduceStackState(reduceStackState(start, { type: "check-start" }), {
       type: "docker-missing",
-      message: "Rakazo needs Docker to run on this computer.",
+      message: "Taskilo needs Docker to run on this computer.",
     });
     expect(state).toMatchObject({
       phase: "docker-missing",
-      message: "Rakazo needs Docker to run on this computer.",
+      message: "Taskilo needs Docker to run on this computer.",
     });
   });
 });
@@ -399,15 +422,12 @@ describe("stackFailureMessage", () => {
       "Images for v0.2.0 are not published yet. Try again in a few minutes.",
     );
   });
-
   it("points at the ports for a port clash", () => {
     expect(stackFailureMessage("port-in-use", "starting", "edge")).toContain("local port");
   });
-
   it("explains the docker group for socket permission errors", () => {
     expect(stackFailureMessage("socket-permission", "pulling", "edge")).toContain("docker group");
   });
-
   it("falls back to phase-specific wording", () => {
     expect(stackFailureMessage("other", "pulling", "edge")).toContain("Downloading");
     expect(stackFailureMessage("other", "starting", "edge")).toContain("did not start");
@@ -421,9 +441,10 @@ interface RecordedCall {
   env: Record<string, string>;
 }
 
-type Script = (
-  args: string[],
-) => Partial<RunDockerResult> & { lines?: string[]; wait?: Promise<void> };
+type Script = (args: string[]) => Partial<RunDockerResult> & {
+  lines?: string[];
+  wait?: Promise<void>;
+};
 
 function fakeRun(calls: RecordedCall[], script: Script): RunDocker {
   return async (binary, args, options) => {
@@ -446,7 +467,9 @@ const ok: Script = (args) => {
 
 describe("LocalStackController", () => {
   let root: string;
+
   let calls: RecordedCall[];
+
   let phases: string[];
 
   beforeEach(async () => {
@@ -454,6 +477,7 @@ describe("LocalStackController", () => {
     calls = [];
     phases = [];
   });
+
   afterEach(async () => {
     await rm(root, { recursive: true, force: true });
   });
@@ -514,7 +538,6 @@ describe("LocalStackController", () => {
   it("pushes every state change so the setup window is never left waiting on a poll", async () => {
     const pushed: string[] = [];
     const stack = controller({ onState: (state) => pushed.push(state.phase) });
-
     await stack.start();
     expect(pushed).toEqual([
       "checking-docker",
@@ -532,7 +555,6 @@ describe("LocalStackController", () => {
   it("installs the compose project and walks every phase to ready", async () => {
     const stack = controller();
     expect(stack.state()).toEqual(initialStackState("v1.2.3"));
-
     const state = await stack.start();
     expect(state).toMatchObject({ phase: "ready", message: null, imageTag: "v1.2.3" });
     expect(state.output).toEqual([
@@ -548,7 +570,6 @@ describe("LocalStackController", () => {
       "starting",
       "waiting-healthy",
     ]);
-
     const stackPath = path.join(root, "stack");
     const compose = [
       "compose",
@@ -563,7 +584,7 @@ describe("LocalStackController", () => {
       ["compose", "version", "--short"],
       ["info", "--format", "{{.ServerVersion}}"],
       [...compose, "config", "--images"],
-      [...compose, "pull"],
+      [...compose, "pull", "--policy", "missing"],
       [...compose, "up", "-d", "--wait", "--wait-timeout", String(COMPOSE_WAIT_TIMEOUT_S)],
     ]);
     for (const call of calls) {
@@ -578,7 +599,6 @@ describe("LocalStackController", () => {
       expect(call.env).not.toHaveProperty("OPENROUTER_API_KEY");
     }
     expect(calls.at(-1)?.env.RAKAZO_DESKTOP_STACK_TOKEN).toBe("ab".repeat(32));
-
     await expect(readFile(path.join(stackPath, STACK_COMPOSE_FILE), "utf8")).resolves.toBe(
       await readFile(path.join(COMPOSE_DIR, STACK_COMPOSE_FILE), "utf8"),
     );
@@ -627,7 +647,6 @@ describe("LocalStackController", () => {
       if (args[7] === "pull") return { code: 1, stderr: "registry unavailable" };
       return ok(args);
     });
-
     expect((await stack.start()).phase).toBe("ready");
     expect(calls.some((call) => call.args[7] === "pull")).toBe(false);
     expect(calls.find((call) => call.args[0] === "image")?.args).toEqual([
@@ -645,7 +664,6 @@ describe("LocalStackController", () => {
       if (args[0] === "image") return { code: 1, stderr: "No such image" };
       return ok(args);
     });
-
     expect((await stack.start()).phase).toBe("ready");
     expect(calls.some((call) => call.args[0] === "image")).toBe(true);
     expect(calls.some((call) => call.args[7] === "pull")).toBe(true);
@@ -678,13 +696,11 @@ describe("LocalStackController", () => {
     const stack = controller({
       probe: async (_url, _signal, supplied) => (supplied === token ? "v1.2.3" : null),
     });
-
     expect(stack.managedStackRunning()).toBe(false);
     await expect(stack.matchesDesiredStack()).resolves.toBe(true);
     // Reuse records a running stack without faking a start attempt.
     expect(stack.state().phase).toBe("idle");
     expect(stack.managedStackRunning()).toBe(true);
-
     await stack.stop();
     expect(stack.managedStackRunning()).toBe(false);
     expect(calls.at(-1)?.args.slice(7)).toEqual(["stop"]);
@@ -694,7 +710,6 @@ describe("LocalStackController", () => {
     const missing = controller({ exists: () => false });
     expect((await missing.start()).phase).toBe("docker-missing");
     expect(missing.managedStackRunning()).toBe(false);
-
     const daemonDown = controller({}, (args) =>
       args[0] === "info"
         ? { code: 1, stderr: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock" }
@@ -710,7 +725,6 @@ describe("LocalStackController", () => {
     expect(running.managedStackRunning()).toBe(true);
     await running.stop();
     expect(running.managedStackRunning()).toBe(false);
-
     const failedUp = controller({}, (args) =>
       args[7] === "up" ? { code: 1, stderr: "service exited" } : ok(args),
     );
@@ -754,7 +768,6 @@ describe("LocalStackController", () => {
         return probed.promise;
       },
     });
-
     const reuse = stack.matchesDesiredStack();
     await probeStarted.promise;
     await stack.stop();
@@ -782,7 +795,6 @@ describe("LocalStackController", () => {
       },
       (args) => (args[7] === "stop" ? { wait: stopGate.promise } : ok(args)),
     );
-
     await stack.start();
     stopping = stack.stop();
     let reuseSettled = false;
@@ -810,7 +822,6 @@ describe("LocalStackController", () => {
     });
     await stack.start();
     expect(stack.managedStackRunning()).toBe(true);
-
     const retry = stack.start();
     // The retry's checks before `compose pull` can outlast any fixed delay on a busy runner.
     await vi.waitFor(() => expect(stack.state().phase).toBe("pulling"));
@@ -826,7 +837,6 @@ describe("LocalStackController", () => {
     );
     expect((await pullFailed.start()).phase).toBe("failed");
     expect(pullFailed.managedStackRunning()).toBe(false);
-
     const emptyResourceDir = path.join(root, "empty");
     await mkdir(emptyResourceDir);
     const prepareFailed = controller({ resourceDir: emptyResourceDir });
@@ -879,7 +889,6 @@ describe("LocalStackController", () => {
         return Promise.resolve(stopping).then(() => "v1.2.3" as string | null);
       },
     });
-
     await stack.start();
     const reuse = stack.matchesDesiredStack();
     stopping = stack.stop();
@@ -911,7 +920,6 @@ describe("LocalStackController", () => {
           ? { code: 1, stderr: "Cannot connect to the Docker daemon", wait: stopGate.promise }
           : ok(args),
     );
-
     const reuse = stack.matchesDesiredStack();
     stopping = stack.stop();
     // Settle the stop only once the probe is pending; the token read can outlast a fixed delay.
@@ -932,7 +940,6 @@ describe("LocalStackController", () => {
       onReuseConfirmed: () => notifiedRunning.push(stack.managedStackRunning()),
       probe: (_url, _signal, supplied) => Promise.resolve(supplied === token ? "v1.2.3" : null),
     });
-
     await expect(stack.matchesDesiredStack()).resolves.toBe(true);
     expect(notifiedRunning).toEqual([true]);
     await expect(stack.matchesDesiredStack()).resolves.toBe(true);
@@ -963,7 +970,6 @@ describe("LocalStackController", () => {
         return supplied === token ? "v1.2.3" : null;
       },
     });
-
     await expect(stack.matchesDesiredStack()).resolves.toBe(true);
     expect(probedUrls).toEqual(["http://127.0.0.1:5173"]);
     await expect(stack.matchesDesiredStack("http://127.0.0.1:5199")).resolves.toBe(true);
@@ -975,7 +981,6 @@ describe("LocalStackController", () => {
     const stackPath = path.join(root, "stack");
     await mkdir(stackPath, { recursive: true });
     await ensureStackToken(stackPath, fakeHex);
-
     await expect(controller({ probe: async () => null }).matchesDesiredStack()).resolves.toBe(
       false,
     );
@@ -997,7 +1002,7 @@ describe("LocalStackController", () => {
     const state = await stack.start();
     expect(state).toMatchObject({
       phase: "docker-missing",
-      message: "Rakazo needs Docker to run on this computer.",
+      message: "Taskilo needs Docker to run on this computer.",
     });
     expect(calls).toEqual([]);
     await expect(stat(path.join(root, "stack", STACK_ENV_FILE))).rejects.toThrow();
@@ -1074,7 +1079,7 @@ describe("LocalStackController", () => {
   it("names Docker Desktop when it is missing on macOS and Windows", async () => {
     const stack = controller({ platform: "darwin", exists: () => false });
     expect((await stack.start()).message).toBe(
-      "Rakazo needs Docker Desktop to run on this computer.",
+      "Taskilo needs Docker Desktop to run on this computer.",
     );
   });
 
@@ -1117,7 +1122,6 @@ describe("LocalStackController", () => {
     // A re-check while it boots must not bring the app back to the front.
     expect((await stack.start()).message).toBe("Starting Docker Desktop…");
     expect(launched).toEqual(["/usr/bin/docker"]);
-
     daemonUp = true;
     expect((await stack.start()).phase).toBe("ready");
     daemonUp = false;
@@ -1145,6 +1149,29 @@ describe("LocalStackController", () => {
     expect(launched).toEqual([]);
   });
 
+  it("reveals Docker only when setup explicitly retries", async () => {
+    const launchDockerApp = vi.fn(async () => "Docker Desktop");
+    const stack = controller({ launchDockerApp }, (args) =>
+      args[0] === "info" ? { code: 1, stderr: "Cannot connect to the Docker daemon" } : ok(args),
+    );
+
+    await stack.start();
+    await stack.start(true);
+
+    expect(launchDockerApp).toHaveBeenNthCalledWith(1, expect.any(String), false);
+    expect(launchDockerApp).toHaveBeenNthCalledWith(2, expect.any(String), true);
+  });
+
+  it("explains when the Docker engine did not answer its readiness check", async () => {
+    const stack = controller({ launchDockerApp: async () => "Docker Desktop" }, (args) =>
+      args[0] === "info" ? { code: 124 } : ok(args),
+    );
+    expect(await stack.start()).toMatchObject({
+      phase: "docker-not-running",
+      message: "Docker is taking too long to respond. Check Docker and try again.",
+    });
+  });
+
   it("asks the person to open Docker once the app setup opened has not come up", async () => {
     let clock = 0;
     const stack = controller(
@@ -1158,7 +1185,7 @@ describe("LocalStackController", () => {
           : ok(args),
     );
     expect((await stack.start()).message).toBe("Starting Docker Desktop…");
-    clock = 90_000;
+    clock = 90000;
     expect((await stack.start()).message).toBe(
       "Docker is installed but not running. Open it to continue.",
     );
@@ -1335,7 +1362,6 @@ describe("LocalStackController", () => {
     const failed = await first;
     expect(failed).toMatchObject({ phase: "failed" });
     expect(failed.message).toContain("registry");
-
     const second = await stack.start();
     expect(second.phase).toBe("ready");
     expect(attempts).toBe(2);
@@ -1491,5 +1517,38 @@ describe("LocalStackController", () => {
     // copyFile/readFile ENOENT must not leak absolute paths into user-facing state.
     expect(state.message).not.toContain(resourceDir);
     expect(state.message).not.toContain(root);
+  });
+
+  it("keeps loopback bind by default and applies explicit LAN or HTTPS phone access", async () => {
+    const stack = controller({ detectLanIp: () => "192.168.1.25" });
+
+    // Default off mode: strictly loopback-only.
+    expect((await stack.start()).phase).toBe("ready");
+    const defaultUp = calls.findLast((call) => call.args.includes("up"));
+    expect(defaultUp?.env.RAKAZO_WEB_BIND).toBe("127.0.0.1");
+    expect(defaultUp?.env.RAKAZO_EXTRA_AUTH_ORIGINS).toBeUndefined();
+    expect(defaultUp?.env.RAKAZO_ALLOWED_HOSTS).toBeUndefined();
+    expect(await stack.matchesDesiredStack()).toBe(true);
+
+    // Switching to LAN invalidates reuse and binds only the web proxy to 0.0.0.0.
+    await writePhoneAccessConfig(stackDir(root), { mode: "lan" });
+    expect(await stack.matchesDesiredStack()).toBe(false);
+    expect((await stack.start()).phase).toBe("ready");
+    const lanUp = calls.findLast((call) => call.args.includes("up"));
+    expect(lanUp?.env.RAKAZO_WEB_BIND).toBe("0.0.0.0");
+    expect(lanUp?.env.RAKAZO_EXTRA_AUTH_ORIGINS).toBe("http://192.168.1.25:5173");
+    expect(lanUp?.env.RAKAZO_API_PORT).toBe("0");
+
+    // Switching to HTTPS keeps the web bind on 127.0.0.1 and allowlists only that origin/host.
+    await writePhoneAccessConfig(stackDir(root), {
+      mode: "https",
+      origin: "https://mac-mini.tail1234.ts.net",
+    });
+    expect(await stack.matchesDesiredStack()).toBe(false);
+    expect((await stack.start()).phase).toBe("ready");
+    const httpsUp = calls.findLast((call) => call.args.includes("up"));
+    expect(httpsUp?.env.RAKAZO_WEB_BIND).toBe("127.0.0.1");
+    expect(httpsUp?.env.RAKAZO_EXTRA_AUTH_ORIGINS).toBe("https://mac-mini.tail1234.ts.net");
+    expect(httpsUp?.env.RAKAZO_ALLOWED_HOSTS).toBe("mac-mini.tail1234.ts.net");
   });
 });

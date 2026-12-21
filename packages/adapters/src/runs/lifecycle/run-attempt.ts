@@ -62,7 +62,7 @@ export async function findContinuableRun(
   // queued or expired for a worker that is still running.
   if (deps.stoppingSignal?.aborted || deps.shutdownSignal?.aborted) return;
   const run = await deps.prisma.run.findUnique({
-    where: { id: runId },
+    where: { id: runId, localAgentRun: { is: null } },
     include: { routine: { select: { name: true, inChat: true } } },
   });
   if (!run) return;
@@ -89,6 +89,11 @@ export async function findContinuableRun(
     if (await cancelDeactivatedAccountRuns(deps.prisma, deps.events, run.userId, runId)) return;
   }
   if (await cancelRunOfFormerMember(deps, run)) return;
+  if (run.status === "queued" && run.wakeAt && run.wakeAt > new Date()) {
+    // A stale dispatch must not move a newer retry or an intervening wake.
+    await wakeRun(deps.jobs, run.id, { at: run.wakeAt, keepExisting: true });
+    return;
+  }
   return run;
 }
 
@@ -98,9 +103,10 @@ export async function claimRunAttempt(deps: ExecutorDeps, run: ContinuableRun, w
   const takeover = takeoverContinuePlan(run);
   // The run was looked up a moment ago; a process that began stopping since then claims nothing.
   if (deps.stoppingSignal?.aborted || deps.shutdownSignal?.aborted) return;
+  const claimStartedAt = Date.now();
   const claimed = await claimRun(deps, run, workerId);
   if (!claimed) return;
-  const claim = { run, runId: run.id, workerId, ...claimed, takeover };
+  const claim = { run, runId: run.id, workerId, ...claimed, takeover, claimStartedAt };
   let started: Awaited<ReturnType<typeof startClaimedAttempt>>;
   let setupFailure: { error: unknown } | undefined;
   try {
@@ -317,7 +323,8 @@ export function holdRun(baseDeps: ExecutorDeps, claim: RunClaim): RunHold {
     completed: false,
     lastCheckAt: 0,
     retainComputer: false,
-    renewedAt: Date.now(),
+    // Creating the attempt and opening a computer can consume part of the original lease.
+    renewedAt: claim.claimStartedAt,
     handedBack: false,
   };
   const computerUse: RunComputerUseState = {
@@ -331,6 +338,7 @@ export function holdRun(baseDeps: ExecutorDeps, claim: RunClaim): RunHold {
 
   const heartbeat = setInterval(() => {
     if (lease.completed) return;
+    const renewalStartedAt = Date.now();
     void Promise.all([
       renewRunLease(deps, runId, workerId, fence),
       renewComputerExecutionLease(deps.prisma, hold.computerLease),
@@ -338,7 +346,7 @@ export function holdRun(baseDeps: ExecutorDeps, claim: RunClaim): RunHold {
       .then(([runRenewed, computerRenewed]) => {
         if (lease.completed) return;
         if (runRenewed && computerRenewed) {
-          lease.renewedAt = Date.now();
+          lease.renewedAt = Math.max(lease.renewedAt, renewalStartedAt);
           return;
         }
         lease.valid = false;

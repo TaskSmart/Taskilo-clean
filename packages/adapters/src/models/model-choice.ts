@@ -1,5 +1,4 @@
 import type { Actor } from "@rakazo/contracts";
-import { canonicalPiProviderId } from "@rakazo/contracts";
 import { connectedModelChoices as pickerModelChoices } from "@rakazo/core";
 import { listAvailablePiCatalog } from "../runtime/pi/models/pi-catalog-availability.js";
 import type { PiCatalogEntry } from "../runtime/pi/models/pi-models.js";
@@ -11,14 +10,24 @@ import { modelCredentialAuthKindsForSpace, spaceCanRunCatalogModel } from "./mod
 export type ModelChoice = Pick<PiCatalogEntry, "provider" | "providerName" | "id" | "label">;
 
 export type ModelChoiceResult =
-  | { ok: true; provider: string; model: string }
-  | { ok: false; error: string };
+  | {
+      ok: true;
+      provider: string;
+      model: string;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
 
 const CANDIDATE_LIMIT = 5;
+
 const choiceKey = (choice: Pick<ModelChoice, "provider" | "id">) =>
   `${choice.provider}/${choice.id}`;
+
 /** Errors echo the query back to the model; a huge one must not inflate the tool result. */
 const ECHOED_QUERY_LIMIT = 200;
+
 export const echoedQuery = (query: string) =>
   query.length > ECHOED_QUERY_LIMIT ? `${query.slice(0, ECHOED_QUERY_LIMIT)}…` : query;
 
@@ -103,7 +112,10 @@ export function matchModelChoice(
   choices: readonly ModelChoice[],
   query: string,
   preferredProvider?: string | null,
-): { match?: ModelChoice; ranked: ModelChoice[] } {
+): {
+  match?: ModelChoice;
+  ranked: ModelChoice[];
+} {
   const wanted = query.trim().toLowerCase();
   const exact = choices.filter((choice) =>
     [choice.id, `${choice.provider}/${choice.id}`, `${choice.provider}:${choice.id}`].some(
@@ -124,7 +136,7 @@ export function matchModelChoice(
           return asked.every((word) => have.has(word));
         })
       : [];
-  const preferred = preferredProvider ? canonicalPiProviderId(preferredProvider) : undefined;
+  const preferred = preferredProvider ? preferredProvider : undefined;
   const unsaid = (choice: ModelChoice) =>
     words(choice.label).filter((word) => !isVersion(word) && !asked.includes(word)).length;
   const version = (choice: ModelChoice) => words(choice.label).find(isVersion);
@@ -142,11 +154,15 @@ export function matchModelChoice(
  * to one provider; `preferredProvider` breaks ties toward it.
  */
 export async function resolveModelChoice(
-  deps: Pick<BotModelChangeDeps, "prisma" | "secretStore" | "hostedProvider">,
+  deps: Pick<BotModelChangeDeps, "prisma" | "secretStore">,
   scope: Pick<Actor, "userId" | "spaceId">,
-  input: { model: string; provider?: string; preferredProvider?: string | null },
+  input: {
+    model: string;
+    provider?: string;
+    preferredProvider?: string | null;
+  },
 ): Promise<ModelChoiceResult> {
-  const provider = input.provider ? canonicalPiProviderId(input.provider) : undefined;
+  const provider = input.provider ? input.provider : undefined;
   const connected = (await connectedModelChoices(deps, scope)).filter(
     (choice) => !provider || choice.provider === provider,
   );
@@ -170,7 +186,7 @@ export async function resolveModelChoice(
   if (rest.length && listPiCatalog().some((entry) => entry.provider === prefix))
     return { ok: true, provider: prefix, model: rest.join("/") };
   const elsewhere = matchModelChoice(
-    offeredCatalog(listPiCatalog()).filter(
+    listPiCatalog().filter(
       (entry) => !entry.placeholder && (!provider || entry.provider === provider),
     ),
     input.model,

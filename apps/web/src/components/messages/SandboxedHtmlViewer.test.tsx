@@ -2,7 +2,9 @@
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { HTML_VIEWER_PATH } from "@rakazo/contracts/content-security-policy";
+
+const HTML_VIEWER_PATH = "/html-viewer.html";
+
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
@@ -127,7 +129,9 @@ it("keeps the nested preview opaque and blocks remote images, media and fonts", 
 });
 
 it("renders only string messages from the embedding app", () => {
-  const script = shell.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+  const script = new DOMParser()
+    .parseFromString(shell, "text/html")
+    .querySelector("script")?.textContent;
   if (!script) throw new Error("shell script missing");
   const run = (embedded: boolean) => {
     const preview = { srcdoc: "", contentWindow: { postMessage: vi.fn() } };
@@ -174,7 +178,9 @@ it("renders only string messages from the embedding app", () => {
 });
 
 it("vouches for one click or key the guard saw, never a forged, stale or inactive one", () => {
-  const script = shell.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+  const script = new DOMParser()
+    .parseFromString(shell, "text/html")
+    .querySelector("script")?.textContent;
   if (!script) throw new Error("shell script missing");
   const preview = { srcdoc: "", contentWindow: {} };
   const posted: { type?: string; gesture?: unknown }[] = [];

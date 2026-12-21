@@ -23,13 +23,15 @@ export async function runNotificationsEnabled(
   prisma: PrismaClient,
   run: { spaceId: string; userId: string; botId: string; threadId: string },
 ): Promise<boolean> {
-  return (await runNotice(prisma, run)).enabled;
+  const notice = await runNotice(prisma, run, undefined, run.userId);
+  return notice.enabled;
 }
 
 async function runNotice(
   prisma: PrismaClient,
   run: { spaceId: string; userId: string; botId: string; threadId: string },
   routineId?: string | null,
+  viewerId?: string,
 ): Promise<{
   enabled: boolean;
   groupId: string | null;
@@ -48,10 +50,19 @@ async function runNotice(
     },
     select: {
       bot: { select: { id: true, name: true, color: true, avatarSet: true, notifyOnFinish: true } },
-      thread: { select: { groupId: true } },
+      thread: {
+        select: {
+          groupId: true,
+          reads: viewerId ? { where: { userId: viewerId }, select: { snoozedUntil: true } } : false,
+        },
+      },
     },
   });
   if (!source) return { enabled: false, groupId: null };
+  // A personal preview can apply the viewer's snooze here. Shared delivery filters per recipient.
+  const until = viewerId && source.thread.reads?.[0]?.snoozedUntil;
+  if (until && until.getTime() > Date.now())
+    return { enabled: false, groupId: source.thread.groupId };
   return {
     enabled: routine ? routine.notify : Boolean(source.thread.groupId || source.bot.notifyOnFinish),
     groupId: source.thread.groupId,
@@ -107,7 +118,7 @@ export async function notifyRun(
   await deliverChatNotice(deps, {
     spaceId: run.spaceId,
     recipients,
-    message,
+    message: run.trigger === "routine" ? { ...message, scheduled: true } : message,
     groupId: notice.groupId,
     bot: notice.bot,
     retryOnFailure: options.retryOnFailure,

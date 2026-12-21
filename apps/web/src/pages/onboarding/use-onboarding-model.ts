@@ -17,16 +17,21 @@ import { analyticsSurface } from "../../lib/platform/desktop";
 import { rpc } from "../../lib/query/rpc";
 import { useModelConnectionForm } from "../model-settings/use-model-connection-form";
 
-/** Rakazo credits sit among the providers as the one choice that needs no account of its own. */
+/** Taskilo credits sit among the providers as the one choice that needs no account of its own. */
 const CREDITS_OPTION = "__rakazo_credits__";
 /** Select value for a hosted compatible service; the rest of the value is its base URL. */
 const ENDPOINT_PRESET_OPTION = "endpoint-preset:";
 /** A provider whose catalog entry offers both sign-in and a key appears once per way to connect. */
 type ProviderAuth = "sign-in" | "key";
+type ProviderOption = { value: string; label: string; logoProvider?: string };
 
-const MAIN_PROVIDER_OPTIONS: ReadonlyArray<{ provider: string; auth?: ProviderAuth }> = [
+const MAIN_PROVIDER_OPTIONS: ReadonlyArray<{
+  provider: string;
+  auth?: ProviderAuth;
+  logoProvider?: string;
+}> = [
   { provider: "openai-codex" },
-  { provider: "anthropic", auth: "sign-in" },
+  { provider: "anthropic", auth: "sign-in", logoProvider: "claude" },
   { provider: "openai" },
   { provider: "anthropic", auth: "key" },
   { provider: "openrouter" },
@@ -143,11 +148,12 @@ export function useOnboardingModel({
       if (id === "openai") return t`OpenAI API`;
       return providerDisplayName(localizeModelEntry(byId.get(id) ?? { provider: id }), auth);
     };
-    const main = [
-      ...(billingEnabled ? [{ value: CREDITS_OPTION, label: t`Rakazo credits` }] : []),
+    const main: ProviderOption[] = [
+      ...(billingEnabled ? [{ value: CREDITS_OPTION, label: t`Taskilo credits` }] : []),
       ...MAIN_PROVIDER_OPTIONS.filter((option) => byId.has(option.provider)).map((option) => ({
         value: providerOptionValue(option.provider, option.auth),
         label: optionLabel(option.provider, option.auth),
+        logoProvider: option.logoProvider ?? option.provider,
       })),
     ];
     const rest = popularModelProvidersFirst(
@@ -156,12 +162,17 @@ export function useOnboardingModel({
           (entry) => !MAIN_PROVIDER_OPTIONS.some((option) => option.provider === entry.provider),
         )
         .flatMap((entry) => {
-          const item = { value: entry.provider, label: entry.providerName ?? entry.provider };
+          const item: ProviderOption = {
+            value: entry.provider,
+            label: entry.providerName ?? entry.provider,
+            logoProvider: entry.provider,
+          };
           return [
             item,
             ...(entry.endpointPresets ?? []).map((preset) => ({
               value: `${ENDPOINT_PRESET_OPTION}${preset.baseUrl}`,
               label: preset.name,
+              logoProvider: preset.id ?? entry.provider,
             })),
           ];
         }),

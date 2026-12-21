@@ -6,24 +6,32 @@ import type {
   WebSearchHit,
   WebSearchRequest,
 } from "@rakazo/adapter-kit";
+
 import { clampOffset, pageWindow } from "../../../web/web-limits.js";
 
 /** In-memory web provider for offline tests. Never hits the network. */
 export class FakeWebProvider implements WebProvider {
   searchHits: WebSearchHit[] = [];
+
   fetchResult: WebFetchResult = {
     url: "https://example.test/page",
     title: "Example",
     text: "Hello from fake web",
     truncated: false,
   };
+
   /** Text served for these exact URLs instead of `fetchResult`. */
   pages: Record<string, string> = {};
+
   /** Picture bytes served for these exact URLs. */
   images: Record<string, Uint8Array> = {};
+
   lastSearch?: WebSearchRequest;
+
   lastFetch?: WebFetchRequest;
+
   searchError?: Error;
+
   fetchError?: Error;
 
   describe() {

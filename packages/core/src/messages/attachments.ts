@@ -1,15 +1,21 @@
 import type { AttachmentMimeType, HistoryToolStep, MessageBlock } from "@rakazo/contracts";
+
 import {
   AGENT_IMPORT_ASK_ACTION_ID,
+  ARTIFACT_NAME_MAX_LENGTH,
   ATTACHMENT_COUNT_CEILING,
   ATTACHMENT_MAX_BYTES,
   attachmentSizeLabel,
   isAllowedAttachmentMimeType,
   isAttachmentImageMimeType,
 } from "@rakazo/contracts";
+
 import { askOptionLetter, isQuestionAskBlock } from "../asks/ask-kind.js";
+
 import { sliceWellFormed } from "../primitives/utf8.js";
+
 import { isApprovalAskBlock, isSecretAskBlock } from "../runs/action-approval.js";
+import { productTextLines } from "./product-text.js";
 
 export class AttachmentValidationError extends Error {
   constructor(message: string) {
@@ -264,6 +270,7 @@ function blockHistoryText(block: MessageBlock): string {
   // without them a later turn cannot tell what it already did.
   if (block.kind === "steps") return toolStepsHistoryText(block.steps);
   if (block.kind === "chart") return `[chart: ${block.name}]`;
+  if (block.kind === "products") return `[products: ${productTextLines(block).join("; ")}]`;
   if (block.kind === "app") return `[app: ${block.server} showed ${block.tool}]`;
   if (block.kind === "image") return `[image: ${block.name}]`;
   // The id lets a later turn, or another chat, update this page instead of making a new one.
@@ -337,6 +344,7 @@ const EXTENSION_MIME_TYPES: Record<string, AttachmentMimeType> = {
   ".mp3": "audio/mpeg",
   ".wav": "audio/wav",
   ".ogg": "audio/ogg",
+  ".oga": "audio/ogg",
   ".m4a": "audio/mp4",
   ".mp4": "video/mp4",
   ".mov": "video/quicktime",
@@ -463,7 +471,7 @@ export function attachmentStoredName(name: string, mimeType: string): string {
   if (name.toLowerCase().endsWith(extension)) return name;
   const dot = name.lastIndexOf(".");
   const stem = dot > 0 ? name.slice(0, dot) : name;
-  return `${stem}${extension}`;
+  return `${sliceWellFormed(stem, ARTIFACT_NAME_MAX_LENGTH - extension.length)}${extension}`;
 }
 
 /** Where a run copies an attached file in the bot's workspace; history tools report the same path. */

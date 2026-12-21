@@ -2,6 +2,34 @@ import { describe, expect, it } from "vitest";
 import { activityNotificationsEnabled, activityPreview } from "./runs.js";
 
 describe("run activity copy", () => {
+  it("presents structured agent messages instead of their internal wake prompt", () => {
+    expect(
+      activityPreview({
+        trigger: "bot_message",
+        prompt: "[bot] A message just arrived from another bot with internal routing data",
+        sourceBlocks: [
+          {
+            kind: "bot_message_received",
+            fromBotId: "maya",
+            fromBotName: "Maya",
+            text: "Please check the release workflow.",
+            intent: "request",
+          },
+        ],
+      }).promptSnippet,
+    ).toBe("Maya asked: Please check the release workflow.");
+  });
+
+  it("fails closed when an agent message has no valid structured source", () => {
+    expect(
+      activityPreview({
+        trigger: "bot_message",
+        prompt: "[bot] private internal routing envelope",
+        sourceBlocks: [{ kind: "text", text: "not a peer message" }],
+      }).promptSnippet,
+    ).toBe("Message from another agent");
+  });
+
   it.each([
     [
       "request",
@@ -126,6 +154,13 @@ describe("run activity notification preference", () => {
     expect(activityNotificationsEnabled(null, false)).toBe(false);
     expect(activityNotificationsEnabled("group-1", false)).toBe(true);
   });
+});
+
+it("suppresses snoozed activity notifications until the wake time", () => {
+  const future = new Date(Date.now() + 3600000);
+  expect(activityNotificationsEnabled(null, true, future)).toBe(false);
+  expect(activityNotificationsEnabled("g", false, future)).toBe(false);
+  expect(activityNotificationsEnabled("g", false, new Date(0))).toBe(true);
 });
 
 it("hides opaque sender names in Activity previews", () => {

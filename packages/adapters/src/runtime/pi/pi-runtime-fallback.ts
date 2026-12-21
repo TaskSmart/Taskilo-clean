@@ -22,6 +22,7 @@ import {
   MODEL_OUTPUT_CUT_ERROR,
   MODEL_OUTPUT_LIMIT_ERROR,
   MODEL_REQUEST_LIMIT_ERROR,
+  normalizeRunError,
 } from "@rakazo/core";
 import { getLogger } from "@rakazo/logging";
 import { groqRequestContextWindow } from "../../models/endpoints/groq-request-budget.js";
@@ -730,6 +731,7 @@ export function fallbackAwareModelStream(
               event.reason === "error" &&
               !signalAborted() &&
               state.isProviderFailure(event.error) &&
+              normalizeRunError(event.error.errorMessage ?? "").kind !== "output" &&
               (requestLimitTooSmall ||
                 isRetryableProviderUnavailable(event.error) ||
                 isModelCredentialRejected(event.error))

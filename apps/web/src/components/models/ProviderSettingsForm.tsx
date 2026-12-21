@@ -50,12 +50,12 @@ function useFieldText() {
     "MCP endpoint": t`MCP endpoint`,
     Medium: t`Medium`,
     "Organization API key": t`Organization API key`,
-    "rakazo-shared and IDs starting with bot- are reserved for Rakazo.": t`rakazo-shared and IDs starting with bot- are reserved for Rakazo.`,
+    "rakazo-shared and IDs starting with bot- are reserved for Taskilo.": t`rakazo-shared and IDs starting with bot- are reserved for Taskilo.`,
     "Recall and write": t`Recall and write`,
     "Recall automatically": t`Recall automatically`,
     "Recall depth": t`Recall depth`,
     "Recall from banks": t`Recall from banks`,
-    "Recall from this peer; save to Rakazo’s own peers.": t`Recall from this peer; save to Rakazo’s own peers.`,
+    "Recall from this peer; save to Taskilo’s own peers.": t`Recall from this peer; save to Taskilo’s own peers.`,
     "Recall only": t`Recall only`,
     "Self-hosted": t`Self-hosted`,
     "Skip unrelated memories": t`Skip unrelated memories`,
@@ -66,7 +66,10 @@ function useFieldText() {
     "What to recall": t`What to recall`,
     Workspace: t`Workspace`,
   };
-  return (text: string) => known[text] ?? text;
+  return (text: string) => {
+    const branded = text.replaceAll("Rakazo", "Taskilo");
+    return known[branded] ?? text;
+  };
 }
 
 function Segmented({

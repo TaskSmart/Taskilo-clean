@@ -66,6 +66,7 @@ class FakeAgentBrowser:
     """A scripted agent-browser session: answers each command, records what was sent."""
 
     def __init__(self, tree=PAGE, state=None, sources=None, requests=None, fail=None):
+        self.snapshot_refs = unittest.mock.Mock()
         self.tree = tree
         self.state = {"url": "https://portal.example.test/", "title": "Portal", "ready": "complete",
                       "text": "Portal\nWelcome back", "masked": [], "payToken": None,
@@ -85,6 +86,9 @@ class FakeAgentBrowser:
         # A JavaScript dialog the next click opens, then the one open on the page.
         self.opens = None
         self.dialog = None
+
+    def type_key(self, target, check, key):
+        self.batch([check, key])
 
     def batch(self, commands, *, timeout=20.0, bail=True):
         results = []
@@ -152,6 +156,8 @@ class FakeAgentBrowser:
             return box
         if name == "get" and command[1] == "attr" and command[3] == "aria-disabled":
             return {"value": self.aria_disabled.get(command[2].lstrip("@"))}
+        if command == ["get", "attr", "@e2", "type"]:
+            return {"value": "file"}
         if name == "get" and command[1] == "attr":
             return {"value": self.sources.get(command[2].lstrip("@"))}
         if name == "get" and command[1] == "value":
@@ -340,12 +346,13 @@ class SnapshotTest(unittest.TestCase):
 
     def test_keeps_the_controls_and_page_text_in_one_piece_under_the_budget(self):
         controls = "".join(f'- button "Action number {n} with a long name" [ref=e{n}]\n' for n in range(1, 400))
-        browser = FakeAgentBrowser(tree=controls, state={"text": "word " * 20000}, sources={})
+        browser = FakeAgentBrowser(tree=controls, state={"text": 'Quoted " \\ 😀 ' * 3000}, sources={})
         result, _ = self.snapshot(browser)
         self.assertTrue(result["tree"].startswith("[controls: showing "))
         self.assertIn(" of 399. Snapshot with a query to find the rest.]\n", result["tree"])
         self.assertIn("[page text: showing first ", result["tree"])
-        self.assertLessEqual(helper.sent(result["tree"]), helper.TREE_BUDGET)
+        serialized = json.dumps(result["tree"], ensure_ascii=False)
+        self.assertLessEqual(len(serialized.encode("utf-16-le")) // 2 - 2, helper.TREE_BUDGET)
         shown = int(result["tree"].split("showing ")[1].split(" ")[0])
         self.assertEqual(len(result["elements"]), shown)
         for element in result["elements"]:
@@ -1168,8 +1175,8 @@ class ActTest(unittest.TestCase):
         browser = FakeAgentBrowser()
         browser.opens = {"type": "alert", "message": "Saved"}
         result, _ = self.act([{"kind": "click", "ref": "e8"}], browser)
-        self.assertEqual((result["ok"], result["completed"]), (True, 1))
-        self.assertEqual(result["note"], 'The page showed an alert, now closed: "Saved".')
+        self.assertEqual((result["ok"], result["completed"], result["uncertain"]), (False, 0, True))
+        self.assertEqual(result["error"], 'The page showed an alert, now closed: "Saved". Check whether the last step took effect.')
         self.assertIn("Welcome back", result["tree"])
         self.assertIn(["dialog", "dismiss"], browser.sent)
         self.assertNotIn(["dialog", "accept"], browser.sent)
@@ -1178,9 +1185,10 @@ class ActTest(unittest.TestCase):
         browser = FakeAgentBrowser()
         browser.opens = {"type": "alert", "message": "Name is required"}
         result, _ = self.act([{"kind": "click", "ref": "e8"}, {"kind": "fill", "ref": "e2", "text": "Grace"}], browser)
-        self.assertEqual((result["ok"], result["completed"], result["uncertain"]), (False, 1, False))
+        self.assertEqual((result["ok"], result["completed"], result["uncertain"]), (False, 0, True))
         self.assertEqual(result["error"],
-                         'The page showed an alert, now closed: "Name is required". The remaining steps did not run.')
+                         'The page showed an alert, now closed: "Name is required". '
+                         'Check whether the last step took effect. The remaining steps did not run.')
         self.assertNotIn("fallback", result)
         self.assertIn("tree", result)
         self.assertEqual(browser.actions(), [["click", "@e8"], ["dialog", "status"], ["dialog", "dismiss"]])
@@ -1204,7 +1212,8 @@ class ActTest(unittest.TestCase):
                 browser = FakeAgentBrowser()
                 browser.opens = dialog
                 result, _ = self.act([{"kind": "click", "ref": "e8"}, {"kind": "click", "ref": "e8"}], browser)
-                self.assertEqual(result, {"ok": False, "completed": 1, "uncertain": False, "error": error,
+                # The handler has not returned while the question is open.
+                self.assertEqual(result, {"ok": False, "completed": 0, "uncertain": True, "error": error,
                                           "dialog": dialog["type"], "fallback": "computer_act"})
                 # Never answered, and the page it blocks is not read.
                 self.assertEqual(browser.sent[-2:], [["click", "@e8"], ["dialog", "status"]])
@@ -1276,6 +1285,7 @@ class ActTest(unittest.TestCase):
     def test_steps_are_checked_before_any_runs(self):
         for step, error in (({"kind": "fill", "ref": "e2"}, "Text is required"),
                             ({"kind": "click", "ref": "e2", "origin": MERCHANT}, "origin applies only to fill"),
+                            ({"kind": "fill", "ref": "e2", "text": "x", "field": "password"}, "protected fill needs its origin"),
                             ({"kind": "fill", "ref": "e2", "text": "x", "field": "card"}, "card fill needs its origin"),
                             ({"kind": "fill", "text": "x", "origin": MERCHANT, "field": "card"}, "needs its card field"),
                             ({"kind": "fill", "ref": "e2", "text": "x", "origin": MERCHANT}, "needs its field"),
@@ -1746,7 +1756,7 @@ class NewTabTest(unittest.TestCase):
         reports = {"ok": True, "title": "Report", "tree": "", "elements": []}
         with patch.object(helper.Tabs, "end", side_effect=OSError("read-only")):
             result = self.run_call(FakeTabs("a"), reports)[0]
-        self.assertEqual(result, {**reports, "url": "https://portal.example.test/a"})
+        self.assertEqual(result, {**reports, "url": "https://portal.example.test/a", "protectedLoginFields": True})
 
 class RunTest(unittest.TestCase):
     def test_without_a_browser_falls_back_to_the_desktop_without_doubt(self):
@@ -2768,7 +2778,7 @@ class DownloadTest(unittest.TestCase):
         with patch.object(helper.PageBrowser, "save_pdf", autospec=True) as save_pdf:
             result = self.run_helper("snapshot", {"downloads": "bots/b1/Downloads"}, page_result)
         save_pdf.assert_called_once()
-        self.assertEqual(result, {**page_result, "downloads": [{"name": "statement.pdf",
+        self.assertEqual(result, {**page_result, "protectedLoginFields": True, "downloads": [{"name": "statement.pdf",
             "path": "bots/b1/Downloads/statement.pdf", "size": 4, "type": "application/pdf"}]})
 
     def test_download_links_are_tracked_before_clicking(self):

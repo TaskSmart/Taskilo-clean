@@ -1,3 +1,4 @@
+import { t } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useListSearch } from "@rakazo/chat-ui/hooks";
 import type {
@@ -29,19 +30,33 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from "@rakazo/ui-web";
+
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { useSave, useSpaceQueries } from "../../lib/query/query";
 import type { RpcClient } from "../../lib/query/rpc";
+import { rpc } from "../../lib/query/rpc";
+
 import { errorText } from "../../lib/query/user-error";
+
 import { SpendingLimitSettings } from "../billing/SpendingLimitSettings";
+
 import { SettingsGroup, SettingsRow } from "./SettingsRows";
 
 type Change =
-  | { kind: "mode"; mode: ApprovalMode }
-  | { kind: "rule"; rule: Pick<ActionApprovalRule, "effect" | "matchKind" | "matchValue"> }
-  | { kind: "remove"; rule: ActionApprovalRule };
+  | {
+      kind: "mode";
+      mode: ApprovalMode;
+    }
+  | {
+      kind: "rule";
+      rule: Pick<ActionApprovalRule, "effect" | "matchKind" | "matchValue">;
+    }
+  | {
+      kind: "remove";
+      rule: ActionApprovalRule;
+    };
 
 /** Approvals for the account, or for the bound Space when it customizes them. */
 export function ApprovalRulesSettings({ scope }: { scope: SettingsScope }) {
@@ -75,7 +90,10 @@ export function ApprovalRulesSettings({ scope }: { scope: SettingsScope }) {
     change.error && change.input ? errorText(change.error, failures[change.input.kind]) : null;
   const error =
     actionError ?? (loadFailed ? errorText(loadFailed, t`Could not load approval rules`) : null);
-  const modes: Array<{ mode: ApprovalMode; label: string }> = [
+  const modes: Array<{
+    mode: ApprovalMode;
+    label: string;
+  }> = [
     { mode: "never", label: t`Never ask` },
     // Auto needs an approval model; it stays listed while chosen so the choice is visible.
     ...(autoReview?.checkerAvailable || autoReview?.mode === "auto"
@@ -83,17 +101,14 @@ export function ApprovalRulesSettings({ scope }: { scope: SettingsScope }) {
       : []),
     { mode: "ask", label: t`Ask` },
   ];
-
   function setRules(update: (current: ActionApprovalRule[]) => ActionApprovalRule[]) {
     return writeSaved(queryClient, queries.approvalRules.list.queryKey({ input }), (current) =>
       update(current ?? []),
     );
   }
-
   function setAutoReview(next: ActionAutoReviewSettings) {
     return writeSaved(queryClient, queries.autoReview.get.queryKey({ input }), () => next);
   }
-
   async function putRule(
     rule: Pick<ActionApprovalRule, "effect" | "matchKind" | "matchValue">,
     rpc: RpcClient,
@@ -115,7 +130,6 @@ export function ApprovalRulesSettings({ scope }: { scope: SettingsScope }) {
       saved,
     ]);
   }
-
   const modeDetail =
     autoReview?.mode === "auto" && !autoReview.checkerAvailable
       ? t`Add a model in Settings to use this.`
@@ -132,7 +146,6 @@ export function ApprovalRulesSettings({ scope }: { scope: SettingsScope }) {
     deny: t`Blocked`,
   };
   const groups = APPROVAL_RULE_EFFECTS.map((effect) => ({ effect, title: groupTitles[effect] }));
-
   return (
     <div data-testid="approval-settings" className="space-y-8">
       <SettingsGroup>

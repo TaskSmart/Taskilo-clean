@@ -1,3 +1,4 @@
+import { trimEndChars, trimStartChars } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 
 /** Upload part size: large enough that most homes are one request, small enough to hold in memory. */
@@ -47,7 +48,7 @@ export function objectStorageTargetFromEnv(
   const endpoint = env.OBJECT_STORAGE_ENDPOINT?.trim() || undefined;
   if (endpoint && !/^https?:\/\//.test(endpoint))
     throw new Error("OBJECT_STORAGE_ENDPOINT must be an http(s) URL");
-  const prefix = (env.OBJECT_STORAGE_PREFIX?.trim() ?? "").replace(/^\/+|\/+$/g, "");
+  const prefix = trimEndChars(trimStartChars(env.OBJECT_STORAGE_PREFIX?.trim() ?? "", "/"), "/");
   return { bucket, endpoint, prefix: prefix ? `${prefix}/` : "" };
 }
 

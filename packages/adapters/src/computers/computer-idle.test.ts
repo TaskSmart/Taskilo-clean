@@ -41,18 +41,17 @@ import {
   touchRunningComputer,
   unbilledComputerMaxActiveMs,
 } from "./computer-idle.js";
+
 import { BrowserStillRunningError } from "./screens/computer-screens.js";
 
 describe("sandbox idle", () => {
   beforeEach(() => {
     vi.stubEnv("SANDBOX_IDLE_MS", undefined);
-    vi.stubEnv("COMPUTER_MAX_ACTIVE_MS", undefined);
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
-    installLogger(createLogger({ service: "test", level: "off", sinks: [] }));
   });
 
   it.each(["bytes", "files"] as const)(
@@ -93,12 +92,10 @@ describe("sandbox idle", () => {
   it.each(["0", " \t0\n"])("disables idle sleep for %j", async (value) => {
     vi.stubEnv("SANDBOX_IDLE_MS", value);
     const harness = idleHarness();
-
     expect(computerIdleSleepEnabled()).toBe(false);
     expect(sandboxIdleMs()).toBe(DEFAULT_SANDBOX_IDLE_MS);
     scheduleComputerSleep(harness.deps.jobs, harness.computer.id);
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.jobs.enqueue).not.toHaveBeenCalled();
     expect(harness.computer.state).toBe("running");
     expect(harness.prisma.computer.findUnique).not.toHaveBeenCalled();
@@ -107,11 +104,19 @@ describe("sandbox idle", () => {
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
   });
 
+  it("does not suspend a computer while a run is active", async () => {
+    const harness = idleHarness();
+    harness.prisma.run.findFirst.mockResolvedValueOnce({ id: "run" });
+    await sleepComputerIfIdle(harness.deps, harness.computer.id);
+    expect(harness.home.commit).not.toHaveBeenCalled();
+    expect(harness.sandbox.stop).not.toHaveBeenCalled();
+    expect(harness.jobs.enqueue).toHaveBeenCalledOnce();
+  });
+
   it.each(["", "invalid", "Infinity", "29999", "00", "0.0"])(
     "keeps idle sleep enabled with the default timeout for %j",
     (value) => {
       vi.stubEnv("SANDBOX_IDLE_MS", value);
-
       expect(computerIdleSleepEnabled()).toBe(true);
       expect(sandboxIdleMs()).toBe(DEFAULT_SANDBOX_IDLE_MS);
     },
@@ -122,11 +127,9 @@ describe("sandbox idle", () => {
     const harness = idleHarness();
     const now = new Date("2026-01-01T00:00:00.000Z").getTime();
     vi.spyOn(Date, "now").mockReturnValue(now);
-
     expect(computerIdleSleepEnabled()).toBe(true);
     expect(sandboxIdleMs()).toBe(Number(value));
     scheduleComputerSleep(harness.deps.jobs, harness.computer.id);
-
     expect(harness.jobs.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({ availableAt: new Date(now + Number(value)) }),
     );
@@ -145,11 +148,9 @@ describe("sandbox idle", () => {
         enqueued += 1;
         return Promise.reject(new Error("Background job publisher is closed"));
       };
-
       scheduleComputerSleep(harness.deps.jobs, harness.computer.id);
       await expect(touchRunningComputer(harness.deps, harness.computer)).resolves.toBeUndefined();
       await new Promise((resolve) => setImmediate(resolve));
-
       expect(enqueued).toBe(2);
       expect(harness.sandbox.keepAlive).not.toHaveBeenCalled();
       expect(unhandled).not.toHaveBeenCalled();
@@ -170,9 +171,7 @@ describe("sandbox idle", () => {
       harness.prisma.run.findFirst.mockImplementation(async ({ where }) =>
         where.OR[0].status.in.includes(status) ? { id: "run", status } : null,
       );
-
       await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
       expect(harness.home.commit).not.toHaveBeenCalled();
       expect(harness.sandbox.stop).not.toHaveBeenCalled();
       expect(harness.sandbox.execute).not.toHaveBeenCalled();
@@ -190,9 +189,7 @@ describe("sandbox idle", () => {
           ? { id: "waiting-for-answer", status: "waiting_input" }
           : null,
       );
-
       await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
       expect(harness.home.commit).toHaveBeenCalledOnce();
       expect(harness.sandbox.stop).toHaveBeenCalledOnce();
       expect(harness.computer.state).toBe("suspended");
@@ -207,16 +204,13 @@ describe("sandbox idle", () => {
     harness.sandbox.keepAlive.mockRejectedValueOnce(
       Object.assign(new Error("sandbox removed"), { name: "SandboxNotFoundError" }),
     );
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
     expect(harness.jobs.enqueue).toHaveBeenCalledOnce();
-
     harness.sandbox.keepAlive.mockRejectedValueOnce(
       new SandboxUnresponsiveError("Boat could not be reached"),
     );
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
     expect(harness.jobs.enqueue).toHaveBeenCalledTimes(2);
-
     harness.sandbox.keepAlive.mockRejectedValueOnce(new Error("requires PRIVATE networking"));
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).rejects.toThrow(
       "PRIVATE networking",
@@ -225,9 +219,7 @@ describe("sandbox idle", () => {
 
   it("does not suspend a computer while bot-launched background work is active", async () => {
     const harness = idleHarness({ backgroundWorkProbeCode: 0 });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.home.commit).not.toHaveBeenCalled();
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.sandbox.keepAlive).toHaveBeenCalledOnce();
@@ -236,9 +228,7 @@ describe("sandbox idle", () => {
 
   it("probes background work with the database computer id, not providerRef", async () => {
     const harness = idleHarness({ backgroundWorkProbeCode: 0 });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.sandbox.execute).toHaveBeenCalledWith(
       expect.objectContaining({ id: harness.computer.providerRef }),
       expect.objectContaining({
@@ -253,9 +243,7 @@ describe("sandbox idle", () => {
     const sink = createTestSink();
     installLogger(createLogger({ service: "test", sinks: [sink] }));
     const harness = idleHarness({ probeError: new Error("Background work probe failed") });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.sandbox.keepAlive).toHaveBeenCalledOnce();
     expect(harness.jobs.enqueue).toHaveBeenCalledOnce();
@@ -276,12 +264,19 @@ describe("sandbox idle", () => {
 
   it("fails closed when the provider reports a command failure as exit one", async () => {
     const harness = idleHarness({ backgroundWorkProbeFailed: true });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.sandbox.keepAlive).toHaveBeenCalledOnce();
     expect(harness.jobs.enqueue).toHaveBeenCalledOnce();
+  });
+
+  it("does not let an abandoned waiting takeover prevent idle suspension", async () => {
+    const harness = idleHarness();
+    harness.prisma.run.findFirst.mockImplementation(async ({ where }) =>
+      where.OR[0].status.in.includes("waiting_takeover") ? { id: "waiting" } : null,
+    );
+    await sleepComputerIfIdle(harness.deps, harness.computer.id);
+    expect(harness.sandbox.stop).toHaveBeenCalledOnce();
   });
 
   it("does not let an abandoned waiting takeover past its grace prevent idle suspension", async () => {
@@ -291,9 +286,7 @@ describe("sandbox idle", () => {
         ? { id: "waiting", status: "waiting_takeover" }
         : null,
     );
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.sandbox.stop).toHaveBeenCalledOnce();
   });
 
@@ -306,9 +299,7 @@ describe("sandbox idle", () => {
     harness.prisma.run.findMany.mockImplementation(async ({ where }) =>
       where.id ? [{ id: "waiting" }] : [],
     );
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.prisma.computer.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -324,9 +315,7 @@ describe("sandbox idle", () => {
     const harness = idleHarness();
     harness.prisma.computer.updateMany.mockResolvedValueOnce({ count: 0 });
     harness.prisma.run.findFirst.mockResolvedValue(null);
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.home.commit).not.toHaveBeenCalled();
     expect(harness.sandbox.exportWorkspace).not.toHaveBeenCalled();
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
@@ -335,9 +324,7 @@ describe("sandbox idle", () => {
 
   it("rechecks background work after checkpointing before it suspends", async () => {
     const harness = idleHarness({ backgroundWorkProbeCodes: [1, 0] });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.home.commit).toHaveBeenCalledOnce();
     expect(backgroundProbes(harness)).toHaveLength(2);
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
@@ -345,14 +332,50 @@ describe("sandbox idle", () => {
     expect(harness.jobs.enqueue).toHaveBeenCalledOnce();
   });
 
+  it.each([false, true])(
+    "skips only temporary held heartbeats after checkpoint: %s",
+    async (afterCheckpoint) => {
+      for (const error of [
+        new SandboxUnresponsiveError("synthetic outage"),
+        new SandboxRateLimitError(),
+        Object.assign(new Error("gone"), { name: "SandboxNotFoundError" }),
+      ]) {
+        const harness = idleHarness({ backgroundWorkProbeCodes: afterCheckpoint ? [1, 0] : [0] });
+        harness.sandbox.keepAlive.mockRejectedValueOnce(error);
+        await expect(
+          sleepComputerIfIdle(harness.deps, harness.computer.id),
+        ).resolves.toBeUndefined();
+        expect(harness.sandbox.stop).not.toHaveBeenCalled();
+        expect(harness.jobs.enqueue).toHaveBeenCalledOnce();
+        expect(harness.home.commit).toHaveBeenCalledTimes(afterCheckpoint ? 1 : 0);
+        expect(harness.computer.state).toBe("running");
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "reports held heartbeat account and unexpected failures after checkpoint: %s",
+    async (afterCheckpoint) => {
+      for (const error of [
+        new SandboxProviderAccountError(),
+        new TypeError("unexpected implementation failure"),
+      ]) {
+        const harness = idleHarness({ backgroundWorkProbeCodes: afterCheckpoint ? [1, 0] : [0] });
+        harness.sandbox.keepAlive.mockRejectedValueOnce(error);
+        await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).rejects.toBe(error);
+        expect(harness.sandbox.stop).not.toHaveBeenCalled();
+        expect(harness.jobs.enqueue).toHaveBeenCalledOnce();
+        expect(harness.computer.state).toBe("running");
+      }
+    },
+  );
+
   it("leaves a heartbeat the provider fails after checkpointing to the next idle check", async () => {
     const harness = idleHarness({ backgroundWorkProbeCodes: [1, 0] });
     harness.sandbox.keepAlive.mockRejectedValueOnce(
       new SandboxUnresponsiveError("provider request failed (HTTP 500)"),
     );
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
-
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.jobs.enqueue).toHaveBeenCalledOnce();
   });
@@ -360,7 +383,6 @@ describe("sandbox idle", () => {
   it("reports the provider account refusing the heartbeat after checkpointing", async () => {
     const harness = idleHarness({ backgroundWorkProbeCodes: [1, 0] });
     harness.sandbox.keepAlive.mockRejectedValueOnce(new SandboxProviderAccountError());
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).rejects.toBeInstanceOf(
       SandboxProviderAccountError,
     );
@@ -369,9 +391,7 @@ describe("sandbox idle", () => {
 
   it("uses provider-native idle inspection instead of retaining emulator computers", async () => {
     const harness = idleHarness({ providerBackgroundWorkStatus: "idle" });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.sandbox.inspectBackgroundWork).toHaveBeenCalledTimes(2);
     expect(backgroundProbes(harness)).toHaveLength(0);
     expect(harness.sandbox.stop).toHaveBeenCalledOnce();
@@ -380,9 +400,7 @@ describe("sandbox idle", () => {
   it("keeps the disk reading when a home too large to save keeps the computer running", async () => {
     const harness = idleHarness({ exportError: new WorkspaceTooLargeError("bytes") });
     harness.prisma.run.findFirst.mockResolvedValue(null);
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.prisma.computer.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: { diskUsedBytes: 91n * 1024n, diskFreeBytes: 9n * 1024n, state: "running" },
@@ -393,9 +411,7 @@ describe("sandbox idle", () => {
   it("checkpoints before suspending a stable idle computer", async () => {
     const harness = idleHarness();
     harness.prisma.run.findFirst.mockResolvedValue(null);
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.home.commit).toHaveBeenCalledOnce();
     expect(harness.prisma.computer.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
       harness.sandbox.exportWorkspace.mock.invocationCallOrder[0]!,
@@ -428,11 +444,9 @@ describe("sandbox idle", () => {
   it("never stops the computer when checkpoint export fails", async () => {
     const harness = idleHarness({ exportError: new Error("checkpoint unavailable") });
     harness.prisma.run.findFirst.mockResolvedValueOnce(null);
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).rejects.toThrow(
       "checkpoint unavailable",
     );
-
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.computer.state).toBe("running");
   });
@@ -457,9 +471,7 @@ describe("sandbox idle", () => {
     const harness = idleHarness();
     harness.deps.sandbox.exportWorkspace = (_computer, context) =>
       boat.exportWorkspace(boatComputer, context);
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
-
     expect(command).toHaveBeenCalled();
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.home.commit).not.toHaveBeenCalled();
@@ -494,9 +506,7 @@ describe("sandbox idle", () => {
     const harness = idleHarness();
     harness.deps.sandbox.exportWorkspace = (_computer, context) =>
       boat.exportWorkspace(boatComputer, context);
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
-
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.computer.state).toBe("running");
     expect(sink.events).toContainEqual(
@@ -513,9 +523,7 @@ describe("sandbox idle", () => {
     installLogger(createLogger({ service: "test", sinks: [sink] }));
     const damaged = new SandboxDamagedError();
     const harness = idleHarness({ probeError: damaged, exportError: damaged });
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
-
     expect(harness.home.commit).not.toHaveBeenCalled();
     expect(harness.sandbox.stop).toHaveBeenCalledOnce();
     expect(harness.computer.state).toBe("suspended");
@@ -535,9 +543,7 @@ describe("sandbox idle", () => {
     installLogger(createLogger({ service: "test", sinks: [sink] }));
     const tooLarge = new SandboxDiskTooLargeError();
     const harness = idleHarness({ probeError: tooLarge, exportError: tooLarge });
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
-
     expect(harness.home.commit).not.toHaveBeenCalled();
     expect(harness.sandbox.stop).toHaveBeenCalledOnce();
     expect(harness.computer.state).toBe("suspended");
@@ -569,9 +575,7 @@ describe("sandbox idle", () => {
     const harness = idleHarness();
     Object.assign(harness.computer, { kind: "boat", providerRef: boatComputer.providerRef });
     harness.deps.sandbox = boat;
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
-
     expect(boatApi.state(boatComputer.id)).toBe("archived");
     expect(harness.home.commit).not.toHaveBeenCalled();
     expect(harness.computer).toMatchObject({
@@ -582,9 +586,7 @@ describe("sandbox idle", () => {
 
   it("never discards unsaved work when stopping a computer it could save", async () => {
     const harness = idleHarness();
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.home.commit).toHaveBeenCalledOnce();
     expect(harness.sandbox.stop).toHaveBeenCalledWith(
       expect.anything(),
@@ -595,12 +597,9 @@ describe("sandbox idle", () => {
 
   describe("a computer its provider already stopped", () => {
     const savedAt = new Date("2026-01-01T00:00:00.000Z");
-
     it("is marked suspended without being started when nothing changed since its save", async () => {
       const harness = idleHarness({ stoppedAtProvider: true, homeRevisionAt: savedAt });
-
       await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
       expect(harness.computer.state).toBe("suspended");
       expect(harness.sandbox.execute).not.toHaveBeenCalled();
       expect(harness.sandbox.exportWorkspace).not.toHaveBeenCalled();
@@ -612,7 +611,6 @@ describe("sandbox idle", () => {
         expect.objectContaining({ type: "computer.status", payload: { status: "suspended" } }),
       );
     });
-
     it.each([
       ["a run", { runSinceSave: true }],
       ["a takeover", { takeoverSinceSave: true }],
@@ -623,20 +621,15 @@ describe("sandbox idle", () => {
         homeRevisionAt: savedAt,
         ...change,
       });
-
       await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
       expect(harness.home.commit).toHaveBeenCalledOnce();
       expect(harness.sandbox.stop).toHaveBeenCalledOnce();
       expect(harness.computer.state).toBe("suspended");
     });
-
     it("is left to the run that holds it", async () => {
       const harness = idleHarness({ stoppedAtProvider: true, homeRevisionAt: savedAt });
       harness.prisma.run.findFirst.mockResolvedValue({ id: "active-run" });
-
       await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
       expect(harness.sandbox.isStopped).not.toHaveBeenCalled();
       expect(harness.computer.state).toBe("running");
     });
@@ -646,9 +639,7 @@ describe("sandbox idle", () => {
     const sink = createTestSink();
     installLogger(createLogger({ service: "test", sinks: [sink] }));
     const harness = idleHarness({ exportError: new SandboxUnavailableError() });
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
-
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.computer.state).toBe("running");
     expect(harness.computer.providerRef).not.toBeNull();
@@ -673,9 +664,7 @@ describe("sandbox idle", () => {
     const sink = createTestSink();
     installLogger(createLogger({ service: "test", sinks: [sink] }));
     const harness = idleHarness({ exportError });
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
-
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.computer.state).toBe("running");
     expect(harness.jobs.enqueue).toHaveBeenCalledExactlyOnceWith(
@@ -694,9 +683,7 @@ describe("sandbox idle", () => {
     const sink = createTestSink();
     installLogger(createLogger({ service: "test", sinks: [sink] }));
     const harness = idleHarness({ exportError: new WorkspaceTooLargeError("bytes") });
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
-
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.computer.state).toBe("running");
     expect(harness.jobs.enqueue).toHaveBeenCalledOnce();
@@ -717,9 +704,7 @@ describe("sandbox idle", () => {
       exportError: new WorkspaceTooLargeError("bytes"),
       persistentHome: true,
     });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.sandbox.stop).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
@@ -746,9 +731,7 @@ describe("sandbox idle", () => {
         exportError: new WorkspaceSaveFailedError(reason),
         persistentHome: true,
       });
-
       await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
-
       expect(harness.sandbox.stop).toHaveBeenCalledExactlyOnceWith(
         expect.anything(),
         expect.anything(),
@@ -767,9 +750,7 @@ describe("sandbox idle", () => {
     const sink = createTestSink();
     installLogger(createLogger({ service: "test", sinks: [sink] }));
     const harness = idleHarness({ exportError: new WorkspaceSaveFailedError("disk_error") });
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
-
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.computer.state).toBe("running");
     expect(harness.jobs.enqueue).toHaveBeenCalledOnce();
@@ -788,9 +769,7 @@ describe("sandbox idle", () => {
     installLogger(createLogger({ service: "test", sinks: [sink] }));
     const harness = idleHarness();
     harness.home.commit.mockRejectedValueOnce(new HomeSaveConflictError());
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
-
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.computer.state).toBe("running");
     expect(harness.jobs.enqueue).toHaveBeenCalledOnce();
@@ -810,9 +789,7 @@ describe("sandbox idle", () => {
     harness.sandbox.stop.mockRejectedValueOnce(
       new SandboxUnresponsiveError("Boat sandbox did not reach archived"),
     );
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
-
     expect(harness.home.commit).toHaveBeenCalledOnce();
     expect(harness.computer.homeRevision).toBe("rev-checkpoint");
     expect(harness.computer.state).toBe("running");
@@ -831,13 +808,11 @@ describe("sandbox idle", () => {
   it("schedules the next idle check when stopping fails", async () => {
     const harness = idleHarness();
     harness.sandbox.stop.mockRejectedValueOnce(new Error("stop refused"));
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).rejects.toThrow(
       "stop refused",
     );
     expect(harness.computer.state).toBe("running");
     expect(harness.jobs.enqueue).toHaveBeenCalledOnce();
-
     harness.sandbox.stop.mockRejectedValueOnce(new SandboxRateLimitError());
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
     expect(harness.computer.state).toBe("running");
@@ -849,17 +824,15 @@ describe("sandbox idle", () => {
     const harness = idleHarness();
     const now = Date.now();
     vi.spyOn(Date, "now").mockReturnValue(now);
-    harness.sandbox.stop.mockRejectedValueOnce(new SandboxRateLimitError({ retryAfterMs: 90_000 }));
-
+    harness.sandbox.stop.mockRejectedValueOnce(new SandboxRateLimitError({ retryAfterMs: 90000 }));
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
     expect(harness.jobs.enqueue).toHaveBeenLastCalledWith(
-      expect.objectContaining({ availableAt: new Date(now + 90_000) }),
+      expect.objectContaining({ availableAt: new Date(now + 90000) }),
     );
-
-    harness.sandbox.stop.mockRejectedValueOnce(new SandboxRateLimitError({ retryAfterMs: 5_000 }));
+    harness.sandbox.stop.mockRejectedValueOnce(new SandboxRateLimitError({ retryAfterMs: 5000 }));
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
     expect(harness.jobs.enqueue).toHaveBeenLastCalledWith(
-      expect.objectContaining({ availableAt: new Date(now + 30_000) }),
+      expect.objectContaining({ availableAt: new Date(now + 30000) }),
     );
   });
 
@@ -868,11 +841,9 @@ describe("sandbox idle", () => {
     const now = harness.computer.updatedAt.getTime() + ABANDONED_SUSPEND_CLAIM_MS;
     vi.spyOn(Date, "now").mockReturnValue(now - 1);
     harness.computer.state = "suspending";
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.computer.state).toBe("suspending");
-
     vi.spyOn(Date, "now").mockReturnValue(now);
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
     expect(harness.home.commit).toHaveBeenCalledOnce();
@@ -889,10 +860,8 @@ describe("sandbox idle", () => {
       prisma: { computer: { findMany } } as unknown as PrismaClient,
       jobs: { enqueue } as unknown as JobPublisher,
     });
-
     await sweep();
     await sweep();
-
     const abandonedBefore = new Date(now - ABANDONED_SUSPEND_CLAIM_MS);
     expect(findMany).toHaveBeenCalledExactlyOnceWith({
       where: {
@@ -913,7 +882,6 @@ describe("sandbox idle", () => {
       });
     }
     expect(enqueue).toHaveBeenCalledTimes(2);
-
     vi.stubEnv("SANDBOX_IDLE_MS", "0");
     vi.spyOn(Date, "now").mockReturnValue(now + 60 * 60 * 1000);
     await sweep();
@@ -925,9 +893,7 @@ describe("sandbox idle", () => {
       name: "SandboxNotFoundError",
     });
     const harness = idleHarness({ exportError: gone });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.computer.state).toBe("stopped");
     expect(harness.computer.providerRef).toBeNull();
     expect(harness.home.commit).not.toHaveBeenCalled();
@@ -937,11 +903,9 @@ describe("sandbox idle", () => {
   });
 
   it("notes when the provider last reported the computer running", async () => {
-    const runningSince = new Date(Date.now() - 30 * 60_000);
+    const runningSince = new Date(Date.now() - 30 * 60000);
     const harness = idleHarness({ runningAtProvider: true, runningSince });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.prisma.computerRun.updateMany).toHaveBeenCalledWith({
       where: { computerId: harness.computer.id, startedAt: runningSince, endedAt: null },
       data: { lastSeenAt: expect.any(Date) },
@@ -950,9 +914,7 @@ describe("sandbox idle", () => {
 
   it("does not note a computer the provider no longer reports running", async () => {
     const harness = idleHarness({ runningAtProvider: false, runningSince: new Date() });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.prisma.computerRun.updateMany).not.toHaveBeenCalledWith(
       expect.objectContaining({ data: { lastSeenAt: expect.any(Date) } }),
     );
@@ -960,9 +922,7 @@ describe("sandbox idle", () => {
 
   it("ends the computer's run when idle shutdown suspends it", async () => {
     const harness = idleHarness();
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.computer.state).toBe("suspended");
     expect(harness.prisma.computerRun.updateMany).toHaveBeenCalledOnce();
     expect(harness.prisma.computerRun.updateMany).toHaveBeenCalledWith(
@@ -978,9 +938,7 @@ describe("sandbox idle", () => {
     installLogger(createLogger({ service: "test", level: "debug", sinks: [sink] }));
     const harness = idleHarness();
     harness.prisma.computerRun.updateMany.mockRejectedValueOnce(new Error("database unavailable"));
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).resolves.toBeUndefined();
-
     expect(harness.computer.state).toBe("suspended");
     expect(sink.events).toContainEqual(
       expect.objectContaining({ level: "error", message: "computer.run_record_failed" }),
@@ -990,9 +948,7 @@ describe("sandbox idle", () => {
   it("leaves the run open when a stop is called off", async () => {
     const harness = idleHarness();
     harness.prisma.run.findFirst.mockResolvedValueOnce({ id: "run" });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.prisma.computerRun.updateMany).not.toHaveBeenCalled();
   });
 
@@ -1001,9 +957,7 @@ describe("sandbox idle", () => {
       name: "SandboxNotFoundError",
     });
     const harness = idleHarness({ probeError: gone, exportError: gone });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.computer.state).toBe("stopped");
     expect(harness.computer.providerRef).toBeNull();
     expect(harness.sandbox.keepAlive).not.toHaveBeenCalled();
@@ -1020,11 +974,9 @@ describe("sandbox idle", () => {
     harness.sandbox.stop.mockImplementationOnce(async () => {
       expect(harness.computer.homeRevision).toBe("rev-checkpoint");
     });
-
     await expect(sleepComputerIfIdle(harness.deps, harness.computer.id)).rejects.toThrow(
       "database unavailable",
     );
-
     expect(harness.sandbox.stop).toHaveBeenCalledOnce();
     expect(harness.computer.homeRevision).toBe("rev-checkpoint");
   });
@@ -1041,11 +993,9 @@ describe("sandbox idle", () => {
         }
         return updateMany(args);
       });
-
       const sleep = sleepComputerIfIdle(harness.deps, harness.computer.id);
       if (outcome === "failure") await expect(sleep).rejects.toThrow("database unavailable");
       else await sleep;
-
       expect(harness.sandbox.stop).not.toHaveBeenCalled();
       expect(harness.computer.homeRevision).toBe("rev-before");
       expect(harness.computer.state).toBe(outcome === "failure" ? "running" : "suspending");
@@ -1071,12 +1021,10 @@ describe("sandbox idle", () => {
           if (stage === "stop failure") throw new Error("stop interrupted");
         });
       }
-
       const sleep = sleepComputerIfIdle(harness.deps, harness.computer.id);
       // Losing the claim after a clean stop is the new owner's business, not a job failure.
       if (stage === "stop success") await sleep;
       else await expect(sleep).rejects.toThrow();
-
       expect(harness.computer.state).toBe("suspending");
       expect(harness.events.append).not.toHaveBeenCalled();
     },
@@ -1086,8 +1034,7 @@ describe("sandbox idle", () => {
 describe("maximum active lifetime", () => {
   const now = new Date("2026-01-01T12:00:00.000Z").getTime();
   const longAgo = new Date(now - DEFAULT_COMPUTER_MAX_ACTIVE_MS - 1);
-  const recently = new Date(now - 60_000);
-
+  const recently = new Date(now - 60000);
   beforeEach(() => {
     vi.stubEnv("SANDBOX_IDLE_MS", undefined);
     vi.stubEnv("COMPUTER_MAX_ACTIVE_MS", undefined);
@@ -1095,25 +1042,22 @@ describe("maximum active lifetime", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);
   });
-
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
-
   it.each([
     [undefined, DEFAULT_COMPUTER_MAX_ACTIVE_MS],
     ["0", 0],
     ["garbage", DEFAULT_COMPUTER_MAX_ACTIVE_MS],
     ["Infinity", DEFAULT_COMPUTER_MAX_ACTIVE_MS],
     ["59999", DEFAULT_COMPUTER_MAX_ACTIVE_MS],
-    ["60000", 60_000],
+    ["60000", 60000],
   ])("parses COMPUTER_MAX_ACTIVE_MS=%j", (value, expected) => {
     vi.stubEnv("COMPUTER_MAX_ACTIVE_MS", value);
     expect(computerMaxActiveMs()).toBe(expected);
   });
-
   it.each([undefined, false])("does not cap a provider reporting %s", async (billing) => {
     const harness = idleHarness({
       billsWhileRunning: billing,
@@ -1129,7 +1073,6 @@ describe("maximum active lifetime", () => {
       expect(job.availableAt).toEqual(new Date(now + DEFAULT_SANDBOX_IDLE_MS));
     }
   });
-
   it("disables the cap on a billing provider with 0", async () => {
     vi.stubEnv("COMPUTER_MAX_ACTIVE_MS", "0");
     const harness = idleHarness({
@@ -1145,12 +1088,11 @@ describe("maximum active lifetime", () => {
       expect(job.availableAt).toEqual(new Date(now + DEFAULT_SANDBOX_IDLE_MS));
     }
   });
-
   it("honours a custom thirty-minute cap", async () => {
     vi.stubEnv("COMPUTER_MAX_ACTIVE_MS", "1800000");
     const harness = idleHarness({
       billsWhileRunning: true,
-      runningSince: new Date(now - 30 * 60_000),
+      runningSince: new Date(now - 30 * 60000),
       backgroundWorkProbeCode: 0,
     });
     await touchRunningComputer(harness.deps, harness.computer);
@@ -1164,16 +1106,13 @@ describe("maximum active lifetime", () => {
       expect.objectContaining({ data: expect.objectContaining({ endReason: "active_limit" }) }),
     );
   });
-
   it("keeps a billed computer past the limit while a coding agent works", async () => {
     const harness = idleHarness({
       billsWhileRunning: true,
       runningSince: longAgo,
       codingAgent: "codex",
     });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.sandbox.keepAlive).toHaveBeenCalledOnce();
     expect(backgroundProbes(harness)).toHaveLength(0);
@@ -1181,91 +1120,73 @@ describe("maximum active lifetime", () => {
       expect.objectContaining({ availableAt: new Date(now + DEFAULT_SANDBOX_IDLE_MS) }),
     );
   });
-
   it("keeps a viewed computer alive within the limit", async () => {
     const harness = idleHarness({ billsWhileRunning: true, runningSince: recently });
-
     await touchRunningComputer(harness.deps, harness.computer);
-
     expect(harness.sandbox.keepAlive).toHaveBeenCalledOnce();
     expect(harness.jobs.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({ availableAt: new Date(now + DEFAULT_SANDBOX_IDLE_MS) }),
     );
   });
-
   it("stops extending a viewed computer past the limit and checks it now", async () => {
     const harness = idleHarness({ billsWhileRunning: true, runningSince: longAgo });
-
     await touchRunningComputer(harness.deps, harness.computer);
-
     expect(harness.sandbox.keepAlive).not.toHaveBeenCalled();
     expect(harness.jobs.enqueue).toHaveBeenCalledOnce();
     expect(harness.jobs.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({ name: "computer.sleep", availableAt: new Date(now) }),
     );
   });
-
   it("suspends past the limit even while background work keeps it busy", async () => {
     const harness = idleHarness({
       billsWhileRunning: true,
       runningSince: longAgo,
       backgroundWorkProbeCode: 0,
     });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.sandbox.keepAlive).not.toHaveBeenCalled();
     expect(harness.home.commit).toHaveBeenCalledOnce();
     expect(harness.sandbox.stop).toHaveBeenCalledOnce();
     expect(harness.computer.state).toBe("suspended");
     expect(harness.computer.runningSince).toBeNull();
   });
-
   it("still waits for background work within the limit", async () => {
     const harness = idleHarness({
       billsWhileRunning: true,
       runningSince: recently,
       backgroundWorkProbeCode: 0,
     });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.sandbox.keepAlive).toHaveBeenCalledOnce();
   });
-
   it("suspends past the limit under a run that is only waiting", async () => {
     const harness = idleHarness({ billsWhileRunning: true, runningSince: longAgo });
     harness.prisma.run.findFirst.mockImplementation(async ({ where }) =>
       where.OR[0].leaseExpiresAt ? null : { id: "waiting-for-approval", status: "waiting_input" },
     );
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.sandbox.stop).toHaveBeenCalledOnce();
   });
-
   it("keeps a controlled computer up within the limit and stops it past the limit, ending control", async () => {
     const harness = idleHarness({ billsWhileRunning: true, runningSince: new Date(now) });
     Object.assign(harness.computer, {
       controlHolder: "user",
       controlLeaseId: "lease",
-      controlLeaseExpiresAt: new Date(now + 60_000),
+      controlLeaseExpiresAt: new Date(now + 60000),
     });
-
     // Within the limit each check-in pushes the idle check a full idle window out.
-    vi.setSystemTime(now + 60_000);
-    Object.assign(harness.computer, { controlLeaseExpiresAt: new Date(now + 120_000) });
+    vi.setSystemTime(now + 60000);
+    Object.assign(harness.computer, { controlLeaseExpiresAt: new Date(now + 120000) });
     await touchRunningComputer(harness.deps, harness.computer);
     expect(harness.jobs.enqueue).toHaveBeenLastCalledWith(
-      expect.objectContaining({ availableAt: new Date(now + 60_000 + DEFAULT_SANDBOX_IDLE_MS) }),
+      expect.objectContaining({ availableAt: new Date(now + 60000 + DEFAULT_SANDBOX_IDLE_MS) }),
     );
     expect(harness.sandbox.keepAlive).toHaveBeenCalledOnce();
-
     // A page that keeps checking in renews control, but not past the lifetime limit.
-    const past = now + DEFAULT_COMPUTER_MAX_ACTIVE_MS + 60_000;
+    const past = now + DEFAULT_COMPUTER_MAX_ACTIVE_MS + 60000;
     vi.setSystemTime(past);
-    Object.assign(harness.computer, { controlLeaseExpiresAt: new Date(past + 60_000) });
+    Object.assign(harness.computer, { controlLeaseExpiresAt: new Date(past + 60000) });
     await touchRunningComputer(harness.deps, harness.computer);
     expect(harness.jobs.enqueue).toHaveBeenLastCalledWith(
       expect.objectContaining({ availableAt: new Date(past) }),
@@ -1274,13 +1195,10 @@ describe("maximum active lifetime", () => {
     expect(harness.sandbox.stop).toHaveBeenCalledOnce();
     expect(harness.computer).toMatchObject({ state: "suspended", controlHolder: "none" });
   });
-
   it("rechecks a waiting takeover when its grace ends", async () => {
-    const requestedAt = new Date(now - TAKEOVER_IDLE_GRACE_MS + 60_000);
+    const requestedAt = new Date(now - TAKEOVER_IDLE_GRACE_MS + 60000);
     const harness = idleHarness({ takeoverRequestedAt: requestedAt });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.jobs.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1288,7 +1206,6 @@ describe("maximum active lifetime", () => {
       }),
     );
   });
-
   it("suspends a computer once a waiting takeover outlasts its grace", async () => {
     const harness = idleHarness({
       takeoverRequestedAt: new Date(now - TAKEOVER_IDLE_GRACE_MS - 1),
@@ -1298,12 +1215,9 @@ describe("maximum active lifetime", () => {
         ? { id: "waiting-for-user", status: "waiting_takeover" }
         : null,
     );
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.sandbox.stop).toHaveBeenCalledOnce();
   });
-
   it.each([
     ["within", recently],
     ["past", longAgo],
@@ -1313,49 +1227,41 @@ describe("maximum active lifetime", () => {
       const harness = idleHarness({
         billsWhileRunning: true,
         runningSince,
-        takeoverRequestedAt: new Date(now - 60_000),
+        takeoverRequestedAt: new Date(now - 60000),
       });
-
       await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
       expect(harness.prisma.event.findFirst).not.toHaveBeenCalled();
       expect(harness.sandbox.stop).toHaveBeenCalledOnce();
     },
   );
-
   it("holds a waiting takeover under user control without the grace", async () => {
     const harness = idleHarness({
-      takeoverRequestedAt: new Date(now - TAKEOVER_IDLE_GRACE_MS - 60_000),
+      takeoverRequestedAt: new Date(now - TAKEOVER_IDLE_GRACE_MS - 60000),
     });
     Object.assign(harness.computer, {
       controlHolder: "user",
       controlLeaseId: "lease",
-      controlLeaseExpiresAt: new Date(now + 60_000),
+      controlLeaseExpiresAt: new Date(now + 60000),
     });
     harness.prisma.run.findFirst.mockImplementation(async ({ where }) =>
       where.OR[1]?.status.in.includes("waiting_takeover")
         ? { id: "waiting-for-user", status: "waiting_takeover" }
         : null,
     );
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.prisma.event.findFirst).not.toHaveBeenCalled();
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.jobs.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({ availableAt: new Date(now + DEFAULT_SANDBOX_IDLE_MS) }),
     );
   });
-
   it("does not pull the computer out from under a run that is executing", async () => {
     const harness = idleHarness({ billsWhileRunning: true, runningSince: longAgo });
     harness.prisma.run.findFirst.mockResolvedValue({ id: "executing" });
     harness.prisma.computerExecutionLease.findMany.mockResolvedValue([
       { runId: "executing", fence: 1 },
     ]);
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.prisma.run.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -1374,54 +1280,45 @@ describe("maximum active lifetime", () => {
       expect.objectContaining({ availableAt: new Date(now + DEFAULT_SANDBOX_IDLE_MS) }),
     );
   });
-
   describe("on providers that do not bill while running", () => {
-    const unbilledLimit = 60 * 60_000;
+    const unbilledLimit = 60 * 60000;
     const pastUnbilled = new Date(now - unbilledLimit - 1);
-
     it.each([
       [undefined, 0],
       ["0", 0],
       ["garbage", 0],
       ["Infinity", 0],
       ["59999", 0],
-      ["60000", 60_000],
+      ["60000", 60000],
     ])("parses COMPUTER_MAX_ACTIVE_UNBILLED_MS=%j", (value, expected) => {
       vi.stubEnv("COMPUTER_MAX_ACTIVE_UNBILLED_MS", value);
       expect(unbilledComputerMaxActiveMs()).toBe(expected);
     });
-
     it.each([undefined, false])(
       "keeps background work holding a computer (%s) when the cap is unset",
       async (billing) => {
         const harness = idleHarness({
           billsWhileRunning: billing,
-          runningSince: new Date(now - 30 * 24 * 60 * 60_000),
+          runningSince: new Date(now - 30 * 24 * 60 * 60000),
           backgroundWorkProbeCode: 0,
         });
-
         await touchRunningComputer(harness.deps, harness.computer);
         await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
         expect(harness.sandbox.keepAlive).toHaveBeenCalledTimes(2);
         expect(harness.sandbox.stop).not.toHaveBeenCalled();
       },
     );
-
     it("still waits for background work within the cap", async () => {
       vi.stubEnv("COMPUTER_MAX_ACTIVE_UNBILLED_MS", String(unbilledLimit));
       const harness = idleHarness({
         billsWhileRunning: false,
-        runningSince: new Date(now - unbilledLimit + 60_000),
+        runningSince: new Date(now - unbilledLimit + 60000),
         backgroundWorkProbeCode: 0,
       });
-
       await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
       expect(harness.sandbox.stop).not.toHaveBeenCalled();
       expect(harness.sandbox.keepAlive).toHaveBeenCalledOnce();
     });
-
     it.each([undefined, false])(
       "suspends a computer (%s) past the cap even while background work keeps it busy",
       async (billing) => {
@@ -1431,15 +1328,12 @@ describe("maximum active lifetime", () => {
           runningSince: pastUnbilled,
           backgroundWorkProbeCode: 0,
         });
-
         await touchRunningComputer(harness.deps, harness.computer);
         expect(harness.sandbox.keepAlive).not.toHaveBeenCalled();
         expect(harness.jobs.enqueue).toHaveBeenCalledWith(
           expect.objectContaining({ name: "computer.sleep", availableAt: new Date(now) }),
         );
-
         await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
         expect(harness.sandbox.keepAlive).not.toHaveBeenCalled();
         expect(harness.sandbox.stop).toHaveBeenCalledOnce();
         expect(harness.computer.state).toBe("suspended");
@@ -1448,7 +1342,6 @@ describe("maximum active lifetime", () => {
         );
       },
     );
-
     it("does not pull the computer out from under a run that is executing past the cap", async () => {
       vi.stubEnv("COMPUTER_MAX_ACTIVE_UNBILLED_MS", String(unbilledLimit));
       const harness = idleHarness({
@@ -1457,9 +1350,7 @@ describe("maximum active lifetime", () => {
         backgroundWorkProbeCode: 0,
       });
       harness.prisma.run.findFirst.mockResolvedValue({ id: "executing" });
-
       await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
       expect(harness.prisma.run.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({
@@ -1469,23 +1360,19 @@ describe("maximum active lifetime", () => {
       );
       expect(harness.sandbox.stop).not.toHaveBeenCalled();
     });
-
     it("stops a computer the user is controlling past the cap", async () => {
       vi.stubEnv("COMPUTER_MAX_ACTIVE_UNBILLED_MS", String(unbilledLimit));
       const harness = idleHarness({ billsWhileRunning: false, runningSince: pastUnbilled });
       Object.assign(harness.computer, {
         controlHolder: "user",
         controlLeaseId: "lease",
-        controlLeaseExpiresAt: new Date(now + 60_000),
+        controlLeaseExpiresAt: new Date(now + 60000),
       });
-
       await touchRunningComputer(harness.deps, harness.computer);
       await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
       expect(harness.sandbox.stop).toHaveBeenCalledOnce();
       expect(harness.computer.controlHolder).toBe("none");
     });
-
     it("keeps a computer past the cap while a coding agent works", async () => {
       vi.stubEnv("COMPUTER_MAX_ACTIVE_UNBILLED_MS", String(unbilledLimit));
       const harness = idleHarness({
@@ -1493,46 +1380,37 @@ describe("maximum active lifetime", () => {
         runningSince: pastUnbilled,
         codingAgent: "codex",
       });
-
       await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
       expect(harness.sandbox.stop).not.toHaveBeenCalled();
       expect(harness.sandbox.keepAlive).toHaveBeenCalledOnce();
       expect(backgroundProbes(harness)).toHaveLength(0);
     });
-
     it("does not apply to a billing provider", async () => {
       vi.stubEnv("COMPUTER_MAX_ACTIVE_UNBILLED_MS", "60000");
       const harness = idleHarness({
         billsWhileRunning: true,
-        runningSince: new Date(now - DEFAULT_COMPUTER_MAX_ACTIVE_MS + 60_000),
+        runningSince: new Date(now - DEFAULT_COMPUTER_MAX_ACTIVE_MS + 60000),
         backgroundWorkProbeCode: 0,
       });
-
       await touchRunningComputer(harness.deps, harness.computer);
       await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
       expect(harness.sandbox.keepAlive).toHaveBeenCalledTimes(2);
       expect(harness.sandbox.stop).not.toHaveBeenCalled();
-
       vi.stubEnv("COMPUTER_MAX_ACTIVE_MS", "0");
       harness.computer.runningSince = longAgo;
       await sleepComputerIfIdle(harness.deps, harness.computer.id);
       expect(harness.sandbox.stop).not.toHaveBeenCalled();
     });
-
     it("never caps a native desktop computer", async () => {
       vi.stubEnv("COMPUTER_MAX_ACTIVE_UNBILLED_MS", "60000");
       const harness = idleHarness({
         billsWhileRunning: false,
-        runningSince: new Date(now - 30 * 24 * 60 * 60_000),
+        runningSince: new Date(now - 30 * 24 * 60 * 60000),
         backgroundWorkProbeCode: 0,
       });
       harness.computer.kind = "desktop";
-
       await touchRunningComputer(harness.deps, harness.computer);
       await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
       expect(harness.sandbox.keepAlive).toHaveBeenCalledOnce();
       expect(harness.jobs.enqueue).toHaveBeenCalledOnce();
       expect(harness.jobs.enqueue).toHaveBeenCalledWith(
@@ -1545,33 +1423,28 @@ describe("maximum active lifetime", () => {
 
 describe("monthly computer allowance", () => {
   const now = new Date("2026-01-20T12:00:00.000Z").getTime();
-
   beforeEach(() => {
     vi.stubEnv("SANDBOX_IDLE_MS", undefined);
     vi.stubEnv("COMPUTER_MAX_ACTIVE_MS", undefined);
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);
   });
-
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
-
   it("saves and stops a computer once the month's allowance is spent, and says so once", async () => {
     // $5 at the default $0.20 an hour.
     const harness = idleHarness({
       billsWhileRunning: true,
-      runningSince: new Date(now - 60_000),
+      runningSince: new Date(now - 60000),
       backgroundWorkProbeCode: 0,
       computerHours: 25,
     });
     harness.prisma.run.findFirst.mockResolvedValue({ id: "executing" });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.prisma.$queryRaw).toHaveBeenCalled();
     expect(harness.home.commit).toHaveBeenCalledOnce();
     expect(harness.sandbox.stop).toHaveBeenCalledOnce();
@@ -1594,35 +1467,29 @@ describe("monthly computer allowance", () => {
       }),
     );
   });
-
   it("keeps a busy computer running while allowance is left", async () => {
     const harness = idleHarness({
       billsWhileRunning: true,
-      runningSince: new Date(now - 60_000),
+      runningSince: new Date(now - 60000),
       backgroundWorkProbeCode: 0,
       computerHours: 24,
     });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
     expect(harness.computer.state).toBe("running");
   });
-
   it("stops a computer whose allowance is spent even while a person is in control", async () => {
     const harness = idleHarness({
       billsWhileRunning: true,
-      runningSince: new Date(now - 60_000),
+      runningSince: new Date(now - 60000),
       computerHours: 25,
     });
     Object.assign(harness.computer, {
       controlHolder: "user",
       controlLeaseId: "lease",
-      controlLeaseExpiresAt: new Date(now + 60_000),
+      controlLeaseExpiresAt: new Date(now + 60000),
     });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.sandbox.stop).toHaveBeenCalledOnce();
     expect(harness.computer).toMatchObject({ state: "suspended", controlHolder: "none" });
     // Control ends through the shared helper, which drafts a recording made under it.
@@ -1631,31 +1498,25 @@ describe("monthly computer allowance", () => {
       leaseId: "lease",
     });
   });
-
   it("stops a computer whose allowance is spent even while a coding agent works", async () => {
     const harness = idleHarness({
       billsWhileRunning: true,
-      runningSince: new Date(now - 60_000),
+      runningSince: new Date(now - 60000),
       codingAgent: "codex",
       computerHours: 25,
     });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.sandbox.stop).toHaveBeenCalledOnce();
     expect(harness.computer.state).toBe("suspended");
   });
-
   it("never limits a computer that does not bill while running", async () => {
     const harness = idleHarness({
       billsWhileRunning: false,
-      runningSince: new Date(now - 60_000),
+      runningSince: new Date(now - 60000),
       backgroundWorkProbeCode: 0,
       computerHours: 500,
     });
-
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
-
     expect(harness.prisma.$queryRaw).not.toHaveBeenCalled();
     expect(harness.sandbox.stop).not.toHaveBeenCalled();
   });
@@ -1664,7 +1525,6 @@ describe("monthly computer allowance", () => {
 describe("background work launch and probe", () => {
   const children: ReturnType<typeof spawn>[] = [];
   const markers = new Set<string>();
-
   afterEach(() => {
     for (const child of children.splice(0)) {
       if (!child.pid) continue;
@@ -1679,7 +1539,6 @@ describe("background work launch and probe", () => {
     }
     markers.clear();
   });
-
   function probeBackgroundWork(markerId: string, setup = ""): Promise<number> {
     const child = spawn(
       "bash",
@@ -1689,15 +1548,14 @@ describe("background work launch and probe", () => {
     children.push(child);
     return processExit(child);
   }
-
   it.skipIf(process.platform === "win32")(
     "detects active work only for the literal launch marker id, including glob characters",
     async () => {
       const databaseId = `computer-db-[literal]*?-${randomUUID()}`;
       const providerRef = `provider-${randomUUID()}`;
       const launchId = "active";
-      markers.add(`/tmp/rakazo-background-${databaseId}-run-1-${launchId}`);
-
+      const marker = `/tmp/rakazo-background-${databaseId}-run-1-${launchId}`;
+      markers.add(marker);
       const launched = spawn(
         "bash",
         [
@@ -1712,13 +1570,12 @@ describe("background work launch and probe", () => {
         { stdio: "ignore", detached: true },
       );
       children.push(launched);
-
-      await expect.poll(() => probeBackgroundWork(databaseId)).toBe(0);
+      await expect.poll(() => existsSync(marker)).toBe(true);
+      expect(await probeBackgroundWork(databaseId)).toBe(0);
       // ComputerRef.id is providerRef today; probing that path must not see the DB-id marker.
       expect(await probeBackgroundWork(providerRef)).toBe(1);
     },
   );
-
   it.skipIf(process.platform === "win32").each([true, false])(
     "sweeps every stale marker with held background work: %s",
     async (held) => {
@@ -1729,7 +1586,6 @@ describe("background work launch and probe", () => {
         `/tmp/rakazo-background-${markerId}-run-2-c-stale`,
       ];
       for (const marker of [activeMarker, ...staleMarkers]) markers.add(marker);
-
       if (held) {
         const active = spawn(
           "bash",
@@ -1748,14 +1604,12 @@ describe("background work launch and probe", () => {
         await expect.poll(() => existsSync(activeMarker)).toBe(true);
       }
       for (const marker of staleMarkers) writeFileSync(marker, "");
-
       expect(await probeBackgroundWork(markerId)).toBe(held ? 0 : 1);
       for (const marker of staleMarkers) expect(existsSync(marker)).toBe(false);
       expect(existsSync(activeMarker)).toBe(held);
       expect(await probeBackgroundWork(markerId)).toBe(held ? 0 : 1);
     },
   );
-
   it.skipIf(process.platform === "win32")(
     "cleans a completed marker without blocking a later launch",
     async () => {
@@ -1778,11 +1632,9 @@ describe("background work launch and probe", () => {
         { stdio: "ignore", detached: true },
       );
       children.push(completed);
-
       expect(await processExit(completed)).toBe(0);
       expect(await probeBackgroundWork(markerId)).toBe(1);
       expect(existsSync(completedMarker)).toBe(false);
-
       const active = spawn(
         "bash",
         [
@@ -1797,10 +1649,10 @@ describe("background work launch and probe", () => {
         { stdio: "ignore", detached: true },
       );
       children.push(active);
-      await expect.poll(() => probeBackgroundWork(markerId)).toBe(0);
+      await expect.poll(() => existsSync(activeMarker)).toBe(true);
+      expect(await probeBackgroundWork(markerId)).toBe(0);
     },
   );
-
   it.skipIf(process.platform === "win32")(
     "does not run the command when its marker cannot be opened",
     async () => {
@@ -1824,12 +1676,10 @@ describe("background work launch and probe", () => {
         { stdio: "ignore", detached: true },
       );
       children.push(launched);
-
       expect(await processExit(launched)).not.toBe(0);
       expect(existsSync(commandRan)).toBe(false);
     },
   );
-
   it.skipIf(process.platform === "win32")(
     "does not follow a pre-existing marker symlink",
     async () => {
@@ -1853,12 +1703,10 @@ describe("background work launch and probe", () => {
         { stdio: "ignore", detached: true },
       );
       children.push(launched);
-
       expect(await processExit(launched)).not.toBe(0);
       expect(existsSync(commandRan)).toBe(false);
     },
   );
-
   it.skipIf(process.platform === "win32")(
     "cancel tears down background shell work for that run",
     async () => {
@@ -1867,7 +1715,6 @@ describe("background work launch and probe", () => {
       const launchId = "active";
       const marker = `/tmp/rakazo-background-${computerId}-${runId}-${launchId}`;
       markers.add(marker);
-
       const launched = spawn(
         "bash",
         [
@@ -1882,9 +1729,8 @@ describe("background work launch and probe", () => {
         { stdio: "ignore", detached: true },
       );
       children.push(launched);
-
-      await expect.poll(() => probeBackgroundWork(computerId)).toBe(0);
-
+      await expect.poll(() => existsSync(marker)).toBe(true);
+      expect(await probeBackgroundWork(computerId)).toBe(0);
       const launchedDone = processExit(launched);
       const cancel = spawn(
         "bash",
@@ -1897,7 +1743,6 @@ describe("background work launch and probe", () => {
       expect(await probeBackgroundWork(computerId)).toBe(1);
     },
   );
-
   it.skipIf(process.platform !== "linux")(
     "cancels every holder of a deleted marker on a duplicated FD without touching another run",
     async () => {
@@ -1954,7 +1799,6 @@ describe("background work launch and probe", () => {
       expect(await probeBackgroundWork(computerId)).toBe(0);
     },
   );
-
   it.skipIf(process.platform !== "linux").each([
     { status: 1, partial: false },
     { status: 127, partial: false },
@@ -1983,7 +1827,6 @@ describe("background work launch and probe", () => {
       expect(unrelated.kill(0)).toBe(true);
     },
   );
-
   it.skipIf(process.platform !== "linux").each([
     { operation: "readlink", errno: 2, status: 1 },
     { operation: "readlink", errno: 3, status: 1 },
@@ -2073,7 +1916,12 @@ function idleHarness(
     homeRevisionAt: options.homeRevisionAt ?? null,
     updatedAt: new Date("2026-01-01T00:00:00.000Z"),
   };
-  const notices = new Map<string, { id: string }>();
+  const notices = new Map<
+    string,
+    {
+      id: string;
+    }
+  >();
   const prisma = {
     $transaction: async <T>(work: (tx: unknown) => Promise<T>): Promise<T> => work(prisma),
     $queryRaw: vi.fn(async () => [{ kind: "e2b", hours: options.computerHours ?? 0 }]),
@@ -2142,7 +1990,12 @@ function idleHarness(
     describe: () => ({ capabilities: { persistentHome: options.persistentHome ?? false } }),
     billsWhileRunning:
       options.billsWhileRunning === undefined ? undefined : vi.fn(() => options.billsWhileRunning),
-    execute: vi.fn(async function* (_computer: unknown, request: { argv: string[] }) {
+    execute: vi.fn(async function* (
+      _computer: unknown,
+      request: {
+        argv: string[];
+      },
+    ) {
       if (options.probeError) throw options.probeError;
       if (request.argv[0] === "df") {
         yield {
@@ -2224,7 +2077,11 @@ function processExit(child: ReturnType<typeof spawn>): Promise<number> {
 }
 
 /** The computers whose open run each raw `gone` end closed, in order. */
-function goneRuns(harness: { prisma: { $executeRaw: ReturnType<typeof vi.fn> } }) {
+function goneRuns(harness: {
+  prisma: {
+    $executeRaw: ReturnType<typeof vi.fn>;
+  };
+}) {
   return harness.prisma.$executeRaw.mock.calls
     .filter(([, , reason]) => reason === "gone")
     .map(([, , , computerId]) => computerId);

@@ -11,8 +11,38 @@
       "node": "24.24.0",
       "pnpm": "12.18.0",
       "ios": {
-        "image": "macos-tahoe-26.6-xcode-27.1"
+        "image": "macos-tahoe-26.6-xcode-27.2"
       }
+    },
+    "managed-preview": {
+      "extends": "preview",
+      "env": {
+        "EXPO_PUBLIC_TASKILO_DISTRIBUTION": "managed",
+        "EXPO_PUBLIC_API_URL": "https://staging.taskilo.ai",
+        "EXPO_PUBLIC_TASKILO_FRONT_DESK": "1"
+      }
+    },
+    "staging-device": {
+      "extends": "managed-preview",
+      "android": { "buildType": "apk" }
+    },
+    "staging-pairing": {
+      "extends": "staging-device",
+      "env": {
+        "EXPO_PUBLIC_TASKILO_DISTRIBUTION": "custom",
+        "EXPO_PUBLIC_API_URL": "https://staging.taskilo.ai"
+      }
+    },
+    "staging-simulator": {
+      "extends": "managed-preview",
+      "ios": {
+        "simulator": true
+      }
+    },
+    "staging-testflight": {
+      "extends": "managed-preview",
+      "distribution": "store",
+      "autoIncrement": true
     },
     "production": {
       "autoIncrement": true,
@@ -20,35 +50,48 @@
       "channel": "production",
       "node": "24.24.0",
       "pnpm": "12.18.0",
+      "env": {
+        "EXPO_PUBLIC_TASKILO_DISTRIBUTION": "managed"
+      },
       "ios": {
-        "image": "macos-tahoe-26.6-xcode-27.1"
+        "image": "macos-tahoe-26.6-xcode-27.2"
+      }
+    },
+    "managed-production": {
+      "extends": "production"
+    },
+    "managed-apk": {
+      "extends": "managed-preview",
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "staging-play": {
+      "extends": "managed-preview",
+      "distribution": "store",
+      "autoIncrement": true,
+      "android": {
+        "buildType": "app-bundle"
       }
     },
     "android-apk": {
       "extends": "production",
+      "environment": "production",
       "android": {
         "buildType": "apk"
-      },
-      "environment": "production"
-    },
-    "diagnostic": {
-      "extends": "production",
-      "channel": "diagnostic"
+      }
     }
   },
   "submit": {
     "production": {
-      "android": {
-        "track": "production",
-        "releaseStatus": "completed",
-        "changesNotSentForReview": false
-      }
+      "ios": {}
     },
     "internal": {
       "android": {
         "track": "internal",
         "releaseStatus": "completed"
-      }
+      },
+      "ios": {}
     }
   }
 }

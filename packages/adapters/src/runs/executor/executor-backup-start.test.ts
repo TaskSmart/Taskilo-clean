@@ -1,5 +1,6 @@
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
+import { UNREADABLE_MODEL_CONNECTION_RUN_ERROR } from "@rakazo/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type * as ComputerLifecycleModule from "../../computers/computer-lifecycle.js";
 import { withModelRoles } from "../../models/model-roles.test-support.js";
@@ -71,10 +72,12 @@ async function runTurn({
   primaryConnected,
   backupConnected = true,
   creditPrimary = false,
+  primaryUnreadable = false,
 }: {
   primaryConnected: boolean;
   backupConnected?: boolean;
   creditPrimary?: boolean;
+  primaryUnreadable?: boolean;
 }) {
   if (creditPrimary)
     vi.stubEnv(
@@ -302,7 +305,12 @@ async function runTurn({
     prisma,
     billingEnabled: creditPrimary,
     secretStore: {
-      load: vi.fn(async (_ciphertext: string, secretId: string) => plaintexts[secretId]),
+      load: vi.fn(async (_ciphertext: string, secretId: string) => {
+        if (primaryUnreadable && secretId === "secret-primary") {
+          throw Object.assign(new Error("bad decrypt"), { code: "ERR_OSSL_BAD_DECRYPT" });
+        }
+        return plaintexts[secretId];
+      }),
       put: vi.fn(async () => ({ ciphertext: "sealed-marker" })),
       delete: vi.fn(async () => undefined),
     },
@@ -357,6 +365,17 @@ describe("a main model that cannot start runs on the member's backup", () => {
   it("keeps secret-store outages retryable rather than treating them as broken model choices", () => {
     expect(isTerminalModelSetupError(new SecretStoreUnavailableError(503, "fake-outage"))).toBe(
       false,
+    );
+  });
+  it("asks the member to reconnect when their saved credential cannot be decrypted", async () => {
+    const { runtimeRun, finalizeRun } = await runTurn({
+      primaryConnected: true,
+      backupConnected: false,
+      primaryUnreadable: true,
+    });
+    expect(runtimeRun).not.toHaveBeenCalled();
+    expect(finalizeRun).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: "failed", error: UNREADABLE_MODEL_CONNECTION_RUN_ERROR }),
     );
   });
   it("starts on the backup when the main model has no connection", async () => {

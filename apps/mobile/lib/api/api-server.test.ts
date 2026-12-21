@@ -67,6 +67,28 @@ describe("mobile API server and Space selection", () => {
     await restoreSessionToken("");
   });
 
+  it("keeps a retired HTTP server's bearer and Space off the fallback server", async () => {
+    const store = new Map([
+      ["rakazo.api_base", "http://192.168.1.5:3100"],
+      ["rakazo.session_token", "session-token"],
+      ["rakazo.space_id", "space-support"],
+    ]);
+    mockSecureStore(store);
+    await loadApiBase();
+    expect(await authHeaders()).toEqual({});
+    expect(store.has("rakazo.session_token")).toBe(false);
+    expect(store.has("rakazo.api_base")).toBe(false);
+  });
+
+  it("withholds a session when its server is unreadable without erasing it", async () => {
+    const store = new Map([["rakazo.session_token", "session-token"]]);
+    mockSecureStore(store);
+    vi.mocked(SecureStore.getItemAsync).mockRejectedValueOnce(new Error("locked"));
+    await loadApiBase();
+    expect(await authHeaders()).not.toHaveProperty("authorization");
+    expect(store.get("rakazo.session_token")).toBe("session-token");
+  });
+
   it("shares the selected space with direct API requests", async () => {
     vi.mocked(SecureStore.getItemAsync).mockResolvedValue("session-token");
     await selectSpace("space-support");

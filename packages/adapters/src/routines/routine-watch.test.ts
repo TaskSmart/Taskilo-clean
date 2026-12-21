@@ -3,13 +3,21 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { encodeLoginSecret, RoutineWatchSchema } from "@rakazo/contracts";
+
 import { installAuditEventStore } from "@rakazo/db";
+
 import * as Logging from "@rakazo/logging";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
+
 import { ComputerBusyError, provisionComputer } from "../computers/computer-lifecycle.js";
+import { McpEventRequestError } from "../mcp/events/event-protocol.js";
 import { protectedComputerLifecycleRefusal } from "../providers/computer/desktop/desktop-command-guard.js";
+
 import { accountVault, fakeAuditLog, fakeDatabase } from "../secrets/bot-secrets.test-support.js";
+
 import type { RoutineWatchTickDeps } from "./routine-watch.js";
+
 import {
   checkRoutineWatch,
   compareReading,
@@ -24,11 +32,13 @@ import {
   validateRoutineWatch,
   watchFolder,
 } from "./routine-watch.js";
+import { MAX_TRACKED_ENTRIES } from "./routine-watch-reading.js";
 
 vi.mock("../computers/computer-lifecycle.js", async (original) => ({
   ...(await original()),
   provisionComputer: vi.fn(),
 }));
+
 vi.mock("../computers/computer-idle.js", () => ({ scheduleComputerSleep: vi.fn() }));
 
 const NOW = new Date("2026-10-16T12:00:00.000Z");
@@ -38,19 +48,16 @@ describe("RoutineWatchSchema", () => {
     const watch = RoutineWatchSchema.parse({ kind: "files", paths: ["inbox"] });
     expect(watch).toMatchObject({ everyMinutes: 15, loud: false });
   });
-
   it("needs the field its kind uses", () => {
     expect(RoutineWatchSchema.safeParse({ kind: "files" }).success).toBe(false);
     expect(RoutineWatchSchema.safeParse({ kind: "command" }).success).toBe(false);
     expect(RoutineWatchSchema.safeParse({ kind: "tool" }).success).toBe(false);
   });
-
   it("keeps integration checks to at most every 5 minutes", () => {
     const fast = { kind: "tool", tool: "brain_changed", everyMinutes: 1 };
     expect(RoutineWatchSchema.safeParse(fast).success).toBe(false);
     expect(RoutineWatchSchema.safeParse({ ...fast, everyMinutes: 5 }).success).toBe(true);
   });
-
   it("tracks items by up to five fields, identity first", () => {
     const tool = { kind: "tool", tool: "list_tasks", track: ["id", "date_updated"] };
     expect(RoutineWatchSchema.parse(tool).track).toEqual(["id", "date_updated"]);
@@ -59,7 +66,6 @@ describe("RoutineWatchSchema", () => {
       RoutineWatchSchema.safeParse({ kind: "files", paths: ["a"], track: ["id"] }).success,
     ).toBe(false);
   });
-
   it("reads an invalid stored watch as none rather than throwing", () => {
     expect(parseRoutineWatch({ kind: "nope" })).toBeNull();
     expect(parseRoutineWatch(null)).toBeNull();
@@ -68,14 +74,12 @@ describe("RoutineWatchSchema", () => {
 
 describe("compareReading", () => {
   const reading = { fingerprint: "b", detail: "new output" };
-
   it("records the first reading as a baseline and does not run", () => {
     expect(compareReading(null, reading, NOW)).toMatchObject({
       changed: false,
       state: { outcome: "baseline", fingerprint: "b" },
     });
   });
-
   it("does not run when the fingerprint is the same", () => {
     const previous = {
       checkedAt: "x",
@@ -88,7 +92,6 @@ describe("compareReading", () => {
       state: { outcome: "unchanged" },
     });
   });
-
   it("runs, with the reading's detail, when it differs", () => {
     const previous = {
       checkedAt: "x",
@@ -101,10 +104,100 @@ describe("compareReading", () => {
       state: { outcome: "changed", detail: "new output" },
     });
   });
-
   it("compares against the last good fingerprint after a failed check", () => {
     const failed = { checkedAt: "x", outcome: "failed" as const, fingerprint: "b", detail: "boom" };
     expect(compareReading(failed, reading, NOW).changed).toBe(false);
+  });
+});
+
+describe("compareReading with a condition", () => {
+  const read = (items: unknown[]) => readItems(items, ["id", "status"]);
+  const previous = compareReading(
+    null,
+    read([
+      { id: 1, status: "open", title: "Refund" },
+      { id: 2, status: "open", title: "Bug" },
+      { id: 3, status: "urgent", title: "Outage" },
+    ]),
+    NOW,
+  ).state;
+  const filter = { where: { status: ["urgent"] } };
+
+  it("does not run across the tracking limit and resumes matching after a new baseline", () => {
+    const large = read(Array.from({ length: MAX_TRACKED_ENTRIES + 1 }, (_, id) => ({ id })));
+    const overflow = compareReading(previous, large, NOW, filter);
+    expect(overflow).toMatchObject({
+      changed: false,
+      state: { outcome: "unchanged", detail: "Too many watched items to check the condition." },
+    });
+    const recovered = compareReading(
+      overflow.state,
+      read([{ id: 1, status: "open" }]),
+      NOW,
+      filter,
+    );
+    expect(recovered).toMatchObject({
+      changed: false,
+      state: { outcome: "baseline", detail: null },
+    });
+    expect(
+      compareReading(recovered.state, read([{ id: 1, status: "urgent" }]), NOW, filter).changed,
+    ).toBe(true);
+    expect(compareReading(previous, large, NOW).changed).toBe(true);
+  });
+
+  it("runs on a new or updated item that matches, naming only those", () => {
+    const after = read([
+      { id: 1, status: "urgent", title: "Refund" },
+      { id: 2, status: "closed", title: "Bug" },
+      { id: 3, status: "urgent", title: "Outage" },
+    ]);
+    expect(compareReading(previous, after, NOW, filter)).toMatchObject({
+      changed: true,
+      state: { outcome: "changed", detail: "Updated: Refund" },
+    });
+  });
+
+  it("judges a new item whose id is also the name of an object's member", () => {
+    const after = read([
+      { id: 1, status: "open", title: "Refund" },
+      { id: 2, status: "open", title: "Bug" },
+      { id: 3, status: "urgent", title: "Outage" },
+      { id: "constructor", status: "urgent", title: "Odd" },
+    ]);
+    expect(compareReading(previous, after, NOW, filter).changed).toBe(true);
+  });
+
+  it("judges only the changed copy of an item whose id repeats, not an unchanged one", () => {
+    const twice = read([
+      { id: 4, status: "open", title: "Order" },
+      { id: 4, status: "urgent", title: "Order" },
+    ]);
+    const before = compareReading(previous, twice, NOW).state;
+    const after = read([
+      { id: 4, status: "closed", title: "Order" },
+      { id: 4, status: "urgent", title: "Order" },
+    ]);
+    expect(compareReading(before, after, NOW, filter)).toMatchObject({
+      changed: false,
+      state: { outcome: "unchanged", detail: "No new or updated item matched the condition." },
+    });
+  });
+
+  it("records a change no new or updated item matches, never counting a removed one", () => {
+    const after = read([
+      { id: 1, status: "open", title: "Refund" },
+      { id: 2, status: "closed", title: "Bug" },
+    ]);
+    expect(after.fingerprint).not.toBe(previous.fingerprint);
+    expect(compareReading(previous, after, NOW, filter)).toMatchObject({
+      changed: false,
+      state: {
+        outcome: "unchanged",
+        fingerprint: after.fingerprint,
+        detail: "No new or updated item matched the condition.",
+      },
+    });
   });
 });
 
@@ -127,21 +220,41 @@ describe("stableStringify", () => {
 });
 
 describe("tickRoutineWatch", () => {
-  const scheduledAt = new Date(Date.now() - 1_000);
+  const scheduledAt = new Date(Date.now() - 1000);
+
   const target = { threadId: "thread-1", botId: "bot-1" };
 
-  function setup(result: { data?: unknown; error?: string }, watch: Record<string, unknown> = {}) {
+  function setup(
+    result: {
+      data?: unknown;
+      error?: string;
+    },
+    watch: Record<string, unknown> = {},
+  ) {
     const updateMany = vi.fn(async () => ({ count: 1 }));
-    const messages: Array<{ role: string; blocks: unknown }> = [];
+    const messages: Array<{
+      role: string;
+      blocks: unknown;
+    }> = [];
     const tx = {
+      $rowSecurityBypassKey: () => "test-only",
       $queryRaw: vi.fn(async () => []),
       $executeRaw: vi.fn(async () => 0),
       thread: { update: vi.fn(async () => ({ nextMessageSeq: 1, nextEventSeq: 1 })) },
       message: {
-        create: vi.fn(async ({ data }: { data: { role: string; blocks: unknown } }) => {
-          messages.push(data);
-          return { id: "m1", ...data };
-        }),
+        create: vi.fn(
+          async ({
+            data,
+          }: {
+            data: {
+              role: string;
+              blocks: unknown;
+            };
+          }) => {
+            messages.push(data);
+            return { id: "m1", ...data };
+          },
+        ),
       },
       event: { create: vi.fn(async () => ({ seq: 1 })) },
     };
@@ -189,11 +302,96 @@ describe("tickRoutineWatch", () => {
     return { deps, routine, updateMany, messages };
   }
 
+  it("keeps the configured interval between MCP event batches", async () => {
+    const { deps, routine } = setup(
+      {},
+      {
+        kind: "mcp",
+        everyMinutes: 10,
+        mcpEvent: { serverId: "server-1", name: "report.ready" },
+      },
+    );
+    const batch = {
+      revision: 1,
+      cursor: "next",
+      truncated: false,
+      hasMore: true,
+      nextPollMs: 0,
+      events: [{ eventId: "event-1", timestamp: scheduledAt.toISOString(), data: "{}" }],
+    };
+    deps.mcpEvents = { poll: async () => batch, stillAuthorized: async () => true };
+    const tick = await tickRoutineWatch(deps, routine, target, scheduledAt);
+    expect(tick.run && tick.nextRunAt.getTime()).toBeGreaterThanOrEqual(
+      scheduledAt.getTime() + 10 * 60_000,
+    );
+  });
+
+  it("posts one chat notice while an MCP event check keeps failing", async () => {
+    const { deps, routine, messages } = setup(
+      {},
+      { kind: "mcp", mcpEvent: { serverId: "server-1", name: "report.ready" } },
+    );
+    deps.mcpEvents = {
+      poll: async () => {
+        throw new McpEventRequestError("The MCP server is temporarily unavailable.", true);
+      },
+      stillAuthorized: async () => true,
+    };
+    await tickRoutineWatch(deps, routine, target, scheduledAt);
+    await tickRoutineWatch(
+      deps,
+      { ...routine, watchState: { ...routine.watchState, outcome: "failed", retrying: true } },
+      target,
+      scheduledAt,
+    );
+    expect(messages).toEqual([
+      expect.objectContaining({
+        role: "system",
+        blocks: [
+          {
+            kind: "meta",
+            text: "The **Brain check** routine's MCP event check failed: The MCP server is temporarily unavailable. I'll keep checking.",
+          },
+        ],
+      }),
+    ]);
+  });
+
+  it("clears a corrupt MCP cursor when pausing so the routine can resume", async () => {
+    const { deps, routine, updateMany } = setup(
+      {},
+      {
+        kind: "mcp",
+        mcpEvent: { serverId: "server-1", name: "report.ready" },
+      },
+    );
+    const poll = vi.fn();
+    deps.mcpEvents = { poll, stillAuthorized: async () => true };
+    const corrupt = { ...routine, watchState: { ...routine.watchState, mcp: { cursor: 7 } } };
+    await tickRoutineWatch(deps, corrupt, target, scheduledAt);
+
+    expect(poll).not.toHaveBeenCalled();
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          active: false,
+          nextRunAt: null,
+          watchState: {
+            outcome: "failed",
+            checkedAt: expect.any(String),
+            fingerprint: null,
+            detail: "The saved MCP event cursor is invalid.",
+          },
+        },
+      }),
+    );
+  });
+
   it("ends a routine whose quiet check leaves no check before its end", async () => {
     const { deps, routine, updateMany } = setup({ data: { items: [] } });
     const deleteMany = vi.fn(async () => ({ count: 1 }));
     Object.assign(deps.prisma.routine, { deleteMany });
-    const endsAt = new Date(Date.now() + 60_000);
+    const endsAt = new Date(Date.now() + 60000);
     expect(await tickRoutineWatch(deps, { ...routine, endsAt }, target, scheduledAt)).toEqual({
       run: false,
     });
@@ -207,7 +405,7 @@ describe("tickRoutineWatch", () => {
     const { deps, routine, updateMany } = setup({ data: { items: [] } });
     Object.assign(deps.prisma.routine, { deleteMany: vi.fn(async () => ({ count: 0 })) });
     updateMany.mockResolvedValueOnce({ count: 0 });
-    const endsAt = new Date(Date.now() + 60_000);
+    const endsAt = new Date(Date.now() + 60000);
     await tickRoutineWatch(deps, { ...routine, endsAt }, target, scheduledAt);
     expect(updateMany).toHaveBeenLastCalledWith({
       where: expect.objectContaining({ nextRunAt: scheduledAt }),
@@ -232,7 +430,16 @@ describe("tickRoutineWatch", () => {
     expect(await tickRoutineWatch(deps, routine, target, scheduledAt)).toEqual({ run: false });
     expect(updateMany).toHaveBeenCalledOnce();
     expect(updateMany).toHaveBeenCalledWith({
-      where: { id: routine.id, userId: routine.userId, active: true, nextRunAt: scheduledAt },
+      where: {
+        id: routine.id,
+        spaceId: routine.spaceId,
+        userId: routine.userId,
+        active: true,
+        nextRunAt: scheduledAt,
+        watch: { equals: routine.watch },
+        bot: { archivedAt: null },
+        space: { memberships: { some: { userId: routine.userId } } },
+      },
       data: {
         nextRunAt: expect.any(Date),
         watchState: {
@@ -260,8 +467,8 @@ describe("tickRoutineWatch", () => {
       ]
     )[0].data;
     const retry = saved.nextRunAt;
-    expect(retry.getTime()).toBeGreaterThanOrEqual(before + 5 * 60_000);
-    expect(retry.getTime()).toBeLessThanOrEqual(Date.now() + 5 * 60_000);
+    expect(retry.getTime()).toBeGreaterThanOrEqual(before + 5 * 60000);
+    expect(retry.getTime()).toBeLessThanOrEqual(Date.now() + 5 * 60000);
     expect(messages).toHaveLength(1);
     expect(JSON.stringify(messages[0])).toContain("HTTPS check returned status 503.");
     expect(messages[0]?.role).toBe("system");
@@ -299,7 +506,10 @@ describe("tickRoutineWatch", () => {
     const paused = (
       updateMany.mock.calls[0] as unknown as [
         {
-          data: { active: boolean; watchState: unknown };
+          data: {
+            active: boolean;
+            watchState: unknown;
+          };
         },
       ]
     )[0].data;
@@ -332,11 +542,17 @@ describe("tickRoutineWatch", () => {
     await tickRoutineWatch(deps, routine, target, scheduledAt);
     const baseline = (
       updateMany.mock.calls[0] as unknown as [
-        { data: { watchState: { checkedAt: string; fingerprint: string } } },
+        {
+          data: {
+            watchState: {
+              checkedAt: string;
+              fingerprint: string;
+            };
+          };
+        },
       ]
     )[0].data.watchState;
     routine.watchState = { ...baseline, outcome: "unchanged", detail: null };
-
     const tick = await tickRoutineWatch(deps, routine, target, scheduledAt);
     expect(tick).toEqual({ run: false });
     expect(updateMany).toHaveBeenLastCalledWith(
@@ -359,7 +575,16 @@ describe("tickRoutineWatch", () => {
     });
     expect(updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: routine.id, userId: "user-1", active: true, nextRunAt: scheduledAt },
+        where: {
+          id: routine.id,
+          spaceId: routine.spaceId,
+          userId: "user-1",
+          active: true,
+          nextRunAt: scheduledAt,
+          watch: { equals: routine.watch },
+          bot: { archivedAt: null },
+          space: { memberships: { some: { userId: routine.userId } } },
+        },
       }),
     );
   });
@@ -372,7 +597,14 @@ describe("tickRoutineWatch", () => {
     await tickRoutineWatch(deps, routine, target, scheduledAt);
     const baseline = (
       updateMany.mock.calls[0] as unknown as [
-        { data: { watchState: { checkedAt: string; fingerprint: string } } },
+        {
+          data: {
+            watchState: {
+              checkedAt: string;
+              fingerprint: string;
+            };
+          };
+        },
       ]
     )[0].data.watchState;
     routine.watchState = { ...baseline, outcome: "unchanged", detail: null };
@@ -555,7 +787,7 @@ describe("tickRoutineWatch", () => {
     if (!tick.run) return;
     expect(tick.note).toContain("What changed since the last check");
     expect(tick.note).toContain("Facts/new.md");
-    expect(tick.nextRunAt.getTime()).toBeGreaterThan(Date.now() + 14 * 60_000);
+    expect(tick.nextRunAt.getTime()).toBeGreaterThan(Date.now() + 14 * 60000);
   });
 
   it("pauses the routine and has the bot say why when the check fails", async () => {
@@ -654,22 +886,32 @@ describe("tool results", () => {
 });
 
 describe("tickRoutineWatch on a computer", () => {
-  const scheduledAt = new Date(Date.now() - 1_000);
+  const scheduledAt = new Date(Date.now() - 1000);
   const target = { threadId: "thread-1", botId: "bot-1" };
-
   function setupComputer(
     watch: Record<string, unknown>,
-    exec: { stdout?: string; stderr?: string; code?: number } = {},
+    exec: {
+      stdout?: string;
+      stderr?: string;
+      code?: number;
+    } = {},
     computer = { id: "computer-1", scope: "team", kind: "vm" },
     options?: {
       vault?: ReturnType<typeof fakeDatabase>;
-      secretStore?: { load(ciphertext: string, recordId: string): Promise<string> };
-      shell?: { platform: string; shell: string; home: string };
+      secretStore?: {
+        load(ciphertext: string, recordId: string): Promise<string>;
+      };
+      shell?: {
+        platform: string;
+        shell: string;
+        home: string;
+      };
     },
   ) {
     const updateMany = vi.fn(async () => ({ count: 1 }));
     const messages: unknown[] = [];
     const tx = {
+      $rowSecurityBypassKey: () => "test-only",
       $queryRaw: vi.fn(async () => []),
       $executeRaw: vi.fn(async () => 0),
       thread: { update: vi.fn(async () => ({ nextMessageSeq: 1, nextEventSeq: 1 })) },
@@ -689,6 +931,7 @@ describe("tickRoutineWatch on a computer", () => {
     const environment = options?.shell ? vi.fn(async () => options.shell) : undefined;
     const deps = {
       prisma: {
+        purchase: { findMany: vi.fn(async () => []) },
         routine: { updateMany },
         bot: {
           findUnique: vi.fn(async () => ({
@@ -726,7 +969,6 @@ describe("tickRoutineWatch on a computer", () => {
     };
     return { deps, routine, updateMany, messages, execute, environment };
   }
-
   it.each(["team", "dedicated"])("checks files in a %s desktop workspace", async (scope) => {
     const computer = {
       id: "desktop-computer-1",
@@ -747,12 +989,11 @@ describe("tickRoutineWatch on a computer", () => {
       {
         argv: ["sh", "-c", FILES_SCRIPT, "watch", scope === "team" ? "." : "", "./inbox"],
         cwd: scope === "team" ? "bots/bot-1" : undefined,
-        timeoutMs: 60_000,
+        timeoutMs: 60000,
       },
       expect.anything(),
     );
   });
-
   it("passes a folder named like an option as a path", async () => {
     const { deps, routine, execute } = setupComputer(
       { kind: "files", paths: ["-reports"] },
@@ -766,7 +1007,6 @@ describe("tickRoutineWatch on a computer", () => {
       expect.anything(),
     );
   });
-
   it("runs a team desktop command in the provider-relative bot folder", async () => {
     const computer = {
       id: "desktop-computer-1",
@@ -783,11 +1023,10 @@ describe("tickRoutineWatch on a computer", () => {
     expect((await checkRoutineWatch(deps, routine)).state.detail).toBe("note.txt");
     expect(execute).toHaveBeenCalledWith(
       computer,
-      { argv: ["sh", "-lc", "ls inbox"], cwd: "bots/bot-1", timeoutMs: 60_000 },
+      { argv: ["sh", "-lc", "ls inbox"], cwd: "bots/bot-1", timeoutMs: 60000 },
       expect.anything(),
     );
   });
-
   it("gives a command watch the vault's command credentials", async () => {
     const secret = "ghp_fakefakeRoutineWatchToken";
     const vault = fakeDatabase();
@@ -839,7 +1078,7 @@ describe("tickRoutineWatch on a computer", () => {
       {
         argv: ["sh", "-lc", "gh api user"],
         cwd: "bots/bot-1",
-        timeoutMs: 60_000,
+        timeoutMs: 60000,
         env: { GH_TOKEN: secret },
         unsetEnv: ["STRIPE_API_KEY"],
       },
@@ -847,7 +1086,6 @@ describe("tickRoutineWatch on a computer", () => {
     );
     expect(environment).not.toHaveBeenCalled();
   });
-
   it("does not read the vault when watching files", async () => {
     const vault = fakeDatabase();
     await vault.prisma.vaultCredential.create({
@@ -894,7 +1132,6 @@ describe("tickRoutineWatch on a computer", () => {
       expect.anything(),
     );
   });
-
   it("scrubs vault secrets from command output before the routine can see them", async () => {
     const secret = "ghp_fakefakeRoutineWatchToken";
     const encoded = Buffer.from(secret).toString("base64");
@@ -942,7 +1179,6 @@ describe("tickRoutineWatch on a computer", () => {
     expect(JSON.stringify(result.state)).not.toContain(secret);
     expect(JSON.stringify(result.state)).not.toContain(encoded);
     expect(result.state.entries?.["1"]).toContain("[redacted]");
-
     vi.mocked(provisionComputer).mockResolvedValueOnce({
       id: "computer-1",
       botId: "bot-1",
@@ -957,14 +1193,21 @@ describe("tickRoutineWatch on a computer", () => {
     );
     await tickRoutineWatch(failed.deps, failed.routine, target, scheduledAt);
     const saved = (
-      failed.updateMany.mock.calls[0] as unknown as [{ data: { watchState: { detail: string } } }]
+      failed.updateMany.mock.calls[0] as unknown as [
+        {
+          data: {
+            watchState: {
+              detail: string;
+            };
+          };
+        },
+      ]
     )[0].data.watchState.detail;
     expect(saved).toBe("The check command exited with 1: auth failed: [redacted]");
     expect(JSON.stringify(failed.messages)).toContain("auth failed: [redacted]");
     expect(JSON.stringify(failed.messages)).not.toContain(secret);
     expect(saved).not.toContain(secret);
   });
-
   it("hides saved logins' hidden fields and recent card numbers in command output, as runs do", async () => {
     const password = "fake-watch-password-1";
     const card = "4242 4242 4242 4242";
@@ -1005,7 +1248,6 @@ describe("tickRoutineWatch on a computer", () => {
       });
     };
     const output = `Signed in as watcher@example.test with ${password}, paid with ${card.replaceAll(" ", "")} and ${card.replaceAll(" ", "-")}`;
-
     vi.mocked(provisionComputer).mockResolvedValueOnce({
       id: "computer-1",
       botId: "bot-1",
@@ -1027,7 +1269,6 @@ describe("tickRoutineWatch on a computer", () => {
     expect(tick.note).not.toContain(password);
     expect(tick.note).not.toContain("4242424242424242");
     expect(tick.note).not.toContain("4242-4242-4242-4242");
-
     vi.mocked(provisionComputer).mockResolvedValueOnce({
       id: "computer-1",
       botId: "bot-1",
@@ -1049,7 +1290,6 @@ describe("tickRoutineWatch on a computer", () => {
     expect(posted).not.toContain(password);
     expect(posted).not.toContain("4242424242424242");
     expect(posted).not.toContain("4242-4242-4242-4242");
-
     // An item saved before its value was hidden is named from the last reading when it goes.
     vi.mocked(provisionComputer).mockResolvedValueOnce({
       id: "computer-1",
@@ -1076,7 +1316,6 @@ describe("tickRoutineWatch on a computer", () => {
     expect(gone.note).toContain("New: Order 8\nGone: Reset [redacted]");
     expect(gone.note).not.toContain(password);
   });
-
   it("retries a command check, not pauses it, while the key manager is down", async () => {
     const vault = fakeDatabase();
     await vault.prisma.vaultCredential.create({
@@ -1122,12 +1361,20 @@ describe("tickRoutineWatch on a computer", () => {
     expect(provisionComputer).not.toHaveBeenCalled();
     expect(messages).toEqual([]);
     expect(updateMany).toHaveBeenCalledWith({
-      where: { id: "routine-1", userId: "user-1", active: true, nextRunAt: scheduledAt },
+      where: {
+        id: "routine-1",
+        userId: "user-1",
+        active: true,
+        nextRunAt: scheduledAt,
+        spaceId: "space-1",
+        watch: { equals: routine.watch },
+        bot: { archivedAt: null },
+        space: { memberships: { some: { userId: "user-1" } } },
+      },
       data: { nextRunAt: expect.any(Date) },
     });
     expect(deps.jobs.enqueue).toHaveBeenCalled();
   });
-
   it("retries a command check whose command variable can't be loaded while the key manager is down", async () => {
     const vault = fakeDatabase();
     await vault.prisma.vaultCredential.create({
@@ -1177,12 +1424,20 @@ describe("tickRoutineWatch on a computer", () => {
     expect(provisionComputer).not.toHaveBeenCalled();
     expect(messages).toEqual([]);
     expect(updateMany).toHaveBeenCalledWith({
-      where: { id: "routine-1", userId: "user-1", active: true, nextRunAt: scheduledAt },
+      where: {
+        id: "routine-1",
+        userId: "user-1",
+        active: true,
+        nextRunAt: scheduledAt,
+        spaceId: "space-1",
+        watch: { equals: routine.watch },
+        bot: { archivedAt: null },
+        space: { memberships: { some: { userId: "user-1" } } },
+      },
       data: { nextRunAt: expect.any(Date) },
     });
     expect(deps.jobs.enqueue).toHaveBeenCalled();
   });
-
   it("scrubs a quote and backslash inside tracked command JSON", async () => {
     const secret = 'ghp_quote"slash\\secretToken';
     const vault = fakeDatabase();
@@ -1233,7 +1488,6 @@ describe("tickRoutineWatch on a computer", () => {
     expect(result.state.detail).not.toContain(secret);
     expect(JSON.stringify(result.state)).not.toContain("ghp_quote");
   });
-
   it("tracks command JSON that contains a content array", async () => {
     const secret = 'ghp_quote"slash\\secretToken';
     const vault = fakeDatabase();
@@ -1290,7 +1544,6 @@ describe("tickRoutineWatch on a computer", () => {
     expect(updateMany).not.toHaveBeenCalled();
     expect(JSON.stringify(messages)).not.toContain("paused");
   });
-
   it("runs a desktop command with the computer's shell", async () => {
     const command = "gh api user";
     const shells = [
@@ -1325,7 +1578,6 @@ describe("tickRoutineWatch on a computer", () => {
       );
     }
   });
-
   it("runs a Windows check in PowerShell without the bash desktop guard", async () => {
     const computer = {
       id: "computer-1",
@@ -1352,7 +1604,6 @@ describe("tickRoutineWatch on a computer", () => {
       expect.anything(),
     );
   });
-
   it("retries in a minute without pausing when the computer is busy", async () => {
     vi.mocked(provisionComputer).mockRejectedValueOnce(new ComputerBusyError());
     const { deps, routine, updateMany, messages } = setupComputer({
@@ -1360,15 +1611,19 @@ describe("tickRoutineWatch on a computer", () => {
       paths: ["inbox"],
     });
     expect(await tickRoutineWatch(deps, routine, target, scheduledAt)).toEqual({ run: false });
-    const data = (updateMany.mock.calls[0] as unknown as [{ data: Record<string, unknown> }])[0]
-      .data;
+    const data = (
+      updateMany.mock.calls[0] as unknown as [
+        {
+          data: Record<string, unknown>;
+        },
+      ]
+    )[0].data;
     expect(data).not.toHaveProperty("active");
     expect(data).not.toHaveProperty("watchState");
-    expect((data.nextRunAt as Date).getTime()).toBeLessThan(Date.now() + 2 * 60_000);
+    expect((data.nextRunAt as Date).getTime()).toBeLessThan(Date.now() + 2 * 60000);
     expect(deps.jobs.enqueue).toHaveBeenCalledOnce();
     expect(messages).toHaveLength(0);
   });
-
   it("refuses a command the desktop-protection guard refuses, without running it", async () => {
     vi.mocked(provisionComputer).mockResolvedValueOnce({
       id: "computer-1",
@@ -1386,7 +1641,6 @@ describe("tickRoutineWatch on a computer", () => {
       expect.objectContaining({ data: expect.objectContaining({ active: false }) }),
     );
   });
-
   it("fails rather than saving a partial listing when one path cannot be listed", async () => {
     vi.mocked(provisionComputer).mockResolvedValueOnce({
       id: "computer-1",
@@ -1414,14 +1668,12 @@ describe("tickRoutineWatch on a computer", () => {
       }),
     );
   });
-
   describe("a check's use of the vault's command variables", () => {
     const secret = "ghp_fakefakeRoutineWatchToken";
     afterEach(() => {
       installAuditEventStore(undefined);
       vi.mocked(provisionComputer).mockReset();
     });
-
     /** A vault with a variable the check's command gets, and one that can't be read. */
     async function watched(watch: Record<string, unknown> = { kind: "command", command: "gh" }) {
       const vault = fakeDatabase();
@@ -1457,7 +1709,6 @@ describe("tickRoutineWatch on a computer", () => {
         ...setupComputer(watch, { stdout: "ok\n" }, undefined, { vault, secretStore }),
       };
     }
-
     it("records each variable a check's command was sent with, with no site", async () => {
       const rows = fakeAuditLog();
       const { deps, routine, execute } = await watched();
@@ -1488,7 +1739,6 @@ describe("tickRoutineWatch on a computer", () => {
       expect(rows).toHaveLength(2);
       expect(JSON.stringify(rows)).not.toContain(secret);
     });
-
     it("records nothing for a files watch, or a command the computer never got", async () => {
       const rows = fakeAuditLog();
       const files = await watched({ kind: "files", paths: ["inbox"] });
@@ -1502,7 +1752,6 @@ describe("tickRoutineWatch on a computer", () => {
       for (const { execute } of [refused, busy]) expect(execute).not.toHaveBeenCalled();
       expect(rows).toEqual([]);
     });
-
     it("gives and records no variable the routine's bot may not use", async () => {
       const rows = fakeAuditLog();
       const { vault, deps, routine, execute } = await watched();
@@ -1518,7 +1767,6 @@ describe("tickRoutineWatch on a computer", () => {
       );
       expect(rows).toEqual([]);
     });
-
     it("names a guest's account variable only in their own organization", async () => {
       const rows = fakeAuditLog("guest");
       const { deps, routine } = await watched();
@@ -1533,7 +1781,6 @@ describe("tickRoutineWatch on a computer", () => {
         kind: "command",
       });
     });
-
     it("records a use once the command was sent, also when the check then fails", async () => {
       const rows = fakeAuditLog();
       const { deps, routine, execute } = await watched();
@@ -1546,7 +1793,6 @@ describe("tickRoutineWatch on a computer", () => {
       );
       expect(rows).toHaveLength(1);
     });
-
     it("checks all the same when the audit log can't be written", async () => {
       fakeAuditLog("member", true);
       const { deps, routine } = await watched();
@@ -1569,11 +1815,9 @@ describe("toolResultText", () => {
     content: [{ type: "text", text: '{\n  "changes": [{"what": "add test note"}]\n}' }],
     isError: false,
   };
-
   it("unwraps an MCP result to its text", () => {
     expect(toolResultText(envelope)).toBe('{\n  "changes": [{"what": "add test note"}]\n}');
   });
-
   it("joins several text parts and skips non-text ones", () => {
     expect(
       toolResultText({
@@ -1585,7 +1829,6 @@ describe("toolResultText", () => {
       }),
     ).toBe("one\ntwo");
   });
-
   it("keeps an error result's text alone instead of repeating its structured copy", () => {
     expect(
       toolResultText({
@@ -1595,7 +1838,6 @@ describe("toolResultText", () => {
       }),
     ).toBe("Permission denied for folder Reports");
   });
-
   it("keeps plain strings and other data readable", () => {
     expect(toolResultText("plain")).toBe("plain");
     expect(toolResultText({ b: 1, a: 2 })).toBe('{"a":2,"b":1}');
@@ -1638,7 +1880,6 @@ describe("files listing script", () => {
       rmSync(folder, { recursive: true, force: true });
     }
   });
-
   it("refuses a symlink that points outside the bot folder before listing", () => {
     const temp = realpathSync(mkdtempSync(join(tmpdir(), "routine-watch-")));
     try {
@@ -1649,8 +1890,9 @@ describe("files listing script", () => {
       writeFileSync(join(outside, "private.txt"), "fixture");
       const link = join(folder, "link");
       symlinkSync(outside, link);
-      for (const path of [link, join(link, "private.txt")]) {
-        const result = spawnSync("sh", ["-c", FILES_SCRIPT, "watch", folder, path], {
+      for (const path of ["link", "link/private.txt"]) {
+        const result = spawnSync("sh", ["-c", FILES_SCRIPT, "watch", ".", path], {
+          cwd: folder,
           encoding: "utf8",
         });
         expect(result.status).toBe(1);
@@ -1661,7 +1903,6 @@ describe("files listing script", () => {
       rmSync(temp, { recursive: true, force: true });
     }
   });
-
   it("keeps an earlier listing failure and its stderr when the last path succeeds", () => {
     // Simulate a sandbox where one find fails, followed by a successful listing.
     const script = `find() { if [ "$2" = / ]; then echo denied >&2; return 1; fi; printf 'ok\\t1\\t1.234\\n'; }\n${FILES_SCRIPT}`;
@@ -1683,7 +1924,6 @@ describe("readItems", () => {
     );
     expect(reading).toEqual(readItems([{ id: "item-1", version: 2 }], ["id", "version"]));
   });
-
   it("reads every JSON text block of an unstructured MCP result", () => {
     const items = [
       { id: "item-1", version: 1 },
@@ -1695,13 +1935,11 @@ describe("readItems", () => {
     );
     expect(reading).toEqual(readItems(items, ["id", "version"]));
   });
-
   it("reads an empty structured result with no text blocks", () => {
     expect(readItems({ structuredContent: { result: [] }, content: [] }, ["id"]).entries).toEqual(
       {},
     );
   });
-
   it("keeps support for a JSON document split across text blocks", () => {
     const reading = readItems(
       {
@@ -1714,7 +1952,6 @@ describe("readItems", () => {
     );
     expect(reading).toEqual(readItems([{ id: "item-1" }], ["id"]));
   });
-
   it("does not silently drop an invalid text block beside a valid item", () => {
     expect(() =>
       readItems(
@@ -1728,7 +1965,6 @@ describe("readItems", () => {
       ),
     ).toThrow("The result is not JSON");
   });
-
   it("falls back to JSON text when structuredContent is not an object", () => {
     expect(
       readItems(
@@ -1737,17 +1973,14 @@ describe("readItems", () => {
       ),
     ).toEqual(readItems([{ id: "item-1" }], ["id"]));
   });
-
   const inbox = (messages: unknown[]) => ({
     content: [{ type: "text", text: JSON.stringify({ fetchedAt: Date.now(), messages }) }],
   });
-
   it("ignores everything outside the tracked fields", () => {
     const first = readItems(inbox([{ id: "m1", subject: "Invoice", snippet: "a" }]), ["id"]);
     const again = readItems(inbox([{ id: "m1", subject: "Invoice", snippet: "b" }]), ["id"]);
     expect(first.fingerprint).toBe(again.fingerprint);
   });
-
   it("names new, updated and gone items by their title", () => {
     const before = readItems(
       [
@@ -1774,12 +2007,10 @@ describe("readItems", () => {
       "New: Book venue\nUpdated: Write rate card\nGone: Call printer",
     );
   });
-
   it("finds items nested anywhere in the result", () => {
     const reading = readItems({ data: { files: [{ id: "f1", name: "Rates.pdf" }] } }, ["id"]);
     expect(Object.keys(reading.entries ?? {})).toEqual(["f1"]);
   });
-
   it("treats an empty list as no items, not a failure", () => {
     expect(readItems(inbox([]), ["id"]).entries).toEqual({});
   });
@@ -1787,7 +2018,10 @@ describe("readItems", () => {
 
 describe("watch tool guard", () => {
   function setupTool(
-    tool: { name: string; readOnly?: boolean },
+    tool: {
+      name: string;
+      readOnly?: boolean;
+    },
     args: Record<string, unknown>,
     rules: unknown[] = [],
   ) {
@@ -1816,25 +2050,21 @@ describe("watch tool guard", () => {
     };
     return { deps, routine, execute };
   }
-
   it("refuses a tool that changes things, without calling it", async () => {
     const { deps, routine, execute } = setupTool({ name: "send_email" }, {});
     await expect(checkRoutineWatch(deps, routine)).rejects.toThrow(/can change data/);
     expect(execute).not.toHaveBeenCalled();
   });
-
   it("refuses a write action on a tool that takes one", async () => {
     const { deps, routine, execute } = setupTool({ name: "clickbot_tasks" }, { action: "delete" });
     await expect(checkRoutineWatch(deps, routine)).rejects.toThrow(/can change data/);
     expect(execute).not.toHaveBeenCalled();
   });
-
   it("refuses a tool that does not say it only reads, like brain_propose", async () => {
     const { deps, routine, execute } = setupTool({ name: "brain_propose" }, {});
     await expect(checkRoutineWatch(deps, routine)).rejects.toThrow(/can change data/);
     expect(execute).not.toHaveBeenCalled();
   });
-
   it("refuses a read this space's rules ask approval for", async () => {
     const { deps, routine, execute } = setupTool({ name: "brain_search", readOnly: true }, {}, [
       { effect: "require_approval", matchKind: "tool", matchValue: "brain_search" },
@@ -1842,12 +2072,10 @@ describe("watch tool guard", () => {
     await expect(checkRoutineWatch(deps, routine)).rejects.toThrow(/approval/);
     expect(execute).not.toHaveBeenCalled();
   });
-
   it("refuses a tool its integration declares as a write", async () => {
     const { deps, routine } = setupTool({ name: "brain_changed", readOnly: false }, {});
     await expect(checkRoutineWatch(deps, routine)).rejects.toThrow(/can change data/);
   });
-
   it("allows reads, including tools whose name does not say", async () => {
     for (const [name, args] of [
       ["brain_changed", {}],

@@ -1,18 +1,28 @@
 import type { AdapterContext } from "@rakazo/adapter-kit";
+
 import { CloudAgentRequestRejected } from "@rakazo/adapter-kit";
-import type { McpServer, PrismaClient } from "@rakazo/db";
+
+import type { McpServer, PrismaClient, personalOrOrganizationItemIn } from "@rakazo/db";
+
 import { describe, expect, it, vi } from "vitest";
+
 import type { CloudAgentConnection } from "../../../cloud-agents/cloud-agent-factory.js";
+
 import {
   cloudAgentForActor,
   executeCloudAgentTool,
 } from "../../../cloud-agents/cloud-agent-service.js";
+
 import type { McpOAuthBroker } from "../../../mcp/mcp-oauth.js";
+
 import { T3CodeConnections } from "./t3code-connections.js";
+
 import { T3_TOKEN, T3McpEmulator } from "./t3code-mcp-emulator.test-support.js";
 
 const actor = { spaceId: "space-1", userId: "user-1" };
+
 const OPERATE = "orchestration:read orchestration:operate";
+
 const ctx: AdapterContext = {
   operationId: "operation",
   traceId: "trace",
@@ -21,7 +31,7 @@ const ctx: AdapterContext = {
   signal: new AbortController().signal,
 };
 
-type Row = Pick<McpServer, "id" | "userId" | "enabled" | "endpoint" | "secretId"> & {
+type Row = Pick<McpServer, "id" | "spaceId" | "userId" | "enabled" | "endpoint" | "secretId"> & {
   name: string;
   token?: string;
   scope?: string;
@@ -30,20 +40,28 @@ type Row = Pick<McpServer, "id" | "userId" | "enabled" | "endpoint" | "secretId"
   revision?: number;
   issuer?: string;
   scopesSupported?: string[];
-  allBots?: boolean;
-  assignments?: { botId: string; allowAllTools: boolean; allowedTools: string[] }[];
+  assignments?: {
+    botId: string;
+    allowAllTools: boolean;
+    allowedTools: string[];
+  }[];
 };
 
-function server(id: string, overrides: Partial<Row> & { name?: string } = {}): Row {
+function server(
+  id: string,
+  overrides: Partial<Row> & {
+    name?: string;
+  } = {},
+): Row {
   return {
     id,
     userId: actor.userId,
+    spaceId: actor.spaceId,
     enabled: true,
     endpoint: `https://${id}.example.test/mcp`,
     secretId: `secret-${id}`,
     name: "T3 Code",
-    allBots: true,
-    assignments: [],
+    assignments: [{ botId: "bot-1", allowAllTools: true, allowedTools: [] }],
     token: T3_TOKEN,
     scope: OPERATE,
     ...overrides,
@@ -52,17 +70,28 @@ function server(id: string, overrides: Partial<Row> & { name?: string } = {}): R
 
 /** Applies the row filters the store applies: owner, enabled, has an endpoint and, if asked, a secret. */
 function fakes(rows: Row[], unreadable: string[] = []) {
-  const matches = (row: Row, where: Record<string, unknown>) =>
-    row.userId === actor.userId &&
-    row.enabled &&
-    row.endpoint !== null &&
-    (!("secretId" in where) || row.secretId !== null) &&
-    (!("id" in where) || row.id === where.id);
+  // These fixtures are personal servers in a single Space. Organization-only grants never match.
+  type Filter = ReturnType<typeof personalOrOrganizationItemIn> & {
+    id?: string;
+    secretId?: { not: null };
+    enabled: boolean;
+    endpoint: { not: null };
+  };
+  const matches = (row: Row, where: Filter) =>
+    where.OR.some(
+      (scope) =>
+        "userId" in scope &&
+        scope.userId === row.userId &&
+        scope.OR.some((grant) => "spaceId" in grant && grant.spaceId === row.spaceId),
+    ) &&
+    row.enabled === where.enabled &&
+    row.endpoint !== where.endpoint.not &&
+    (!where.secretId || row.secretId !== where.secretId.not) &&
+    (!where.id || row.id === where.id);
   const prisma = {
     mcpServer: {
-      findMany: async ({ where }: { where: Record<string, unknown> }) =>
-        rows.filter((row) => matches(row, where)),
-      findFirst: async ({ where }: { where: Record<string, unknown> }) =>
+      findMany: async ({ where }: { where: Filter }) => rows.filter((row) => matches(row, where)),
+      findFirst: async ({ where }: { where: Filter }) =>
         rows.find((row) => matches(row, where)) ?? null,
     },
   } as unknown as PrismaClient;
@@ -247,7 +276,7 @@ describe("T3 Code environments connected as MCP servers", () => {
     await connections.forActor(actor);
     expect(m.listCalls).toBe(3);
     const now = Date.now();
-    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61000);
     try {
       await connections.forActor(actor);
       expect(m.listCalls).toBe(4);
@@ -298,6 +327,8 @@ describe("T3 Code environments connected as MCP servers", () => {
 
   it("picks the actor's connected T3 Code server, skipping others", async () => {
     const rows = [
+      server("other-user", { userId: "user-2" }),
+      server("other-space", { spaceId: "space-2" }),
       server("other-tool", { name: "Docs" }),
       server("no-token", { token: undefined }),
       server("disabled", { enabled: false }),
@@ -329,7 +360,7 @@ describe("T3 Code environments connected as MCP servers", () => {
       server("lapsed", { expiresAt: Date.now() - 1000 }),
       server("base-url", { endpoint: "https://base-url.example.test/" }),
       // A launch this close to expiry would be refused as expired before it could start.
-      server("lapsing", { expiresAt: Date.now() + 30_000 }),
+      server("lapsing", { expiresAt: Date.now() + 30000 }),
     ];
     rows.find((row) => row.id === "base-url")!.resource = "https://base-url.example.test/mcp";
     const { prisma, oauth, transport } = fakes(rows);
@@ -339,7 +370,7 @@ describe("T3 Code environments connected as MCP servers", () => {
     expect((await connections.forKey("mcp:lapsed", actor))!.baseUrl).toBe(
       rows.find((row) => row.id === "lapsed")!.endpoint,
     );
-    rows.push(server("t3", { expiresAt: Date.now() + 5 * 60_000 }));
+    rows.push(server("t3", { expiresAt: Date.now() + 5 * 60000 }));
     expect((await connections.forActor(actor))!.key).toBe("mcp:t3");
   });
 
@@ -367,7 +398,7 @@ describe("T3 Code environments connected as MCP servers", () => {
     }
   });
 
-  it("honors explicit allowlists even on an all-bots server", async () => {
+  it("requires an explicit assignment and every protocol tool in its allowlist", async () => {
     const row = server("t3", {
       assignments: [{ botId: "bot-1", allowAllTools: false, allowedTools: ["t3_thread_read"] }],
     });
@@ -375,7 +406,7 @@ describe("T3 Code environments connected as MCP servers", () => {
     const connections = new T3CodeConnections(f.prisma, f.oauth, f.transport);
     expect(await connections.forActor({ ...actor, botIds: ["bot-1"] })).toBeNull();
     expect(await connections.forKey("mcp:t3", { ...actor, botIds: ["bot-1"] })).toBeNull();
-    expect(await connections.forActor({ ...actor, botIds: ["bot-2"] })).not.toBeNull();
+    expect(await connections.forActor({ ...actor, botIds: ["bot-2"] })).toBeNull();
     row.assignments![0]!.allowAllTools = true;
     expect(await connections.forActor({ ...actor, botIds: ["bot-1"] })).not.toBeNull();
     row.assignments![0]!.allowAllTools = false;
@@ -391,9 +422,37 @@ describe("T3 Code environments connected as MCP servers", () => {
     expect(await connections.forActor({ ...actor, botIds: ["bot-1"] })).not.toBeNull();
   });
 
+  it("requires every selected bot to have access even when another bot has all tools", async () => {
+    const row = server("t3", {
+      assignments: [
+        { botId: "bot-1", allowAllTools: false, allowedTools: ["t3_thread_read"] },
+        { botId: "bot-2", allowAllTools: true, allowedTools: [] },
+      ],
+    });
+    const f = fakes([row]);
+    const connections = new T3CodeConnections(f.prisma, f.oauth, f.transport);
+    expect(await connections.forActor({ ...actor, botIds: ["bot-1"] })).toBeNull();
+    expect(await connections.forKey("mcp:t3", { ...actor, botIds: ["bot-1"] })).toBeNull();
+    expect(await connections.forActor({ ...actor, botIds: ["bot-2"] })).not.toBeNull();
+    expect(await connections.forActor({ ...actor, botIds: ["bot-1", "bot-2"] })).toBeNull();
+    expect(await connections.forKey("mcp:t3", { ...actor, botIds: ["bot-1", "bot-2"] })).toBeNull();
+    row.assignments![0]!.allowAllTools = true;
+    expect(await connections.forActor({ ...actor, botIds: ["bot-1", "bot-2"] })).not.toBeNull();
+    row.assignments![0]!.allowAllTools = false;
+    row.assignments![0]!.allowedTools = [
+      "t3_project_list",
+      "t3_thread_launch",
+      "t3_thread_read",
+      "t3_thread_send",
+      "t3_thread_interrupt",
+      "t3_queue",
+      "orchestrator_capabilities",
+    ];
+    expect(await connections.forActor({ ...actor, botIds: ["bot-1", "bot-2"] })).not.toBeNull();
+  });
+
   it("rechecks assignment revocation before launches and follow-ups without preventing cleanup", async () => {
     const row = server("t3", {
-      allBots: false,
       assignments: [{ botId: "bot-1", allowAllTools: true, allowedTools: [] }],
     });
     const f = fakes([row]);
@@ -437,11 +496,13 @@ describe("T3 Code environments connected as MCP servers", () => {
     { allowedBots: ["bot-1", "bot-2"] },
   ])("refuses cross-bot follow-ups with permissions $allowedBots", async ({ allowedBots }) => {
     const row = server("t3", {
-      allBots: false,
       assignments: allowedBots.map((botId) => ({ botId, allowAllTools: true, allowedTools: [] })),
     });
+
     const f = fakes([row]);
+
     const updateMany = vi.fn();
+
     const prisma = {
       ...f.prisma,
       cloudAgent: {
@@ -455,7 +516,9 @@ describe("T3 Code environments connected as MCP servers", () => {
         updateMany,
       },
     } as unknown as PrismaClient;
+
     const enqueue = vi.fn();
+
     const result = await executeCloudAgentTool(
       {
         prisma,
@@ -476,8 +539,11 @@ describe("T3 Code environments connected as MCP servers", () => {
       "cloud_agent_reply",
       { id: "agent", prompt: "Follow up" },
     );
+
     expect(result).toEqual({ error: "Unknown cloud agent." });
+
     expect(updateMany).not.toHaveBeenCalled();
+
     expect(enqueue).not.toHaveBeenCalled();
   });
 

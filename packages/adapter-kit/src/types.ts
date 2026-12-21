@@ -24,6 +24,7 @@ export interface AdapterContext {
   runId?: string;
   /** Opaque fence for releasing a graphical screen without tearing down its replacement. */
   screenLeaseId?: string;
+  screenApplication?: string;
   /** Retain a completed run's screen for reuse by this bot. */
   keepScreenWarm?: boolean;
   /** When releasing a screen after cancel, also stop orphaned browser work on that screen. */
@@ -470,6 +471,7 @@ export interface MemoryCommitRequest {
 }
 
 export interface MemoryRemoveRequest {
+  expectedRevision?: number;
   /** When set, only this exact document is removed, never a newer one at the same path. */
   id?: string;
   scope: "bot" | "user";
@@ -701,9 +703,12 @@ export type AgentContextStrategy = "current" | "retrieval" | "snapshots" | "cach
 export const DEFAULT_CONTEXT_STRATEGY: AgentContextStrategy = "retrieval";
 
 export interface AgentRunRequest {
+  backgroundHelpersAllowed?: boolean;
   /** Awaited producer-side accounting, independent of event-consumer cancellation. */
   onUsage?: (event: Extract<AgentRuntimeEvent, { type: "usage" }>) => void | Promise<void>;
   contextStrategy?: AgentContextStrategy;
+  /** Assembly already selected recent owner turns and routine results for this history. */
+  recentRoutineHistory?: boolean;
   /**
    * MCP servers that must return tool results whole. Direct tools match `slugs`
    * (`mcp__<slug>__<tool>`); catalog calls match `ids` (`<server id>:<tool>`).
@@ -769,7 +774,12 @@ export interface AgentRunRequest {
   ) => Promise<AgentRunModel>;
   /** Persist the selected backup against the active run lease before requesting it. */
   /** `computerMode` is set when the switch enters computer mode rather than changing the run's model. */
-  onModelChange?: (provider: string, modelId: string, computerMode?: boolean) => Promise<void>;
+  onModelChange?: (
+    provider: string,
+    modelId: string,
+    computerMode?: boolean,
+    connectionId?: string,
+  ) => Promise<void>;
   /** Resolve an explicitly requested helper model within the active user and space scope. */
   resolveModel?: (provider: string, modelId: string) => Promise<AgentRunModel>;
   resumeFromCheckpoint?: string;
@@ -1064,6 +1074,7 @@ export interface BackgroundJobPayloads {
   "run.continue": { runId: string };
   "page.revise": { requestId: string };
   "routine.wakeup": { routineId: string; scheduledFor: string };
+  "coach.follow-up": { botId: string; recordId: string; revision: number };
   /** Run a failed routine run once more; the payload names the failed run. */
   "routine.retry": { runId: string };
   "computer.sleep": { computerId: string };
@@ -1321,6 +1332,7 @@ export interface NotificationMessage {
    */
   sender?: { botId: string; name: string; avatar?: string; avatarLarge?: string };
   kind: ChatAlert["kind"];
+  scheduled?: boolean;
   title: string;
   body: string;
   botId: string;
@@ -1774,6 +1786,8 @@ export type PageBrowserCommand =
     };
 
 export type PageBrowserResult = Partial<BrowserSnapshotResult & BrowserActResult> & {
+  /** Only helpers enforcing saved login field restrictions advertise this on snapshots. */
+  protectedLoginFields?: boolean;
   ok: boolean;
   /** A purchase check: the page's host, and what the purchase is as the page shows it. */
   site?: string;
@@ -1931,6 +1945,8 @@ export interface BillingPlanPayment {
   createdAt: Date;
   /** Every payment on it refunded in full, or lost to a dispute. */
   reversed: boolean;
+  /** A partial or unallocated adjustment prevents reporting an exact net total. */
+  reconciliationRequired?: boolean;
 }
 
 export interface BillingInvoiceRefund {

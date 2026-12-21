@@ -1,15 +1,25 @@
-import type { PageSummary } from "@rakazo/contracts";
+import type { PageSummary, RpcOutput } from "@rakazo/contracts";
+
 import { PAGE_LIST_MAX_LIMIT } from "@rakazo/contracts";
+
 import { uniquePages } from "@rakazo/core";
+
 import { useFocusEffect } from "expo-router";
+
 import { useCallback, useEffect, useRef, useState } from "react";
+
 import { rpc } from "../api/api";
 
 const PAGE_SIZE = 5;
 
 type PagedPages =
-  | { status: "loading" }
-  | { status: "error"; error: unknown }
+  | {
+      status: "loading";
+    }
+  | {
+      status: "error";
+      error: unknown;
+    }
   | {
       status: "ready";
       items: PageSummary[];
@@ -50,7 +60,7 @@ export function usePagedPages(owner: { botId?: string; groupId?: string }) {
     const owner = botId ? `bot:${botId}` : `group:${groupId}`;
     if (shown.current.owner !== owner) shown.current = { owner, count: 0 };
     const limit = Math.min(Math.max(shown.current.count, PAGE_SIZE), PAGE_LIST_MAX_LIMIT);
-    void rpc("pages/list", input(undefined, limit)).then(
+    void rpc<RpcOutput<"pages/list">>("pages/list", input(undefined, limit)).then(
       (result) => {
         if (started === generation.current)
           setListed({ status: "ready", ...result, generation: started, paginationFailed: false });
@@ -73,7 +83,10 @@ export function usePagedPages(owner: { botId?: string; groupId?: string }) {
     const started = generation.current;
     try {
       // Only the request's failure is reported as one; a failure from before a reload is dropped.
-      const result = await rpc("pages/list", input(listed.nextCursor)).catch(() => null);
+      const result = await rpc<RpcOutput<"pages/list">>(
+        "pages/list",
+        input(listed.nextCursor),
+      ).catch(() => null);
       if (started !== generation.current) return;
       setListed((current) => {
         if (current.status !== "ready" || current.generation !== started) return current;

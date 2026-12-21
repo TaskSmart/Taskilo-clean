@@ -106,15 +106,16 @@ let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => { input += chunk; });
 process.stdin.on('end', () => {
-  const { argv, env } = JSON.parse(input);
-  const child = spawn(argv[0], argv.slice(1), { env, shell: false, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true });
+  const { executable, args, env } = JSON.parse(input);
+  const child = spawn(executable, args, { env, shell: false, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true });
   child.on('error', (error) => { console.error(error.message); process.exitCode = 1; });
   child.on('exit', (code) => { process.exitCode = code ?? 1; });
 });
 `;
 
 export function spawnOwnedCommand(
-  argv: string[],
+  executable: string,
+  args: string[],
   cwd: string,
   env: NodeJS.ProcessEnv,
 ): {
@@ -123,8 +124,8 @@ export function spawnOwnedCommand(
 } {
   const windows = process.platform === "win32";
   const child = spawn(
-    windows ? process.execPath : argv[0]!,
-    windows ? ["-e", WINDOWS_COMMAND_WRAPPER] : argv.slice(1),
+    windows ? process.execPath : executable,
+    windows ? ["-e", WINDOWS_COMMAND_WRAPPER] : args,
     {
       cwd,
       env: windows ? { ...env, ELECTRON_RUN_AS_NODE: "1" } : env,
@@ -166,6 +167,6 @@ export function spawnOwnedCommand(
     throw error;
   }
   child.stdin.on("error", () => undefined);
-  if (windows) child.stdin.end(JSON.stringify({ argv, env }));
+  if (windows) child.stdin.end(JSON.stringify({ executable, args, env }));
   return { child, tree };
 }

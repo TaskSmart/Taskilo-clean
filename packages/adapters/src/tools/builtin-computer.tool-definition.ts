@@ -1,6 +1,13 @@
 import type { ConnectorTool } from "@rakazo/adapter-kit";
-import { PURCHASE_CARD_FIELDS } from "@rakazo/contracts";
+import { PURCHASE_CARD_FIELDS, UserComputerAppSchema } from "@rakazo/contracts";
 import { BROWSER_ACT_KINDS } from "../browser/browser-tools.js";
+
+const userComputerApp = {
+  type: "string",
+  minLength: 1,
+  maxLength: UserComputerAppSchema.maxLength,
+  description: "The installed app’s bundle identifier, such as com.apple.TextEdit.",
+} as const;
 
 export const READ_FILE_MAX_BYTES = 250_000;
 export const READ_FILE_MAX_KB = READ_FILE_MAX_BYTES / 1000;
@@ -281,7 +288,7 @@ export const computerTools: ConnectorTool[] = [
           maxLength: 64,
           description: "Id from user_computer_list. Omit to use the bound computer.",
         },
-        app: { type: "string", minLength: 1, maxLength: 200 },
+        app: userComputerApp,
         query: { type: "string", maxLength: 200 },
       },
       required: ["app"],
@@ -300,7 +307,7 @@ export const computerTools: ConnectorTool[] = [
           maxLength: 64,
           description: "Id from user_computer_list. Omit to use the bound computer.",
         },
-        app: { type: "string", minLength: 1, maxLength: 200 },
+        app: userComputerApp,
         actions: {
           type: "array",
           minItems: 1,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+
 import {
   approvalActionName,
   approvalDetailLength,
@@ -23,7 +24,6 @@ describe("buildApprovalAskBlock", () => {
       { to: "person@example.test", body: "token-secret" },
       ["token-secret"],
     );
-
     expect(block).toMatchObject({
       kind: "ask",
       approvalEffectId: "effect-1",
@@ -130,7 +130,6 @@ describe("buildApprovalAskBlock", () => {
       [],
       { onceOnly: true },
     );
-
     expect(block).toMatchObject({
       kind: "ask",
       text: "Allow Schedule create?",
@@ -145,14 +144,13 @@ describe("buildApprovalAskBlock", () => {
     const block = buildApprovalAskBlock(
       "effect-1",
       "destination.write",
-      { title: "t".repeat(1_000), body: "b".repeat(10_000) },
+      { title: "t".repeat(1000), body: "b".repeat(10000) },
       [],
     );
-
     expect(block.kind).toBe("ask");
     if (block.kind !== "ask") throw new Error("expected ask block");
     expect(block.text.length).toBeLessThanOrEqual(501);
-    expect(block.detail?.length).toBeLessThanOrEqual(4_001);
+    expect(block.detail?.length).toBeLessThanOrEqual(4001);
   });
 
   it("includes an optional review reason as the first detail line", () => {
@@ -163,11 +161,27 @@ describe("buildApprovalAskBlock", () => {
       [],
       { reviewReason: "Sends email outside the draft-only task." },
     );
-
     expect(block.kind).toBe("ask");
     if (block.kind !== "ask") throw new Error("expected ask block");
     expect(block.detail?.startsWith("Sends email outside the draft-only task.")).toBe(true);
     expect(block.detail).toContain("To: person@example.test");
+  });
+
+  it("keeps the approval scope when automatic review is unavailable", () => {
+    expect(
+      buildApprovalAskBlock(
+        "effect-1",
+        "gmail_send_email",
+        { to: "person@example.test", subject: "Hi" },
+        [],
+        { reviewReason: "Checker failed.", reviewUnavailable: true },
+      ),
+    ).toMatchObject({
+      kind: "ask",
+      approvalReviewUnavailable: true,
+      detail: "To: person@example.test\nSubject: Hi",
+      status: "pending",
+    });
   });
 
   it("uses a one-time create or cancel choice for a new security boundary", () => {
@@ -177,7 +191,6 @@ describe("buildApprovalAskBlock", () => {
       { name: "Customer support" },
       [],
     );
-
     expect(block).toMatchObject({
       kind: "ask",
       text: "Create space “Customer support”?",
@@ -236,6 +249,48 @@ it("redacts known secrets in instruction approval details and editable metadata"
   expect(JSON.stringify(block)).not.toContain("fake-token");
 });
 
+describe("paired-computer approval cards", () => {
+  it("shows the exact redacted shell request and the separate Space choice", () => {
+    const block = buildApprovalAskBlock(
+      "effect",
+      "user_computer_shell",
+      { command: "printf fixture-secret", cwd: "~/Documents" },
+      ["fixture-secret"],
+    );
+    expect(block).toMatchObject({
+      kind: "ask",
+      text: "Run on your computer?",
+      detail: "cd ~/Documents\nprintf [redacted]",
+      detailFormat: "code",
+      actions: [
+        { id: "allow", label: "Allow once" },
+        { id: "always", label: "Allow in this space" },
+        { id: "deny", label: "Deny" },
+      ],
+    });
+    expect(JSON.stringify(block)).not.toContain("fixture-secret");
+    expect(JSON.stringify(block)).toContain("~/Documents");
+  });
+  it.each(["user_computer_observe", "user_computer_act"])(
+    "names the app for %s and omits captured content",
+    (name) => {
+      const block = buildApprovalAskBlock(
+        "effect",
+        name,
+        { app: "com.apple.Safari", actions: [{ text: "private clipboard" }] },
+        [],
+      );
+      expect(block).toMatchObject({
+        kind: "ask",
+        text: "Use com.apple.Safari on your computer?",
+        detail: "action",
+        detailFormat: "code",
+      });
+      expect(JSON.stringify(block)).not.toContain("private clipboard");
+    },
+  );
+});
+
 describe("bot management approval cards", () => {
   it.each([
     "create_group",
@@ -264,9 +319,12 @@ describe("bot management approval cards", () => {
       detailFormat: toolName === "set_child_instructions" ? "code" : "text",
       status: "pending",
       actions:
-        toolName === "set_child_instructions"
+        toolName === "set_child_instructions" || toolName === "set_child_bot_model"
           ? [
-              { id: "allow", label: "Apply now" },
+              {
+                id: "allow",
+                label: toolName === "set_child_instructions" ? "Apply now" : "Allow once",
+              },
               { id: "deny", label: "Deny" },
             ]
           : [
@@ -276,9 +334,8 @@ describe("bot management approval cards", () => {
             ],
     });
   });
-
   it("shows the longest allowed instructions whole on the instruction card", () => {
-    const instructions = "i".repeat(20_000);
+    const instructions = "i".repeat(20000);
     const lines = ["Old length: 0 characters", "New length: 20000 characters", "", instructions];
     const block = buildApprovalAskBlock("effect-1", "set_child_instructions", {}, [], {
       summary: { title: "Replace the instructions of Scout?", lines },
@@ -290,7 +347,6 @@ describe("bot management approval cards", () => {
       lines.join("\n").length,
     );
   });
-
   it("carries a payment's receipt with secrets redacted", () => {
     const block = buildApprovalAskBlock("effect-1", "browser_act", {}, ["fake-token"], {
       summary: {
@@ -314,7 +370,6 @@ describe("bot management approval cards", () => {
     });
     expect(block.detail).toBe("Socks: $9.00");
   });
-
   it("shows a redacted review reason in both versions of the routine card", () => {
     const secret = "fake-review-token";
     const changes = [{ field: "active", before: true, after: false }] as const;
@@ -335,7 +390,6 @@ describe("bot management approval cards", () => {
       "Outside content included [redacted]\nStatus: Paused\nPreviously: Active",
     );
   });
-
   it("never offers always allow on a tool that needs explicit approval", () => {
     const block = buildApprovalAskBlock(
       "effect-1",
@@ -409,7 +463,6 @@ describe("approval card arguments", () => {
     if (block.kind !== "ask") throw new Error("expected ask block");
     return block.detail ?? "";
   };
-
   it.each([
     [
       "GMAIL_SEND_EMAIL",
@@ -440,10 +493,9 @@ describe("approval card arguments", () => {
   ])("shows where %s sends", (toolName, args, line) => {
     expect(detailOf(toolName, args).split("\n")).toContain(line);
   });
-
   it("puts every destination above long text, so none sits below a long body", () => {
     const detail = detailOf("GMAIL_SEND_EMAIL", {
-      body: "b".repeat(5_000),
+      body: "b".repeat(5000),
       to: "a@example.test",
       bcc: "hidden@example.test",
     });
@@ -451,24 +503,22 @@ describe("approval card arguments", () => {
       "To: a@example.test",
       "Bcc: hidden@example.test",
     ]);
-    expect(detail.length).toBeLessThanOrEqual(4_001);
+    expect(detail.length).toBeLessThanOrEqual(4001);
   });
-
   it("puts long recipient lists above long text", () => {
     const recipients = Array.from({ length: 40 }, (_, index) => ({
       email: `r${index}@example.test`,
     }));
-    const detail = detailOf("SEND_CAMPAIGN", { body: "b".repeat(5_000), recipients });
+    const detail = detailOf("SEND_CAMPAIGN", { body: "b".repeat(5000), recipients });
     expect(detail.startsWith("Recipients: [")).toBe(true);
   });
-
   it("shows a later batched action's destination above an earlier action's long text", () => {
     const block = buildApprovalAskBlock(
       "effect-1",
       "MULTI_EXECUTE",
       {
         tools: [
-          { tool_slug: "DRAFT_POST", arguments: { body: "b".repeat(5_000) } },
+          { tool_slug: "DRAFT_POST", arguments: { body: "b".repeat(5000) } },
           { tool_slug: "GMAIL_SEND_EMAIL", arguments: { to_email: "g@example.test" } },
         ],
       },
@@ -482,7 +532,6 @@ describe("approval card arguments", () => {
       "To email: g@example.test",
     ]);
   });
-
   it("redacts a secret inside a nested argument even when encoding escapes it", () => {
     const secret = 'p"ss\\word';
     const block = buildApprovalAskBlock(
@@ -495,7 +544,6 @@ describe("approval card arguments", () => {
     expect(block.detail).not.toContain("ss");
     expect(block.detail).toContain("To: h@example.test");
   });
-
   it("shows each batched action's destinations", () => {
     const block = buildApprovalAskBlock(
       "effect-1",
@@ -507,7 +555,6 @@ describe("approval card arguments", () => {
     if (block.kind !== "ask") throw new Error("expected ask block");
     expect(block.detail?.split("\n")).toContain("To email: f@example.test");
   });
-
   it.each([
     ["GMAIL_FETCH_EMAILS", "Gmail fetch emails"],
     ["web_fetch", "Web fetch"],
@@ -516,7 +563,6 @@ describe("approval card arguments", () => {
   ])("reads the tool name %s as words", (name, words) => {
     expect(readableToolName(name)).toBe(words);
   });
-
   it("names a repeated batch action once, in words, with how often it runs", () => {
     const query = { query: "verification code newer_than:30d", max_results: 50, verbose: false };
     const entry = { tool_slug: "GMAIL_FETCH_EMAILS", arguments: query };
@@ -533,7 +579,6 @@ describe("approval card arguments", () => {
         "Gmail fetch emails ×2\nQuery: verification code newer_than:30d\nMax results: 50\nVerbose: No",
     });
   });
-
   it("keeps distinct and separated batch entries apart, in order", () => {
     const entry = (slug: string) => ({ tool_slug: slug, arguments: { id: "1" } });
     const block = buildApprovalAskBlock(
@@ -555,7 +600,6 @@ describe("approval card arguments", () => {
       "ID: 1",
     ]);
   });
-
   it("keeps the unknown-action heading on a lone unnamed batch entry", () => {
     const block = buildApprovalAskBlock(
       "effect-1",
@@ -567,7 +611,6 @@ describe("approval card arguments", () => {
     if (block.kind !== "ask") throw new Error("expected ask block");
     expect(block.detail?.split("\n")).toEqual(["…", "ID: 1"]);
   });
-
   it("keeps entries apart when their unreadable arguments differ", () => {
     const block = buildApprovalAskBlock(
       "effect-1",
@@ -584,7 +627,6 @@ describe("approval card arguments", () => {
     if (block.kind !== "ask") throw new Error("expected ask block");
     expect(block.detail?.split("\n")).toEqual(["Send note", "Send note"]);
   });
-
   it("redacts a secret in a tool name or argument key before rewording it", () => {
     const secret = "SECRET_TOKEN";
     const block = buildApprovalAskBlock("effect-1", `mcp__x__${secret}`, { [secret]: "value" }, [
@@ -594,7 +636,6 @@ describe("approval card arguments", () => {
     expect(text).not.toContain("secret token");
     expect(text).not.toContain("secret_token");
   });
-
   it("still shows a fetch URL when a secret matches an argument name", () => {
     const block = buildApprovalAskBlock(
       "effect-1",
@@ -605,7 +646,6 @@ describe("approval card arguments", () => {
     if (block.kind !== "ask") throw new Error("expected ask block");
     expect(block.detail).toContain("example.test/page");
   });
-
   it("names a batch call's actions, not the batch tool, in its alert", () => {
     const batch = { items: "tools", action: "tool_slug", arguments: "arguments" };
     const args = {

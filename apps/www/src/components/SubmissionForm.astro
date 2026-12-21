@@ -1,0 +1,60 @@
+---
+import { INTEGRATION_CLAIMS_URL, PLUGIN_SUBMISSIONS_URL } from "../site";
+
+export interface SubmissionField {
+  name: string;
+  label: string;
+  placeholder?: string;
+  type?: "text" | "email" | "url" | "textarea";
+  required?: boolean;
+  maxLength?: number;
+}
+interface Props {
+  fields: SubmissionField[];
+  claim?: { slug: string; name: string };
+  submitLabel: string;
+}
+const { fields, claim, submitLabel } = Astro.props;
+const endpoint = claim ? INTEGRATION_CLAIMS_URL : PLUGIN_SUBMISSIONS_URL;
+if (endpoint) {
+  if (!Astro.csp) throw new Error("Submission pages require Content Security Policy");
+  Astro.csp.insertDirective(`connect-src ${endpoint.origin}`);
+  Astro.csp.insertDirective(`form-action ${endpoint.origin}`);
+}
+const prefix = claim ? `claim-${claim.slug}` : "plugin";
+---
+{endpoint ? <section class="submission">
+  <form action={endpoint.href} method="post" novalidate data-submission={claim ? "claim" : "plugin"}>
+    {claim && <><input type="hidden" name="claim" value={claim.slug} /><input type="hidden" name="name" value={claim.name} /></>}
+    {fields.map((field) => <div class="field">
+      <label for={`${prefix}-${field.name}`}>{field.label}{field.required && <span aria-hidden="true"> *</span>}</label>
+      {field.type === "textarea" ?
+        <textarea id={`${prefix}-${field.name}`} name={field.name} required={field.required} placeholder={field.placeholder} maxlength={field.maxLength} rows="4" aria-describedby={`${prefix}-${field.name}-error`} /> :
+        <input id={`${prefix}-${field.name}`} name={field.name} type={field.type === "email" ? "email" : "text"} inputmode={field.type === "url" ? "url" : undefined} required={field.required} placeholder={field.placeholder} maxlength={field.maxLength ?? 2048} autocomplete={field.type === "email" ? "email" : "off"} aria-describedby={`${prefix}-${field.name}-error`} />}
+      <small id={`${prefix}-${field.name}-error`} data-field-error></small>
+    </div>)}
+    {!claim && <div class="field"><label class="confirm"><input id={`${prefix}-tested`} name="tested" type="checkbox" required aria-describedby={`${prefix}-tested-error`} /> I've tested this plugin in Taskilo and it works.</label><small id={`${prefix}-tested-error`} data-field-error></small></div>}
+    <p role="alert" data-summary></p>
+    <button type="submit">{submitLabel}</button>
+    <noscript>Enable JavaScript to submit this form.</noscript>
+  </form>
+  <p data-done hidden tabindex="-1" role="status">{claim ? "Check your email to confirm your claim. The link expires after 24 hours." : "Thanks! Your plugin is awaiting review. We'll email you with the result."}</p>
+</section> : <p>Submissions aren’t open yet.</p>}
+<script>
+  import { mountSubmissionForms } from "../submission-form";
+  mountSubmissionForms();
+  document.addEventListener("astro:page-load", () => mountSubmissionForms());
+</script>
+<style>
+  .submission { max-width: 42rem; margin: 2rem 0; }
+  form { display: grid; gap: 1rem; }
+  .field { display: grid; gap: .4rem; }
+  label { font-weight: 600; }
+  input:not([type=checkbox]), textarea { width: 100%; box-sizing: border-box; padding: .8rem; border: 1px solid currentColor; border-radius: .5rem; color: inherit; background: transparent; font: inherit; }
+  [aria-invalid=true], small, [data-summary] { color: #bb3434; }
+  small:empty, [data-summary]:empty { display: none; }
+  .confirm { display: flex; align-items: start; gap: .6rem; }
+  button { justify-self: start; padding: .8rem 1.2rem; border-radius: .5rem; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: wait; }
+  [hidden] { display: none !important; }
+</style>

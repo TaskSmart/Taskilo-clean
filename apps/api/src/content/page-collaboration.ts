@@ -21,7 +21,7 @@ import {
   signalPageUsers,
   verifiedPageAccount,
 } from "@rakazo/db";
-import { readPageImage } from "./pages.js";
+import { OwnerOnlyPageError, readPageImage } from "./pages.js";
 
 const LIST_SIZE = 40;
 const MAX_GRANTS = 50;
@@ -37,6 +37,7 @@ const grantWhere = (userId: string): Prisma.PageGrantWhereInput => ({
 
 const reviewWhere = (userId: string): Prisma.PageWhereInput => ({
   visibility: "people",
+  ownerOnly: false,
   grants: { some: grantWhere(userId) },
 });
 
@@ -46,6 +47,7 @@ async function reviewAccess(db: Db, actor: Actor, pageId: string, ownerOnly = fa
   const page = await db.page.findFirst({
     where: { id: pageId, OR: ownerOnly ? [owner] : [owner, reviewWhere(userId)] },
     select: {
+      ownerOnly: true,
       id: true,
       userId: true,
       spaceId: true,
@@ -201,6 +203,7 @@ export async function grantPage(
     actor,
     pageId,
     async (tx, { page }) => {
+      if (page.ownerOnly) throw new OwnerOnlyPageError();
       if (page.visibility !== "people")
         throw new ClientError("CONFLICT", "Choose Specific people before adding someone");
       const recipientEmail = email.toLowerCase();

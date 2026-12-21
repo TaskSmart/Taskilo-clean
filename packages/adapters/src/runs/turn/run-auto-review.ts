@@ -12,6 +12,7 @@ import { CheckerConnectionUnavailableError } from "../../approvals/auto-review-f
 import { DecisionAutoReviewProvider } from "../../approvals/decision-auto-review.js";
 import { decisionModel } from "../../approvals/decision-models.js";
 import { operatorReviewObserver } from "../../approvals/operator-review-usage.js";
+import { resolveDeploymentModel } from "../../models/deployment-model.js";
 import { DataRetentionRefusedError } from "../../models/endpoints/data-retention.js";
 import {
   findConnectedModelCredential,
@@ -65,8 +66,19 @@ export async function autoReviewCheckerProvider(
     hosted &&
     Boolean(decisionModel(checker.provider, checker.model)) &&
     isAutoReviewCheckerConfigured({ checker });
+  const deployment = resolveDeploymentModel();
+  const useDeploymentConnection =
+    deploymentChoice &&
+    Boolean(deps.deploymentModelKey?.trim()) &&
+    checker.provider === deployment.provider &&
+    checker.model === deployment.model &&
+    !(await modelCreditBillingEnabled(deps));
   const reviewCredential =
-    checker.creditOfferingId || included || kind === "jev" || kind === "scripted"
+    checker.creditOfferingId ||
+    included ||
+    useDeploymentConnection ||
+    kind === "jev" ||
+    kind === "scripted"
       ? null
       : await findConnectedModelCredential(
           deps.prisma,

@@ -16,10 +16,11 @@ dbTests("operator computer allowance command", { timeout: 120_000 }, () => {
     await db.prisma.$disconnect();
     await db.pool.end();
   });
-  const command = (...args: string[]) =>
+  const commandWithEnv = (env: NodeJS.ProcessEnv, ...args: string[]) =>
     run(process.execPath, ["--import", "tsx", "apps/api/src/cli/computer-allowance.ts", ...args], {
-      env: process.env,
+      env: { ...process.env, ...env },
     });
+  const command = (...args: string[]) => commandWithEnv({}, ...args);
 
   it("adds extra dollars to the organization's current allowance", async () => {
     const prisma = asSystem(db.prisma);
@@ -45,6 +46,23 @@ dbTests("operator computer allowance command", { timeout: 120_000 }, () => {
       if (settings)
         await prisma.deploymentSettings.update({ where: { id: "default" }, data: settings });
       else await prisma.deploymentSettings.delete({ where: { id: "default" } });
+    }
+  });
+
+  it("grants and reports 100 Standard hours in operator mode", async () => {
+    const prisma = asSystem(db.prisma);
+    const organizationId = randomUUID();
+    await prisma.organization.create({
+      data: { id: organizationId, name: "Fixture", slug: organizationId, createdAt: new Date() },
+    });
+    const env = { COMPUTER_ALLOWANCE_MODE: "operator" };
+    try {
+      await commandWithEnv(env, "grant-hours", organizationId, "100");
+      const { stdout } = await commandWithEnv(env, "status", organizationId);
+      expect(stdout).toContain("Standard-hour equivalents: 100\n");
+      expect(stdout).toContain("Resets: no scheduled reset");
+    } finally {
+      await prisma.organization.delete({ where: { id: organizationId } });
     }
   });
 
