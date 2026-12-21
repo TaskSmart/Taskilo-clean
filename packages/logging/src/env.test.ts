@@ -22,4 +22,8 @@ describe("resolveLogEnv", () => {
       format: "pretty",
     });
   });
+
+  it("defaults to info when the configured name is inherited", () => {
+    expect(resolveLogEnv({ LOG_LEVEL: "constructor" }).level).toBe("info");
+  });
 });
