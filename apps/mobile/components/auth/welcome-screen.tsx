@@ -183,6 +183,7 @@ function AuthMark({ welcome, onMarkLayout }: { welcome: boolean } & LaunchTarget
 
 export function WelcomeScreen({ disabled, onSignIn }: { disabled: boolean; onSignIn: () => void }) {
   const { t } = useLingui();
+  const { fontScale } = useWindowDimensions();
   const tokens = webTokensForAppearance(useResolvedAppearance());
   return (
     <>
@@ -202,14 +203,14 @@ export function WelcomeScreen({ disabled, onSignIn }: { disabled: boolean; onSig
           {t`Welcome to Taskilo`}
         </Text>
         <Text
+          numberOfLines={fontScale > 1 ? undefined : 1}
+          adjustsFontSizeToFit={fontScale <= 1}
+          minimumFontScale={0.8}
           style={{
             ...typeScale.body,
-            alignSelf: "center",
+            alignSelf: "stretch",
             textAlign: "center",
             color: tokens.mutedForeground,
-            maxWidth: 230,
-            fontSize: 18,
-            lineHeight: 24,
             fontWeight: "400",
           }}
         >
