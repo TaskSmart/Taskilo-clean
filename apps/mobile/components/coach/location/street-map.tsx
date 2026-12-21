@@ -1,5 +1,10 @@
 import { useLingui } from "@lingui/react/macro";
-import type { CoachCoordinates, CoachMapResult, CoachRoutePoint } from "@rakazo/contracts";
+import type {
+  CoachCoordinates,
+  CoachMapPlace,
+  CoachMapResult,
+  CoachRoutePoint,
+} from "@rakazo/contracts";
 import { coachRouteSegments } from "@rakazo/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
@@ -10,7 +15,12 @@ import { MapTools } from "../running/map-tools";
 
 type Props = { width: number; height: number } & (
   | { points: readonly CoachRoutePoint[]; live: boolean }
-  | { origin: CoachCoordinates; result: CoachMapResult }
+  | {
+      origin: CoachCoordinates;
+      result: CoachMapResult;
+      originTitle?: string;
+      onPlacePress?: (place: CoachMapPlace) => void;
+    }
 );
 export default function StreetMap(props: Props) {
   const { t } = useLingui();
@@ -34,8 +44,8 @@ export default function StreetMap(props: Props) {
           ...(result?.route?.points ?? []),
           ...(result?.places.map((p) => p.point) ?? []),
         ],
-        props.width,
-        props.height,
+        result ? Math.max(1, props.width - 32) : props.width,
+        result ? Math.max(1, props.height - 40) : props.height,
         false,
       ),
     [track, pin, result, props.width, props.height],
@@ -78,7 +88,14 @@ export default function StreetMap(props: Props) {
       >
         <Marker
           coordinate={{ latitude: pin.latitude, longitude: pin.longitude }}
-          title={track && !live ? t`End` : t`Your position`}
+          pinColor={result?.route && result.places.length ? tokens.brand : undefined}
+          title={
+            "origin" in props
+              ? (props.originTitle ?? t`Your position`)
+              : live
+                ? t`Your position`
+                : t`End`
+          }
         />
         {result?.places.map((place) => (
           <Marker
@@ -86,6 +103,11 @@ export default function StreetMap(props: Props) {
             title={place.name}
             description={place.address}
             coordinate={place.point}
+            onPress={
+              "origin" in props && props.onPlacePress
+                ? () => props.onPlacePress?.(place)
+                : undefined
+            }
           />
         ))}
         {lines.map((line) =>

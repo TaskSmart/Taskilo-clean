@@ -13,6 +13,10 @@ export const showCoachSummary: ToolHandler = async (ctx, call) => {
   const { view, date, map } = input.data;
   if ((view === "map") !== Boolean(map))
     return call.finish({ error: "Provide a map request only for map view." });
+  if (map?.intent === "search" && !map.query)
+    return call.finish({ error: "Provide a place or category to search for." });
+  if (map?.intent === "directions" && Boolean(map.query) === Boolean(map.placeNumber))
+    return call.finish({ error: "Provide one destination name, address, or result number." });
   const block: CoachSummaryBlock = { kind: "coach_summary", date, view, ...(map ? { map } : {}) };
   const segments = ctx.state.reply.messageSegments;
   if (
@@ -22,7 +26,10 @@ export const showCoachSummary: ToolHandler = async (ctx, call) => {
         segment.view === block.view &&
         segment.date === block.date &&
         segment.map?.intent === map?.intent &&
-        segment.map?.kilometers === map?.kilometers,
+        segment.map?.kilometers === map?.kilometers &&
+        segment.map?.query === map?.query &&
+        segment.map?.startingPoint === map?.startingPoint &&
+        segment.map?.placeNumber === map?.placeNumber,
     )
   ) {
     segments.push(block);

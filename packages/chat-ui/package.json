@@ -4,6 +4,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
+    "./coach-map-session": "./src/coach-map-session.tsx",
     "./hooks": "./src/hooks.ts",
     "./mermaid": "./src/mermaid.ts",
     "./model-discovery": "./src/use-compatible-model-discovery.ts",

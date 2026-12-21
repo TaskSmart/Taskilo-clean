@@ -73,6 +73,81 @@ it("handles a manual starting point without requiring GPS", async () => {
   );
   expect(result).toMatchObject({ origin, address: "Example Place" });
 });
+const museum = {
+  id: "museum-test",
+  location: { latitude: 10.04, longitude: 20.02 },
+  displayName: { text: "City Museum" },
+};
+it("asks the user to choose between destination matches before requesting a route", async () => {
+  const api = vi.fn().mockResolvedValue(
+    Response.json({
+      places: [museum, { ...museum, id: "other-test", formattedAddress: "Other Street" }],
+    }),
+  );
+  const result = await googleMapLookup(
+    { origin, request: { intent: "directions", query: "City Museum" } },
+    "example",
+    api,
+  );
+  expect(result.status).toBe("choose_destination");
+  expect(result.places.map(({ id }) => id)).toEqual(["museum-test", "other-test"]);
+  expect(api).toHaveBeenCalledTimes(1);
+});
+it("asks the user to choose an ambiguous starting point before routing", async () => {
+  const api = vi.fn().mockResolvedValue(
+    Response.json({
+      places: [museum, { ...museum, id: "other-test", formattedAddress: "Other Street" }],
+    }),
+  );
+  const result = await googleMapLookup(
+    { origin: "City Museum", request: { intent: "directions", query: "Central Station" } },
+    "example",
+    api,
+  );
+  expect(result.status).toBe("choose_origin");
+  expect(result.origin).toBeUndefined();
+  expect(result.places.map(({ id }) => id)).toEqual(["museum-test", "other-test"]);
+  expect(api).toHaveBeenCalledTimes(1);
+});
+it("requests a walking route to the selected place ID and returns its time and steps", async () => {
+  const api = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(museum))
+    .mockResolvedValueOnce(
+      Response.json({
+        routes: [
+          {
+            distanceMeters: 1400,
+            duration: "1020s",
+            polyline: {
+              geoJsonLinestring: {
+                coordinates: [
+                  [20, 10],
+                  [20.02, 10.04],
+                ],
+              },
+            },
+            legs: [{ steps: [{ navigationInstruction: { instructions: "Turn left." } }, {}] }],
+          },
+        ],
+      }),
+    );
+  const result = await googleMapLookup(
+    { origin, request: { intent: "directions" }, selectedPlaceId: museum.id },
+    "example",
+    api,
+  );
+  expect(JSON.parse(api.mock.calls[1]?.[1].body)).toMatchObject({
+    origin: { location: { latLng: origin } },
+    destination: { placeId: museum.id },
+    travelMode: "WALK",
+  });
+  expect(result).toMatchObject({
+    status: "ready",
+    places: [{ id: museum.id, name: "City Museum" }],
+    route: { seconds: 1020, meters: 1400, steps: ["Turn left."] },
+  });
+});
 it("keeps upstream failures and credentials out of map results", async () => {
   const api = vi.fn().mockResolvedValue(new Response("private-error", { status: 403 }));
   const result = await googleMapLookup(

@@ -1,5 +1,6 @@
 import { i18n } from "@lingui/core";
 import { useLingui } from "@lingui/react/macro";
+import { CoachMapSession } from "@rakazo/chat-ui/coach-map-session";
 import { useTimeout } from "@rakazo/chat-ui/hooks";
 import type {
   BotAvatarSet,
@@ -629,7 +630,7 @@ export const Transcript = memo(function Transcript({
     heldAt.current = null;
   }
 
-  return (
+  const content = (
     <div className="relative flex min-h-0 flex-1">
       <ImageGalleryProvider images={galleryImages}>
         <div
@@ -908,6 +909,14 @@ export const Transcript = memo(function Transcript({
         <ArrowDown strokeWidth={1.8} className="size-[17px]" />
       </Button>
     </div>
+  );
+  return (
+    <CoachMapSession
+      messages={messages}
+      key={JSON.stringify([meId, artifactTarget, transcript.messages.at(-1)?.threadId])}
+    >
+      {content}
+    </CoachMapSession>
   );
 });
 

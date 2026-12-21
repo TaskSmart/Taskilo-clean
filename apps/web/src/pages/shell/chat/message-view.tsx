@@ -1,5 +1,6 @@
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
+import { CoachMapMessageId } from "@rakazo/chat-ui/coach-map-session";
 import { ChatMarkdown, LinkifiedText, withBlockMentions } from "@rakazo/chat-ui/web";
 import type {
   BotAvatarSet,
@@ -378,7 +379,9 @@ export const MessageView = memo(function MessageView({
           if (isToolActivityBlock(block)) return null;
           if (block.kind === "coach_summary") {
             return message.role === "bot" && "botId" in artifactTarget ? (
-              <CoachSummaryCard key={i} block={block} botId={artifactTarget.botId} />
+              <CoachMapMessageId.Provider key={i} value={message.id}>
+                <CoachSummaryCard block={block} botId={artifactTarget.botId} />
+              </CoachMapMessageId.Provider>
             ) : null;
           }
           if (block.kind === "coach_check_in") {

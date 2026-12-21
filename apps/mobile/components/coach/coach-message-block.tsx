@@ -1,4 +1,5 @@
 import { useLingui } from "@lingui/react/macro";
+import { CoachMapMessageId } from "@rakazo/chat-ui/coach-map-session";
 import type { MessageBlock } from "@rakazo/contracts";
 import { CoachCheckInCard } from "./coach-check-in-card";
 import { NativeCoachDraftCard } from "./coach-native-draft-card";
@@ -31,7 +32,12 @@ export function CoachMessageBlock({
 }) {
   const { t } = useLingui();
   if (message.role !== "bot" || groupId) return null;
-  if (block.kind === "coach_summary") return <CoachSummaryCard block={block} botId={botId} />;
+  if (block.kind === "coach_summary")
+    return (
+      <CoachMapMessageId.Provider value={message.id}>
+        <CoachSummaryCard block={block} botId={botId} />
+      </CoachMapMessageId.Provider>
+    );
   if (block.kind === "coach_check_in")
     return <CoachCheckInCard block={block} botId={botId} messageId={message.id} />;
   if (message.id.startsWith("progress:")) return null;

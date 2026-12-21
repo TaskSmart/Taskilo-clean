@@ -13,7 +13,7 @@ export const coachSummaryArgs = z.object({
 export const coachSummaryTool: ConnectorTool = {
   name: SHOW_COACH_SUMMARY,
   description:
-    "Read saved records for the requested local date and show their private card. Use the specific measurement for a single reading, such as steps. Use nutrition for foods eaten, meals, portions and calories, health for the daily overview, workouts for completed workouts and activity, hydration for water totals, a specific metric for other readings, or training for seven days of progress ending on date. For current position, nearby places or a walking or running route use view map and set map.intent. Only include map.kilometers for a requested route distance. The app requests permission and displays results privately.",
+    "Show a private Coach card. Use the requested date and specific view for saved measurements, nutrition, workouts, hydration, health or training. For maps set view to map. Use position for current location, search with map.query for places, walk or run with optional map.kilometers for a loop, directions with map.query for a walking route to a name or address, or route_steps to show the last route's walking instructions. For an ordinal follow-up such as the second result, use directions and set map.placeNumber instead of map.query. Set map.startingPoint only for a starting location named by the user. The app obtains location and displays map results privately.",
   inputSchema: z.toJSONSchema(coachSummaryArgs, {
     io: "input",
     override({ jsonSchema }) {

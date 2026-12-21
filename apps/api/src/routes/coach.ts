@@ -149,7 +149,11 @@ export function coachRoutes(routerContext: RouterContext) {
         await requireCoach(prisma, context.actor, input.botId);
         if (mapRequests(context.actor.userId) > 12)
           throw new ClientError("TOO_MANY_REQUESTS", "Try another map in a minute.");
-        return lookupCoachMap({ origin: input.origin, request: input.request });
+        return lookupCoachMap({
+          origin: input.origin,
+          request: input.request,
+          selectedPlaceId: input.selectedPlaceId,
+        });
       }),
       today: authed.coach.today.handler(async ({ context, input }) => {
         await requireCoach(prisma, context.actor, input.botId);
