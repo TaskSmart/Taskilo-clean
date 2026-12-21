@@ -33,6 +33,25 @@ describe("plainTextFromMarkdown", () => {
     expect(plainTextFromMarkdown("## Note # continued", { maxSource: 9 })).toBe("Note #");
   });
 
+  it("strips image markdown inside linked images", () => {
+    expect(
+      plainTextFromMarkdown(
+        "[![Build status](https://cdn.example.test/badge.svg)](https://example.test)",
+      ),
+    ).toBe("Build status");
+    expect(
+      plainTextFromMarkdown(
+        "[See ![icon](https://cdn.example.test/i.png) docs](https://example.test)",
+      ),
+    ).toBe("See icon docs");
+  });
+
+  it("flattens deeply nested image labels when a caller lifts the preview limit", () => {
+    const depth = 15_000;
+    const source = `${"![".repeat(depth)}caption${"](image.png)".repeat(depth)}`;
+    expect(plainTextFromMarkdown(source, { maxSource: Infinity })).toBe("caption");
+  });
+
   it.each(["\n", "\r\n", "\r"])("handles Markdown line endings %j", (eol) => {
     const cases: Array<[string, string]> = [
       ["# Heading\n## Subheading", "Heading Subheading"],

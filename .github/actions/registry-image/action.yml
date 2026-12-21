@@ -1,0 +1,19 @@
+name: Resolve registry image
+description: Resolve the lowercase GHCR image path for this repository.
+inputs:
+  name:
+    description: Image name within the repository.
+    required: true
+outputs:
+  image:
+    description: Lowercase GHCR image path without a tag or digest.
+    value: ${{ steps.reference.outputs.image }}
+runs:
+  using: composite
+  steps:
+    - id: reference
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        IMAGE_NAME: ${{ inputs.name }}
+      run: bash "$ACTION_PATH/name.sh"

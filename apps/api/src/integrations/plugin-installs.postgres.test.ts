@@ -9,7 +9,7 @@ import {
 import type { Actor } from "@rakazo/contracts";
 import { buildSkillMd } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { createDb, runAsSystem, runAsTenant } from "@rakazo/db";
+import { accountCapabilitiesChangesScope, createDb, runAsSystem, runAsTenant } from "@rakazo/db";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createAgentSkillsService } from "../bots/agent-skills.js";
 import type { RouterDeps } from "../router.js";
@@ -60,6 +60,7 @@ describe.skipIf(!enabled)("plugin install lifecycle (PostgreSQL, offline provide
   const secrets = new EncryptedSecretStore("fake-plugin-test-encryption-key");
   const endpoint = vi.fn().mockResolvedValue(undefined);
   const deps = () => ({ prisma, secrets, fetcher, assertEndpoint: endpoint });
+  const publishSpaceChange = vi.fn(async () => undefined);
   const client = (asActor = actor) =>
     createRouterClient(
       createRouter({
@@ -69,7 +70,7 @@ describe.skipIf(!enabled)("plugin install lifecycle (PostgreSQL, offline provide
         remoteConnectors: {
           resolveHostname: async () => [{ address: "203.0.113.10", family: 4 }],
         },
-        events: { notify: vi.fn() },
+        events: { notify: vi.fn(), publishSpaceChange },
         env: {
           webOrigin: "http://localhost:5173",
           defaultProvider: "fake",
@@ -264,6 +265,23 @@ describe.skipIf(!enabled)("plugin install lifecycle (PostgreSQL, offline provide
       }),
     );
   });
+
+  it(
+    "refreshes the account's capabilities when changing a personal plugin's parts",
+    asActor(async () => {
+      const rpc = client();
+      const install = await rpc.capabilities.install({ kind: "plugin", ...(await input()) });
+      try {
+        publishSpaceChange.mockClear();
+        await rpc.capabilities.pluginParts({ id: install.id, parts: ["skills"] });
+        expect(publishSpaceChange.mock.calls).toEqual([
+          [accountCapabilitiesChangesScope(actor.userId), "capabilities"],
+        ]);
+      } finally {
+        await rpc.capabilities.remove({ id: install.id });
+      }
+    }),
+  );
 
   it(
     "rejects an organization connector endpoint already installed by a different source",

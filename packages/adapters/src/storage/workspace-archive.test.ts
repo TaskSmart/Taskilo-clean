@@ -47,6 +47,17 @@ function archive(entries: TarEntry[]): Buffer {
 }
 
 describe("readWorkspaceArchive", () => {
+  it("skips a legacy directory stored as a regular entry and continues reading files", async () => {
+    const exported = await read(
+      archive([
+        { name: "./notes/", type: "0" },
+        { name: "./notes/readme.txt", content: Buffer.from("notes") },
+      ]),
+    );
+
+    expect(exported.map((file) => file.path)).toEqual(["notes/readme.txt"]);
+  });
+
   it("reads every file a real tar archived, with names and bytes intact", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "rakazo-archive-test-"));
     temporary.push(root);
