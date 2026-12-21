@@ -6,6 +6,7 @@ import {
   saveCoachReminders,
   skipCoachCheckIn,
 } from "@rakazo/adapters";
+import type { CoachMapLookup } from "@rakazo/contracts";
 import { CoachDiagram, CoachGeneratedRecipe, CoachIngredientScan } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import { accountPreferencesChangesScope, canOpenCoach, requireCoach } from "@rakazo/db";
@@ -42,6 +43,16 @@ export function coachRoutes(routerContext: RouterContext) {
   const mapRequests = windowCounter(60_000);
   const { authed, deps } = routerContext;
   const { prisma } = deps;
+  async function location(
+    actor: Parameters<typeof requireCoach>[1],
+    { botId, ...input }: CoachMapLookup & { botId: string },
+    platform?: "ios",
+  ) {
+    await requireCoach(prisma, actor, botId);
+    if (mapRequests(actor.userId) > 12)
+      throw new ClientError("TOO_MANY_REQUESTS", "Try another map in a minute.");
+    return lookupCoachMap(input, platform);
+  }
   const signalChange = async (userId: string) => {
     await bestEffort(
       "coach change signal",
@@ -145,16 +156,12 @@ export function coachRoutes(routerContext: RouterContext) {
         }
         return { status };
       }),
-      location: authed.coach.location.handler(async ({ context, input }) => {
-        await requireCoach(prisma, context.actor, input.botId);
-        if (mapRequests(context.actor.userId) > 12)
-          throw new ClientError("TOO_MANY_REQUESTS", "Try another map in a minute.");
-        return lookupCoachMap({
-          origin: input.origin,
-          request: input.request,
-          selectedPlaceId: input.selectedPlaceId,
-        });
-      }),
+      location: authed.coach.location.handler(({ context, input }) =>
+        location(context.actor, input),
+      ),
+      locationIos: authed.coach.locationIos.handler(({ context, input }) =>
+        location(context.actor, input, "ios"),
+      ),
       today: authed.coach.today.handler(async ({ context, input }) => {
         await requireCoach(prisma, context.actor, input.botId);
         return getCoachToday(prisma, context.actor, input.date);

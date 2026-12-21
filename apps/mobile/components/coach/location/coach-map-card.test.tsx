@@ -8,9 +8,19 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CoachMapCard } from "./coach-map-card";
 
-const native = vi.hoisted(() => ({ permission: vi.fn(), position: vi.fn(), send: vi.fn() }));
-vi.mock("./map-enabled", () => ({ streetMapEnabled: () => false }));
-vi.mock("react-native", () => ({ View: "div", ActivityIndicator: "span", Linking: {} }));
+const native = vi.hoisted(() => ({
+  permission: vi.fn(),
+  position: vi.fn(),
+  send: vi.fn(),
+  platform: { OS: "android" },
+}));
+vi.mock("./map-enabled", () => ({ androidStreetMapEnabled: () => false }));
+vi.mock("react-native", () => ({
+  View: "div",
+  ActivityIndicator: "span",
+  Linking: {},
+  Platform: native.platform,
+}));
 vi.mock("expo-location", () => ({
   requestForegroundPermissionsAsync: native.permission,
   hasServicesEnabledAsync: async () => true,
@@ -66,6 +76,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  native.platform.OS = "android";
   vi.resetAllMocks();
   vi.unstubAllGlobals();
 });
@@ -246,4 +257,24 @@ it("removes a follow-up's steps when the source route is cleared", async () => {
   expect(card("steps").textContent).toContain("Turn left.");
   await tapButton("Clear location", card("directions"));
   expect(card("steps").textContent).toContain("Load a route first.");
+});
+
+it("requests iOS results and keeps an older server response off the iOS map", async () => {
+  native.platform.OS = "ios";
+  native.permission.mockResolvedValue({ granted: true });
+  native.position.mockResolvedValue({ coords: { latitude: 10, longitude: 20 } });
+  native.send.mockResolvedValue({
+    status: "ready",
+    address: "Legacy provider address",
+    link: "https://example.com/legacy",
+    places: [],
+    attribution: "Legacy provider",
+  });
+  await tapLast();
+  expect(native.send).toHaveBeenCalledWith(
+    "coach/locationIos",
+    expect.objectContaining({ origin: { latitude: 10, longitude: 20 } }),
+  );
+  expect(container.textContent).not.toContain("Legacy provider");
+  expect(container.textContent).not.toContain("Open in Maps");
 });

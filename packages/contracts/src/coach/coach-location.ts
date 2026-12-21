@@ -43,6 +43,7 @@ const CoachMapPlace = z.object({
 });
 export type CoachMapPlace = z.infer<typeof CoachMapPlace>;
 export const CoachMapResult = z.object({
+  platform: z.literal("ios").optional(),
   status: z.enum([
     "ready",
     "choose_origin",

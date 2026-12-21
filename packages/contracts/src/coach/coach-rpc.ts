@@ -392,6 +392,7 @@ export const coachRpc = {
       )
       .output(z.object({ imported: z.number().int().nonnegative() })),
     location: oc.input(context.extend(CoachMapLookup.shape)).output(CoachMapResult),
+    locationIos: oc.input(context.extend(CoachMapLookup.shape)).output(CoachMapResult),
     today: oc.input(context.extend({ date })).output(coachSummary),
     progress: oc
       .input(context.extend({ through: date, days: z.literal([7, 28]).optional() }))

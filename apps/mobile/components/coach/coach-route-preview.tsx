@@ -17,7 +17,7 @@ import { useMobileTokens } from "../../lib/native/native";
 import { GlassIconButton } from "../native/glass-icon-button";
 import { NativeActionButton } from "../native/native-action-button";
 import { SettingsGroup, SettingsRow } from "../settings/settings-group";
-import { streetMapEnabled } from "./location/map-enabled";
+import { androidStreetMapEnabled } from "./location/map-enabled";
 import { RouteDrawing, ZoomableRoute } from "./running/route-drawing";
 
 const StreetMap = lazy(() => import("./location/street-map"));
@@ -105,7 +105,7 @@ export function CoachRoutePreview({ points, live }: Props) {
   const [open, setOpen] = useState(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const nativeMap =
-    streetMapEnabled() ||
+    androidStreetMapEnabled() ||
     (Platform.OS === "ios" && Boolean(requireOptionalNativeModule("ExpoMaps")));
   const label = nativeMap ? t`Full-screen map` : t`Full-screen route`;
   const close = () => setOpen(false);
@@ -172,7 +172,7 @@ export function CoachRoutePreview({ points, live }: Props) {
                 ) : size.width > 0 && size.height > 0 ? (
                   nativeMap ? (
                     <Suspense fallback={<ActivityIndicator />}>
-                      {streetMapEnabled() ? (
+                      {androidStreetMapEnabled() ? (
                         <StreetMap points={points} {...size} live={!!live} />
                       ) : (
                         <NativeMap points={points} {...size} live={!!live} />

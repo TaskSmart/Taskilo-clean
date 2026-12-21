@@ -8,10 +8,10 @@ import type {
 } from "@rakazo/contracts";
 import { bestEffort } from "@rakazo/logging/best-effort";
 import { lazy, Suspense, useState } from "react";
-import { ActivityIndicator, Linking, View } from "react-native";
+import { ActivityIndicator, Linking, Platform, View } from "react-native";
 import { useSave } from "../../../lib/query/query";
 import { SettingsGroup, SettingsInputRow, SettingsRow } from "../../settings/settings-group";
-import { streetMapEnabled } from "./map-enabled";
+import { androidStreetMapEnabled } from "./map-enabled";
 
 const StreetMap = lazy(() => import("./street-map"));
 function open(url: string) {
@@ -83,12 +83,17 @@ export function CoachMapCard({ botId, request }: { botId: string; request: Coach
         });
         origin = { latitude: coords.latitude, longitude: coords.longitude };
       }
-      const result = await send("coach/location", {
+      const ios = Platform.OS === "ios";
+      const response = await send(ios ? "coach/locationIos" : "coach/location", {
         botId,
         request: place ? { intent: "directions" } : request,
         origin,
         ...(place?.id ? { selectedPlaceId: place.id } : {}),
       });
+      const result: CoachMapResult =
+        ios && response.platform !== "ios"
+          ? { platform: "ios", status: "unconfigured", attribution: "", places: [] }
+          : response;
       return {
         result,
         origin: typeof origin === "string" ? result.origin : origin,
@@ -126,7 +131,7 @@ export function CoachMapCard({ botId, request }: { botId: string; request: Coach
   const height = expanded ? 420 : 240;
   const missingPlace = !result && request.placeNumber && !followup.selected?.id;
   const showMap =
-    streetMapEnabled() &&
+    (Platform.OS === "ios" || androidStreetMapEnabled()) &&
     answer.origin &&
     result &&
     (route ||

@@ -60,7 +60,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       },
     };
   }
-  if (isolated || env("RAKAZO_ANDROID_MAPS_API_KEY") || env("RAKAZO_IOS_MAPS_API_KEY")) {
+  if (isolated || env("RAKAZO_ANDROID_MAPS_API_KEY")) {
     result = {
       ...result,
       plugins: [...(result.plugins ?? []), ["./plugins/with-street-map", { isolated }]],
