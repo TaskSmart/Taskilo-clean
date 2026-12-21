@@ -68,15 +68,22 @@ export function scriptedShell(
     );
     return { stdout: out.join("\n"), stderr: err.join("\n"), code: codes.at(-1)! };
   }
-  // Subshell parentheses only group a list here; `cd` changes nothing the checks answer.
-  const parts = splitOutsideQuotes(command, /^(?:&&|\|\||;|\n)/).map((part, index) =>
-    index % 2
-      ? part
-      : part
-          .trim()
-          .replace(/^\(\s*/, "")
-          .replace(/\s*\)((?:\s*[0-9&]?>&?\s*\S+)*)\s*$/, "$1"),
-  );
+  // Subshell parentheses only group a list here; keep redirects for emit.
+  const parts = splitOutsideQuotes(command, /^(?:&&|\|\||;|\n)/).map((part, index) => {
+    if (index % 2) return part;
+    const text = part.trim().replace(/^\(\s*/, "");
+    const close = text.lastIndexOf(")");
+    if (close < 0) return text;
+    const suffix = text.slice(close + 1);
+    const redirect = /\s*[0-9&]?>\s*\S+/y;
+    let at = 0;
+    while (at < suffix.length) {
+      redirect.lastIndex = at;
+      if (!redirect.test(suffix)) return text;
+      at = redirect.lastIndex;
+    }
+    return text.slice(0, close).trimEnd() + suffix;
+  });
   let code = 0;
   // `cd` changes nothing a check answers, except what a bare file name after it means.
   let directory = "";

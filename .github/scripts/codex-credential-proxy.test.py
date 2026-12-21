@@ -72,6 +72,13 @@ class AccountTest(unittest.TestCase):
 
 
 class ServeTest(unittest.TestCase):
+    def test_forwarded_headers_are_single_fields_without_framing(self):
+        self.assertTrue(proxy.forwardable_header("Content-Type", "text/event-stream"))
+        self.assertFalse(proxy.forwardable_header("X-Test\r\nOther", "ok"))
+        self.assertFalse(proxy.forwardable_header("X-Test", "one\n two"))
+        self.assertFalse(proxy.forwardable_header("Invalid:Name", "ok"))
+        self.assertFalse(proxy.forwardable_header("Transfer-Encoding", "chunked"))
+
     def test_refuses_paths_outside_the_codex_api(self):
         server = proxy.Server(("127.0.0.1", 0), proxy.handler("/nonexistent"))
         threading.Thread(target=server.serve_forever, daemon=True).start()

@@ -12,6 +12,7 @@ import http.client
 import http.server
 import json
 import os
+import re
 import socketserver
 import ssl
 import sys
@@ -29,6 +30,14 @@ DROPPED = {
     "authorization", "chatgpt-account-id", "connection", "content-length", "host", "keep-alive",
     "proxy-authorization", "proxy-connection", "transfer-encoding", "upgrade", "x-api-key",
 }
+
+
+def forwardable_header(name: str, value: str) -> bool:
+    return (
+        name.lower() not in DROPPED
+        and re.fullmatch(r"[!#$%&'*+.^_|~0-9A-Za-z\x60-]+", name) is not None
+        and re.fullmatch(r"[\t\x20-\x7e\x80-\xff]*", value) is not None
+    )
 
 
 def load(path: str) -> dict:
@@ -106,7 +115,7 @@ def handler(path: str):
             tokens = load(path)["tokens"]
             headers = {
                 k: v for k, v in self.headers.items()
-                if k.lower() not in DROPPED and not any(c in k + v for c in "\r\n")
+                if forwardable_header(k, v)
             }
             headers["Authorization"] = f"Bearer {tokens['access_token']}"
             if account := account_id(tokens):
@@ -116,9 +125,7 @@ def handler(path: str):
             response = upstream.getresponse()
             self.send_response(response.status)
             for name, value in response.getheaders():
-                if name.lower() not in ("connection", "content-length", "transfer-encoding") and not any(
-                    c in name + value for c in "\r\n"
-                ):
+                if forwardable_header(name, value):
                     self.send_header(name, value)
             self.send_header("transfer-encoding", "chunked")
             self.end_headers()

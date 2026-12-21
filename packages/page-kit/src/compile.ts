@@ -10,6 +10,14 @@ export function compilePageSource(source: string): string {
   }).code;
 }
 
+// Viewer data must survive an inline script and stay on the same source line.
+function scriptString(value: string): string {
+  return JSON.stringify(value)
+    .replaceAll("<", "\\u003c")
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
+}
+
 const SOURCES_PRAGMA = /^\uFEFF?\s*\/\*(?!\*)[ \t]*page-sources[ \t]*\r?\n([\s\S]*?)\*\//;
 
 /**
@@ -26,7 +34,7 @@ export function declaredSources(source: string): string {
     throw new Error("The page-sources comment at the top of the page is not valid JSON.");
   }
   return declared && typeof declared === "object" && !Array.isArray(declared)
-    ? `globalThis.__rakazoPageSources=${JSON.stringify(declared)};`
+    ? `globalThis.__rakazoPageSources=JSON.parse(${scriptString(JSON.stringify(declared))});`
     : "";
 }
 
@@ -39,6 +47,6 @@ export function pageViewerCode(source: string, compiled?: string): string {
   try {
     return `"use strict";${declaredSources(source)}${compiled ?? compilePageSource(source)}`;
   } catch (error) {
-    return `throw new Error(${JSON.stringify(error instanceof Error ? error.message : String(error))});`;
+    return `throw new Error(${scriptString(error instanceof Error ? error.message : String(error))});`;
   }
 }

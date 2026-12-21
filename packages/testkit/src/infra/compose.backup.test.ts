@@ -1,4 +1,4 @@
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -62,7 +62,7 @@ describeBackup("compose backup and restore", () => {
     const stamp = path.basename(backupDirectory);
     // The dump holds the whole database, so it goes even when an assertion fails.
     try {
-      execSync(`${path.join(repoRoot, "scripts/backup.sh")} ${stamp}`, {
+      execFileSync(path.join(repoRoot, "scripts/backup.sh"), [stamp], {
         stdio: "pipe",
         timeout: 60_000,
         env: { ...process.env, RAKAZO_BACKUP_SKIP_HOMES: "1" },

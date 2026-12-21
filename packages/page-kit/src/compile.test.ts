@@ -29,6 +29,16 @@ describe("pageViewerCode", () => {
     expect(code.split("\n")[4]).toContain("undeclared = 1");
   });
 
+  it("keeps source keys and script delimiters as data in the viewer prelude", () => {
+    const data = '{"__proto__":{"title":"</script>\\u2028line\\u2029"}}';
+    const code = pageViewerCode(`/* page-sources\n${data}\n*/\nexport default 1;`, "");
+    expect(code).not.toMatch(/<|\u2028|\u2029/);
+    run(code);
+    expect((globalThis as { __rakazoPageSources?: unknown }).__rakazoPageSources).toStrictEqual(
+      JSON.parse(data),
+    );
+  });
+
   it("turns a page it cannot run into code that throws the reason", () => {
     const badSources = pageViewerCode("/* page-sources\n{oops}\n*/\nexport default 1;");
     const badSyntax = pageViewerCode("export default function App( {");
