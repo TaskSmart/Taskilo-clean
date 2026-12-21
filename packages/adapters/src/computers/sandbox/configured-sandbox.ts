@@ -17,7 +17,7 @@ import type {
 } from "@rakazo/adapter-kit";
 import type { PrismaClient } from "@rakazo/db";
 import { runAsSystem } from "@rakazo/db";
-import { credentialDigest } from "../../secrets/credential-digest.js";
+import { createCredentialTagger } from "../../secrets/credential-digest.js";
 import { cancelComputerRunWork, probeBackgroundWork, providerKeepsHome } from "../computer-idle.js";
 import {
   computerProviderDescriptor,
@@ -179,6 +179,7 @@ export class ConfiguredSandbox implements SandboxProvider {
     string,
     { at: number; settings: Promise<StoredComputerSettings | null> }
   >();
+  private readonly credentialTag = createCredentialTagger();
   private readonly providers = new Map<
     string,
     {
@@ -238,8 +239,8 @@ export class ConfiguredSandbox implements SandboxProvider {
     for (const { id } of computerProviderRegistry) this.providers.delete(`${owner}:${id}`);
   }
   private providerFor(settings: StoredComputerSettings, owner: string) {
-    const ciphertext = settings.ciphertext ?? credentialDigest(JSON.stringify(settings));
-    const digest = credentialDigest(JSON.stringify(settings.values));
+    const ciphertext = settings.ciphertext ?? this.credentialTag(JSON.stringify(settings));
+    const digest = this.credentialTag(JSON.stringify(settings.values));
     const cached = this.providers.get(`${owner}:${settings.provider}`);
     if (cached?.ciphertext === ciphertext && cached.digest === digest) return cached.provider;
     const provider = this.options.createProvider

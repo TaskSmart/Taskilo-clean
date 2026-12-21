@@ -146,7 +146,10 @@ describe("cloud agent composition", () => {
     })!;
     expect(cloudAgentsEnabled(connection, "test-space")).toBe(true);
     expect(cloudAgentsEnabled(connection, "other-space")).toBe(false);
-    expect(connection.key).not.toContain("fake-key");
+    // Existing agents must remain accessible after an upgrade or a process restart.
+    expect(connection.key).toBe(
+      "cursor:cdefebd9a557c4077f6dc7b07b239948f3484caf1ca3ada74e4723c1e39c758d",
+    );
     const rotated = createCloudAgentConnection({
       CLOUD_AGENT_PROVIDER: "cursor",
       CURSOR_API_KEY: "other-fake-key",

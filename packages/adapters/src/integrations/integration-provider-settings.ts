@@ -14,7 +14,7 @@ import {
   sanitizeIntegrationError,
 } from "../providers/integration/composio/composio-connector.js";
 import { PipedreamConnector } from "../providers/integration/pipedream/pipedream-connector.js";
-import { credentialDigest } from "../secrets/credential-digest.js";
+import { createCredentialTagger } from "../secrets/credential-digest.js";
 
 /** Each provider this build has, with the credentials it takes. */
 const IntegrationProviderConfigSchema = z.discriminatedUnion("provider", [
@@ -46,6 +46,7 @@ const PLUGIN_SLUG_PROVIDER: IntegrationProviderId = "composio";
 /** Resolve persisted credentials on every operation so API and workers observe changes.
  * Cache adapters by ciphertext to preserve sessions without retaining old credentials. */
 export class IntegrationProviderSettings {
+  private readonly credentialTag = createCredentialTagger();
   private readonly cache = new Map<
     string,
     { ciphertext: string; digest: string; adapter: ManagedConnectorProvider }
@@ -111,7 +112,7 @@ export class IntegrationProviderSettings {
       const plaintext = await this.secrets.load(row.ciphertext, `integration-provider:${id}`);
       if (invalidated) return await this.prepare(id);
       const cached = this.cache.get(id);
-      const digest = credentialDigest(plaintext);
+      const digest = this.credentialTag(plaintext);
       if (cached?.ciphertext === row.ciphertext && cached.digest === digest)
         return { provider: cached.adapter, ref: row.ciphertext };
       const config = IntegrationProviderConfigSchema.parse(JSON.parse(plaintext));

@@ -73,11 +73,16 @@ class AccountTest(unittest.TestCase):
 
 class ServeTest(unittest.TestCase):
     def test_forwarded_headers_are_single_fields_without_framing(self):
-        self.assertTrue(proxy.forwardable_header("Content-Type", "text/event-stream"))
-        self.assertFalse(proxy.forwardable_header("X-Test\r\nOther", "ok"))
-        self.assertFalse(proxy.forwardable_header("X-Test", "one\n two"))
-        self.assertFalse(proxy.forwardable_header("Invalid:Name", "ok"))
-        self.assertFalse(proxy.forwardable_header("Transfer-Encoding", "chunked"))
+        event_stream = ("Content-Type", "text/event-stream")
+        fields = [
+            event_stream,
+            ("X-Test\r\nOther", "ok"),
+            ("X-Test", "one\n two"),
+            ("X-Test", "one\rtwo"),
+            ("Invalid:Name", "ok"),
+            ("Transfer-Encoding", "chunked"),
+        ]
+        self.assertEqual(list(proxy.forwarded_headers(fields)), [event_stream])
 
     def test_refuses_paths_outside_the_codex_api(self):
         server = proxy.Server(("127.0.0.1", 0), proxy.handler("/nonexistent"))
@@ -86,9 +91,11 @@ class ServeTest(unittest.TestCase):
             for path in ("/v1/other", "/backend-api/codex/../me", "/backend-api/codex/%2e%2e/me"):
                 with self.assertRaises(urllib.error.HTTPError) as refused:
                     urllib.request.urlopen(f"http://127.0.0.1:{server.server_address[1]}{path}", timeout=5)
-                self.assertEqual(refused.exception.code, 403)
+                with refused.exception as error:
+                    self.assertEqual(error.code, 403)
         finally:
             server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":
