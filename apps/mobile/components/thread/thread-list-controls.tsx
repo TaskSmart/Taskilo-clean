@@ -22,9 +22,10 @@ export function ThreadWorkingFooter({
     <View
       accessibilityLabel={
         bots.length === 1
-          ? t`${ph({ name: bots[0]?.name ?? t`Agent` })} is working`
-          : t`${ph({ count: bots.length })} agents working`
+          ? t`${ph({ name: bots[0]?.name ?? t`Agent` })} is working. ${label}`
+          : t`${ph({ count: bots.length })} agents working. ${label}`
       }
+      accessibilityLiveRegion="polite"
       accessibilityRole="text"
       style={{ minHeight: 40, marginTop: 12, justifyContent: "center" }}
     >

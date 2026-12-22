@@ -3,6 +3,12 @@
 Bot replies in the web app and the Electron desktop app can show a small card listing the
 tools the bot called during the run.
 
+Web, desktop, and mobile also show a live status below the conversation. It describes
+the current action, then keeps a short label for the last recorded step between actions.
+Repeated calls can show a count, such as “Page requests · 2.” This status is visible
+regardless of the tool card setting. A bot can share short written milestones during
+longer tasks.
+
 ## Behavior
 
 - Off by default, so chats stay clean. **Settings → General → Chat → Show tool activity** turns it on. Nothing stored counts as off; only a saved "on" shows the cards.
@@ -17,18 +23,18 @@ tools the bot called during the run.
   Expanding it lists every step.
 - A bot message that so far contains only tool calls renders as a slim line between
   messages, not as a chat bubble.
-- With the setting off, tool calls are hidden and only the bot's written reply shows.
+- With the setting off, the written reply and the live status are visible without the tool card.
 
 The setting only changes what the client renders. The thread events, stored messages, and
 API responses are the same with it on or off.
 
 ## Platform scope
 
-| Surface          | Status                                                                                                     |
-| ---------------- | ---------------------------------------------------------------------------------------------------------- |
-| Web              | Supported                                                                                                  |
-| Electron desktop | Supported (hosts the web UI, stores the choice in its own local storage)                                   |
-| Expo mobile      | Not included. Mobile keeps hiding tool activity, which is the previous behavior, so nothing changes there. |
+| Surface          | Status                                                                   |
+| ---------------- | ------------------------------------------------------------------------ |
+| Web              | Supported                                                                |
+| Electron desktop | Supported (hosts the web UI, stores the choice in its own local storage) |
+| Expo mobile      | Live status                                                              |
 
 ## Tests
 

@@ -1,6 +1,48 @@
 import { ph, t } from "@lingui/core/macro";
-import type { RoutineRun, RunActivityRow } from "@rakazo/contracts";
-import { formatShortHistoryDate, routineRunLateness } from "@rakazo/core";
+import type { RoutineRun, RunActivityRow, ThreadMessage } from "@rakazo/contracts";
+import {
+  formatShortHistoryDate,
+  liveActivityLine,
+  routineRunLateness,
+  toolNameFromLabel,
+} from "@rakazo/core";
+
+export function chatWorkingLabel(
+  messages: readonly Pick<ThreadMessage, "id" | "blocks">[],
+  { writing, routine }: { writing?: boolean; routine?: string },
+): string {
+  const activity = liveActivityLine(messages);
+  if (activity) return activity;
+  if (writing) return t`Writing…`;
+  if (routine) return t`Running ${ph({ name: routine })}…`;
+
+  const live = messages.findLast((message) => message.id.startsWith("progress:"));
+  const block = live?.blocks.at(-1);
+  const step = block?.kind === "steps" ? block.steps.at(-1) : undefined;
+  if (!step) return t`Thinking…`;
+
+  // Tools are recorded at dispatch, so these labels describe attempted work.
+  const { count } = step;
+  switch (toolNameFromLabel(step.label).toLowerCase()) {
+    case "web_search":
+      return count > 1 ? t`Web searches · ${count}` : t`Last step · Web search`;
+    case "web_fetch":
+      return count > 1 ? t`Page requests · ${count}` : t`Last step · Web page request`;
+    case "browser_navigate":
+    case "browser_snapshot":
+    case "browser_act":
+      return t`Last step · Web browsing`;
+    case "read_file":
+    case "write_file":
+    case "list_files":
+      return t`Last step · Files`;
+    case "shell":
+    case "user_computer_shell":
+      return t`Last step · Command`;
+    default:
+      return t`Putting it together`;
+  }
+}
 
 /** "5m ago" for the last week, then a short date in `locale`. */
 export function formatRelativeTime(iso: string, locale: string, now = new Date()): string {

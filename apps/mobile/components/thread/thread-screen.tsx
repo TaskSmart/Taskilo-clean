@@ -7,7 +7,6 @@ import {
   chatUserBubbleColors,
   isRunWaitingOnUser,
   isRunWorking,
-  liveActivityLine,
   liveMessageComposing,
   newClientId,
   newestPageCards,
@@ -15,6 +14,7 @@ import {
   displayName as safeDisplayName,
   workingRoutineName,
 } from "@rakazo/core";
+import { chatWorkingLabel } from "@rakazo/i18n/activity";
 import { cronLabels } from "@rakazo/i18n/cron";
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
@@ -300,7 +300,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
   const hasLiveProgress = visibleMessages.some(
     (message) => message.id.startsWith("progress:") && liveMessageComposing(message.blocks),
   );
-  const activityLine = liveActivityLine(snap?.messages ?? []);
   const workingRoutine = workingRoutineName(snap?.activeRuns ?? (snap?.run ? [snap.run] : []));
   const userBubble = useMemo(
     () => (!inGroup && titleBot ? chatUserBubbleColors(titleBot.color, titleBot.id) : undefined),
@@ -571,7 +570,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
         : [];
   const composingBotIds = composingBots.split(",");
   const footerBot = workingBots.length === 1 ? workingBots[0] : undefined;
-  const footerWriting = footerBot && composingBotIds.includes(footerBot.id);
   const workingFooter = (
     <ThreadWorkingFooter
       bots={workingBots.map((bot) => ({
@@ -579,14 +577,10 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
         composing: composingBotIds.includes(bot.id),
       }))}
       atBottom={!scroll.state.detached}
-      label={
-        activityLine ??
-        (footerWriting
-          ? t`Writing…`
-          : workingRoutine
-            ? t`Running ${ph({ name: workingRoutine })}…`
-            : t`Thinking…`)
-      }
+      label={chatWorkingLabel(snap?.messages ?? [], {
+        writing: footerBot !== undefined && composingBotIds.includes(footerBot.id),
+        routine: workingRoutine,
+      })}
     />
   );
 

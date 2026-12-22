@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { LoadEarlierButton } from "./thread-list-controls";
+import { LoadEarlierButton, ThreadWorkingFooter } from "./thread-list-controls";
 
 vi.mock("@lingui/react/macro", () => ({ useLingui: () => ({ t: String.raw }) }));
 vi.mock("../../lib/appearance/appearance", () => ({
@@ -32,8 +32,44 @@ vi.mock("react-native", () => ({
     </button>
   ),
   Text: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-  View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  View: ({
+    accessibilityLabel,
+    accessibilityLiveRegion,
+    children,
+  }: {
+    accessibilityLabel?: string;
+    accessibilityLiveRegion?: "polite";
+    children: ReactNode;
+  }) => (
+    <fieldset aria-label={accessibilityLabel} aria-live={accessibilityLiveRegion}>
+      {children}
+    </fieldset>
+  ),
 }));
+
+it("includes the current tool step in the mobile footer's accessibility announcement", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <ThreadWorkingFooter
+          bots={[{ id: "bot", name: "Researcher", color: "purple" }]}
+          label="Page requests · 2"
+          atBottom
+        />,
+      ),
+    );
+    expect(host.querySelector('[aria-live="polite"]')?.getAttribute("aria-label")).toContain(
+      "Page requests · 2",
+    );
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
 
 it.each([false, true])("keeps button semantics and behavior with loading=%s", async (loading) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

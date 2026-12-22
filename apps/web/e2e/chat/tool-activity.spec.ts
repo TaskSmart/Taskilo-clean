@@ -57,10 +57,10 @@ test("tool activity shows for live and finished runs when the user turned it on"
       "aria-expanded",
       "true",
     );
-    await expect(liveCard.locator("button[aria-expanded]")).toContainText(/Working…\s*8 tools/);
+    await expect(liveCard.locator("button[aria-expanded]")).toContainText(/Working…\s*9 tools/);
     await expect(page.getByTestId("tool-rows-hidden")).toHaveText("+2 earlier steps");
     await expect(page.getByTestId("tool-rows")).not.toContainText("Open calendar");
-    await expect(page.getByTestId("tool-rows")).toContainText("Check conflicts");
+    await expect(page.getByTestId("tool-rows")).toContainText("Web fetch");
     await expect(page.getByTestId("tool-step-note")).toHaveCount(0);
     await expect(page.locator("body")).toHaveJSProperty("scrollWidth", viewport.width);
     await captureScreenshot(page, testInfo, `default-live-${viewport.name}`);
@@ -122,6 +122,7 @@ test("the settings toggle hides and restores tool activity", async ({ page }, te
   await expect(page.getByTestId("tool-activity")).toHaveCount(0);
   await expect(page.getByTestId("tool-activity-line")).toHaveCount(0);
   await expect(page.getByTestId("message-bot-bubble")).toHaveCount(0);
+  await expect(page.getByText("Page requests · 2", { exact: true })).toBeVisible();
   await captureScreenshot(page, testInfo, "off-live");
 
   await setToggle(page, true);

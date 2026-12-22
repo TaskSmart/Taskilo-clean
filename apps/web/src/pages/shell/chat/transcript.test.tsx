@@ -20,6 +20,7 @@ vi.mock("@lingui/react/macro", () => ({
 }));
 
 vi.mock("@lingui/core/macro", () => ({
+  t: (strings: TemplateStringsArray, ...values: unknown[]) => stableT(strings, ...values),
   plural: (count: number, forms: { one: string; other: string }) =>
     (count === 1 ? forms.one : forms.other).replace("#", String(count)),
 }));
@@ -629,6 +630,32 @@ it("holds the new reply, not older history that loads after the send", () => {
 function liveRegion() {
   return container.querySelector('[data-testid="reply-announcement"]')?.textContent ?? "";
 }
+
+it("shows the latest tool step between actions with tool activity cards off", () => {
+  const sent = textMessage("sent", "user", "Compare the two reports.");
+  const progress: ThreadMessage = {
+    ...liveMessage(""),
+    blocks: [{ kind: "steps", steps: [{ label: "Web fetch", count: 2 }] }],
+  };
+  const status = () => container.querySelector('div[role="status"]')?.textContent;
+  render(baseProps([sent, progress]));
+  expect(status()).toBe("Page requests · 2");
+  expect(container.querySelector('[data-testid="tool-activity"]')).toBeNull();
+
+  render(
+    baseProps([
+      sent,
+      {
+        ...progress,
+        blocks: [
+          ...progress.blocks,
+          { kind: "progress", text: "Searching the web…", activity: true },
+        ],
+      },
+    ]),
+  );
+  expect(status()).toBe("Searching the web…");
+});
 
 it("shows writing activity when live reply text is hidden and clears it when the reply arrives", () => {
   const sent = [textMessage("sent", "user", "What is seven times eight?")];

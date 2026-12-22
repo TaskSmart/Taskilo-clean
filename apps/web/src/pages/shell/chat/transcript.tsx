@@ -14,7 +14,6 @@ import {
   expandPeerReplies,
   groupVoiceChats,
   isPeerReceiptBlocks,
-  liveActivityLine,
   liveMessageComposing,
   peerExchangeLines,
   projectBotMentions,
@@ -24,6 +23,7 @@ import {
   unreadDividerMessageId,
   voiceChatHoldsMessage,
 } from "@rakazo/core";
+import { chatWorkingLabel } from "@rakazo/i18n/activity";
 import type { GroupAvatarMember } from "@rakazo/ui-web";
 import { BotAvatar, Button, cn, Spinner } from "@rakazo/ui-web";
 import { ArrowDown } from "lucide-react";
@@ -330,10 +330,10 @@ export const Transcript = memo(function Transcript({
   }
   const footerBots = workingBots.filter((bot) => !bot.botId || !visibleWriters.has(bot.botId));
   const footerBotId = footerBots.length === 1 ? footerBots[0]?.botId : undefined;
-  const footerWriting = footerBotId && composingBots.split(",").includes(footerBotId);
-  const workingLabel =
-    liveActivityLine(messages) ??
-    (footerWriting ? t`Writing…` : workingRoutine ? t`Running ${workingRoutine}…` : t`Thinking…`);
+  const workingLabel = chatWorkingLabel(messages, {
+    writing: footerBotId !== undefined && composingBots.split(",").includes(footerBotId),
+    routine: workingRoutine,
+  });
   const [quoteDraft, setQuoteDraft] = useState<{
     message: ThreadMessage;
     text: string;
