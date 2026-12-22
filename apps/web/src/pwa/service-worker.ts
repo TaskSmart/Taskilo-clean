@@ -114,12 +114,20 @@ export function installServiceWorker(
   }
 
   /** The current shell cache first, then the previous one activation keeps for open tabs. */
-  async function cachedAnywhere(request: RequestInfo | URL): Promise<Response | undefined> {
-    const cached = await (await scope.caches.open(cacheName)).match(request);
+  async function cachedAnywhere(
+    request: RequestInfo | URL,
+    rejectHtml = false,
+  ): Promise<Response | undefined> {
+    async function match(name: string) {
+      const response = await (await scope.caches.open(name)).match(request);
+      if (response && !(rejectHtml && isHtml(response))) return response;
+    }
+
+    const cached = await match(cacheName);
     if (cached) return cached;
     for (const name of await scope.caches.keys()) {
       if (!name.startsWith(CACHE_PREFIX) || name === cacheName) continue;
-      const previous = await (await scope.caches.open(name)).match(request);
+      const previous = await match(name);
       if (previous) return previous;
     }
     return undefined;
@@ -156,14 +164,20 @@ export function installServiceWorker(
     });
   }
 
+  function isHtml(response: Response): boolean {
+    return (
+      response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() === "text/html"
+    );
+  }
+
   async function cacheFirst(event: FetchEvent, pathname: string): Promise<Response> {
-    const cached = await cachedAnywhere(event.request);
+    const asset = pathname.startsWith("/assets/");
+    const cached = await cachedAnywhere(event.request, asset);
     if (cached) return cached;
     const cache = await scope.caches.open(cacheName);
     const response = await scope.fetch(event.request);
     // A missing chunk can come back as the SPA's HTML; never store that as an asset.
-    const html = response.headers.get("content-type")?.includes("text/html") ?? false;
-    if (response.ok && !html && pathname.startsWith("/assets/")) {
+    if (response.ok && asset && !isHtml(response)) {
       event.waitUntil(cache.put(event.request, response.clone()).catch(() => undefined));
     }
     return response;
