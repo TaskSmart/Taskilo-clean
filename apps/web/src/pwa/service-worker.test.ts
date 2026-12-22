@@ -163,6 +163,45 @@ describe("service worker", () => {
     expect([...sw.stores.get(CACHE)!.entries.keys()]).toEqual([`${ORIGIN}/assets/lazy.js`]);
   });
 
+  it("does not cache an HTML fallback with a mixed-case media type", async () => {
+    network = async () =>
+      new Response("<html>", {
+        headers: { "content-type": "Text/HTML; charset=utf-8" },
+      });
+    const sw = setup();
+    await sw.fetch("/assets/missing.js");
+    expect(sw.stores.get(CACHE)?.entries.size ?? 0).toBe(0);
+  });
+
+  it("caches a script whose media type parameters contain text/html", async () => {
+    network = async () =>
+      new Response("chunk", {
+        headers: { "content-type": 'application/javascript; note="text/html"' },
+      });
+    const sw = setup();
+    await sw.fetch("/assets/lazy.js");
+    expect(sw.stores.get(CACHE)?.entries.has(`${ORIGIN}/assets/lazy.js`)).toBe(true);
+  });
+
+  it("prefers the previous build's asset over an HTML response cached for that asset", async () => {
+    network = vi.fn(async () => {
+      throw new TypeError("offline");
+    });
+    const sw = setup();
+    const current = await sw.scope.caches.open(CACHE);
+    await current.put(
+      "/assets/lazy.js",
+      new Response("shell", {
+        headers: { "content-type": "Text/HTML; charset=utf-8" },
+      }),
+    );
+    const previous = await sw.scope.caches.open("taskilo-shell-previous");
+    await previous.put("/assets/lazy.js", new Response("script"));
+
+    expect(await (await sw.fetch("/assets/lazy.js"))!.text()).toBe("script");
+    expect(network).not.toHaveBeenCalled();
+  });
+
   it("keeps only the current and newest previous shell caches on activate", async () => {
     network = async () => new Response("ok");
     const sw = setup();
