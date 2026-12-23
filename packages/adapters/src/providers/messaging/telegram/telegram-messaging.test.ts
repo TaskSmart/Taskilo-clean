@@ -18,7 +18,10 @@ const context: AdapterContext = {
   signal: new AbortController().signal,
 };
 
-function createSurface(sendErrors: string[] = []) {
+const markdownRejection = { status: 400, description: "Bad Request: can't parse entities" };
+const serverFailure = { status: 500, description: "Internal Server Error" };
+
+function createSurface(sendErrors: ({ status: number; description: string } | null)[] = []) {
   const sends: { text: string; parse_mode?: string }[] = [];
   // Exercise the pinned adapter's rendering and fallback, replacing only HTTP.
   vi.stubGlobal(
@@ -38,9 +41,9 @@ function createSurface(sendErrors: string[] = []) {
       if (method !== "sendMessage") throw new Error(`Unexpected Telegram method: ${method}`);
       const payload = JSON.parse(String(init.body)) as (typeof sends)[number];
       sends.push(payload);
-      const description = sendErrors.shift();
-      if (description) {
-        const status = description.includes("can't parse") ? 400 : 500;
+      const failure = sendErrors.shift();
+      if (failure) {
+        const { status, description } = failure;
         return Response.json({ ok: false, error_code: status, description }, { status });
       }
       return Response.json({
@@ -355,9 +358,9 @@ describe("Telegram messaging Markdown", () => {
 
   it("keeps every split part in the plain-text fallback after Markdown rejection", async () => {
     const { surface, sends, threadId } = createSurface([
-      "Bad Request: can't parse entities",
-      "",
-      "Bad Request: can't parse entities",
+      markdownRejection,
+      null,
+      markdownRejection,
     ]);
     const body = "!".repeat(4096);
     for (const part of splitOutboundBody(telegramOutbound, body)) {
@@ -390,7 +393,10 @@ describe("Telegram messaging Markdown", () => {
 
   it("retries a Markdown parse rejection as plain text and returns its handle", async () => {
     const { surface, sends, threadId } = createSurface([
-      "Bad Request: can't parse entities: Can't find end of Bold entity",
+      {
+        status: 400,
+        description: "Bad Request: can't parse entities: Can't find end of Bold entity",
+      },
     ]);
 
     const result = await surface.sendToThread({ threadId, body: "**bold**!" }, context);
@@ -403,7 +409,7 @@ describe("Telegram messaging Markdown", () => {
   });
 
   it("keeps a link's address when a reply is sent as plain text", async () => {
-    const { surface, sends, threadId } = createSurface(["Bad Request: can't parse entities"]);
+    const { surface, sends, threadId } = createSurface([markdownRejection]);
 
     await surface.sendToThread(
       {
@@ -426,7 +432,7 @@ describe("Telegram messaging Markdown", () => {
     );
     const parts = splitOutboundBody(telegramOutbound, rows.join("\n"));
     const { surface, sends, threadId } = createSurface(
-      parts.flatMap(() => ["Bad Request: can't parse entities", ""]),
+      parts.flatMap(() => [markdownRejection, null]),
     );
     for (const part of parts) await surface.sendToThread({ threadId, body: part }, context);
 
@@ -438,8 +444,25 @@ describe("Telegram messaging Markdown", () => {
     }
   });
 
+  it.each([
+    { status: 400, description: "Bad Request: chat not found", permanent: true },
+    { status: 401, description: "Unauthorized", permanent: true },
+    { status: 404, description: "Not Found", permanent: true },
+    { status: 429, description: "Too Many Requests", permanent: false },
+  ])("classifies Telegram send status $status as permanent=$permanent", async (failure) => {
+    const { surface, sends, threadId } = createSurface([failure]);
+
+    await expect(
+      surface.sendToThread({ threadId, body: "**bold**" }, context),
+    ).rejects.toMatchObject({
+      name: "MessagingSendError",
+      permanent: failure.permanent,
+    });
+    expect(sends).toHaveLength(1);
+  });
+
   it("propagates unrelated send failures without a duplicate plain-text attempt", async () => {
-    const { surface, sends, threadId } = createSurface(["Internal Server Error"]);
+    const { surface, sends, threadId } = createSurface([serverFailure]);
 
     await expect(surface.sendToThread({ threadId, body: "**bold**" }, context)).rejects.toThrow(
       "Internal Server Error",
@@ -448,10 +471,7 @@ describe("Telegram messaging Markdown", () => {
   });
 
   it("propagates a failed plain-text fallback for upstream delivery recovery", async () => {
-    const { surface, sends, threadId } = createSurface([
-      "Bad Request: can't parse entities",
-      "Internal Server Error",
-    ]);
+    const { surface, sends, threadId } = createSurface([markdownRejection, serverFailure]);
 
     await expect(surface.sendToThread({ threadId, body: "**bold**" }, context)).rejects.toThrow(
       "Internal Server Error",
