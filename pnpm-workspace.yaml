@@ -28,6 +28,7 @@ supportedArchitectures:
     - arm64
 
 overrides:
+  mysql2@>=3 <3.26.7: 3.26.7
   katex@<0.18.2: 0.18.2
   "eas-cli>diff": 9.0.0
   uuid@>=7 <9: 11.1.1
