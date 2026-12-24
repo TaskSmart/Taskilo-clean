@@ -9,6 +9,7 @@ import type {
   WebSearchRequest,
 } from "@rakazo/adapter-kit";
 
+import { decodeHtmlEntities } from "@rakazo/contracts";
 import { JSDOM } from "jsdom";
 
 import { isToolImage } from "../../../media/tool-result-image.js";
@@ -266,9 +267,11 @@ function stripHtmlFallback(html: string): {
   const titleEnd = titleOpen === -1 ? -1 : html.indexOf(">", titleOpen);
   const titleClose = titleEnd === -1 ? -1 : forwardSearch(html, "</title>")(titleEnd + 1);
   const title = titleClose === -1 ? "" : html.slice(titleEnd + 1, titleClose);
+  const text = stripTags(removeElements(removeElements(html, "script"), "style"));
+  // Decode after stripping tags so escaped markup remains visible as text.
   return {
-    title: normalizeWhitespace(title) || "Untitled",
-    text: normalizeArticleText(stripTags(removeElements(removeElements(html, "script"), "style"))),
+    title: normalizeWhitespace(decodeHtmlEntities(title)) || "Untitled",
+    text: normalizeArticleText(decodeHtmlEntities(text)),
   };
 }
 

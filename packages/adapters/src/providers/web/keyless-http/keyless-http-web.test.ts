@@ -335,6 +335,13 @@ describe("keyless HTTP web provider", () => {
     expect(page.text).toContain("Closing paragraph");
   });
 
+  it("decodes entities after stripping tags in the large-page fallback", () => {
+    const html = `<title>Q&amp;A</title>${"<div><span>row</span></div>".repeat(6000)}<p>Tom&#39;s&nbsp;&lt;b&gt; costs &quot;&#163;5&quot; &amp;lt;</p>`;
+    const page = extractReadableText(html, "https://example.test/");
+    expect(page.title).toBe("Q&A");
+    expect(page.text).toMatch(/Tom's\s<b> costs "£5" &lt;$/);
+  });
+
   it("parses HTML search results with a cap", () => {
     const html = Array.from({ length: 12 }, (_, i) => {
       return `<div class="result"><a class="result__a" href="https://example.test/${i}">T${i}</a><div class="result__snippet">S${i}</div></div>`;
