@@ -759,10 +759,6 @@ describe("permanent send errors", () => {
   ] as const)("%s: %s is permanent=%s", (provider, error, permanent) => {
     expect(platforms[provider]!.isPermanentSendError!(error)).toBe(permanent);
   });
-
-  it("treats no Sendblue error as permanent", () => {
-    expect(platforms.sendblue!.isPermanentSendError).toBeUndefined();
-  });
 });
 
 describe("sendblue client", () => {
@@ -774,13 +770,13 @@ describe("sendblue client", () => {
     signal: new AbortController().signal,
   };
 
-  function sendThrough(apiUrl: string | undefined, status: number) {
+  function sendThrough(apiUrl: string | undefined, status: number, headers?: HeadersInit) {
     const requests: Array<Record<string, unknown>> = [];
     const fetch: typeof globalThis.fetch = async (_input, init) => {
       requests.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
       return status === 200
         ? Response.json({ message_handle: "handle-1", status: "QUEUED" })
-        : Response.json({ status: "ERROR" }, { status });
+        : Response.json({ status: "ERROR" }, { status, headers });
     };
     const surface = new ChatSdkMessagingSurface(
       messagingPlatformsFromEnv(
@@ -820,6 +816,20 @@ describe("sendblue client", () => {
     const { requests, sent } = sendThrough(undefined, status);
     await expect(sent).rejects.toMatchObject({ name: "MessagingSendError", permanent: false });
     expect(requests).toHaveLength(1);
+  });
+
+  it("passes the Retry-After header on a rate limit to the outbox", async () => {
+    const { sent } = sendThrough(undefined, 429, { "Retry-After": "42" });
+    await expect(sent).rejects.toMatchObject({
+      name: "MessagingSendError",
+      permanent: false,
+      retryAfterMs: 42_000,
+    });
+  });
+
+  it("marks a refused send as permanent", async () => {
+    const { sent } = sendThrough(undefined, 401);
+    await expect(sent).rejects.toMatchObject({ name: "MessagingSendError", permanent: true });
   });
 });
 

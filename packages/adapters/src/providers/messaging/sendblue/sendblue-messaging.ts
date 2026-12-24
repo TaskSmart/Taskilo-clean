@@ -1,4 +1,5 @@
 import type { MessagingOutboundStatus } from "@rakazo/adapter-kit";
+import { errorStatus } from "@rakazo/core";
 import type { SendblueAdapterConfig, SendblueThreadId } from "chat-adapter-sendblue";
 import { lazyChatAdapter } from "../../../messaging/lazy-chat-adapter.js";
 import {
@@ -61,6 +62,12 @@ export const sendblueMessaging = defineMessagingPlatform({
       address: lineNumber,
       directThreadId: (address) =>
         encodeSendblueThreadId({ fromNumber: lineNumber, contactNumber: address }),
+      isPermanentSendError: (error) => {
+        const status = errorStatus(error);
+        return (
+          status === 400 || status === 401 || status === 403 || status === 404 || status === 422
+        );
+      },
       peekStatuses: parseSendblueStatuses,
       participants: (raw) => sendblueParticipants(raw, lineNumber),
       rosterAt: (raw) => sendblueRosterAt(raw),
