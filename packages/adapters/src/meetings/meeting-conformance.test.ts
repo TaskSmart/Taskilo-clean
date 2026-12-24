@@ -235,6 +235,16 @@ describe("Recall leave refusals", () => {
   );
 });
 
+it("normalizes a Zoom web-client link and keeps only its passcode", () => {
+  expect(
+    parseMeetingUrl("https://us02web.zoom.us/wc/12345678901/join?pwd=fixture&un=Zml4dHVyZQ"),
+  ).toEqual({
+    platform: "zoom",
+    url: "https://us02web.zoom.us/j/12345678901?pwd=fixture",
+    key: "12345678901",
+  });
+});
+
 it("validates common links and preserves Zoom's opaque passcode", () => {
   expect(parseMeetingUrl("https://org.zoom.us/j/123456789?pwd=abc%2Bxyz&foo=1")).toEqual({
     platform: "zoom",
