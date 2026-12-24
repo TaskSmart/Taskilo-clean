@@ -50,6 +50,10 @@ function shortenPaths(text: string): string {
   });
 }
 
+// Backticks and CJK sentence punctuation can close a link without a following space.
+const BARE_LINK =
+  /\bhttps?:\/\/[^\s`、。〈-】（）！，．：；？｡…]*[^\s`、。〈-】（）！，．：；？｡….,;:!?*]/g;
+
 const ENDS_SENTENCE = /[.!?:;]\s*$/;
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
@@ -135,7 +139,7 @@ export function speakable(input: string): string {
   );
   text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
   text = text.replace(/<https?:\/\/[^>\s]+>/g, " a link ");
-  text = text.replace(/\bhttps?:\/\/\S+/g, " a link ");
+  text = text.replace(BARE_LINK, " a link ");
   text = text.replace(/^\s*\|?[\s:-]*\|[\s|:-]*$/gm, "");
   text = text.replace(/^\s*\|(.+)\|\s*$/gm, (_m, row: string) =>
     row
